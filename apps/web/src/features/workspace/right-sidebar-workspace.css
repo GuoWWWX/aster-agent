@@ -114,15 +114,7 @@
   background: rgba(148, 163, 184, 0.2);
 }
 
-.right-sidebar-workspace__context-menu-backdrop {
-  position: fixed;
-  z-index: 80;
-  inset: 0;
-}
-
 .right-sidebar-workspace__context-menu {
-  position: fixed;
-  z-index: 81;
   display: grid;
   width: 168px;
   overflow: hidden;

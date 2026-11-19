@@ -12,7 +12,7 @@ import type {
 import { AppShell } from "../components/layout/app-shell.js";
 import type { AppTitlebarConversationTab } from "../components/layout/app-titlebar.js";
 import { useNavigationHistory } from "../components/layout/use-navigation-history.js";
-import { moveTabId } from "../components/ui/tab-order.js";
+import { moveTabId } from "@/shared/ui/tab-order.js";
 import { MediaPreviewDialogHost } from "../components/media/image-viewer.js";
 import { GlobalConversationSearchDialogHost } from "../features/chat/global-conversation-search-dialog.js";
 import {

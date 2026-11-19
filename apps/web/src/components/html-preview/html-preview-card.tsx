@@ -1,12 +1,12 @@
-import { LoadingState, Spinner } from "../ui/loading.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { CircleAlert, CodeXml, Copy, ExternalLink, Play } from "lucide-react";
 import { htmlPreviewResizeMessageSchema, type HtmlPreview, type CodePreviewLanguage } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/agent-client.js";
-import { IconButton } from "../ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import { CodeSourceView } from "../markdown/code-source-view.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { useViewportActivation } from "../ui/use-viewport-activation.js";
+import { useViewportActivation } from "@/shared/ui/use-viewport-activation.js";
 import type { RefObject } from "react";
 
 const HTML_PREVIEW_BASE_HEIGHT = 520;

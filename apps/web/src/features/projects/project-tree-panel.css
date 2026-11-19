@@ -102,7 +102,7 @@
   padding: 4px 7px 5px;
 }
 
-.project-tree-panel__sort-menu [role="menu"] {
+.project-tree-panel__sort-menu [role="group"] {
   display: grid;
 }
 
@@ -371,16 +371,6 @@ body:has(.app-shell[data-theme="dark"]) .project-tree-panel__sort-menu button:fo
   white-space: nowrap;
 }
 
-.project-tree-panel__dialog-backdrop {
-  position: fixed;
-  z-index: 90;
-  display: grid;
-  inset: 0;
-  place-items: center;
-  background: rgba(15, 23, 42, 0.18);
-  padding: 20px;
-}
-
 .project-tree-panel__dialog {
   display: grid;
   width: min(360px, calc(100vw - 40px));
@@ -493,10 +483,6 @@ body:has(.app-shell[data-theme="dark"]) .project-tree-panel__sort-menu button:fo
   border-color: rgba(96, 165, 250, 0.28);
   background: rgba(30, 58, 138, 0.3);
   color: #bfdbfe;
-}
-
-[data-theme="dark"] .project-tree-panel__dialog-backdrop {
-  background: rgba(0, 0, 0, 0.42);
 }
 
 [data-theme="dark"] .project-tree-panel__dialog {

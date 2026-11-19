@@ -1,7 +1,7 @@
 import { conversationAttachmentListSchema, type ConversationToolItem } from "@agent/protocol";
 import { FolderOpen } from "lucide-react";
 import type { ReactElement } from "react";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import type { AgentClient } from "../../runtime/index.js";
 import { AttachmentChip, AttachmentStrip } from "./conversation-attachments.js";
 import { ImagePreviewStrip } from "./image-preview-strip.js";

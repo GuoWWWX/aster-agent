@@ -1,4 +1,4 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import type { TeamWorkItemView } from "@agent/protocol";
 import { Save } from "lucide-react";
 import { useState, type FormEvent, type ReactElement } from "react";
@@ -10,7 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../../components/ui/dialog.js";
+} from "@/shared/ui/dialog.js";
 
 export function EditTeamWorkItemDialog({
   isSubmitting,

@@ -4,10 +4,10 @@ import { ExternalLink, MessageSquareReply, Workflow, UsersRound } from "lucide-r
 import type { AgentClient } from "../../runtime/agent-client.js";
 import { AgentMarkdown, AgentMarkdownWorkspaceScope } from "../../components/markdown/agent-markdown.js";
 import { HtmlPreviewCard, HtmlPreviewScope } from "../../components/html-preview/html-preview-card.js";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { ChatMessageBubble } from "../chat/chat-message-bubble.js";
 import { ChatMessageMeta } from "../chat/chat-message-meta.js";
-import { IconButton } from "../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import { UserMessageContent } from "../chat/user-message-content.js";
 import { MessageReferenceQuote } from "../../components/markdown/message-reference-quote.js";
 import { AgentAvatar, SubagentAvatar } from "./agent-avatar.js";

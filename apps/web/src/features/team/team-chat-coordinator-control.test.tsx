@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type AgentProfile, type TeamChatActivity } from "@agent/protocol";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { TeamChatCoordinatorControl } from "./team-chat-coordinator-control.js";
 

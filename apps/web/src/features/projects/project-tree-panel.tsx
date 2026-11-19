@@ -1,4 +1,5 @@
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/shared/ui/menu.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import {
   ArrowDownAZ,
   ArrowDownUp,
@@ -24,16 +25,11 @@ import {
   type FormEvent,
   type ReactElement,
 } from "react";
-import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../../components/ui/native-overlay-provider.js";
+import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
+import { useLastOpenValue } from "@/shared/ui/use-last-open-value.js";
 import type { ProjectEntry } from "@agent/protocol";
 
-import { IconButton } from "../../components/ui/icon-button.js";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../components/ui/popover.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import { ProjectTreeNode } from "./project-tree-node.js";
 import {
   reorderProjectPaths,
@@ -114,10 +110,10 @@ export function ProjectTreePanel({
   onOpenFile,
   tree,
 }: ProjectTreePanelProps): ReactElement {
-  const nativeOverlayContainer = useNativeOverlayContainer();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const [createKind, setCreateKind] = useState<"directory" | "file" | null>(null);
+  const lastCreateKind = useLastOpenValue(createKind);
   const [draftName, setDraftName] = useState("");
   const [customOrders, setCustomOrders] = useState<ProjectTreeCustomOrders>(() => {
     const projectId = tree.activeProject?.id;
@@ -228,17 +224,6 @@ export function ProjectTreePanel({
     setCreateKind(null);
   }
 
-  useEffect(() => {
-    if (createKind === null) return undefined;
-    const closeOnEscape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && !isCreating) {
-        tree.clearOperationError();
-        setCreateKind(null);
-      }
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [createKind, isCreating, tree]);
 
   async function submitCreate(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -314,9 +299,8 @@ export function ProjectTreePanel({
               >
                 <FolderPlus aria-hidden="true" size={16} />
               </IconButton>
-              <Popover open={sortOpen} onOpenChange={setSortOpen}>
-                <PopoverTrigger asChild>
-                  <IconButton
+              <Menu open={sortOpen} onOpenChange={setSortOpen}>
+                <MenuTrigger render={<IconButton
                     className="project-tree-panel__tool-button"
                     disabled={tree.activeProject === null}
                     label={`排序：${sortLabel}`}
@@ -324,9 +308,8 @@ export function ProjectTreePanel({
                     variant="quiet"
                   >
                     <ArrowDownUp aria-hidden="true" size={16} />
-                  </IconButton>
-                </PopoverTrigger>
-                <PopoverContent
+                  </IconButton>} />
+                <MenuContent
                   align="start"
                   className="project-tree-panel__sort-menu"
                   collisionPadding={8}
@@ -334,13 +317,10 @@ export function ProjectTreePanel({
                   sideOffset={4}
                 >
                   <p>排序方式</p>
-                  <div role="menu">
+                  <MenuRadioGroup value={sortOption}>
                     {SORT_OPTIONS.map((option) => (
-                      <button
+                      <MenuRadioItem value={option.value}
                         key={option.value}
-                        role="menuitemradio"
-                        aria-checked={option.value === sortOption}
-                        type="button"
                         onClick={() => {
                           setSortOption(option.value);
                           setSortOpen(false);
@@ -351,11 +331,11 @@ export function ProjectTreePanel({
                           {option.label}
                         </span>
                         {option.value === sortOption ? <Check aria-hidden="true" size={14} /> : null}
-                      </button>
+                      </MenuRadioItem>
                     ))}
-                  </div>
-                </PopoverContent>
-              </Popover>
+                  </MenuRadioGroup>
+                </MenuContent>
+              </Menu>
               <IconButton
                 className="project-tree-panel__tool-button"
                 disabled={currentFilePath === null}
@@ -501,31 +481,23 @@ export function ProjectTreePanel({
         </footer>
       ) : null}
 
-      {createKind !== null ? createPortal(
-        <div
-          className="project-tree-panel__dialog-backdrop"
-          data-native-view-overlay=""
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeCreateDialog();
-          }}
+      <Dialog open={createKind !== null} onOpenChange={(open) => { if (!open && !isCreating) closeCreateDialog(); }}>
+        <DialogContent
+          className="project-tree-panel__dialog max-w-none"
+          showCloseButton={false}
+          render={<form onSubmit={(event) => void submitCreate(event)} />}
         >
-          <form
-            aria-labelledby="project-tree-create-title"
-            className="project-tree-panel__dialog"
-            role="dialog"
-            onSubmit={(event) => void submitCreate(event)}
-          >
-            <h2 id="project-tree-create-title">
-              {createKind === "file" ? "新建文件" : "新建文件夹"}
-            </h2>
+            <DialogTitle>
+              {lastCreateKind === "file" ? "新建文件" : "新建文件夹"}
+            </DialogTitle>
             <p title={selectedDirectoryPath || "项目根目录"}>
               位置：{selectedDirectoryPath || "项目根目录"}
             </p>
             <input
               autoFocus
-              aria-label={createKind === "file" ? "文件名" : "文件夹名"}
+              aria-label={lastCreateKind === "file" ? "文件名" : "文件夹名"}
               disabled={isCreating}
-              placeholder={createKind === "file" ? "文件名" : "文件夹名"}
+              placeholder={lastCreateKind === "file" ? "文件名" : "文件夹名"}
               value={draftName}
               onChange={(event) => setDraftName(event.target.value)}
             />
@@ -542,10 +514,8 @@ export function ProjectTreePanel({
                 {isCreating ? <><Spinner size={14} className="mr-[5px]" />正在创建…</> : "创建"}
               </button>
             </div>
-          </form>
-        </div>,
-        nativeOverlayContainer ?? document.body,
-      ) : null}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

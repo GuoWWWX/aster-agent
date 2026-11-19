@@ -14,6 +14,7 @@ describe("native overlay regions", () => {
   it("accepts empty regions and bounded integer rectangles", () => {
     expect(nativeOverlayRegionsInputSchema.parse({ regions: [], interactive: false }).regions).toEqual([]);
     expect(nativeOverlayRegionsInputSchema.parse({ regions: [region], interactive: true }).regions).toEqual([region]);
+    expect(nativeOverlayRegionsInputSchema.parse({ regions: [region], interactive: false, pointerPassthrough: true }).pointerPassthrough).toBe(true);
   });
 
   it.each([-1, 1.5, 16_385, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid coordinates: %s", (x) => {
@@ -24,6 +25,7 @@ describe("native overlay regions", () => {
     for (const input of [
       { regions: [{ ...region, ignored: true }], interactive: true },
       { regions: [region], interactive: true, ignored: true },
+      { regions: [region], interactive: false, pointerPassthrough: "true" },
       { regions: Array.from({ length: 65 }, () => region), interactive: true },
       { regions: [region] },
     ]) expect(nativeOverlayRegionsInputSchema.safeParse(input).success).toBe(false);

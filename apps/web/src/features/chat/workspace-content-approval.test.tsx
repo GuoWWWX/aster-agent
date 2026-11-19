@@ -22,7 +22,7 @@ import { MockAgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
 import { ConversationWorkspace, WorkspaceContent } from "./workspace-content.js";
 import { ConversationWorkProvider } from "./conversation-work-state.js";
@@ -259,7 +259,9 @@ it("opens task details above the summary and preserves close and reopen controls
   expect(document.querySelector(".conversation-task-list__details")).toBeNull();
   act(() => summary.click());
   expect(summary.getAttribute("aria-expanded")).toBe("true");
-  act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  act(() => { summary.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(summary.getAttribute("aria-expanded")).toBe("true");
+  act(() => summary.click());
   expect(document.querySelector(".conversation-task-list__details")).toBeNull();
 });
 

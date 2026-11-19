@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { MockAgentClient } from "../../runtime/index.js";
-import { TooltipProvider } from "../ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { AppTitlebar } from "./app-titlebar.js";
 
 let root: Root | undefined;

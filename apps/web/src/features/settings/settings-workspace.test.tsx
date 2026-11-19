@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mcpServerConfigurationSchema, saveModelConfigurationInputSchema } from "@agent/protocol";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { MockAgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
@@ -196,12 +196,13 @@ describe("SettingsWorkspace", () => {
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="命令与终端权限"]');
     expect(trigger).not.toBeNull();
     expect(container.querySelectorAll('button[aria-label$="权限"]')).toHaveLength(6);
+    expect(trigger?.textContent).toContain("请求审批");
     const previous = useApplicationSettingsStore.getState().permissionPolicies["command-run"];
     const scrollIntoView = vi.fn();
     vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
     await act(async () => {
-      trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
       await Promise.resolve();
     });
     const disabledOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === "禁用");

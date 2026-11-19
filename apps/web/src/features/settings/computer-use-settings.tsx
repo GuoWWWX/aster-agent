@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { AppWindow, MonitorCog, Plus, ShieldCheck, ShieldOff, Square, Trash2 } from "lucide-react";
 import { computerUseConfigurationSchema, DEFAULT_COMPUTER_USE_CONFIGURATION, type ComputerApplicationIcons, type ComputerUseConfiguration, type ComputerUseStatus } from "@agent/protocol";
-import { LoadingState } from "../../components/ui/loading.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select.js";
+import { LoadingState } from "@/shared/ui/loading.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import { SettingsConfigurationGroup } from "./components/settings-configuration-card.js";
 import { SettingsSectionHeader } from "./components/settings-section-header.js";

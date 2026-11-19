@@ -6,7 +6,7 @@ import {
   type ContextCompressionThreshold,
   type ModelProfile,
 } from "@agent/protocol";
-import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
 import { type AgentClient } from "../../../runtime/index.js";
 import { ModelProfilePicker } from "../model-profile-picker.js";
 import { ProviderLogo } from "../provider-logo.js";
@@ -75,8 +75,7 @@ export function ModelContextCompressionEditor({
 
   return (
     <Popover open={isOpen} onOpenChange={setIsOpen}>
-      <PopoverTrigger asChild>
-        <button
+      <PopoverTrigger render={<button
           aria-controls={`model-context-compression-${editorId}`}
           aria-label={`${modelName}的上下文自动压缩阈值：${contextCompressionThresholdLabel(configuration)}`}
           className="settings-model-compression-button"
@@ -87,8 +86,7 @@ export function ModelContextCompressionEditor({
             {contextCompressionThresholdButtonLabel(configuration)}
           </span>
           <ChevronDown aria-hidden="true" size={14} />
-        </button>
-      </PopoverTrigger>
+        </button>} />
       <PopoverContent
         align="end"
         className="settings-model-compression-popover"

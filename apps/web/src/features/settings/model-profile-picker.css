@@ -2,9 +2,9 @@
 .model-profile-picker {
   display: grid;
   width: min(560px, calc(100vw - 24px));
-  min-width: min(var(--radix-popover-trigger-width), calc(100vw - 24px));
+  min-width: min(var(--anchor-width), calc(100vw - 24px));
   max-width: calc(100vw - 24px);
-  max-height: min(480px, var(--radix-popover-content-available-height));
+  max-height: min(480px, var(--available-height));
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   gap: 6px;
@@ -293,7 +293,7 @@
   font-size: var(--app-font-size-control);
 }
 
-.model-profile-picker__sort-menu [role="menu"] {
+.model-profile-picker__sort-menu [role="group"] {
   display: grid;
 }
 

@@ -3,7 +3,7 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentMarkdown } from "./agent-markdown.js";
-import { useStreamingScroll } from "../ui/use-streaming-scroll.js";
+import { useStreamingScroll } from "@/shared/ui/use-streaming-scroll.js";
 import { EditorView } from "@codemirror/view";
 
 let root: Root;

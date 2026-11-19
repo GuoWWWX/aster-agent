@@ -7,7 +7,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { ProviderIconPicker } from "../provider-logo.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";
 import { MODEL_API_FORMAT_OPTIONS, modelApiBaseUrlPlaceholder } from "./model-provider-state.js";

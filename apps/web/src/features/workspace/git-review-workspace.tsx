@@ -1,4 +1,5 @@
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/shared/ui/menu.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -34,7 +35,7 @@ import type {
 } from "@agent/protocol";
 
 import { createDiffPresentation, DiffView } from "../../components/diff/diff-view.js";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import {
   Dialog,
   DialogContent,
@@ -42,14 +43,14 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../../components/ui/dialog.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { TooltipAnchor } from "../../components/ui/tooltip.js";
+} from "@/shared/ui/dialog.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { TooltipAnchor } from "@/shared/ui/tooltip.js";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from "../../components/ui/popover.js";
+} from "@/shared/ui/popover.js";
 import { cn } from "../../lib/cn.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import type { GitReviewCache } from "./git-review-cache.js";
@@ -621,8 +622,7 @@ export function GitReviewWorkspace({
             content={snapshot?.branch ?? "选择分支"}
             disabled={isBusy || snapshot?.branch === null}
           >
-            <PopoverTrigger asChild>
-              <button
+            <PopoverTrigger render={<button
                 className="git-review-branch-trigger flex h-8 min-w-0 shrink items-center gap-2 rounded-[var(--app-radius)] px-2 text-left text-xs font-medium outline-none hover:bg-[var(--app-hover)] focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-40"
                 disabled={isBusy || snapshot?.branch === null}
                 type="button"
@@ -632,12 +632,11 @@ export function GitReviewWorkspace({
                 {snapshot !== null && snapshot.ahead > 0 ? <span className="shrink-0 text-[length:var(--app-font-size-caption)] text-emerald-600 dark:text-emerald-400">↑{snapshot.ahead}</span> : null}
                 {snapshot !== null && snapshot.behind > 0 ? <span className="shrink-0 text-[length:var(--app-font-size-caption)] text-amber-600 dark:text-amber-400">↓{snapshot.behind}</span> : null}
                 <ChevronDown aria-hidden="true" className="shrink-0 text-[var(--app-muted-foreground)]" size={14} />
-              </button>
-            </PopoverTrigger>
+              </button>} />
           </TooltipAnchor>
           <PopoverContent
             align="start"
-            className="w-[min(320px,var(--radix-popover-content-available-width))] overflow-visible rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-1.5 text-[var(--app-foreground)] shadow-lg"
+            className="w-[min(320px,var(--available-width))] overflow-visible rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-1.5 text-[var(--app-foreground)] shadow-lg"
             side="bottom"
             sideOffset={4}
           >
@@ -733,16 +732,13 @@ export function GitReviewWorkspace({
                       ) : null}
                     </button>
                   </TooltipAnchor>
-                  <Popover open={active && branchPickerOpen && branchMenu === branch.name} onOpenChange={(open) => setBranchMenu(open ? branch.name : null)}>
-                    <PopoverTrigger asChild>
-                      <IconButton className="mr-1 size-7 shrink-0" label={`${branch.name} 分支操作`}>
+                  <Menu open={active && branchPickerOpen && branchMenu === branch.name} onOpenChange={(open) => setBranchMenu(open ? branch.name : null)}>
+                    <MenuTrigger render={<IconButton className="mr-1 size-7 shrink-0" label={`${branch.name} 分支操作`}>
                         <Ellipsis aria-hidden="true" size={15} />
-                      </IconButton>
-                    </PopoverTrigger>
-                    <PopoverContent
+                      </IconButton>} />
+                    <MenuContent
                       align="end"
                       className="w-48 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-1 text-xs text-[var(--app-foreground)] shadow-lg"
-                      role="menu"
                       side="right"
                       sideOffset={5}
                     >
@@ -775,8 +771,8 @@ export function GitReviewWorkspace({
                           });
                         }}
                       />
-                    </PopoverContent>
-                  </Popover>
+                    </MenuContent>
+                  </Menu>
                 </div>
               ))}
               {matchingBranches.length === 0 ? (
@@ -827,16 +823,13 @@ export function GitReviewWorkspace({
             ? <Spinner aria-hidden="true" size={15} />
             : <RefreshCw aria-hidden="true" size={15} />}
         </IconButton>
-        <Popover open={active && toolbarMenuOpen} onOpenChange={setToolbarMenuOpen}>
-          <PopoverTrigger asChild>
-            <IconButton className="git-review-toolbar-overflow" label="更多 Git 操作">
+        <Menu open={active && toolbarMenuOpen} onOpenChange={setToolbarMenuOpen}>
+          <MenuTrigger render={<IconButton className="git-review-toolbar-overflow" label="更多 Git 操作">
               <Ellipsis aria-hidden="true" size={16} />
-            </IconButton>
-          </PopoverTrigger>
-          <PopoverContent
+            </IconButton>} />
+          <MenuContent
             align="end"
             className="w-48 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-1 text-xs text-[var(--app-foreground)] shadow-lg"
-            role="menu"
             side="bottom"
             sideOffset={4}
           >
@@ -884,8 +877,8 @@ export function GitReviewWorkspace({
                 void refresh();
               }}
             />
-          </PopoverContent>
-        </Popover>
+          </MenuContent>
+        </Menu>
       </header>
 
       {error !== null ? (
@@ -1196,16 +1189,14 @@ function ReviewMenuButton({
   onClick: () => void;
 }): ReactElement {
   return (
-    <button
+    <MenuItem
       className="flex h-8 w-full items-center gap-2 rounded-[var(--app-radius)] px-2 text-left outline-none hover:bg-[var(--app-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-40"
       disabled={disabled}
-      role="menuitem"
-      type="button"
       onClick={onClick}
     >
       <span className="grid size-4 shrink-0 place-items-center text-[var(--app-muted-foreground)]">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
-    </button>
+    </MenuItem>
   );
 }
 

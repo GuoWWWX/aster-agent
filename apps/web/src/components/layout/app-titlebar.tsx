@@ -15,8 +15,7 @@ import {
   X,
   Pin,
 } from "lucide-react";
-import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../ui/native-overlay-provider.js";
+import { MenuItem, PointMenu } from "@/shared/ui/menu.js";
 import {
   useEffect,
   useLayoutEffect,
@@ -30,9 +29,9 @@ import {
 import type { WindowState } from "@agent/protocol";
 
 import type { AgentClient } from "../../runtime/index.js";
-import { IconButton } from "../ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import { useUndoStore } from "../../stores/undo-store.js";
-import { useTabReorder } from "../ui/use-tab-reorder.js";
+import { useTabReorder } from "@/shared/ui/use-tab-reorder.js";
 
 type AppTitlebarProps = {
   activity?: ReactNode;
@@ -73,6 +72,7 @@ type HostWindowState = {
 
 type ConversationTabContextMenuState = {
   conversationId: string;
+  trigger: HTMLElement;
   x: number;
   y: number;
 };
@@ -105,7 +105,6 @@ export function AppTitlebar({
   canToggleFilePanel = true,
   canToggleProjectNavigator = true,
 }: AppTitlebarProps): ReactElement {
-  const nativeOverlayContainer = useNativeOverlayContainer();
   const tabsRef = useRef<HTMLDivElement>(null);
   const tabIds = conversationTabs.map((tab) => tab.id).join(",");
   useLayoutEffect(() => {
@@ -204,14 +203,6 @@ export function AppTitlebar({
     };
   }, [agentClient]);
 
-  useEffect(() => {
-    if (conversationTabContextMenu === null) return;
-    const closeOnEscape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setConversationTabContextMenu(null);
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [conversationTabContextMenu]);
 
   function runWindowAction(action: () => Promise<void>): void {
     void action()
@@ -336,8 +327,9 @@ export function AppTitlebar({
                       event.preventDefault();
                       setConversationTabContextMenu({
                         conversationId: tab.id,
-                        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 176)),
-                        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 168)),
+                        trigger: event.currentTarget,
+                        x: event.clientX,
+                        y: event.clientY,
                       });
                     }}
                   >
@@ -450,57 +442,36 @@ export function AppTitlebar({
         {undoState.error}<IconButton label="关闭撤销错误" onClick={undoState.clearError}><X size={14} /></IconButton>
       </div>}
 
-      {conversationTabContextMenu !== null ? createPortal(
-        <>
-          <div
-            aria-hidden="true"
-            className="app-titlebar__conversation-context-menu-backdrop"
-            data-native-view-overlay=""
-            onMouseDown={() => setConversationTabContextMenu(null)}
-          />
-          <div
-            aria-label="标签操作"
-            className="app-titlebar__conversation-context-menu"
-            role="menu"
-            style={{
-              left: conversationTabContextMenu.x,
-              top: conversationTabContextMenu.y,
-            }}
-          >
-            {conversationTabs.find((tab) => tab.id === conversationTabContextMenu.conversationId)?.isPreview ? (
-              <button role="menuitem" type="button" onClick={() => {
-                onKeepConversationTab?.(conversationTabContextMenu.conversationId);
+      <PointMenu point={conversationTabContextMenu} aria-label="标签操作" className="app-titlebar__conversation-context-menu" onDismiss={() => setConversationTabContextMenu(null)}>
+        {(menu) => <>
+            {conversationTabs.find((tab) => tab.id === menu.conversationId)?.isPreview ? (
+              <MenuItem onClick={() => {
+                onKeepConversationTab?.(menu.conversationId);
                 setConversationTabContextMenu(null);
-              }}><Pin aria-hidden="true" size={16} />保留标签</button>
+              }}><Pin aria-hidden="true" size={16} />保留标签</MenuItem>
             ) : null}
-            <button
-              role="menuitem"
-              type="button"
+            <MenuItem
               onClick={() => {
                 setConversationTabContextMenu(null);
-                onCloseConversationTab?.(conversationTabContextMenu.conversationId);
+                onCloseConversationTab?.(menu.conversationId);
               }}
             >
               <X aria-hidden="true" size={16} />
               关闭标签
-            </button>
-            <button
+            </MenuItem>
+            <MenuItem
               disabled={conversationTabs.length <= 1}
-              role="menuitem"
-              type="button"
               onClick={() => {
                 setConversationTabContextMenu(null);
                 onCloseOtherConversationTabs?.(
-                  conversationTabContextMenu.conversationId,
+                  menu.conversationId,
                 );
               }}
             >
               <X aria-hidden="true" size={16} />
               关闭其他标签
-            </button>
-            <button
-              role="menuitem"
-              type="button"
+            </MenuItem>
+            <MenuItem
               onClick={() => {
                 setConversationTabContextMenu(null);
                 onCloseAllConversationTabs?.();
@@ -508,11 +479,9 @@ export function AppTitlebar({
             >
               <X aria-hidden="true" size={16} />
               关闭全部标签
-            </button>
-          </div>
-        </>,
-        nativeOverlayContainer ?? document.body,
-      ) : null}
+            </MenuItem>
+        </>}
+      </PointMenu>
     </header>
   );
 }

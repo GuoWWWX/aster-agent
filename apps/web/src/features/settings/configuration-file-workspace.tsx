@@ -1,4 +1,4 @@
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import {
   Check,
   ChevronDown,
@@ -21,8 +21,7 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../../components/ui/native-overlay-provider.js";
+import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
 
 import type {
   ConfigurationWorkspaceDirectoryListing,
@@ -36,7 +35,7 @@ import {
   type DocumentCodeLanguage,
 } from "../../components/editor/document-code-editor.js";
 import { AgentMarkdown } from "../../components/markdown/agent-markdown.js";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import "./configuration-file-workspace.css";
@@ -123,7 +122,7 @@ export function ConfigurationFileWorkspace({
   title: string;
 }): ReactElement {
   const isDark = useWorkbenchUiStore((state) => state.themeMode === "dark");
-  const nativeOverlayContainer = useNativeOverlayContainer();
+  const [open, setOpen] = useState(true);
   const [entriesByDirectory, setEntriesByDirectory] = useState<
     Record<string, readonly ConfigurationWorkspaceEntry[]>
   >({});
@@ -264,23 +263,7 @@ export function ConfigurationFileWorkspace({
     };
   }, [agentClient, configurationId, kind, readFile]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      requestClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  });
 
-  useEffect(() => {
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = originalOverflow;
-    };
-  }, []);
 
   async function refreshTree(): Promise<void> {
     setOperationError(null);
@@ -448,7 +431,7 @@ export function ConfigurationFileWorkspace({
 
   function requestClose(): void {
     void flushCurrentFile().then((saved) => {
-      if (saved) onClose();
+      if (saved) setOpen(false);
     });
   }
 
@@ -491,26 +474,16 @@ export function ConfigurationFileWorkspace({
     && !activeFile.truncated;
   const canPreviewMarkdown = activeFile !== null && isMarkdownFile(activeFile.path) && canEdit;
 
-  return createPortal(
-    <div
-      aria-label={`${title} 文件工作区`}
-      aria-modal="true"
-      className="configuration-file-workspace__backdrop"
-      data-native-view-overlay=""
-      data-theme={isDark ? "dark" : "light"}
-      role="dialog"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) requestClose();
-      }}
-    >
-      <section className="configuration-file-workspace">
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) requestClose(); }} onOpenChangeComplete={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <DialogContent className="configuration-file-workspace max-w-none" showCloseButton={false} data-theme={isDark ? "dark" : "light"}>
         <header className="configuration-file-workspace__header">
           <div className="configuration-file-workspace__heading">
             <span className="configuration-file-workspace__heading-icon">
               <FolderOpen aria-hidden="true" size={18} />
             </span>
             <div>
-              <h2>{title} 文件工作区</h2>
+              <DialogTitle>{title} 文件工作区</DialogTitle>
               <p title={rootPath}>{rootPath || "正在定位配置目录"}</p>
             </div>
           </div>
@@ -694,9 +667,8 @@ export function ConfigurationFileWorkspace({
             </footer>
           </section>
         </div>
-      </section>
-    </div>,
-    nativeOverlayContainer ?? document.body,
+      </DialogContent>
+    </Dialog>
   );
 }
 

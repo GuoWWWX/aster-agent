@@ -25,7 +25,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from "../../components/ui/popover.js";
+} from "@/shared/ui/popover.js";
 
 import "./provider-logo.css";
 import geminiLogo from "./brand-assets/gemini.png";
@@ -139,8 +139,7 @@ export function ProviderIconPicker({
 
   return (
     <Popover open={isOpen} onOpenChange={setIsOpen}>
-      <PopoverTrigger asChild>
-        <button
+      <PopoverTrigger render={<button
           aria-expanded={isOpen}
           aria-haspopup="listbox"
           aria-label={`供应商图标：${selectedOption.label}`}
@@ -150,8 +149,7 @@ export function ProviderIconPicker({
           <ProviderLogo icon={icon} providerName={providerName} size="small" />
           <span>{selectedOption.label}</span>
           <ChevronDown aria-hidden="true" size={14} />
-        </button>
-      </PopoverTrigger>
+        </button>} />
       <PopoverContent
         align="end"
         className={inDialog ? "provider-icon-picker__content z-[110]" : "provider-icon-picker__content"}

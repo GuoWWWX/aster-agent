@@ -1,9 +1,9 @@
 import { Check, ChevronRight, FolderOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
 import type { ReactElement } from "react";
 import { DocumentCodeEditor } from "../../components/editor/document-code-editor.js";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import { languageForPath } from "./sidebar-file-model.js";
 import type { ConfigurationFilePreviewState, ConfigurationFileTab } from "./sidebar-workspace-types.js";
 

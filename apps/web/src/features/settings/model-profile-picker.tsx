@@ -1,3 +1,4 @@
+import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/shared/ui/menu.js";
 import { isImageGenerationModel } from "@agent/protocol";
 import {
   ArrowDownAZ,
@@ -22,9 +23,9 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from "../../components/ui/popover.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select.js";
+} from "@/shared/ui/popover.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
 import { cn } from "../../lib/cn.js";
 import { ProviderLogo } from "./provider-logo.js";
 import "./model-profile-picker.css";
@@ -146,7 +147,7 @@ export function ModelProfilePicker({
         }
       }}
     >
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverTrigger render={trigger} />
       <PopoverContent
         align={align}
         className={cn("model-profile-picker", className)}
@@ -187,17 +188,15 @@ export function ModelProfilePicker({
             />
           </label>
           <span aria-hidden="true" className="model-profile-picker__toolbar-divider" />
-          <Popover open={sortOpen} onOpenChange={setSortOpen}>
-            <PopoverTrigger asChild>
-              <IconButton
+          <Menu open={sortOpen} onOpenChange={setSortOpen}>
+            <MenuTrigger render={<IconButton
                 label={`排序：${sortLabel}`}
                 size="compact"
                 variant="quiet"
               >
                 <ArrowDownUp aria-hidden="true" size={15} />
-              </IconButton>
-            </PopoverTrigger>
-            <PopoverContent
+              </IconButton>} />
+            <MenuContent
               align="end"
               className="model-profile-picker__sort-menu"
               collisionPadding={8}
@@ -205,13 +204,10 @@ export function ModelProfilePicker({
               sideOffset={4}
             >
               <p>排序方式</p>
-              <div role="menu">
+              <MenuRadioGroup value={sortOption}>
                 {MODEL_PROFILE_SORT_OPTIONS.map((option) => (
-                  <button
+                  <MenuRadioItem value={option.value}
                     key={option.value}
-                    aria-checked={option.value === sortOption}
-                    role="menuitemradio"
-                    type="button"
                     onClick={() => {
                       setSortOption(option.value);
                       setSortOpen(false);
@@ -228,11 +224,11 @@ export function ModelProfilePicker({
                       {option.label}
                     </span>
                     {option.value === sortOption ? <Check aria-hidden="true" size={14} /> : null}
-                  </button>
+                  </MenuRadioItem>
                 ))}
-              </div>
-            </PopoverContent>
-          </Popover>
+              </MenuRadioGroup>
+            </MenuContent>
+          </Menu>
           {providerFilter ? null : <IconButton
             disabled={!canToggleAllProviders}
             label={allProvidersCollapsed ? "全部展开供应商模型" : "全部收起供应商模型"}

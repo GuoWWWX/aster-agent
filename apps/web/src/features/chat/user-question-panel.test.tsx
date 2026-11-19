@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { userQuestionSchema, type ConversationRunEvent } from "@agent/protocol";
 import { MockAgentClient } from "../../runtime/index.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { UserQuestionPanel } from "./user-question-panel.js";
 
 let root: Root | undefined;

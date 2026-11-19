@@ -16,15 +16,15 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type FormEvent, type ReactElement } from "react";
 
-import { Badge } from "../../components/ui/badge.js";
-import { IconButton } from "../../components/ui/icon-button.js";
+import { Badge } from "@/shared/ui/badge.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 
 import type { TeamWorkItemPrototype, TeamWorkItemStatus } from "./team-runtime-prototype.js";
 import { canEditWorkItem, type WorkItemFilter } from "./team-work-item-lifecycle.js";

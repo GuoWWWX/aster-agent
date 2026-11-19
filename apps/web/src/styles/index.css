@@ -8,6 +8,7 @@
 @import "./shell.css";
 @import "./workspace-page.css";
 @import "./error-boundary.css";
+@import "./transitions.css";
 
 /* Keep the reserved inline space when auto overflow starts or stops scrolling. */
 @utility overflow-auto { scrollbar-gutter: stable; }

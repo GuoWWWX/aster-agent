@@ -5,7 +5,7 @@ import type { ConversationSummary, ProjectSummary, TeamInstanceView } from "@age
 import type { AgentClient } from "../../runtime/agent-client.js";
 import { ConversationWorkspace } from "../chat/workspace-content.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
-import { LoadingState } from "../../components/ui/loading.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import { TaskListLauncher } from "./task-context-directory.js";
 import { TeamChatCoordinationResults } from "./team-chat-coordination-results.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";

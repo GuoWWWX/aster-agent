@@ -1,3 +1,4 @@
+import * as m from "motion/react-m";
 import { Archive, Boxes, CircleHelp, Globe2, MonitorCog, PlugZap, Search, ShieldCheck, Sparkles, SlidersHorizontal, Terminal, UsersRound, type LucideIcon } from "lucide-react";
 import { ModelReasoningCatalogSettings } from "./model-reasoning-catalog-settings.js";
 import { ComputerUseSettings } from "./computer-use-settings.js";
@@ -136,6 +137,15 @@ export function SettingsWorkspace({ agentClient }: { agentClient: AgentClient })
                   type="button"
                   onClick={() => { setSearchTarget(null); setActiveSection(item.id); }}
                 >
+                  {isActive ? (
+                    <m.span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-2 left-0 w-0.5 rounded-full bg-[var(--app-accent)]"
+                      initial={{ scaleY: 0.3 }}
+                      animate={{ scaleY: 1 }}
+                      transition={{ type: "spring", stiffness: 440, damping: 30 }}
+                    />
+                  ) : null}
                   <Icon aria-hidden="true" size={16} />
                   <span>{item.label}</span>
                 </button>

@@ -1,10 +1,10 @@
 import { taskContextStatusSchema, type ConversationSummary, type TaskContext, type TaskContextDetail, type TaskContextPage, type TaskContextScope } from "@agent/protocol";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { ArrowLeft, ArrowUpRight, Bot, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, ListTodo, LoaderCircle, MessageSquare, PanelRightOpen, Search } from "lucide-react";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select.js";
-import { LoadingState } from "../../components/ui/loading.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import type { AgentClient } from "../../runtime/agent-client.js";
 import { getUserErrorMessage } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
@@ -128,7 +128,7 @@ export function TaskListLauncher({ agentClient, scope, workspaceId, active = tru
   const data = useTaskPage({ agentClient, scope, active: active && open });
   const openSidebar = (taskId?: string): void => { useWorkbenchUiStore.getState().openTaskList({ workspaceId, scope, ...(taskId === undefined ? {} : { taskId }) }); setOpen(false); };
   return <Popover open={open && active} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><button type="button" aria-label="查看任务列表" className="inline-flex shrink-0 items-center gap-[5px] rounded-[var(--app-radius)] px-2 py-1 text-[length:var(--app-font-size-control)] hover:bg-[var(--app-hover)]"><ListTodo size={14} />任务列表<ChevronDown size={12} /></button></PopoverTrigger>
+    <PopoverTrigger render={<button type="button" aria-label="查看任务列表" className="inline-flex shrink-0 items-center gap-[5px] rounded-[var(--app-radius)] px-2 py-1 text-[length:var(--app-font-size-control)] hover:bg-[var(--app-hover)]"><ListTodo size={14} />任务列表<ChevronDown size={12} /></button>} />
     <PopoverContent side="bottom" align="end" className="flex w-[400px] max-w-[calc(100vw-20px)] flex-col overflow-hidden rounded-[var(--app-radius-large)] border border-[var(--app-border)] bg-[var(--app-panel)] text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] shadow-lg">
       <header className="flex items-center gap-2 border-b border-[var(--app-border)] px-3 py-2"><strong className="flex-1 font-medium">任务列表</strong><button type="button" className={linkClass} onClick={() => openSidebar()}><PanelRightOpen size={14} />在侧边打开</button></header>
       <div className="flex max-h-[min(480px,65vh)] min-h-0 flex-col"><TaskRows agentClient={agentClient} data={data} onSelect={task => openSidebar(task.id)} /></div>

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedBrowserBoundsInput, ManagedBrowserSession } from "@agent/protocol";
 
 import { emitLivePanelResize } from "../../components/layout/live-panel-resize.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { MockAgentClient, type AgentClient } from "../../runtime/index.js";
 import { createManagedBrowserBoundsDispatcher } from "./managed-browser-bounds-dispatcher.js";
 import {

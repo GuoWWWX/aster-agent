@@ -16,6 +16,7 @@ export const nativeOverlayRegionsInputSchema = z.object({
     height: nativeOverlayCoordinateSchema,
   }).strict()).max(64),
   interactive: z.boolean(),
+  pointerPassthrough: z.boolean().optional(),
   resizing: z.boolean().optional(),
   tooltipOnly: z.boolean().optional(),
 }).strict();

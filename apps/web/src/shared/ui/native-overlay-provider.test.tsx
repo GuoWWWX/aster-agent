@@ -6,7 +6,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { NativeOverlayResizePointer, NativeOverlayTooltipPointer } from "@agent/protocol";
 
-import { emitLivePanelResize } from "../layout/live-panel-resize.js";
+import { emitLivePanelResize } from "../../components/layout/live-panel-resize.js";
+import { Dialog, DialogContent, DialogTitle } from "./dialog.js";
 import { NativeOverlayProvider, useNativeOverlayContainer } from "./native-overlay-provider.js";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover.js";
 import { TooltipAnchor, TooltipProvider } from "./tooltip.js";
@@ -78,10 +79,23 @@ it("keeps the popup in the native host, mirrors theme, and removes its input reg
   expect(mount.textContent).not.toContain("Actual popup");
   expect(host.document.documentElement.dataset.theme).toBe("dark");
   expect(update).toHaveBeenLastCalledWith({ regions: [{ x: 588, y: 68, width: 324, height: 224 }], interactive: true, resizing: false });
-  popup.dataset.state = "closed";
+  popup.setAttribute("data-closed", "");
+  popup.setAttribute("data-ending-style", "");
+  await vi.waitFor(() => {
+    expect(update).toHaveBeenLastCalledWith({ regions: [{ x: 588, y: 68, width: 324, height: 224 }], interactive: false, pointerPassthrough: true, resizing: false });
+  });
+  popup.removeAttribute("data-ending-style");
   await vi.waitFor(() => {
     expect(update).toHaveBeenLastCalledWith({ regions: [], interactive: false, resizing: false });
   });
+});
+
+it("relays Escape from the opener exactly once when a native popup is visible", async () => {
+  await ready();
+  const receive = vi.fn();
+  host.document.addEventListener("keydown", receive);
+  act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(receive).toHaveBeenCalledOnce();
 });
 
 it("uses the same focus input method in the parent and native popup", async () => {
@@ -244,4 +258,29 @@ it("clones only the new scroll-lock sheet with sixty existing theme sheets", asy
     lock.remove(); await flush();
     expect(clone).toHaveBeenCalledTimes(1);
   } finally { lock.remove(); for (const sheet of sheets) sheet.remove(); }
+});
+
+it("wraps Tab in both directions inside a native dialog", async () => {
+  act(() => root.render(<NativeOverlayProvider>
+    <Dialog open><DialogContent showCloseButton={false}><DialogTitle>Native dialog</DialogTitle>
+      <button id="first-native-control" type="button">First</button>
+      <button id="last-native-control" type="button">Last</button>
+    </DialogContent></Dialog>
+  </NativeOverlayProvider>));
+  await flush();
+  act(() => { window.dispatchEvent(new MessageEvent("message", { data: "aster:native-overlay-ready", origin: location.origin, source: host })); });
+  const first = host.document.getElementById("first-native-control")!;
+  const last = host.document.getElementById("last-native-control")!;
+  for (const button of [first, last]) {
+    vi.spyOn(button, "getClientRects").mockReturnValue([new DOMRect(10, 10, 30, 10)] as unknown as DOMRectList);
+  }
+  act(() => { last.focus(); });
+  const forward = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  act(() => { last.dispatchEvent(forward); });
+  expect(forward.defaultPrevented).toBe(true);
+  expect(host.document.activeElement).toBe(first);
+  const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+  act(() => { first.dispatchEvent(backward); });
+  expect(backward.defaultPrevented).toBe(true);
+  expect(host.document.activeElement).toBe(last);
 });

@@ -1,8 +1,8 @@
 import { useState, type ReactElement } from "react";
 import { Pause } from "lucide-react";
 import type { AgentProfile, TeamChatActivity } from "@agent/protocol";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { ModelWorkingIndicator } from "../../components/ui/model-working-indicator.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { ModelWorkingIndicator } from "@/shared/ui/model-working-indicator.js";
 import type { AgentClient } from "../../runtime/agent-client.js";
 import { getUserErrorMessage } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";

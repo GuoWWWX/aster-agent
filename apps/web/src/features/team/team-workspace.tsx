@@ -1,4 +1,4 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import {
   GitBranch,
   LayoutDashboard,
@@ -25,7 +25,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import type { AgentClient } from "../../runtime/agent-client.js";

@@ -2,7 +2,7 @@ import { NATIVE_OVERLAY_FRAME_NAME, type NativeOverlayRegionsInput, type NativeO
 import { createContext, useContext, useEffect, useState, type ReactElement, type ReactNode } from "react";
 
 import { NATIVE_OVERLAY_READY, NATIVE_TOOLTIP_POINTER } from "../../lib/native-overlay.js";
-import { LIVE_PANEL_RESIZE_EVENT, type LivePanelResizeDetail } from "../layout/live-panel-resize.js";
+import { LIVE_PANEL_RESIZE_EVENT, type LivePanelResizeDetail } from "../../components/layout/live-panel-resize.js";
 import { mirrorOverlayStyles } from "./native-overlay-styles.js";
 import { trackInputModality } from "./input-modality.js";
 
@@ -71,7 +71,7 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
   const synchronize = (): void => {
     updateTimer = undefined;
     overlays = [...root.querySelectorAll<HTMLElement>("[data-native-view-overlay], [role=menu]")]
-      .filter((element) => element.dataset.state !== "closed");
+      .filter((element) => element.hasAttribute("data-ending-style") || !element.hasAttribute("data-closed"));
     for (const element of observedOverlays) {
       if (!overlays.includes(element)) { resizeObserver.unobserve(element); observedOverlays.delete(element); }
     }
@@ -82,7 +82,8 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
       && [...document.querySelectorAll<HTMLElement>("[data-managed-browser-surface]")]
         .some((surface) => surface.getBoundingClientRect().width > 0);
     resizing = draggingBrowser;
-    const tooltipOnly = overlays.length > 0 && overlays.every((element) => element.hasAttribute("data-native-overlay-tooltip"));
+    const active = overlays.filter((element) => !element.hasAttribute("data-ending-style"));
+    const tooltipOnly = active.length > 0 && overlays.every((element) => element.hasAttribute("data-native-overlay-tooltip"));
     const regions = overlays.flatMap((element) => {
       const bounds = element.getBoundingClientRect();
       if (bounds.width <= 0 || bounds.height <= 0 || child.getComputedStyle(element).visibility === "hidden") return [];
@@ -95,7 +96,8 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
     });
     const input: NativeOverlayRegionsInput = {
       regions,
-      interactive: regions.length > 0 && overlays.some((element) => element.dataset.nativeOverlayInteractive !== "false"),
+      interactive: regions.length > 0 && active.some((element) => element.dataset.nativeOverlayInteractive !== "false"),
+      ...(regions.length > 0 && active.length === 0 ? { pointerPassthrough: true } : {}),
       resizing: draggingBrowser,
       ...(tooltipOnly ? { tooltipOnly: true } : {}),
     };
@@ -111,6 +113,7 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
   };
   const mutations = new MutationObserver(schedule);
   mutations.observe(root, { subtree: true, childList: true, attributes: true });
+  root.addEventListener("transitionend", schedule);
 
   const synchronizeTheme = (): void => {
     for (const name of ["class", "data-theme", "style", "lang", "dir"]) {
@@ -127,8 +130,7 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
   // Component CSS and development HMR styles also apply to portals in the child document.
   const stopStyles = mirrorOverlayStyles(document, child.document);
 
-  // Radix listens in the portal's ownerDocument. Preserve the original parent Node
-  // target so its trigger/outside checks keep working across the two documents.
+  // Portal dismissal listens in the child document. Preserve the parent target for trigger checks.
   const forwardOutside = (event: Event): void => {
     if (resizing || overlays.length === 0 || !(event instanceof MouseEvent)) return;
     const forwarded = new PointerEvent(event.type, {
@@ -176,15 +178,35 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
   const returnFocus = bridge.onParentFocus(() => {
     child.document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
   });
-  const forwardKey = (event: KeyboardEvent): void => {
-    if (event.key === "Escape" && !event.defaultPrevented) window.dispatchEvent(new KeyboardEvent(event.type, {
-      key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey,
-      altKey: event.altKey, shiftKey: event.shiftKey, bubbles: true, cancelable: true,
-    }));
+  let forwardingEscape = false;
+  const forwardEscape = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || forwardingEscape
+      || !overlays.some((element) => !element.hasAttribute("data-ending-style"))) return;
+    const target = event.currentTarget === child ? window : child.document;
+    forwardingEscape = true;
+    try {
+      if (!target.dispatchEvent(new KeyboardEvent("keydown", {
+        key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey,
+        altKey: event.altKey, shiftKey: event.shiftKey, bubbles: true, cancelable: true,
+      }))) event.preventDefault();
+    } finally {
+      forwardingEscape = false;
+    }
   };
-  child.addEventListener("keydown", forwardKey);
+  window.addEventListener("keydown", forwardEscape);
+  child.addEventListener("keydown", forwardEscape);
+
+  const focusAfterActivation = (): void => {
+    const doc = child.document;
+    if (!interactive || doc.activeElement !== doc.body) return;
+    // The popup may have mounted before its native window could accept focus.
+    const popup = overlays.findLast((element) =>
+      !element.matches("[data-ending-style], [data-native-overlay-interactive=false], [data-native-overlay-tooltip], [data-ui-dialog-backdrop]"));
+    popup?.focus({ preventScroll: true });
+  };
+  child.addEventListener("focus", focusAfterActivation);
   // Moving focus into the native portal is still focus inside the application.
-  // Radix Select's parent-window blur listener would otherwise close it immediately.
+  // Moving focus between these documents must not dismiss application controls.
   const parentBlur = (event: FocusEvent): void => {
     if (interactive) event.stopImmediatePropagation();
   };
@@ -195,7 +217,7 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
     queueMicrotask(() => {
       if (child.document.activeElement === target) {
         const candidates = tabbableElements(target);
-        (candidates.find((element) => element.dataset.state === "checked") ?? candidates[0])?.focus();
+        (candidates.find((element) => element.hasAttribute("data-selected")) ?? candidates[0])?.focus();
       }
     });
   };
@@ -228,6 +250,7 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
     if (pointerTimer !== undefined) window.clearTimeout(pointerTimer);
     resizeObserver.disconnect();
     mutations.disconnect();
+    root.removeEventListener("transitionend", schedule);
     themeObserver.disconnect();
     stopStyles();
     dragObserver.disconnect();
@@ -236,10 +259,12 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
     if (!child.closed) {
       stopTooltipPointer();
       stopResizePointer();
-      child.removeEventListener("keydown", forwardKey);
+      child.removeEventListener("keydown", forwardEscape);
+      child.removeEventListener("focus", focusAfterActivation);
       child.document.removeEventListener("focusin", focusContent);
       child.document.removeEventListener("keydown", trapTab, true);
     }
+    window.removeEventListener("keydown", forwardEscape);
     window.removeEventListener("blur", parentBlur, true);
     window.removeEventListener(LIVE_PANEL_RESIZE_EVENT, liveResize);
     window.removeEventListener("resize", schedule);

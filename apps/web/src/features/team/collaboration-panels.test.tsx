@@ -7,7 +7,7 @@ import { MockAgentClient } from "../../runtime/mock-agent-client.js";
 import { TaskContextDirectory } from "./task-context-directory.js";
 import { TeamChatPanel } from "./team-chat-panel.js";
 import { TeamChatWorkspace } from "./team-chat-workspace.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { ConversationWorkspace, WorkspaceContent } from "../chat/workspace-content.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";

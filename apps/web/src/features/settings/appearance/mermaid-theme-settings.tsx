@@ -1,28 +1,31 @@
 import { useState, type ReactElement } from "react";
 import { Moon, Palette, RotateCcw, Sun, Trash2 } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle } from "../../../components/ui/dialog.js";
-import { IconButton } from "../../../components/ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../components/ui/select.js";
+import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
 import { MERMAID_DIAGRAM_TYPES, MERMAID_THEMES, normalizeMermaidThemes, type MermaidThemeSettings, type MermaidDiagramType } from "../../../lib/mermaid-theme-settings.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { SettingsCategoryHeading, SettingsConfigurationCard } from "../components/settings-configuration-card.js";
 import { MermaidThemePreview } from "./mermaid-theme-preview.js";
 import { MermaidThemePresets, mermaidThemeLabel } from "./mermaid-theme-presets.js";
 
+const themeItems = MERMAID_THEMES.map(({ id: value, label }) => ({ value, label }));
+const inheritedThemeItems = [{ value: "inherit", label: "跟随全局" }, ...themeItems];
+const themeOptions = themeItems.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>);
+
 function ThemeSelect({ label, value, inherit = false, onChange }: { label: string; value: string; inherit?: boolean; onChange: (value: string) => void }): ReactElement {
-  const [open, setOpen] = useState(false);
-  const themes = open ? MERMAID_THEMES : MERMAID_THEMES.filter(theme => theme.id === value);
-  return <Select open={open} onOpenChange={setOpen} value={value} onValueChange={onChange}>
-    <SelectTrigger aria-label={label} className="h-8 w-full min-w-0 text-[length:var(--app-font-size-control)]"><SelectValue>{value === "inherit" ? "跟随全局" : MERMAID_THEMES.find(theme => theme.id === value)!.label}</SelectValue></SelectTrigger>
+  return <Select items={inherit ? inheritedThemeItems : themeItems} value={value} onValueChange={onChange}>
+    <SelectTrigger aria-label={label} className="h-8 w-full min-w-0 text-[length:var(--app-font-size-control)]"><SelectValue /></SelectTrigger>
     <SelectContent className="max-h-64">
-      {inherit && (open || value === "inherit") && <SelectItem value="inherit">跟随全局</SelectItem>}
-      {themes.map(theme => <SelectItem key={theme.id} value={theme.id}>{theme.label}</SelectItem>)}
+      {inherit && <SelectItem value="inherit">跟随全局</SelectItem>}
+      {themeOptions}
     </SelectContent>
   </Select>;
 }
 
 export function MermaidAppearanceSettings(): ReactElement {
   const [open, setOpen] = useState(false);
+  const [dialogVersion, setDialogVersion] = useState(0);
   const value = useWorkbenchUiStore(state => state.mermaidThemes);
   const save = useWorkbenchUiStore(state => state.setMermaidThemes);
   return <section className="settings-general-category" aria-labelledby="mermaid-theme-heading">
@@ -30,16 +33,30 @@ export function MermaidAppearanceSettings(): ReactElement {
     <SettingsConfigurationCard className="p-0">
       <article className="settings-general-row">
         <div><h4>图表主题</h4><p>对话内容和侧边 Markdown 文档共用。浅色 {mermaidThemeLabel(value.light)} / 深色 {mermaidThemeLabel(value.dark)}。</p></div>
-        <button type="button" className="settings-secondary-button" onClick={() => setOpen(true)}>配置图表配色</button>
+        <button type="button" className="settings-secondary-button" onClick={() => { setDialogVersion(version => version + 1); setOpen(true); }}>配置图表配色</button>
       </article>
     </SettingsConfigurationCard>
     <Dialog open={open} onOpenChange={setOpen}>
-      {open && <MermaidThemeDialog value={value} onApply={settings => { save(settings); setOpen(false); }} onCancel={() => setOpen(false)} />}
+      <MermaidThemeDialog draftVersion={dialogVersion} value={value} onApply={settings => { save(settings); setOpen(false); }} onCancel={() => setOpen(false)} />
     </Dialog>
   </section>;
 }
 
-export function MermaidThemeDialog({ value, onApply, onCancel }: { value: MermaidThemeSettings; onApply: (settings: MermaidThemeSettings) => void; onCancel: () => void }): ReactElement {
+type MermaidThemeDraftProps = {
+  value: MermaidThemeSettings;
+  onApply: (settings: MermaidThemeSettings) => void;
+  onCancel: () => void;
+};
+
+export function MermaidThemeDialog({ draftVersion, ...props }: MermaidThemeDraftProps & { draftVersion?: number }): ReactElement {
+  return (
+    <DialogContent aria-describedby="mermaid-theme-description" className="flex max-h-[92dvh] w-[calc(100vw-20px)] max-w-[1180px] flex-col gap-0 overflow-hidden p-0">
+      <MermaidThemeDraft key={draftVersion} {...props} />
+    </DialogContent>
+  );
+}
+
+function MermaidThemeDraft({ value, onApply, onCancel }: MermaidThemeDraftProps): ReactElement {
   const [draft, setDraft] = useState(() => normalizeMermaidThemes(value));
   const [presetName, setPresetName] = useState("");
   const [previewType, setPreviewType] = useState<MermaidDiagramType>("flowchart");
@@ -58,7 +75,7 @@ export function MermaidThemeDialog({ value, onApply, onCancel }: { value: Mermai
     setDraft({ ...draft, presets });
     setPresetName(name);
   };
-  return <DialogContent aria-describedby="mermaid-theme-description" className="flex max-h-[92dvh] w-[calc(100vw-20px)] max-w-[1180px] flex-col gap-0 overflow-hidden p-0">
+  return <>
     <header className="shrink-0 border-b border-[var(--app-border)] px-4 py-3 pr-12"><DialogTitle className="flex items-center gap-2"><Palette aria-hidden="true" size={18} />Mermaid 图表主题</DialogTitle><p id="mermaid-theme-description" className="mt-1 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">默认深浅配色、各图表单独设置及自定义组合；应用后自动保存。</p></header>
     <div className="@container min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
       <div className="grid min-w-0 gap-[5px] p-4 @min-[800px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
@@ -103,5 +120,5 @@ export function MermaidThemeDialog({ value, onApply, onCancel }: { value: Mermai
       <button type="button" className="settings-secondary-button" onClick={() => setDraft(normalizeMermaidThemes({ presets: draft.presets }))}><RotateCcw aria-hidden="true" size={14} />恢复默认</button>
       <div className="flex items-center gap-[5px]"><button type="button" className="settings-secondary-button" onClick={onCancel}>取消</button><button type="button" className="settings-primary-button" onClick={() => onApply(normalizeMermaidThemes(draft))}>应用配置</button></div>
     </footer>
-  </DialogContent>;
+  </>;
 }

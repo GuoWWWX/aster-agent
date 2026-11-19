@@ -2,10 +2,10 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { TooltipProvider } from "../ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { MediaPreviewDialog } from "./image-viewer.js";
 const portal = vi.hoisted(() => ({ container: undefined as HTMLElement | undefined }));
-vi.mock("../ui/native-overlay-provider.js", () => ({ useNativeOverlayContainer: () => portal.container }));
+vi.mock("@/shared/ui/native-overlay-provider.js", () => ({ useNativeOverlayContainer: () => portal.container }));
 afterEach(() => { vi.unstubAllGlobals(); portal.container = undefined; });
 
 it("uses a lightly blurred overlay, keeps image controls active and closes on uncovered space", () => {

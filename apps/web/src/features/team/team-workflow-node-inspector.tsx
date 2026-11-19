@@ -7,7 +7,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { WorkflowActionEditor } from "./team-workflow-action-editor.js";
 import { createWorkflowEdge, wouldCreateWorkflowCycle } from "./team-workflow-graph.js";
 import type {

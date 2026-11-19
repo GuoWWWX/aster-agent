@@ -3,9 +3,9 @@ import { useEffect, useRef, type ReactElement } from "react";
 import type { ProjectEntry } from "@agent/protocol";
 import { DocumentCodeEditor } from "../../components/editor/document-code-editor.js";
 import { LiveMarkdownEditor, type LiveMarkdownEditorHandle } from "../../components/editor/live-markdown-editor.js";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { LoadingState } from "../../components/ui/loading.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import { ProjectImageViewer } from "./project-image-viewer.js";
 import {
   directoryLabelForFile,

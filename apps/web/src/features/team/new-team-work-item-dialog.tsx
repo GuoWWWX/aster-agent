@@ -1,4 +1,4 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import { Plus, Send } from "lucide-react";
 import { useState, type FormEvent, type ReactElement } from "react";
 import type {
@@ -15,14 +15,14 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "../../components/ui/dialog.js";
+} from "@/shared/ui/dialog.js";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 
 export type NewTeamWorkItemDraft = {
   acceptanceCriteria: string[];
@@ -110,16 +110,14 @@ export function NewTeamWorkItemDialog({
         setOpen(nextOpen);
       }}
     >
-      <DialogTrigger asChild>
-        <button
+      <DialogTrigger render={<button
           aria-label="新建团队任务"
           className="inline-flex h-[30px] items-center gap-[5px] rounded-[var(--app-radius)] bg-[var(--app-primary-action)] px-[10px] text-[length:var(--app-font-size-control)] font-semibold text-[var(--app-primary-action-foreground)] shadow-sm hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] focus-visible:outline-offset-1"
           disabled={teamInstances.length === 0}
           type="button"
         >
           <Plus aria-hidden="true" size={14} />新建任务
-        </button>
-      </DialogTrigger>
+        </button>} />
       <DialogContent className="border border-[var(--app-border)] p-0">
         <form className="grid gap-[12px] p-[16px]" onSubmit={(event) => void submit(event)}>
           <DialogHeader className="pr-[30px]">

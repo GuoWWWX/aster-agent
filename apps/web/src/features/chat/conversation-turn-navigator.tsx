@@ -1,7 +1,7 @@
 import type { ConversationMessageItem, ConversationTimelineItem } from "@agent/protocol";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 
-import { TooltipAnchor } from "../../components/ui/tooltip.js";
+import { TooltipAnchor } from "@/shared/ui/tooltip.js";
 
 const QUESTION_SUMMARY_CHARACTERS = 58;
 const ANSWER_SUMMARY_CHARACTERS = 110;

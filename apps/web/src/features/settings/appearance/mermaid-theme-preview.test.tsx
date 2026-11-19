@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { normalizeMermaidThemes, type MermaidThemeSettings } from "../../../lib/mermaid-theme-settings.js";
 import { MermaidThemePreview } from "./mermaid-theme-preview.js";
 import { MermaidThemePresets } from "./mermaid-theme-presets.js";
-import { Dialog } from "../../../components/ui/dialog.js";
+import { Dialog } from "@/shared/ui/dialog.js";
 import { MermaidThemeDialog } from "./mermaid-theme-settings.js";
 
 const renderMermaid = vi.hoisted(() => vi.fn());

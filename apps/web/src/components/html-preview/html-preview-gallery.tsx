@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { HtmlPresentationPage } from "@agent/protocol";
-import { IconButton } from "../ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "../ui/select.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/shared/ui/select.js";
 import { HtmlPreviewCard } from "./html-preview-card.js";
 
 export function HtmlPreviewGallery({ pages, cacheTtlMs, onResize }: { pages: readonly HtmlPresentationPage[]; cacheTtlMs: number; onResize?: () => void }): ReactElement {

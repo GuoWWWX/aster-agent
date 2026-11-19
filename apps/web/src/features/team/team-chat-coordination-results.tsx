@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { ExternalLink, Workflow, X } from "lucide-react";
 import type { ConversationSummary, TeamChatMember, TeamChatPage } from "@agent/protocol";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
-import { LoadingState } from "../../components/ui/loading.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import type { AgentClient } from "../../runtime/agent-client.js";
 import { getUserErrorMessage } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
@@ -18,10 +18,10 @@ export function TeamChatCoordinationResults({ agentClient, teamInstanceId, activ
 }): ReactElement {
   const [open, setOpen] = useState(false);
   return <Popover open={open && active} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><button type="button" aria-label="查看协调结果" title="查看协调结果"
+    <PopoverTrigger render={<button type="button" aria-label="查看协调结果" title="查看协调结果"
       className="inline-flex shrink-0 items-center gap-[5px] rounded-[var(--app-radius)] px-2 py-1 text-[length:var(--app-font-size-control)] hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)]">
       <Workflow size={14} /><span>协调结果</span>
-    </button></PopoverTrigger>
+    </button>} />
     <PopoverContent side="bottom" align="end" className="flex w-[420px] max-w-[calc(100vw-20px)] flex-col overflow-hidden rounded-[var(--app-radius-large)] border border-[var(--app-border)] bg-[var(--app-panel)] text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] shadow-lg">
       <CoordinationResults agentClient={agentClient} teamInstanceId={teamInstanceId} onClose={() => setOpen(false)} />
     </PopoverContent>

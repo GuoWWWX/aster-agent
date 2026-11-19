@@ -1,4 +1,4 @@
-import { LoadingState, Spinner } from "../../../components/ui/loading.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import { Archive, ArchiveRestore, MessageSquareText, Trash2 } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { useEffect, useMemo, useState, type ReactElement } from "react";

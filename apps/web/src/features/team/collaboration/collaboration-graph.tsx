@@ -1,4 +1,4 @@
-import { LoadingState } from "../../../components/ui/loading.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import { ArrowRight, ArrowUpRight, GitBranch, LocateFixed, MessageSquareText, PanelRightOpen } from "lucide-react";
 import {
   useEffect,
@@ -13,8 +13,7 @@ import {
   type ReactNode,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../../../components/ui/native-overlay-provider.js";
+import { MenuItem, PointMenu } from "@/shared/ui/menu.js";
 import {
   MAX_TEAM_COLLABORATION_OUTPUT_LENGTH,
   type ConversationRunEvent,
@@ -24,7 +23,7 @@ import {
 } from "@agent/protocol";
 
 import type { AgentClient } from "../../../runtime/agent-client.js";
-import { IconButton } from "../../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import { cn } from "../../../lib/cn.js";
 import { resolveAgentAvatarIcon } from "../agent-avatar.js";
 import "./collaboration-graph.css";
@@ -87,7 +86,6 @@ export function CollaborationGraph({
   variant: CollaborationGraphVariant;
 }): ReactElement {
   const markerPrefix = useId().replaceAll(":", "");
-  const nativeOverlayContainer = useNativeOverlayContainer();
   const isMini = variant === "mini";
   const [contextMenu, setContextMenu] = useState<NodeContextMenu | null>(null);
   const [isPanning, setIsPanning] = useState(false);
@@ -210,14 +208,6 @@ export function CollaborationGraph({
     openNodeConversation(conversationId, navigate);
   };
 
-  useEffect(() => {
-    if (contextMenu === null) return undefined;
-    const closeOnEscape = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape") setContextMenu(null);
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [contextMenu]);
 
   return (
     <>
@@ -442,49 +432,29 @@ export function CollaborationGraph({
         ))}
       </ul>
       </section>
-      {contextMenu === null ? null : createPortal(
-        <>
-          <div
-            aria-hidden="true"
-            className="fixed inset-0 z-40"
-            data-native-view-overlay=""
-            onContextMenu={(event) => {
-              event.preventDefault();
-              setContextMenu(null);
-            }}
-            onMouseDown={() => setContextMenu(null)}
-          />
-          <div
-            className="fixed z-50 grid min-w-[156px] gap-[2px] rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-[3px] shadow-[0_8px_24px_color-mix(in_srgb,var(--app-foreground)_18%,transparent)]"
-            role="menu"
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-          >
+      <PointMenu point={contextMenu} aria-label="Agent 对话操作" onDismiss={() => setContextMenu(null)}
+        className="grid min-w-[156px] gap-[2px] rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-[3px] shadow-lg">
+        {() => <>
             {onOpenConversation === undefined ? null : (
-              <button
+              <MenuItem
                 className="flex h-[28px] items-center gap-[5px] rounded-[var(--app-radius-small)] px-[7px] text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] focus-visible:outline-offset-1"
-                role="menuitem"
-                type="button"
                 onClick={() => runContextMenuAction(false)}
               >
                 <PanelRightOpen aria-hidden="true" size={14} />
                 在侧边打开
-              </button>
+              </MenuItem>
             )}
             {onNavigateToConversation === undefined ? null : (
-              <button
+              <MenuItem
                 className="flex h-[28px] items-center gap-[5px] rounded-[var(--app-radius-small)] px-[7px] text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] focus-visible:outline-offset-1"
-                role="menuitem"
-                type="button"
                 onClick={() => runContextMenuAction(true)}
               >
                 <ArrowUpRight aria-hidden="true" size={14} />
                 跳转到 Agent 对话
-              </button>
+              </MenuItem>
             )}
-          </div>
-        </>,
-        nativeOverlayContainer ?? document.body,
-      )}
+        </>}
+      </PointMenu>
     </>
   );
 }

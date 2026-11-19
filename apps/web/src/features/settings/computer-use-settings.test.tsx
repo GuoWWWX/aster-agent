@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMPUTER_USE_CONFIGURATION } from "@agent/protocol";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { MockAgentClient } from "../../runtime/index.js";
 import { ComputerUseSettings } from "./computer-use-settings.js";
 let root: Root | undefined;

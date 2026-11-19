@@ -8,7 +8,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { type AgentClient } from "../../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {

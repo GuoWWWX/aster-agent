@@ -1,6 +1,6 @@
 import type { AgentProfile, AgentTeam, ProjectSummary, TeamInstanceView } from "@agent/protocol";
 import { ChevronRight, Folder, MessageSquareText, UsersRound } from "lucide-react";
-import { TooltipAnchor } from "../../components/ui/tooltip.js";
+import { TooltipAnchor } from "@/shared/ui/tooltip.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
 import { ConversationIdentityIcon, conversationIdentity, sessionTeamInstance } from "./conversation-identity.js";
 

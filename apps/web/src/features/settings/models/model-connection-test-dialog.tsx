@@ -1,3 +1,4 @@
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/shared/ui/dialog.js";
 import { TestTube2, X } from "lucide-react";
 import { type ReactElement } from "react";
 import type { ModelSettingsController } from "./use-model-settings-controller.js";
@@ -5,6 +6,7 @@ import type { ModelSettingsController } from "./use-model-settings-controller.js
 export function ModelConnectionTestDialog({ controller }: {
   controller: Pick<ModelSettingsController,
     | "configuredModelDrafts"
+    | "isModelTestDialogOpen"
     | "setIsModelTestDialogOpen"
     | "modelTestSelection"
     | "setModelTestSelection"
@@ -17,6 +19,7 @@ export function ModelConnectionTestDialog({ controller }: {
 }): ReactElement {
   const {
     configuredModelDrafts,
+    isModelTestDialogOpen,
     setIsModelTestDialogOpen,
     modelTestSelection,
     setModelTestSelection,
@@ -27,16 +30,12 @@ export function ModelConnectionTestDialog({ controller }: {
     testSelectedModels,
   } = controller;
   return (
-    <section
-      aria-labelledby="settings-model-test-dialog-title"
-      aria-modal="true"
-      className="settings-model-test-dialog"
-      role="dialog"
-    >
+    <Dialog open={isModelTestDialogOpen} onOpenChange={setIsModelTestDialogOpen}>
+    <DialogContent className="settings-model-test-dialog max-w-none" showCloseButton={false}>
       <header>
         <div>
-          <h3 id="settings-model-test-dialog-title">测试模型</h3>
-          <p>选择要测试的模型，测试会向每个模型发送一条最小请求。</p>
+          <DialogTitle render={<h3 />}>测试模型</DialogTitle>
+          <DialogDescription>选择要测试的模型，测试会向每个模型发送一条最小请求。</DialogDescription>
         </div>
         <button
           aria-label="关闭测试模型弹窗"
@@ -99,6 +98,7 @@ export function ModelConnectionTestDialog({ controller }: {
           测试 {selectedTestableModelCount} 个模型
         </button>
       </footer>
-    </section>
+    </DialogContent>
+    </Dialog>
   );
 }

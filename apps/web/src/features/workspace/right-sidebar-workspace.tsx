@@ -31,8 +31,8 @@ import type {
 
 import { WorkbenchPanel } from "../../components/layout/panel.js";
 import { ResizableDivider } from "../../components/layout/resizable-divider.js";
-import { TooltipSideContext } from "../../components/ui/tooltip.js";
-import { appendNewTabIds, moveTabId } from "../../components/ui/tab-order.js";
+import { TooltipSideContext } from "@/shared/ui/tooltip.js";
+import { appendNewTabIds, moveTabId } from "@/shared/ui/tab-order.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import {
   resolveActiveSettingsWorkspaceTarget,
@@ -1103,7 +1103,7 @@ export function RightSidebarWorkspace({
             onMove={(source, target, side) => setTabOrder(current => moveTabId(current, source, target, side))}
             onContextMenu={(tab, event) => {
               if (tab.kind === "managed-browser") { showNativeWorkspaceTabMenu(tab, event); return; }
-              setTabContextMenu({ tab, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 176)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 128)) });
+              setTabContextMenu({ tab, trigger: event.currentTarget, x: event.clientX, y: event.clientY });
             }} />
 
           <SidebarWorkspaceAddMenu hasActiveBrowser={activeManagedBrowserTab !== null} hasProject={activeProject !== null}
@@ -1362,8 +1362,8 @@ export function RightSidebarWorkspace({
         </div>
       ) : null}
 
-      {tabContextMenu === null ? null : <SidebarTabContextMenu tabs={tabs} tabContextMenu={tabContextMenu}
-        onClose={tabsToClose => void closeTabs(tabsToClose)} onDismiss={() => setTabContextMenu(null)} />}
+      <SidebarTabContextMenu tabs={tabs} tabContextMenu={tabContextMenu}
+        onClose={tabsToClose => void closeTabs(tabsToClose)} onDismiss={() => setTabContextMenu(null)} />
     </WorkbenchPanel>
     </TooltipSideContext.Provider>
   );

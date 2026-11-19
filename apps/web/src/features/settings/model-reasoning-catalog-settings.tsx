@@ -1,12 +1,13 @@
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import { useLastOpenValue } from "@/shared/ui/use-last-open-value.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import { useEffect, useState, type ReactElement } from "react";
 import { Boxes, ChevronDown, ChevronRight, CirclePlus, ListPlus, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { DEFAULT_MODEL_CATALOG, DEFAULT_MODEL_REASONING_PROVIDERS, DEFAULT_MODEL_REASONING_RULES, modelCatalogSchema,
   type ModelApiFormat, type ModelReasoningProvider, type ModelReasoningRule } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/agent-client.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog.js";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "../../components/ui/select.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog.js";
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/shared/ui/select.js";
 import { ModelReasoningOptionsEditor } from "./model-reasoning-options-editor.js";
 import { SettingsConfigurationGroup } from "./components/settings-configuration-card.js";
 import { createReasoningCatalogDraft, reasoningCatalogModels, reasoningCatalogModelMatchesSearch, REASONING_API_FORMATS, type ReasoningCatalogDraft, type ReasoningCatalogModel } from "./model-reasoning-catalog-draft.js";
@@ -27,6 +28,8 @@ export function ModelReasoningCatalogSettings({ agentClient }: { agentClient: Ag
   const [dirty, setDirty] = useState(false);
   const [providerDialog, setProviderDialog] = useState<{ provider: ModelReasoningProvider; isNew: boolean } | null>(null);
   const [deletion, setDeletion] = useState<Deletion | null>(null);
+  const lastProviderDialog = useLastOpenValue(providerDialog);
+  const lastDeletion = useLastOpenValue(deletion);
 
   useEffect(() => {
     let disposed = false;
@@ -231,11 +234,13 @@ export function ModelReasoningCatalogSettings({ agentClient }: { agentClient: Ag
         </div>
       </div>}
     </div>
-    {providerDialog === null ? null : <ReasoningProviderDialog key={providerDialog.provider.id} {...providerDialog} onClose={() => setProviderDialog(null)} onSave={saveProvider} />}
-    {deletion === null ? null : <Dialog open onOpenChange={open => { if (!open) setDeletion(null); }}><DialogContent className="gap-4 border border-[var(--app-border)] p-4">
-      <DialogHeader><DialogTitle>{deletion.kind === "provider" ? "删除供应商" : "删除模型"}</DialogTitle>
-        <DialogDescription>{deletion.kind === "provider" ? `删除“${deletion.provider.name}”及其全部模型和协议配置？` : `删除“${deletion.model.name}”在所有协议下的推理配置？`}保存修改后生效。</DialogDescription></DialogHeader>
+    {lastProviderDialog === null ? null : <ReasoningProviderDialog key={lastProviderDialog.provider.id} {...lastProviderDialog} open={providerDialog !== null} onClose={() => setProviderDialog(null)} onSave={saveProvider} />}
+    <Dialog open={deletion !== null} onOpenChange={open => { if (!open) setDeletion(null); }}>
+      {lastDeletion === null ? null : <DialogContent className="gap-4 border border-[var(--app-border)] p-4">
+      <DialogHeader><DialogTitle>{lastDeletion.kind === "provider" ? "删除供应商" : "删除模型"}</DialogTitle>
+        <DialogDescription>{lastDeletion.kind === "provider" ? `删除“${lastDeletion.provider.name}”及其全部模型和协议配置？` : `删除“${lastDeletion.model.name}”在所有协议下的推理配置？`}保存修改后生效。</DialogDescription></DialogHeader>
       <DialogFooter><button type="button" className="settings-secondary-button" onClick={() => setDeletion(null)}>取消</button><button type="button" className="settings-primary-button" onClick={confirmDeletion}>确认删除</button></DialogFooter>
-    </DialogContent></Dialog>}
+    </DialogContent>}
+    </Dialog>
   </section>;
 }

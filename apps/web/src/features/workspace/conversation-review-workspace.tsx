@@ -1,9 +1,9 @@
-import { LoadingState } from "../../components/ui/loading.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import { ChevronDown, ChevronRight, FileDiff, RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 
 import { createDiffPresentation, DiffView } from "../../components/diff/diff-view.js";
-import { IconButton } from "../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import { collectFileChangeReview, type ReviewedFileChange } from "../chat/task-file-change-summary.js";
 

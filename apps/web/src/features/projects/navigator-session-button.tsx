@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, MessageSquareText, MoreHorizontal, Scale } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactElement } from "react";
-import { IconButton } from "../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import { isProjectSessionRunning as isSessionRunning, type ProjectSession } from "./project-session-model.js";
 import { SessionStatusIndicator, sessionStatusLabel } from "./navigator-session-status.js";
 

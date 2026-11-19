@@ -1,6 +1,6 @@
 import { useChatReferences, type InlineReference } from "./chat-reference-scope.js";
 import { markdownArtifactPlugin, standaloneArtifactReferences, useMarkdownArtifacts } from "./artifact-references.js";
-import { Spinner } from "../ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import { createPortal } from "react-dom";
 import { HtmlPreviewCard, HtmlPreviewContext, type HtmlPreviewSource } from "../html-preview/html-preview-card.js";
 import { markdownMathPlugin } from "../../lib/markdown-math-plugin.js";
@@ -22,15 +22,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
 
 import { useMediaPreview } from "../media/image-viewer.js";
-import { fileTypeIconMarkup, isRecognizedFileTypePath } from "../ui/file-type-icon-data.js";
+import { fileTypeIconMarkup, isRecognizedFileTypePath } from "@/shared/ui/file-type-icon-data.js";
 import { highlightCode, isLargeCodeSource } from "./code-highlighter.js";
 import { CodeSourceView } from "./code-source-view.js";
-import { useViewportActivation } from "../ui/use-viewport-activation.js";
+import { useViewportActivation } from "@/shared/ui/use-viewport-activation.js";
 import { useMarkdownLayout } from "./markdown-layout-scope.js";
-import { terminalTokens } from "../ui/terminal-tokens.js";
-import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover.js";
+import { terminalTokens } from "@/shared/ui/terminal-tokens.js";
+import { MenuItem, PointMenu } from "@/shared/ui/menu.js";
 import { resolveWorkspaceFileLink } from "./workspace-file-link.js";
-import { useStreamingScroll } from "../ui/use-streaming-scroll.js";
+import { useStreamingScroll } from "@/shared/ui/use-streaming-scroll.js";
 
 import "./agent-markdown.css";
 
@@ -418,7 +418,7 @@ function AgentMarkdownContent({ content, streaming, scrollHostRef, inlineReferen
     setDiagramMenu({ source, x: event.clientX, y: event.clientY });
   };
 
-  const copyDiagramImage = async (event: MouseEvent<HTMLButtonElement>): Promise<void> => {
+  const copyDiagramImage = async (event: MouseEvent<HTMLElement>): Promise<void> => {
     if (diagramMenu === null) return;
     const menu = diagramMenu;
     const clipboard = event.currentTarget.ownerDocument.defaultView?.navigator.clipboard;
@@ -452,17 +452,16 @@ function AgentMarkdownContent({ content, streaming, scrollHostRef, inlineReferen
     {referenceMounts.map((reference, index) => createPortal(inlineReferences[reference.index]?.content, reference.mount, `reference:${index}`))}
     {artifactMounts.map(artifact => createPortal(artifacts.get(artifact.ref), artifact.mount, artifact.ref))}
     {activePreview !== null ? createPortal(<HtmlPreviewCard key={activePreview.source.kind === "file" ? activePreview.source.path : activePreview.source.kind === "code" ? activePreview.source.html : activePreview.source.sourceRef} source={activePreview.source} />, activePreview.mount) : null}
-    <Popover open={diagramMenu !== null} onOpenChange={(open) => { if (!open) setDiagramMenu(null); }}>
-      <PopoverAnchor asChild><span aria-hidden="true" className="pointer-events-none fixed size-0" style={{ left: diagramMenu?.x ?? 0, top: diagramMenu?.y ?? 0 }} /></PopoverAnchor>
-      <PopoverContent align="start" side="bottom" sideOffset={0} role="menu" aria-label="Mermaid 图表菜单"
+    <PointMenu point={diagramMenu} onDismiss={() => setDiagramMenu(null)} aria-label="Mermaid 图表菜单"
         className="min-w-36 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-1 text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] shadow-lg">
-        <button type="button" role="menuitem" disabled={copyingImage} onClick={(event) => void copyDiagramImage(event)}
+      {() => <>
+        <MenuItem closeOnClick={false} disabled={copyingImage} onClick={(event) => void copyDiagramImage(event)}
           className="flex h-8 w-full items-center gap-2 rounded-[var(--app-radius-small)] px-2 text-left hover:bg-[var(--app-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)] disabled:opacity-50">
           {copyingImage ? <Spinner size={14} /> : <Copy aria-hidden="true" size={14} />}{copyingImage ? "正在复制图片…" : "复制图片"}
-        </button>
+        </MenuItem>
         {copyImageError === null ? null : <p role="status" className="px-2 py-1 text-[var(--app-status-danger-fg)]">{copyImageError}</p>}
-      </PopoverContent>
-    </Popover>
+      </>}
+    </PointMenu>
   </>);
 }
 

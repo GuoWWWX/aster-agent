@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { useWorkbenchUiStore, type ThemeMode } from "../../../stores/workbench-ui-store.js";
 import {
   SettingsCategoryHeading,

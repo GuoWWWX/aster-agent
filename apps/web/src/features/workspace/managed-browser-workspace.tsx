@@ -1,4 +1,4 @@
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,7 +24,7 @@ import type {
   ManagedBrowserWorkspaceTabAction,
 } from "@agent/protocol";
 
-import { IconButton } from "../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import {
   LIVE_PANEL_RESIZE_EVENT,
   type LivePanelResizeDetail,

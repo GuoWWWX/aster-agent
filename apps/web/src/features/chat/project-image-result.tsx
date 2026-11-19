@@ -1,4 +1,4 @@
-import { LoadingState } from "../../components/ui/loading.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import { useEffect, useState } from "react";
 import { readProjectPreviewImageInputSchema } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/index.js";

@@ -1,7 +1,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import { useMemo, useRef, useState, type ReactElement } from "react";
 import { type DiscoveredModel } from "@agent/protocol";
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "../../../components/ui/popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
 
 export function ModelIdPicker({
   discoveredModels,
@@ -31,8 +31,14 @@ export function ModelIdPicker({
   }
 
   return (
-    <Popover open={isOpen} onOpenChange={updateOpen}>
-      <PopoverAnchor asChild>
+    <Popover open={isOpen} onOpenChange={(open, details) => {
+      const target = details.event.target;
+      if (details.reason === "outside-press" && target && "nodeType" in target && pickerRef.current?.contains(target as Node)) {
+        details.cancel();
+        return;
+      }
+      updateOpen(open);
+    }}>
         <div ref={pickerRef} className="settings-model-id-picker">
           <input
             aria-autocomplete={discoveredModels.length > 0 ? "list" : undefined}
@@ -53,8 +59,7 @@ export function ModelIdPicker({
               if (discoveredModels.length > 0) updateOpen(true);
             }}
           />
-          <PopoverTrigger asChild>
-            <button
+          <PopoverTrigger render={<button
               aria-label="选择当前供应商的模型"
               className="settings-model-id-picker__toggle"
               disabled={discoveredModels.length === 0}
@@ -62,18 +67,14 @@ export function ModelIdPicker({
               type="button"
             >
               <ChevronDown aria-hidden="true" size={15} />
-            </button>
-          </PopoverTrigger>
+            </button>} />
         </div>
-      </PopoverAnchor>
       <PopoverContent
         align="start"
         className="settings-model-id-picker__content"
-        onPointerDownOutside={(event) => {
-          if (event.target instanceof Node && pickerRef.current?.contains(event.target)) {
-            event.preventDefault();
-          }
-        }}
+        anchor={pickerRef}
+        initialFocus={false}
+        data-native-overlay-interactive="false"
         side="bottom"
         style={contentWidth === null ? undefined : { width: `${contentWidth}px` }}
       >

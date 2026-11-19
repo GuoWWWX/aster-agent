@@ -1,4 +1,4 @@
-import { LoadingState, Spinner } from "../../../components/ui/loading.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import { Eye, EyeOff, FolderOpen, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { useEffect, useRef, useState, type ReactElement } from "react";
@@ -8,14 +8,14 @@ import {
   type BrowserSavedPassword,
   browserConfigurationSchema,
 } from "@agent/protocol";
-import { IconButton } from "../../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { type AgentClient } from "../../../runtime/index.js";
 import { useQueuedAutoSave } from "../use-queued-auto-save.js";
 import { autoSaveStateLabel, errorMessage } from "../configuration-state.js";

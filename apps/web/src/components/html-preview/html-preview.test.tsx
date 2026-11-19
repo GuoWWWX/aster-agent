@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { HtmlPreview } from "@agent/protocol";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "../ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { AgentMarkdown, renderAgentMarkdown } from "../markdown/agent-markdown.js";
 import * as highlighter from "../markdown/code-highlighter.js";
 import { HtmlPreviewCard, HtmlPreviewScope } from "./html-preview-card.js";

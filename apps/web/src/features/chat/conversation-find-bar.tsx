@@ -11,7 +11,7 @@ import {
 
 import type { ConversationSearchResult } from "@agent/protocol";
 
-import { IconButton } from "../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 
 const MATCH_HIGHLIGHT = "conversation-find-match";
 const ACTIVE_HIGHLIGHT = "conversation-find-active";

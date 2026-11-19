@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ConversationAttachment } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/index.js";
-import { LoadingState } from "../../components/ui/loading.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import { useMediaPreview } from "../../components/media/image-viewer.js";
 import { imageDisplayName } from "./conversation-image-preview.js";
 

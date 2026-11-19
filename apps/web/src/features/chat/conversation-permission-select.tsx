@@ -1,8 +1,8 @@
 import type { ConversationPermissionMode } from "@agent/protocol";
 import { ClipboardList, Hand, ShieldCheck, ShieldAlert } from "lucide-react";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "../../components/ui/select.js";
-import { TooltipAnchor } from "../../components/ui/tooltip.js";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/shared/ui/select.js";
+import { TooltipAnchor } from "@/shared/ui/tooltip.js";
 
 const modes = {
   read_only: { label: "规划", description: "只读分析与规划，不修改文件或执行写入操作。", icon: ClipboardList, color: "text-[var(--app-accent)]!" },

@@ -1,4 +1,4 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import {
   CheckCircle2,
   ChevronLeft,
@@ -13,9 +13,9 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type ReactElement } from "react";
 
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
 import {
   Dialog,
   DialogContent,
@@ -23,7 +23,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../../components/ui/dialog.js";
+} from "@/shared/ui/dialog.js";
 import type { TeamWorkItemPrototype, TeamWorkItemStatus } from "./team-runtime-prototype.js";
 import {
   compareTeamWorkItems,
@@ -205,11 +205,9 @@ export function TeamWorkItemBoard({
                     </button>
                     {onDelete === undefined && onEdit === undefined ? null : (
                       <Popover>
-                        <PopoverTrigger asChild>
-                          <IconButton className="absolute right-[4px] top-[4px] z-10 size-[25px] bg-[var(--app-panel)] opacity-80 shadow-sm hover:opacity-100" label={`管理任务：${item.title}`}>
+                        <PopoverTrigger render={<IconButton className="absolute right-[4px] top-[4px] z-10 size-[25px] bg-[var(--app-panel)] opacity-80 shadow-sm hover:opacity-100" label={`管理任务：${item.title}`}>
                             <MoreHorizontal aria-hidden="true" size={14} />
-                          </IconButton>
-                        </PopoverTrigger>
+                          </IconButton>} />
                         <PopoverContent align="end" className="grid w-[132px] gap-[3px] rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-[4px] shadow-lg" side="bottom" sideOffset={4}>
                           {onEdit === undefined ? null : (
                             <button className="flex h-[30px] items-center gap-[7px] rounded-[var(--app-radius-small)] px-[8px] text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)]" type="button" onClick={() => onEdit(item.id)}>

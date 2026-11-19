@@ -1,5 +1,5 @@
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { Spinner } from "../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import { Bot, MessageSquareText, Search, UserRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
@@ -11,7 +11,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "../../components/ui/dialog.js";
+} from "@/shared/ui/dialog.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 
 function roleLabel(role: ConversationSearchResult["role"]): string {

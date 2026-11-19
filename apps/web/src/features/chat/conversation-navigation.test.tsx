@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type TeamInstanceView } from "@agent/protocol";
 import type { ProjectSession } from "../projects/project-session-model.js";
 import { getArchivedSessions, getPinnedSessions, getProjectSessions, getTemporarySessions } from "../projects/project-session-model.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { ConversationPath } from "./conversation-path.js";
 import { conversationActivityRows } from "./conversation-activity.js";
 import { conversationIdentity } from "./conversation-identity.js";

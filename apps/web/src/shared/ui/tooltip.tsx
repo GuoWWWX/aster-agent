@@ -1,26 +1,27 @@
-import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { createContext, useContext, useCallback, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+import { createContext, useContext, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 
 import { cn } from "../../lib/cn.js";
 import { NATIVE_TOOLTIP_POINTER } from "../../lib/native-overlay.js";
 import type { NativeOverlayTooltipPointer } from "@agent/protocol";
 import { useNativeOverlayContainer } from "./native-overlay-provider.js";
+import { useOverlayZIndex } from "./overlay-layer.js";
 
 export function TooltipProvider({
   delayDuration = 0,
   skipDelayDuration = 0,
   ...props
-}: ComponentProps<typeof TooltipPrimitive.Provider>): ReactElement {
+}: ComponentProps<typeof TooltipPrimitive.Provider> & { delayDuration?: number; skipDelayDuration?: number }): ReactElement {
   return (
     <TooltipPrimitive.Provider
-      delayDuration={delayDuration}
-      skipDelayDuration={skipDelayDuration}
+      delay={delayDuration}
+      timeout={skipDelayDuration}
       {...props}
     />
   );
 }
 
-export const TooltipSideContext = createContext<ComponentProps<typeof TooltipPrimitive.Content>["side"]>("top");
+export const TooltipSideContext = createContext<ComponentProps<typeof TooltipPrimitive.Positioner>["side"]>("top");
 
 type TooltipAnchorProps = {
   children: ReactElement;
@@ -29,7 +30,7 @@ type TooltipAnchorProps = {
   disabled?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  side?: ComponentProps<typeof TooltipPrimitive.Content>["side"];
+  side?: ComponentProps<typeof TooltipPrimitive.Positioner>["side"];
 };
 
 export function TooltipAnchor({
@@ -41,8 +42,10 @@ export function TooltipAnchor({
   onOpenChange,
   side,
 }: TooltipAnchorProps): ReactElement {
+  const tooltipId = useId();
   const defaultSide = useContext(TooltipSideContext);
   const container = useNativeOverlayContainer();
+  const zIndex = useOverlayZIndex(120);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const pointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
@@ -96,8 +99,10 @@ export function TooltipAnchor({
   };
   const trigger = disabled ? <span className="inline-flex">{children}</span> : children;
   return (
-    <TooltipPrimitive.Root disableHoverableContent open={isOpen} onOpenChange={changeOpen}>
-      <TooltipPrimitive.Trigger ref={triggerRef} asChild onPointerDown={dismissFromTrigger} onClick={dismissFromTrigger} onKeyDown={(event) => {
+    <TooltipPrimitive.Root open={isOpen} onOpenChange={changeOpen}>
+      {/* The workbench tracks hover across two documents, including the gap between them. */}
+      <TooltipPrimitive.Trigger disabled ref={triggerRef} render={trigger} aria-describedby={isOpen ? tooltipId : undefined}
+        onFocus={() => changeOpen(true)} onPointerDown={dismissFromTrigger} onClick={dismissFromTrigger} onKeyDown={(event) => {
         if (event.key === "Tab") dismissedByTrigger.current = false;
       }} onPointerMove={(event) => {
         if (event.pointerType === "touch") return;
@@ -111,28 +116,32 @@ export function TooltipAnchor({
         dismissedByTrigger.current = false;
         event.preventDefault();
         if (!withinTooltip(triggerRef.current, contentRef.current, { target: event.relatedTarget, clientX: event.clientX, clientY: event.clientY })) changeOpen(false);
-      }}>{trigger}</TooltipPrimitive.Trigger>
+      }} />
       <TooltipPrimitive.Portal container={container}>
-        <TooltipPrimitive.Content
+        <TooltipPrimitive.Positioner style={{ zIndex }} collisionPadding={5} side={side ?? defaultSide ?? "top"} sideOffset={5}>
+        <TooltipPrimitive.Popup
           ref={contentRef}
+          id={tooltipId}
+          role="tooltip"
           onPointerDown={() => setSelecting(true)}
           onPointerLeave={(event) => {
             if (!withinTooltip(triggerRef.current, contentRef.current, { target: event.relatedTarget, clientX: event.clientX, clientY: event.clientY })) changeOpen(false);
           }}
           data-native-view-overlay=""
           data-native-overlay-tooltip=""
+          data-ui-tooltip=""
           data-native-overlay-interactive={selecting ? "true" : "false"}
           className={cn(
-            "z-[120] max-w-64 select-text rounded-[var(--app-radius)] border border-[var(--app-tooltip-background)] bg-[var(--app-tooltip-background)] px-2 py-1 text-[length:var(--app-font-size-caption)] font-medium leading-4 text-[var(--app-tooltip-foreground)] shadow-md",
+            "max-w-64 select-text rounded-[var(--app-radius)] border border-[var(--app-tooltip-background)] bg-[var(--app-tooltip-background)] px-2 py-1 text-[length:var(--app-font-size-caption)] font-medium leading-4 text-[var(--app-tooltip-foreground)] shadow-md",
             contentClassName,
           )}
-          collisionPadding={5}
-          side={side ?? defaultSide ?? "top"}
-          sideOffset={5}
         >
           {content}
-          <TooltipPrimitive.Arrow className="fill-[var(--app-tooltip-background)]" />
-        </TooltipPrimitive.Content>
+          <TooltipPrimitive.Arrow className="size-2 data-[side=top]:-bottom-1 data-[side=bottom]:-top-1 data-[side=left]:-right-1 data-[side=right]:-left-1">
+            <span className="block size-full rotate-45 bg-[var(--app-tooltip-background)]" />
+          </TooltipPrimitive.Arrow>
+        </TooltipPrimitive.Popup>
+        </TooltipPrimitive.Positioner>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>
   );

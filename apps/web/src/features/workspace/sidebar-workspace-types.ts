@@ -104,6 +104,7 @@ export type ConfigurationFilePreviewState = {
 
 export type TabContextMenuState = {
   tab: SidebarTab;
+  trigger: HTMLElement;
   x: number;
   y: number;
 };

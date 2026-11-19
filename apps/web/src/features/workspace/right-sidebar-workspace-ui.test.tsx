@@ -8,7 +8,7 @@ import { RightSidebarWorkspace, RightSidebarEmptyState } from "./right-sidebar-w
 
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationRunEvent, type ConversationTimelineItem, type TeamInstanceView } from "@agent/protocol";
 import { AppShell } from "../../components/layout/app-shell.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";

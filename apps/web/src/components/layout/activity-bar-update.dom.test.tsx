@@ -5,7 +5,7 @@ import type { AppUpdateState } from "@agent/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentClient } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { TooltipProvider } from "../ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { ActivityBar } from "./activity-bar.js";
 
 let root: Root | null = null;

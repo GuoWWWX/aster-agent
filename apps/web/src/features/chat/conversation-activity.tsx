@@ -1,9 +1,9 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import { ConversationWorkIndicator } from "./conversation-work-state.js";
 import { Check, ChevronDown, MessageSquareText, Search, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../../components/ui/native-overlay-provider.js";
+import { useNativeOverlayContainer } from "@/shared/ui/native-overlay-provider.js";
 import {
   AgentClientError,
   parseSerializedAgentError,
@@ -13,7 +13,7 @@ import {
   type TeamInstanceView,
 } from "@agent/protocol";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { ConversationIdentityIcon, conversationIdentity } from "./conversation-identity.js";
 import { useTeamChatActivity } from "./use-team-chat-activity.js";
@@ -274,8 +274,7 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
   return <>
     <span className="inline-flex items-center gap-0.5">
     <Popover open={open} onOpenChange={(value) => { setOpen(value); if (!value) setQuery(""); }}>
-    <PopoverTrigger asChild>
-      <button type="button" title={approvalCount > 0 ? `有 ${approvalCount} 个审批待处理` : "对话动态"}
+    <PopoverTrigger render={<button type="button" title={approvalCount > 0 ? `有 ${approvalCount} 个审批待处理` : "对话动态"}
         aria-label={approvalCount > 0 ? `对话动态，${attentionCount} 个待处理，其中 ${approvalCount} 个审批` : `对话动态，${unreadCount} 个未读`} data-app-drag-region="false"
         className="flex h-8 shrink-0 items-center gap-1 rounded-[var(--app-radius)] px-2 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)] hover:bg-[var(--app-hover)]">
         <MessageSquareText size={16} />{approvalCount > 0 ? <ShieldAlert size={16} aria-label="有待处理审批" className="text-[var(--app-accent)]" /> : null}<span className="max-[700px]:hidden">对话动态</span>
@@ -283,8 +282,7 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
           ? "rounded-full bg-[var(--app-selection)] px-1.5 text-[var(--app-accent)]"
           : "rounded-full bg-[var(--app-accent)] px-1.5 text-[var(--app-accent-foreground)]"}>{attentionCount}</span> : null}
         <ChevronDown size={16} />
-      </button>
-    </PopoverTrigger>
+      </button>} />
     <PopoverContent side="bottom" align="end" sideOffset={5} aria-label="对话动态列表"
       className="w-[340px] max-w-[calc(100vw-20px)] rounded-[var(--app-radius-large)] border border-[var(--app-border)] bg-[var(--app-panel)] p-2 text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] shadow-lg">
       <label className="app-search-field"><Search size={14} /><input aria-label="搜索动态对话" placeholder="搜索对话或项目" value={query} onChange={(event) => setQuery(event.target.value)} /></label>

@@ -1,10 +1,10 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import { CalendarClock, Clock3, FileText, Folder, History, Pause, Play, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement, type FormEvent } from "react";
 import type { ProjectSummary, SaveScheduledTaskInput, ScheduledTask } from "@agent/protocol";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select.js";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../../components/ui/dialog.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/shared/ui/dialog.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 

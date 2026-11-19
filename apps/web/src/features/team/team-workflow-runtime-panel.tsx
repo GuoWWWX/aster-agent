@@ -19,7 +19,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { TEAM_WORKFLOW_EXAMPLES } from "./team-workflow-examples.js";
 import { workflowNodeLevels } from "./team-workflow-graph.js";
 import {

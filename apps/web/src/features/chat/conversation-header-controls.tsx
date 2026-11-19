@@ -1,4 +1,4 @@
-import { LoadingState } from "../../components/ui/loading.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import {
   Bot,
   ChevronDown,
@@ -13,9 +13,9 @@ import type {
   ProjectSummary,
 } from "@agent/protocol";
 
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import type { AgentClient } from "../../runtime/index.js";
 import { SubagentAvatar } from "../team/agent-avatar.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
@@ -182,8 +182,7 @@ export function ConversationHeaderControls({
     <div className="conversation-header-controls">
       {conversationId === undefined ? null : <BackgroundPrograms key={conversationId} active={active} agentClient={agentClient} conversationId={conversationId} />}
       <Popover open={subagentOpen} onOpenChange={setSubagentOpen}>
-        <PopoverTrigger asChild>
-          <button
+        <PopoverTrigger render={<button
             aria-label="查看全部子代理"
             className="conversation-header-control"
             data-open={subagentOpen}
@@ -194,8 +193,7 @@ export function ConversationHeaderControls({
             <span>Agent</span>
             <span aria-label={`${activeSubagents.length} 个活跃子代理`} className="conversation-header-control__count">{activeSubagents.length}</span>
             <ChevronDown aria-hidden="true" className="conversation-header-control__chevron" size={13} />
-          </button>
-        </PopoverTrigger>
+          </button>} />
         <PopoverContent
           align="end"
           className="conversation-header-popover conversation-header-popover--subagents"
@@ -244,8 +242,7 @@ export function ConversationHeaderControls({
 
       {project === null || !gitAvailable ? null : (
         <Popover open={gitOpen} onOpenChange={setGitOpen}>
-          <PopoverTrigger asChild>
-            <button
+          <PopoverTrigger render={<button
               aria-label="查看 Git 变更"
               className="conversation-header-control conversation-header-control--git"
               data-open={gitOpen}
@@ -260,8 +257,7 @@ export function ConversationHeaderControls({
                 <GitTotals snapshot={gitSnapshot} />
               ) : null}
               <ChevronDown aria-hidden="true" className="conversation-header-control__chevron" size={13} />
-            </button>
-          </PopoverTrigger>
+            </button>} />
           <PopoverContent
             align="end"
             className="conversation-header-popover conversation-header-popover--git"

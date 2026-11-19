@@ -5,7 +5,7 @@ import type { AgentClient } from "../../runtime/agent-client.js";
 import { getUserErrorMessage } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { LoadingState } from "../../components/ui/loading.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import { TeamConfigurationPane } from "../settings/agent-team-settings.js";
 import { formatConversationDateTime } from "../chat/chat-message-meta.js";
 import { AgentAvatar, SubagentAvatar } from "./agent-avatar.js";

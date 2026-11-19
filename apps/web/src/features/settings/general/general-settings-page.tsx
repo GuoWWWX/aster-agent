@@ -1,4 +1,4 @@
-import { Spinner } from "../../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import { Database, FolderOpen, MessageSquareText, PanelRight } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { useEffect, useState, type ReactElement } from "react";

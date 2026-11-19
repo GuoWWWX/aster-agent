@@ -87,7 +87,7 @@ import type { ChatReference } from "@agent/protocol";
 import { ChatReferenceScope } from "../../components/markdown/chat-reference-scope.js";
 import { MessageReferenceQuote } from "../../components/markdown/message-reference-quote.js";
 import { TaskListLauncher } from "../team/task-context-directory.js";
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import { ConversationWorkIndicator, toolWorkPhase } from "./conversation-work-state.js";
 import { ConversationChangesBadge, ConversationChangesCard } from "./conversation-file-changes.js";
 import { htmlPresentationDeliveries } from "./html-presentations.js";
@@ -170,32 +170,32 @@ import type {
 } from "@agent/protocol";
 import { AgentClientError, DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION, isReasoningOptionEnabled, modelReasoningOptionKey, parseSerializedAgentError } from "@agent/protocol";
 
-import { IconButton } from "../../components/ui/icon-button.js";
-import { TooltipAnchor } from "../../components/ui/tooltip.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { TooltipAnchor } from "@/shared/ui/tooltip.js";
 
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { AgentMarkdown, AgentMarkdownWorkspaceScope } from "../../components/markdown/agent-markdown.js";
 import { useMediaPreview } from "../../components/media/image-viewer.js";
 import { ConversationImagePreviewScope } from "./conversation-image-preview.js";
 
 import {
   Popover,
-  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
-} from "../../components/ui/popover.js";
+} from "@/shared/ui/popover.js";
 import {
   Slider,
   SliderRange,
   SliderThumb,
+  SliderControl,
   SliderTrack,
-} from "../../components/ui/slider.js";
+} from "@/shared/ui/slider.js";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
-} from "../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import {
   getCachedModelStatus,
@@ -578,8 +578,7 @@ function ConversationReasoningControl({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
+      <PopoverTrigger render={<button
           aria-label={`推理强度：${displayName}`}
           className="conversation-workspace__reasoning-trigger"
           disabled={isDisabled}
@@ -588,8 +587,7 @@ function ConversationReasoningControl({
         >
           <span>{displayName}</span>
           <ChevronDown aria-hidden="true" size={16} />
-        </button>
-      </PopoverTrigger>
+        </button>} />
       <PopoverContent
         align="end"
         className="conversation-workspace__reasoning-popover"
@@ -622,19 +620,21 @@ function ConversationReasoningControl({
               min={0}
               step={1}
               style={sliderStyle}
-              value={[selectedIndex]}
-              onValueChange={(values) => selectSliderValue(String(values[0] ?? 0))}
+              value={selectedIndex}
+              onValueChange={(value) => selectSliderValue(String(value))}
             >
+              <SliderControl className="relative flex h-full w-full items-center">
               <SliderTrack className="conversation-workspace__reasoning-track">
                 <SliderRange className="conversation-workspace__reasoning-range">
                   {showEnergyField ? <ReasoningEnergyField active /> : null}
                 </SliderRange>
               </SliderTrack>
               <SliderThumb
-                aria-label="推理强度"
-                aria-valuetext={displayName}
+                getAriaLabel={() => "推理强度"}
+                getAriaValueText={() => displayName}
                 className="conversation-workspace__reasoning-thumb"
               />
+              </SliderControl>
             </Slider>
             <div
               className="conversation-workspace__reasoning-scale"
@@ -5014,6 +5014,7 @@ function ConversationTaskListPanel({
       : blockedIndex >= 0
         ? "blocked"
         : inactiveRunningStatus ?? "active";
+  const summaryControlRef = useRef<HTMLDivElement>(null);
   const summaryId = `conversation-task-list-${taskList.conversationId}`;
   return (
     <div
@@ -5022,12 +5023,16 @@ function ConversationTaskListPanel({
       data-expanded={String(expanded)}
       data-status={summaryStatus}
     >
-      <Popover open={active && expanded} onOpenChange={setExpanded}>
+      <Popover open={active && expanded} onOpenChange={(open, details) => {
+        if (details.reason === "escape-key" || details.reason === "outside-press" || details.reason === "focus-out") {
+          details.cancel();
+          return;
+        }
+        setExpanded(open);
+      }}>
       <div className="conversation-task-list__body">
-        {active && expanded ? (
-          <PopoverContent className="conversation-task-list__details w-max min-w-[min(var(--radix-popover-trigger-width),var(--radix-popover-content-available-width))] max-w-[min(560px,var(--radix-popover-content-available-width))]" id={summaryId} role="list" side="top" align="center" sideOffset={5}
-            onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}
-            onInteractOutside={(event) => event.preventDefault()} onEscapeKeyDown={(event) => event.preventDefault()}>
+          <PopoverContent className="conversation-task-list__details w-max min-w-[min(var(--anchor-width),var(--available-width))] max-w-[min(560px,var(--available-width))]" id={summaryId} role="list" side="top" align="center" sideOffset={5}
+            anchor={summaryControlRef} initialFocus={false} finalFocus={false} data-native-overlay-interactive="false">
             {taskList.tasks.map((task) => {
               const displayStatus = task.status === "running" && inactiveRunningStatus !== null
                 ? inactiveRunningStatus
@@ -5072,11 +5077,8 @@ function ConversationTaskListPanel({
               );
             })}
           </PopoverContent>
-        ) : null}
-        <PopoverAnchor asChild>
-        <div className="conversation-task-list__summary-control">
-          <PopoverTrigger asChild>
-          <button
+        <div ref={summaryControlRef} className="conversation-task-list__summary-control">
+          <PopoverTrigger render={<button
             aria-controls={summaryId}
             aria-expanded={expanded}
             className="conversation-task-list__summary"
@@ -5118,11 +5120,9 @@ function ConversationTaskListPanel({
             }</span>
             {expanded ? <ChevronUp aria-hidden="true" className="conversation-task-list__chevron" size={15} />
               : <ChevronDown aria-hidden="true" className="conversation-task-list__chevron" size={15} />}
-          </button>
-          </PopoverTrigger>
+          </button>} />
           {fileChanges !== undefined ? <ConversationChangesBadge summary={fileChanges} joined onReview={onOpenReview} /> : null}
         </div>
-        </PopoverAnchor>
       </div>
       </Popover>
       {allowClose ? <IconButton
@@ -6164,7 +6164,7 @@ function ToolTimelineItem({
     const timer = window.setTimeout(() => element.current?.scrollIntoView?.({ behavior: "smooth", block: "center" }), 0);
     return () => window.clearTimeout(timer);
   }, [item.id, reveal?.id, reveal?.requestId, setIsExpanded]);
-  const [isRawCallOpen, setIsRawCallOpen] = useState(false);
+  const [rawCallState, setRawCallState] = useState<"closed" | "open" | "closing">("closed");
   const canExpand = approvalError !== null || toolHasDisplayableDetails(item);
   const detailsLabel = isExpanded ? "收起调用详情" : "展开调用详情";
 
@@ -6199,7 +6199,7 @@ function ToolTimelineItem({
             className="tool-timeline-item__raw-button"
             title="查看调用情况"
             type="button"
-            onClick={() => setIsRawCallOpen(true)}
+            onClick={() => setRawCallState("open")}
           >
             <Eye aria-hidden="true" size={15} />
           </button>
@@ -6272,8 +6272,15 @@ function ToolTimelineItem({
           </span>
         </footer>
       ) : null}
-      {isRawCallOpen ? (
-        <ToolRawCallDialog item={item} onClose={() => setIsRawCallOpen(false)} />
+      {rawCallState !== "closed" ? (
+        <ToolRawCallDialog
+          item={item}
+          open={rawCallState === "open"}
+          onOpenChange={(open) => setRawCallState(open ? "open" : "closing")}
+          onOpenChangeComplete={(open) => {
+            if (!open) setRawCallState((current) => current === "closing" ? "closed" : current);
+          }}
+        />
       ) : null}
     </article>
   );

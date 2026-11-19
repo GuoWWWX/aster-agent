@@ -1,8 +1,8 @@
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/shared/ui/menu.js";
 import { FolderOpen, Globe2, Plus, SquareCheckBig, SquarePen, Terminal } from "lucide-react";
 import type { MouseEvent, ReactElement } from "react";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Spinner } from "../../components/ui/loading.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
+import { Spinner } from "@/shared/ui/loading.js";
 
 export function SidebarWorkspaceAddMenu({
   hasActiveBrowser,
@@ -49,56 +49,49 @@ export function SidebarWorkspaceAddMenu({
           <Plus aria-hidden="true" size={16} />
         </IconButton>
       ) : (
-        <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
-          <PopoverTrigger asChild>
-            <IconButton className="right-sidebar-workspace__add" label="打开项目" size="compact">
+        <Menu open={menuOpen} onOpenChange={onMenuOpenChange}>
+          <MenuTrigger render={<IconButton className="right-sidebar-workspace__add" label="打开项目" size="compact">
               <Plus aria-hidden="true" size={16} />
-            </IconButton>
-          </PopoverTrigger>
-          <PopoverContent
+            </IconButton>} />
+          <MenuContent
             align="end"
             className="right-sidebar-workspace__menu"
             side="bottom"
             sideOffset={5}
           >
-          <button
+          <MenuItem
             disabled={!canOpenGitReview}
             title={!hasProject ? "请先打开项目" : undefined}
-            type="button"
             onClick={onOpenGitReview}
           >
             <SquareCheckBig aria-hidden="true" size={15} />
             审阅
-          </button>
-          <button
+          </MenuItem>
+          <MenuItem
             disabled={!canOpenTerminal}
             title={!hasProject ? "请先打开项目" : undefined}
-            type="button"
             onClick={() => {
               onOpenTerminal();
             }}
           >
             <Terminal aria-hidden="true" size={15} />
             终端
-          </button>
-          <button
+          </MenuItem>
+          <MenuItem
             disabled={!canOpenBrowser}
-            type="button"
             onClick={onOpenBrowser}
           >
             <Globe2 aria-hidden="true" size={15} />
             浏览器
-          </button>
-          <button
-            type="button"
+          </MenuItem>
+          <MenuItem
             onClick={onOpenFiles}
           >
             <FolderOpen aria-hidden="true" size={15} />
             文件
-          </button>
-          <button
+          </MenuItem>
+          <MenuItem
             disabled={!canCreateSideChat || isCreatingChat}
-            type="button"
             onClick={() => onCreateSideChat()}
           >
             {isCreatingChat ? (
@@ -107,9 +100,9 @@ export function SidebarWorkspaceAddMenu({
               <SquarePen aria-hidden="true" size={15} />
             )}
             侧边聊天
-          </button>
-          </PopoverContent>
-        </Popover>
+          </MenuItem>
+          </MenuContent>
+        </Menu>
       )}
     </>
   );

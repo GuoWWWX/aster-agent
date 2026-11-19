@@ -1,9 +1,9 @@
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import { LoadingState, Spinner } from "@/shared/ui/loading.js";
 import { Copy, RefreshCw, Square, Terminal } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import type { BackgroundCommandOutput } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/index.js";
-import { IconButton } from "../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 
 const statusLabels = { running: "运行中", completed: "已完成", failed: "失败", cancelled: "已停止" };
 export function BackgroundCommandWorkspace({ agentClient, conversationId, commandId, active }: {

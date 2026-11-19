@@ -12,10 +12,10 @@ import {
 import type { ReactElement } from "react";
 
 import { useWorkbenchUiStore, type ActivityView } from "../../stores/workbench-ui-store.js";
-import { IconButton } from "../ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import type { AgentClient } from "../../runtime/index.js";
 import { useAppUpdate } from "../../features/updates/use-app-update.js";
-import { TooltipSideContext } from "../ui/tooltip.js";
+import { TooltipSideContext } from "@/shared/ui/tooltip.js";
 
 type ActivityItem = {
   icon: LucideIcon;

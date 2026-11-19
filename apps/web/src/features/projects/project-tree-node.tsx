@@ -9,7 +9,7 @@ import type { DragEvent, ReactElement } from "react";
 
 import type { ProjectEntry } from "@agent/protocol";
 
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import {
   filterProjectEntries,
   sortProjectEntries,

@@ -1,6 +1,7 @@
+import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/shared/ui/menu.js";
 import { useNavigatorExpansion } from "./use-navigator-expansion.js";
 import { useNavigatorDrag } from "./use-navigator-drag.js";
-import { Spinner } from "../../components/ui/loading.js";
+import { Spinner } from "@/shared/ui/loading.js";
 import { hasUnreadSessionResult } from "./navigator-session-status.js";
 import {
   ArrowDownUp,
@@ -29,8 +30,6 @@ import {
   type MouseEvent,
   type ReactElement,
 } from "react";
-import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../../components/ui/native-overlay-provider.js";
 
 import type {
   AgentProfile,
@@ -44,12 +43,7 @@ import type {
 
 import { WorkbenchPanel } from "../../components/layout/panel.js";
 import { projectAccent } from "../../components/layout/project-accent.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../components/ui/popover.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import {
   getTeamInstanceNavigatorGroups,
   getProjectSessions,
@@ -166,7 +160,6 @@ export function ProjectNavigator({
   onSetSessionPinned,
   onSetTeamInstanceArchived,
 }: ProjectNavigatorProps): ReactElement {
-  const nativeOverlayContainer = useNativeOverlayContainer();
   const activeProjectId = tree.activeProject?.id ?? null;
   const {
     bodyRef,
@@ -330,8 +323,9 @@ export function ProjectNavigator({
     const bounds = event.type === "click" ? event.currentTarget.getBoundingClientRect() : null;
     setContextMenu({
       target,
-      x: Math.max(8, Math.min(bounds?.left ?? event.clientX, window.innerWidth - 196)),
-      y: Math.max(8, Math.min(bounds ? bounds.bottom + 4 : event.clientY, window.innerHeight - 310)),
+      trigger: event.currentTarget,
+      x: bounds?.left ?? event.clientX,
+      y: bounds ? bounds.bottom + 4 : event.clientY,
     });
   }
 
@@ -343,8 +337,9 @@ export function ProjectNavigator({
     const bounds = event.currentTarget.getBoundingClientRect();
     setContextMenu({
       target: { kind: "project", project },
-      x: Math.max(8, Math.min(bounds.left, window.innerWidth - 196)),
-      y: Math.max(8, Math.min(bounds.bottom + 4, window.innerHeight - 310)),
+      trigger: event.currentTarget,
+      x: bounds.left,
+      y: bounds.bottom + 4,
     });
   }
 
@@ -475,9 +470,8 @@ export function ProjectNavigator({
             >
               <SquarePen aria-hidden="true" size={16} />
             </IconButton>
-            <Popover open={sortOpen} onOpenChange={setSortOpen}>
-              <PopoverTrigger asChild>
-                <IconButton
+            <Menu open={sortOpen} onOpenChange={setSortOpen}>
+              <MenuTrigger render={<IconButton
                   className="project-navigator__tool-button"
                   disabled={tree.projects.length === 0 && sessions.length === 0}
                   label={`排序：${sortLabel}`}
@@ -485,9 +479,8 @@ export function ProjectNavigator({
                   variant="quiet"
                 >
                   <ArrowDownUp aria-hidden="true" size={16} />
-                </IconButton>
-              </PopoverTrigger>
-              <PopoverContent
+                </IconButton>} />
+              <MenuContent
                 align="start"
                 className="project-navigator__sort-menu"
                 collisionPadding={8}
@@ -495,13 +488,10 @@ export function ProjectNavigator({
                 sideOffset={4}
               >
                 <p>排序方式</p>
-                <div role="menu">
+                <MenuRadioGroup value={sortOption}>
                   {NAVIGATOR_SORT_OPTIONS.map((option) => (
-                    <button
+                    <MenuRadioItem value={option.value}
                       key={option.value}
-                      aria-checked={option.value === sortOption}
-                      role="menuitemradio"
-                      type="button"
                       onClick={() => {
                         setSortOption(option.value);
                         setSortOpen(false);
@@ -514,11 +504,11 @@ export function ProjectNavigator({
                       {option.value === sortOption ? (
                         <Check aria-hidden="true" size={14} />
                       ) : null}
-                    </button>
+                    </MenuRadioItem>
                   ))}
-                </div>
-              </PopoverContent>
-            </Popover>
+                </MenuRadioGroup>
+              </MenuContent>
+            </Menu>
           </div>
           <IconButton
             className="project-navigator__tool-button"
@@ -1113,8 +1103,7 @@ export function ProjectNavigator({
           </>
         )}
       </div>
-      {contextMenu !== null ? createPortal(
-        <NavigatorContextMenuView
+      <NavigatorContextMenuView
           menu={contextMenu}
           canCreateTeam={teams.length > 0}
           canOpenDirectory={onOpenProjectDirectory !== undefined}
@@ -1167,11 +1156,8 @@ export function ProjectNavigator({
             setContextMenu(null);
             void onSetTeamInstanceArchived(instance.id, archived);
           }}
-        />,
-        nativeOverlayContainer ?? document.body,
-      ) : null}
-      {dialog !== null ? createPortal(
-        <NavigatorManagementDialog
+      />
+      <NavigatorManagementDialog
           dialog={dialog}
           draftName={draftName}
           draftProjectId={draftProjectId}
@@ -1184,9 +1170,7 @@ export function ProjectNavigator({
           onSubmit={() => void submitDialog()}
           teams={teams}
           projects={tree.projects}
-        />,
-        nativeOverlayContainer ?? document.body,
-      ) : null}
+      />
     </WorkbenchPanel>
   );
 }

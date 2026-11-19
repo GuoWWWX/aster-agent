@@ -1,4 +1,4 @@
-import { LoadingState } from "../../../components/ui/loading.js";
+import { LoadingState } from "@/shared/ui/loading.js";
 import {
   Braces,
   ChevronLeft,
@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { type ReactElement, type ReactNode } from "react";
 import { type ConfigurationScope } from "@agent/protocol";
-import { IconButton } from "../../../components/ui/icon-button.js";
+import { IconButton } from "@/shared/ui/icon-button.js";
 import { SettingsDirectoryDeleteButton } from "../components/settings-directory-delete-button.js";
 import { DocumentCodeEditor } from "../../../components/editor/document-code-editor.js";
 import {
@@ -20,7 +20,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { type AutoSaveState } from "../use-queued-auto-save.js";
 import { autoSaveStateLabel, nextConfigurationId } from "../configuration-state.js";

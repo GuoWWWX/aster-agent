@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MockAgentClient } from "../../runtime/index.js";
 import { PROJECT_NAVIGATOR_WIDTH_RANGE, useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { TooltipProvider } from "../ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { AppShell } from "./app-shell.js";
 
 let root: Root | null = null;

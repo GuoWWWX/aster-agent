@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import type { ReactElement } from "react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../components/ui/select.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
 import { MERMAID_THEMES, type MermaidThemeId } from "../../../lib/mermaid-theme-settings.js";
 
 type ThemePair = { name: string; light: MermaidThemeId; dark: MermaidThemeId };

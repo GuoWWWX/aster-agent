@@ -19,7 +19,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../../components/ui/select.js";
+} from "@/shared/ui/select.js";
 import { useApplicationSettingsStore } from "../../../stores/application-settings-store.js";
 import { SettingsCategoryHeading } from "../components/settings-configuration-card.js";
 

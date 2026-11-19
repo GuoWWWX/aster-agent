@@ -10,7 +10,7 @@ import {
   type TeamInstanceView,
 } from "@agent/protocol";
 
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@/shared/ui/tooltip.js";
 import { ProjectNavigator } from "./project-navigator.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { createProjectSession, type ProjectSession } from "./project-session-model.js";
