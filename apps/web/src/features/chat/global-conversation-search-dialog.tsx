@@ -1,3 +1,4 @@
+import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { Spinner } from "../../components/ui/loading.js";
 import { Bot, MessageSquareText, Search, UserRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement } from "react";
@@ -137,4 +138,14 @@ export function GlobalConversationSearchDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Subscribe only the search host; opening it must not render the entire workbench. */
+export function GlobalConversationSearchDialogHost(props: {
+  agentClient: AgentClient;
+  onSelect: (result: ConversationSearchResult) => void;
+}): ReactElement {
+  const open = useWorkbenchUiStore((state) => state.isGlobalSearchOpen);
+  const onOpenChange = useWorkbenchUiStore((state) => state.setGlobalSearchOpen);
+  return <GlobalConversationSearchDialog {...props} open={open} onOpenChange={onOpenChange} />;
 }

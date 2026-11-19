@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactElement, type
 
 import { NATIVE_OVERLAY_READY, NATIVE_TOOLTIP_POINTER } from "../../lib/native-overlay.js";
 import { LIVE_PANEL_RESIZE_EVENT, type LivePanelResizeDetail } from "../layout/live-panel-resize.js";
+import { mirrorOverlayStyles } from "./native-overlay-styles.js";
 import { trackInputModality } from "./input-modality.js";
 
 const NativeOverlayContext = createContext<HTMLElement | undefined>(undefined);
@@ -124,15 +125,7 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
   themeObserver.observe(document.documentElement, { attributes: true });
   synchronizeTheme();
   // Component CSS and development HMR styles also apply to portals in the child document.
-  let clonedStyles: Node[] = [];
-  const synchronizeStyles = (): void => {
-    for (const node of clonedStyles) node.parentNode?.removeChild(node);
-    clonedStyles = [...document.head.querySelectorAll('style, link[rel="stylesheet"]')].map((style) => style.cloneNode(true));
-    child.document.head.append(...clonedStyles);
-  };
-  const stylesObserver = new MutationObserver(synchronizeStyles);
-  stylesObserver.observe(document.head, { childList: true, subtree: true, attributes: true, characterData: true });
-  synchronizeStyles();
+  const stopStyles = mirrorOverlayStyles(document, child.document);
 
   // Radix listens in the portal's ownerDocument. Preserve the original parent Node
   // target so its trigger/outside checks keep working across the two documents.
@@ -236,7 +229,7 @@ function connectOverlayHost(child: Window, root: HTMLElement): () => void {
     resizeObserver.disconnect();
     mutations.disconnect();
     themeObserver.disconnect();
-    stylesObserver.disconnect();
+    stopStyles();
     dragObserver.disconnect();
     if (!child.closed) returnFocus();
     for (const type of outsideEvents) window.removeEventListener(type, forwardOutside);

@@ -14,7 +14,7 @@ import type { AppTitlebarConversationTab } from "../components/layout/app-titleb
 import { useNavigationHistory } from "../components/layout/use-navigation-history.js";
 import { moveTabId } from "../components/ui/tab-order.js";
 import { MediaPreviewDialogHost } from "../components/media/image-viewer.js";
-import { GlobalConversationSearchDialog } from "../features/chat/global-conversation-search-dialog.js";
+import { GlobalConversationSearchDialogHost } from "../features/chat/global-conversation-search-dialog.js";
 import {
   WorkspaceContent,
 } from "../features/chat/workspace-content.js";
@@ -189,7 +189,7 @@ export function App(): ReactElement {
   const [gitReviewOpenRequest, setGitReviewOpenRequest] = useState<GitReviewOpenRequest | null>(null);
   const [teamMemberOpenRequest, setTeamMemberOpenRequest] =
     useState<TeamMemberOpenRequest | null>(null);
-  const [isGlobalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const setGlobalSearchOpen = useWorkbenchUiStore((state) => state.setGlobalSearchOpen);
   const [conversationLocateRequest, setConversationLocateRequest] = useState<{
     conversationId: string;
     id: string;
@@ -227,7 +227,7 @@ export function App(): ReactElement {
       disposeBrowserEvents();
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [agentClient]);
+  }, [agentClient, setGlobalSearchOpen]);
 
   const conversationTabs = useMemo(() => {
     return tabState.ids.flatMap<AppTitlebarConversationTab>((id) => {
@@ -675,7 +675,7 @@ export function App(): ReactElement {
       id: result.itemId,
       requestId: (current?.requestId ?? 0) + 1,
     }));
-  }, [openTeamConversation, projectSessions, projectTree, setActiveActivity]);
+  }, [openTeamConversation, projectSessions, projectTree, setActiveActivity, setGlobalSearchOpen]);
 
   const locateConversationItem = (conversationId: string, itemId: string): void => {
     const target = projectSessions.sessions.find((candidate) => candidate.id === conversationId);
@@ -862,10 +862,8 @@ export function App(): ReactElement {
         />
       }
       />
-      <GlobalConversationSearchDialog
+      <GlobalConversationSearchDialogHost
         agentClient={agentClient}
-        open={isGlobalSearchOpen}
-        onOpenChange={setGlobalSearchOpen}
         onSelect={selectGlobalSearchResult}
       />
       <MediaPreviewDialogHost />

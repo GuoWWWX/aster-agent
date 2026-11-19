@@ -194,3 +194,54 @@ it("ignores readiness messages from any other window", async () => {
   expect(host.document.querySelector("[data-native-view-overlay]")).toBeNull();
   expect(update).not.toHaveBeenCalled();
 });
+
+it("keeps existing stylesheets mounted when a dropdown adds a scroll-lock style", async () => {
+  const theme = document.createElement("style"); theme.dataset.testTheme = ""; theme.textContent = ".themed { color: red }";
+  document.head.append(theme);
+  try {
+    await ready();
+    const original = host.document.head.querySelector('[data-test-theme]');
+    const lock = document.createElement("style"); lock.dataset.testLock = ""; lock.textContent = "body { overflow: hidden }";
+    document.head.append(lock); await flush();
+    expect(host.document.head.querySelector('[data-test-theme]')).toBe(original);
+    expect(host.document.head.querySelector('[data-test-lock]')).not.toBeNull();
+    lock.remove(); await flush();
+    expect(host.document.head.querySelector('[data-test-theme]')).toBe(original);
+    expect(host.document.head.querySelector('[data-test-lock]')).toBeNull();
+  } finally { theme.remove(); }
+});
+
+it("updates changed theme CSS and preserves stylesheet cascade order", async () => {
+  const first = document.createElement("style"); first.dataset.testOrder = "first"; first.textContent = ".value { color: red }";
+  const second = document.createElement("style"); second.dataset.testOrder = "second"; second.textContent = ".value { color: blue }";
+  document.head.append(first, second);
+  try {
+    await ready();
+    const secondCopy = host.document.head.querySelector('[data-test-order="second"]');
+    first.textContent = ".value { color: green }"; await flush();
+    expect(host.document.head.querySelector('[data-test-order="first"]')?.textContent).toContain("green");
+    expect(host.document.head.querySelector('[data-test-order="second"]')).toBe(secondCopy);
+    document.head.insertBefore(second, first); await flush();
+    expect([...host.document.head.querySelectorAll<HTMLElement>("[data-test-order]")].map((style) => style.dataset.testOrder)).toEqual(["second", "first"]);
+    expect(host.document.head.querySelector('[data-test-order="second"]')).toBe(secondCopy);
+    act(() => root.unmount());
+    expect(host.document.head.querySelector("[data-test-order]")).toBeNull();
+    root = createRoot(mount);
+  } finally { first.remove(); second.remove(); }
+});
+
+it("clones only the new scroll-lock sheet with sixty existing theme sheets", async () => {
+  const sheets = Array.from({ length: 60 }, (_, index) => {
+    const sheet = document.createElement("style"); sheet.textContent = `.theme-${index} { color: red }`; return sheet;
+  });
+  document.head.append(...sheets);
+  const lock = document.createElement("style"); lock.textContent = "body { overflow: hidden }";
+  try {
+    await ready();
+    const clone = vi.spyOn(Node.prototype, "cloneNode");
+    document.head.append(lock); await flush();
+    expect(clone).toHaveBeenCalledTimes(1);
+    lock.remove(); await flush();
+    expect(clone).toHaveBeenCalledTimes(1);
+  } finally { lock.remove(); for (const sheet of sheets) sheet.remove(); }
+});

@@ -92,6 +92,8 @@ export function clampWorkbenchPanelWidth(
 export type TaskListViewRequest = { workspaceId: string; scope: TaskContextScope; taskId?: string; requestId: string };
 
 type WorkbenchUiState = {
+  isGlobalSearchOpen: boolean;
+  setGlobalSearchOpen: (open: boolean) => void;
   taskListViewRequest: TaskListViewRequest | null;
   openTaskList: (input: Omit<TaskListViewRequest, "requestId">) => void;
   teamChatDetailsTarget: { instanceId: string; section: "info" | "history" | "settings"; requestId: string } | null;
@@ -158,6 +160,8 @@ type WorkbenchUiState = {
  * tasks, and agent execution will be queried from AgentClient when available.
  */
 export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
+  isGlobalSearchOpen: false,
+  setGlobalSearchOpen: (isGlobalSearchOpen) => set({ isGlobalSearchOpen }),
   taskListViewRequest: null,
   openTaskList: input => set(state => ({ taskListViewRequest: { ...input, requestId: crypto.randomUUID() },
     filePanelOpenByConversationId: { ...state.filePanelOpenByConversationId, [input.workspaceId]: true } })),
