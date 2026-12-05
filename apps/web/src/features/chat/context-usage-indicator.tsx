@@ -2,11 +2,7 @@ import { type ConversationContextUsage } from "@agent/protocol";
 import { ArrowDown, ArrowUp, Gauge, Target, Timer } from "lucide-react";
 import { Fragment, type CSSProperties, type ReactElement } from "react";
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/shared/ui/popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 import "./context-usage-indicator.css";
 
 type ContextPressure = "normal" | "warning" | "critical" | "unknown";

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { TEAM_WORK_ITEMS, type TeamWorkItemStatus } from "./team-runtime-prototype.js";
 import { TeamWorkItemBoard, workItemBoardColumnForStatus } from "./team-work-item-board.js";
 

@@ -1,13 +1,25 @@
-import { useLastOpenValue } from "@/shared/ui/use-last-open-value.js";
-import { LoadingState, Spinner } from "@/shared/ui/loading.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  IconButton,
+  LoadingState,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Spinner,
+  useLastOpenValue,
+} from "@agent/ui";
 import { useEffect, useState, type ReactElement } from "react";
 import { Boxes, ChevronDown, ChevronRight, CirclePlus, ListPlus, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { DEFAULT_MODEL_CATALOG, DEFAULT_MODEL_REASONING_PROVIDERS, DEFAULT_MODEL_REASONING_RULES, modelCatalogSchema,
   type ModelApiFormat, type ModelReasoningProvider, type ModelReasoningRule } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/agent-client.js";
-import { IconButton } from "@/shared/ui/icon-button.js";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog.js";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/shared/ui/select.js";
 import { ModelReasoningOptionsEditor } from "./model-reasoning-options-editor.js";
 import { SettingsConfigurationGroup } from "./components/settings-configuration-card.js";
 import { createReasoningCatalogDraft, reasoningCatalogModels, reasoningCatalogModelMatchesSearch, REASONING_API_FORMATS, type ReasoningCatalogDraft, type ReasoningCatalogModel } from "./model-reasoning-catalog-draft.js";

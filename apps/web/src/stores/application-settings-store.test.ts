@@ -12,6 +12,7 @@ describe("useApplicationSettingsStore", () => {
         DEFAULT_APPLICATION_SETTINGS.general.defaultMessageDeliveryMode,
       defaultPermissionMode: DEFAULT_APPLICATION_SETTINGS.general.defaultPermissionMode,
       isHydrated: false,
+      localControlEnabled: DEFAULT_APPLICATION_SETTINGS.general.localControlEnabled,
       permissionPolicies: structuredClone(DEFAULT_APPLICATION_SETTINGS.permissionPolicies),
       sendShortcut: DEFAULT_APPLICATION_SETTINGS.general.sendShortcut,
       showContextUsage: DEFAULT_APPLICATION_SETTINGS.general.showContextUsage,
@@ -29,6 +30,7 @@ describe("useApplicationSettingsStore", () => {
       closeBehavior: "hide",
       defaultPermissionMode: "full_access",
       defaultMessageDeliveryMode: "queue",
+      localControlEnabled: true,
       sendShortcut: "ctrl_enter",
       showContextUsage: false,
     });
@@ -37,6 +39,7 @@ describe("useApplicationSettingsStore", () => {
       defaultMessageDeliveryMode: "queue",
       defaultPermissionMode: "full_access",
       isHydrated: true,
+      localControlEnabled: true,
       sendShortcut: "ctrl_enter",
       showContextUsage: false,
     });

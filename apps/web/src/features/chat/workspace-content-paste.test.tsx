@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationAttachment } from "@agent/protocol";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { LazyMotion, domMax } from "motion/react";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
@@ -18,6 +19,7 @@ beforeEach(() => {
   useAgentDirectoryStore.getState().hydrate(structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION));
 });
 afterEach(() => {
+  clearMessages();
   act(() => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
@@ -63,7 +65,14 @@ async function fixture(withSentMessage = false) {
   document.body.append(container);
   root = createRoot(container);
   await act(async () => {
-    root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={target} /></TooltipProvider>);
+    root?.render(
+      <LazyMotion features={domMax}>
+        <TooltipProvider>
+          <MessageViewport />
+          <ConversationWorkspace agentClient={client} project={null} session={target} />
+        </TooltipProvider>
+      </LazyMotion>,
+    );
     await flush();
   });
   const textarea = container.querySelector<HTMLTextAreaElement>('[aria-label="输入任务"]')!;
@@ -120,7 +129,7 @@ it("restores the pasted text and error if attachment storage fails", async () =>
   const text = "原文\n".repeat(21);
   await view.paste(text);
   expect(view.textarea.value).toBe(`已有提示\n${text}`);
-  expect(view.container.textContent).toContain("磁盘写入失败");
+  expect(document.querySelector('[data-slot="app-message"]')?.textContent).toContain("磁盘写入失败");
   expect(view.getDrafts()).toHaveLength(0);
 });
 
@@ -172,5 +181,5 @@ it("leaves long text available for native paste when the ten-attachment limit is
   }
   expect((await view.paste("字".repeat(2_001))).defaultPrevented).toBe(false);
   expect(view.importer).toHaveBeenCalledTimes(10);
-  expect(view.container.textContent).toContain("每条消息最多添加 10 个附件");
+  expect(document.querySelector('[data-slot="app-message"]')?.textContent).toContain("每条消息最多添加 10 个附件");
 });

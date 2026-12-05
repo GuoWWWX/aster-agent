@@ -1,5 +1,5 @@
 import { Combobox } from "@base-ui/react/combobox";
-import { Spinner } from "@/shared/ui/loading.js";
+import { Spinner } from "@agent/ui";
 import {
   Check,
   ChevronDown,

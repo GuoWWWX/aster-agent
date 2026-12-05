@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import { useId, type ReactElement, type ReactNode } from "react";
 import type { AgentAvatarPreset } from "@agent/protocol";
 
 export const AGENT_AVATAR_PRESET_OPTIONS = [
@@ -66,10 +66,26 @@ const HEADS: Record<AgentAvatarPreset, ReactNode> = {
 
 /** Original, static vector characters stay readable at sidebar and mention sizes. */
 export function AgentCharacterAvatar({ preset, toolbar = false }: { preset: AgentAvatarPreset; toolbar?: boolean }): ReactElement {
+  const uid = useId().replace(/:/gu, "");
   const eyeY = preset === "sprout" ? 35 : 32;
   const animal = preset === "fox" || preset === "cat" || preset === "panda" || preset === "owl";
+  const specId = `agent-char-spec-${uid}`;
+  const shadeId = `agent-char-shade-${uid}`;
   return <svg aria-hidden="true" focusable="false" viewBox={toolbar ? TOOLBAR_FRAMES[preset] : "0 0 64 64"}>
+    <defs>
+      <radialGradient id={specId} cx="32%" cy="22%" r="65%">
+        <stop offset="0%" stopColor="#ffffff" stopOpacity="0.46" />
+        <stop offset="55%" stopColor="#ffffff" stopOpacity="0.1" />
+        <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+      </radialGradient>
+      <linearGradient id={shadeId} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="55%" stopColor="#0f172a" stopOpacity="0" />
+        <stop offset="100%" stopColor="#0f172a" stopOpacity="0.14" />
+      </linearGradient>
+    </defs>
     {HEADS[preset]}
+    <ellipse cx="32" cy="34" rx="22" ry="21" fill={`url(#${specId})`} />
+    <ellipse cx="32" cy="36" rx="22" ry="20" fill={`url(#${shadeId})`} />
     {preset === "astro" ? <g fill="none" stroke={INK} strokeWidth="2"><circle cx="22" cy="33" r="7" /><circle cx="42" cy="33" r="7" /><path d="M29 33h6M9 31l6 1m34 0 6-1" /></g> : null}
     {preset === "owl" ? <><circle cx="22" cy="32" r="8" fill="#FFF9E8" /><circle cx="42" cy="32" r="8" fill="#FFF9E8" /></> : null}
     {preset === "panda" ? <><ellipse cx="22" cy={eyeY} rx="3" ry="4" fill="#FFF9ED" /><ellipse cx="42" cy={eyeY} rx="3" ry="4" fill="#FFF9ED" /></> : <g fill={INK}>

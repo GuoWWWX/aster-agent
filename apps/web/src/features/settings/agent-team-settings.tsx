@@ -16,14 +16,14 @@ import {
 } from "lucide-react";
 import { useState, type ChangeEvent, type ReactElement } from "react";
 
-import { IconButton } from "@/shared/ui/icon-button.js";
 import {
+  IconButton,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/shared/ui/select.js";
+} from "@agent/ui";
 import {
   useAgentDirectoryStore,
   type AgentPermissionRule,

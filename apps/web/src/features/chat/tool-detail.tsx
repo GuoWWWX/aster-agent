@@ -1,5 +1,6 @@
 import type { ConversationToolItem } from "@agent/protocol";
 import type { ReactElement } from "react";
+import { useToolRendererExtension } from "@/shared/extensions/index.js";
 import type { AgentClient } from "../../runtime/index.js";
 import { BrowserScreenshotResult } from "./browser-screenshot-result.js";
 import { GeneratedImagesResult } from "./generated-images-result.js";
@@ -61,6 +62,20 @@ export function ToolDetail({
   onOpenSubagent: ((conversationId: string) => void) | undefined;
   onOpenProjectFile: ((path: string) => void) | undefined;
 }): ReactElement {
+  const extensionRenderer = useToolRendererExtension(item.name);
+  if (extensionRenderer !== null) {
+    return (
+      <div className="ml-5 min-w-0 py-[5px]" data-extension-tool-renderer={extensionRenderer.id}>
+        {extensionRenderer.render({
+          ...(onOpenProjectFile === undefined ? {} : { onOpenProjectFile }),
+          rawArguments: item.arguments,
+          rawResult: item.result,
+          status: item.status,
+          toolName: item.name,
+        })}
+      </div>
+    );
+  }
   if (item.name === "generate_images") return <div className="ml-5 min-w-0 py-[5px]">
     <GeneratedImagesResult agentClient={agentClient} item={item} placement="tool" />
   </div>;

@@ -1,7 +1,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import { useMemo, useRef, useState, type ReactElement } from "react";
 import { type DiscoveredModel } from "@agent/protocol";
-import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 
 export function ModelIdPicker({
   discoveredModels,

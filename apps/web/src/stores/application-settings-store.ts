@@ -16,6 +16,7 @@ type ApplicationSettingsState = {
   defaultMessageDeliveryMode: ConversationMessageDeliveryMode;
   defaultPermissionMode: ConversationPermissionMode;
   isHydrated: boolean;
+  localControlEnabled: boolean;
   permissionPolicies: ApplicationPermissionPolicies;
   sendShortcut: ConversationSendShortcut;
   showContextUsage: boolean;
@@ -25,6 +26,7 @@ type ApplicationSettingsState = {
   setApprovalReviewer: (reviewer: ApprovalReviewer) => void;
   setCloseBehavior: (behavior: ApplicationGeneralConfiguration["closeBehavior"]) => void;
   setDefaultPermissionMode: (mode: ConversationPermissionMode) => void;
+  setLocalControlEnabled: (enabled: boolean) => void;
   setSendShortcut: (shortcut: ConversationSendShortcut) => void;
   setShowContextUsage: (showContextUsage: boolean) => void;
   setPermissionPolicy: (
@@ -40,6 +42,7 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
     DEFAULT_APPLICATION_SETTINGS.general.defaultMessageDeliveryMode,
   defaultPermissionMode: DEFAULT_APPLICATION_SETTINGS.general.defaultPermissionMode,
   isHydrated: false,
+  localControlEnabled: DEFAULT_APPLICATION_SETTINGS.general.localControlEnabled,
   permissionPolicies: structuredClone(DEFAULT_APPLICATION_SETTINGS.permissionPolicies),
   sendShortcut: DEFAULT_APPLICATION_SETTINGS.general.sendShortcut,
   showContextUsage: DEFAULT_APPLICATION_SETTINGS.general.showContextUsage,
@@ -49,6 +52,7 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
     defaultMessageDeliveryMode: configuration.defaultMessageDeliveryMode,
     defaultPermissionMode: configuration.defaultPermissionMode,
     isHydrated: true,
+    localControlEnabled: configuration.localControlEnabled,
     sendShortcut: configuration.sendShortcut,
     showContextUsage: configuration.showContextUsage,
   }),
@@ -62,6 +66,7 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
   setApprovalReviewer: (approvalReviewer) => set({ approvalReviewer }),
   setCloseBehavior: (closeBehavior) => set({ closeBehavior }),
   setDefaultPermissionMode: (defaultPermissionMode) => set({ defaultPermissionMode }),
+  setLocalControlEnabled: (localControlEnabled) => set({ localControlEnabled }),
   setSendShortcut: (sendShortcut) => set({ sendShortcut }),
   setShowContextUsage: (showContextUsage) => set({ showContextUsage }),
   setPermissionPolicy: (permissionId, policy) => set((state) => ({

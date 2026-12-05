@@ -24,15 +24,8 @@ describe("workspace cache policy", () => {
 
     const retained = retainedWorkspaceCacheIds(candidates, null, 2_000);
 
-    expect([...retained]).toEqual([
-      "workspace-0",
-      "workspace-1",
-      "workspace-2",
-      "workspace-3",
-      "workspace-4",
-      "workspace-5",
-      "workspace-6",
-      "workspace-7",
-    ]);
+    expect([...retained]).toEqual(
+      Array.from({ length: WORKSPACE_CACHE_MAX_RETAINED }, (_, index) => `workspace-${index}`),
+    );
   });
 });

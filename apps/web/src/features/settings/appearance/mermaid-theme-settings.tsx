@@ -1,8 +1,16 @@
 import { useState, type ReactElement } from "react";
 import { Moon, Palette, RotateCcw, Sun, Trash2 } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
-import { IconButton } from "@/shared/ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@agent/ui";
 import { MERMAID_DIAGRAM_TYPES, MERMAID_THEMES, normalizeMermaidThemes, type MermaidThemeSettings, type MermaidDiagramType } from "../../../lib/mermaid-theme-settings.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { SettingsCategoryHeading, SettingsConfigurationCard } from "../components/settings-configuration-card.js";

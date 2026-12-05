@@ -1,0 +1,246 @@
+/* Top-floating stackable and swipeable toast message system (Air-inspired frosted pill stack). */
+.ui-message-stack {
+  position: fixed;
+  top: 46px;
+  left: 50%;
+  z-index: 1000;
+  display: flex;
+  width: fit-content;
+  max-width: min(340px, calc(100vw - 32px));
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  transform: translateX(-50%);
+  transition: max-width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.ui-message-stack[data-expanded="true"] {
+  max-height: calc(100vh - 64px);
+  overflow-y: visible;
+  pointer-events: auto;
+}
+
+.ui-message-stack[data-widened="true"] {
+  width: min(460px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+}
+
+.ui-message-slot {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  pointer-events: auto;
+}
+
+.ui-message-slot[data-stacked="true"] {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.ui-message-slot[data-stacked="true"] .ui-message {
+  width: 100%;
+  height: var(--ui-message-front-height, auto);
+  overflow: hidden;
+}
+
+.ui-message {
+  --ui-message-tone: var(--app-accent);
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 9px 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-message-tone) 24%, rgba(15, 23, 42, 0.09));
+  border-radius: 16px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-message-tone) 5%, rgba(255, 255, 255, 0.82)) 0%,
+    color-mix(in srgb, var(--ui-message-tone) 8%, rgba(255, 255, 255, 0.68)) 100%
+  );
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  backdrop-filter: blur(20px) saturate(185%);
+  color: var(--app-foreground);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.28),
+    0 10px 26px -8px rgba(15, 23, 42, 0.16),
+    0 2px 8px -2px color-mix(in srgb, var(--ui-message-tone) 18%, rgba(15, 23, 42, 0.06));
+  font-size: 12.5px;
+  line-height: 18px;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+  transition: border-color 180ms ease, border-radius 180ms ease;
+  will-change: transform, opacity;
+}
+
+.ui-message[data-expandable="true"] {
+  cursor: pointer;
+}
+
+.ui-message[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.ui-message[data-widened="true"] {
+  width: 100%;
+  align-items: flex-start;
+  padding: 9px 10px 9px 11px;
+  border-radius: 14px;
+  border-color: color-mix(in srgb, var(--ui-message-tone) 38%, rgba(15, 23, 42, 0.14));
+}
+
+.dark .ui-message,
+[data-theme="dark"] .ui-message {
+  border-color: color-mix(in srgb, var(--ui-message-tone) 34%, rgba(255, 255, 255, 0.12));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-message-tone) 10%, rgba(36, 37, 43, 0.8)) 0%,
+    color-mix(in srgb, var(--ui-message-tone) 13%, rgba(26, 27, 32, 0.72)) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 12px 30px -8px rgba(0, 0, 0, 0.58),
+    0 3px 10px -2px color-mix(in srgb, var(--ui-message-tone) 20%, transparent);
+}
+
+.dark .ui-message[data-widened="true"],
+[data-theme="dark"] .ui-message[data-widened="true"] {
+  border-color: color-mix(in srgb, var(--ui-message-tone) 48%, rgba(255, 255, 255, 0.18));
+}
+
+.ui-message[data-type="success"] {
+  --ui-message-tone: var(--app-status-success-fg);
+}
+
+.ui-message[data-type="warning"] {
+  --ui-message-tone: var(--app-status-warning-fg);
+}
+
+.ui-message[data-type="error"] {
+  --ui-message-tone: var(--app-destructive);
+}
+
+.ui-message[aria-hidden="true"] > * {
+  visibility: hidden;
+}
+
+.ui-message-badge {
+  display: grid;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ui-message-tone) 14%, transparent);
+  color: var(--ui-message-tone);
+}
+
+.ui-message-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.ui-message-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-weight: 500;
+}
+
+.ui-message-title {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ui-message-description {
+  display: none;
+}
+
+.ui-message[data-widened="true"] .ui-message-text {
+  max-height: 45vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  touch-action: pan-y;
+}
+
+.ui-message[data-widened="true"] .ui-message-title {
+  overflow: visible;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-overflow: clip;
+}
+
+.ui-message[data-widened="true"] .ui-message-description {
+  display: block;
+  margin-top: 3px;
+  color: var(--app-muted-foreground);
+  font-size: 11.5px;
+  line-height: 17px;
+  font-weight: 400;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ui-message-expand {
+  display: grid;
+  flex: none;
+  width: 18px;
+  height: 22px;
+  margin-left: -2px;
+  place-items: center;
+  color: var(--app-muted-foreground);
+  opacity: 0.78;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+
+.ui-message[data-widened="true"] .ui-message-expand {
+  transform: rotate(180deg);
+  opacity: 0.95;
+}
+
+.ui-message-close {
+  display: grid;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--app-muted-foreground);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ui-message-close:hover {
+  background: color-mix(in srgb, var(--app-foreground) 8%, transparent);
+  color: var(--app-foreground);
+}
+
+.ui-message-close:focus-visible {
+  outline: 2px solid var(--app-focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-message-stack,
+  .ui-message,
+  .ui-message-expand,
+  .ui-message-close {
+    transition: none;
+  }
+}

@@ -29,6 +29,7 @@ export type ProjectSessionsController = {
   operationError: string | null;
   refreshSessions(): Promise<void>;
   markSessionResultViewed(sessionId: string, onlySelected?: boolean): void;
+  removeDeletedSessions(sessionIds: readonly string[]): void;
   renameSession(sessionId: string, title: string): Promise<boolean>;
   reorderSessions(sessionIds: string[]): Promise<boolean>;
   setSessionProject(sessionId: string, projectId: string | null): Promise<boolean>;
@@ -365,6 +366,19 @@ export function useProjectSessions(
     }
   }, [agentClient, updateSession, sessions]);
 
+  const removeDeletedSessions = useCallback((sessionIds: readonly string[]): void => {
+    if (sessionIds.length === 0) return;
+    const removed = new Set(sessionIds);
+    setSessions((current) => current.filter(
+      (session) => !removed.has(session.id)
+        && (session.parentConversationId === null || !removed.has(session.parentConversationId)),
+    ));
+    if (activeSessionIdRef.current !== null && removed.has(activeSessionIdRef.current)) {
+      activeSessionIdRef.current = null;
+      setActiveSessionId(null);
+    }
+  }, []);
+
   const deleteSession = useCallback(async (sessionId: string): Promise<boolean> => {
     setOperationError(null);
     try {
@@ -433,6 +447,7 @@ export function useProjectSessions(
     markSessionResultViewed: (sessionId, onlySelected) => void markSessionResultViewed(sessionId, onlySelected),
     operationError,
     refreshSessions: loadSessions,
+    removeDeletedSessions,
     renameSession,
     reorderSessions,
     setSessionProject,

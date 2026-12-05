@@ -175,6 +175,7 @@ export const applicationAppearanceConfigurationSchema = z.object({
   projectNavigatorOpen: z.boolean(),
   projectNavigatorWidth: z.number().int().min(220).max(420),
   settingsNavigationWidth: z.number().int().min(200).max(360).default(240),
+  themeId: z.string().trim().min(1).max(160).nullable().default(null),
   themeMode: z.enum(["light", "dark"]),
 }).strict();
 
@@ -186,6 +187,7 @@ export const applicationGeneralConfigurationSchema = z.object({
   closeBehavior: z.enum(["hide", "ask", "quit"]).default("hide"),
   defaultPermissionMode: conversationPermissionModeSchema.default("ask_before_changes"),
   defaultMessageDeliveryMode: conversationMessageDeliveryModeSchema,
+  localControlEnabled: z.boolean().default(false),
   sendShortcut: conversationSendShortcutSchema.default("enter"),
   showContextUsage: z.boolean().default(true),
 }).strict();
@@ -198,6 +200,7 @@ export const applicationSettingsSchema = z.object({
     closeBehavior: "hide",
     defaultPermissionMode: "ask_before_changes",
     defaultMessageDeliveryMode: "queue",
+    localControlEnabled: false,
     sendShortcut: "enter",
     showContextUsage: true,
   }),
@@ -474,6 +477,7 @@ export const DEFAULT_APPLICATION_SETTINGS: ApplicationSettings = {
     projectNavigatorOpen: true,
     projectNavigatorWidth: 328,
     settingsNavigationWidth: 240,
+    themeId: null,
     themeMode: "light",
   },
   general: {
@@ -481,6 +485,7 @@ export const DEFAULT_APPLICATION_SETTINGS: ApplicationSettings = {
     closeBehavior: "hide",
     defaultPermissionMode: "ask_before_changes",
     defaultMessageDeliveryMode: "queue",
+    localControlEnabled: false,
     sendShortcut: "enter",
     showContextUsage: true,
   },

@@ -86,6 +86,16 @@
 
 .right-sidebar-workspace__tab > svg {
   flex: 0 0 auto;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center;
+}
+
+.right-sidebar-workspace__tab:hover > svg {
+  transform: scale(1.08);
+}
+
+.right-sidebar-workspace__tab:active > svg {
+  transform: scale(0.92);
 }
 
 .right-sidebar-workspace__tab
@@ -108,10 +118,38 @@
   background: transparent;
   color: inherit;
   padding: 0;
+  transition: background-color 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.right-sidebar-workspace__tab-close > svg {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .right-sidebar-workspace__tab-close:hover {
   background: rgba(148, 163, 184, 0.2);
+}
+
+.right-sidebar-workspace__tab-close:hover > svg {
+  transform: scale(1.12);
+}
+
+.right-sidebar-workspace__tab-close:active {
+  transform: scale(0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .right-sidebar-workspace__tab > svg,
+  .right-sidebar-workspace__tab-close,
+  .right-sidebar-workspace__tab-close > svg {
+    transition: none;
+  }
+
+  .right-sidebar-workspace__tab:hover > svg,
+  .right-sidebar-workspace__tab:active > svg,
+  .right-sidebar-workspace__tab-close:hover > svg,
+  .right-sidebar-workspace__tab-close:active {
+    transform: none;
+  }
 }
 
 .right-sidebar-workspace__context-menu {
@@ -158,12 +196,14 @@
 
 .right-sidebar-workspace__menu {
   display: grid;
-  width: 210px;
+  min-width: 168px;
+  width: max-content;
+  max-width: 210px;
   overflow: hidden;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-large);
-  background: var(--app-panel);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+  border: 1px solid var(--app-popover-border);
+  border-radius: 10px;
+  background: var(--app-popover);
+  box-shadow: var(--app-shadow-popup);
   padding: 4px;
 }
 
@@ -495,7 +535,7 @@
 }
 
 [data-theme="dark"] .right-sidebar-workspace__menu {
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  box-shadow: var(--app-shadow-popup);
 }
 
 [data-theme="dark"] .right-sidebar-workspace__context-menu {

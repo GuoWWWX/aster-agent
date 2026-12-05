@@ -1,4 +1,4 @@
-import { LoadingState, Spinner } from "@/shared/ui/loading.js";
+import { LoadingState, showMessage, Spinner } from "@agent/ui";
 import { Archive, ArchiveRestore, MessageSquareText, Trash2 } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
@@ -8,6 +8,7 @@ import {
   type ProjectSummary,
 } from "@agent/protocol";
 import { getUserErrorMessage, type AgentClient } from "../../../runtime/index.js";
+import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import {
   getArchivedConversationDaysRemaining,
   getArchivedConversations,
@@ -26,6 +27,8 @@ export function ArchivedConversationsSettings({
   const [busyConversationId, setBusyConversationId] = useState<string | null>(null);
   const [busyOperation, setBusyOperation] = useState<"delete" | "restore" | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ConversationSummary | null>(null);
+
+  useErrorMessageToast(operationError, () => setOperationError(null), "archived-settings");
 
   useEffect(() => {
     let disposed = false;
@@ -72,6 +75,7 @@ export function ArchivedConversationsSettings({
       setConversations((current) => current.map((candidate) =>
         candidate.id === restored.id ? restored : candidate
       ));
+      showMessage({ id: `archived-restored:${restored.id}`, title: "已恢复归档对话", type: "success" });
     } catch (error) {
       setOperationError(errorMessage(error));
     } finally {
@@ -92,6 +96,7 @@ export function ArchivedConversationsSettings({
         (candidate) => candidate.id !== conversation.id,
       ));
       setPendingDelete(null);
+      showMessage({ id: `archived-deleted:${conversation.id}`, title: "已永久删除对话", type: "success" });
     } catch (error) {
       setOperationError(errorMessage(error));
     } finally {
@@ -109,9 +114,6 @@ export function ArchivedConversationsSettings({
       <p className="settings-archived-description">
         归档对话不会显示在项目栏中，到期后由应用自动永久删除。
       </p>
-      {operationError === null ? null : (
-        <p className="settings-operation-error" role="alert">{operationError}</p>
-      )}
       {isLoading ? (
         <LoadingState label="正在读取归档记录" className="h-full flex-1" />
       ) : archivedConversations.length === 0 ? (

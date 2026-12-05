@@ -1,10 +1,18 @@
-import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
-import { useLastOpenValue } from "@/shared/ui/use-last-open-value.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Spinner,
+  useLastOpenValue,
+} from "@agent/ui";
 import { X } from "lucide-react";
 import type { ReactElement } from "react";
 import type { AgentTeam, ProjectSummary } from "@agent/protocol";
-import { Spinner } from "@/shared/ui/loading.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
 import type { NavigatorDialog } from "./navigator-types.js";
 
 const UNASSOCIATED_PROJECT_SELECT_VALUE = "__unassociated_project__";

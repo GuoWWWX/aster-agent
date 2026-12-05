@@ -13,8 +13,9 @@ import {
   UsersRound,
 } from "lucide-react";
 import type { ReactElement } from "react";
-import { MenuCheckboxItem, MenuItem, MenuSeparator, PointMenu } from "@/shared/ui/menu.js";
+import { MenuCheckboxItem, MenuItem, MenuSeparator, PointMenu } from "@agent/ui";
 import type { ProjectSummary, TeamInstanceView } from "@agent/protocol";
+import { isManagedTeamWorkItemSession } from "./conversation-mode.js";
 import { isProjectSessionRunning as isSessionRunning, type ProjectSession } from "./project-session-model.js";
 import type { NavigatorContextMenu, NavigatorMenuTarget } from "./navigator-types.js";
 
@@ -65,12 +66,11 @@ export function NavigatorContextMenuView({
     isSessionRunning(target.session)
   );
   const sessionIsManagedTeamWorkItem = target.kind === "session"
-    && target.session.teamWorkItemId !== null
-    && target.session.teamWorkItemId !== undefined
+    && isManagedTeamWorkItemSession(target.session)
     && !target.session.isArchived;
 
         return <>
-        {target.kind !== "team-instance" && (target.kind === "project" || (!target.session.isArchived && !target.session.teamWorkItemId)) ? (
+        {target.kind !== "team-instance" && (target.kind === "project" || (target.session.parentConversationId === null && !target.session.isArchived && !isManagedTeamWorkItemSession(target.session))) ? (
           <MenuItem disabled={!canCreateTeam}
             title={!canCreateTeam ? "请先在设置中配置团队模板" : undefined}
             onClick={() => onCreateTeam(target)}>
@@ -114,16 +114,18 @@ export function NavigatorContextMenuView({
               <Pencil aria-hidden="true" size={15} />
               重命名
             </MenuItem>
-            <MenuItem
-              onClick={() => onSetPinned(target.session, !target.session.isPinned)}
-            >
-              {target.session.isPinned ? (
-                <PinOff aria-hidden="true" size={15} />
-              ) : (
-                <Pin aria-hidden="true" size={15} />
-              )}
-              {target.session.isPinned ? "取消置顶" : "置顶"}
-            </MenuItem>
+            {target.session.parentConversationId === null ? (
+              <MenuItem
+                onClick={() => onSetPinned(target.session, !target.session.isPinned)}
+              >
+                {target.session.isPinned ? (
+                  <PinOff aria-hidden="true" size={15} />
+                ) : (
+                  <Pin aria-hidden="true" size={15} />
+                )}
+                {target.session.isPinned ? "取消置顶" : "置顶"}
+              </MenuItem>
+            ) : null}
             <MenuItem
               disabled={sessionIsRunning || sessionIsManagedTeamWorkItem}
               title={sessionIsManagedTeamWorkItem

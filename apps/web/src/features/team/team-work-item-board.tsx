@@ -1,4 +1,14 @@
-import { Spinner } from "@/shared/ui/loading.js";
+import {
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@agent/ui";
 import {
   CheckCircle2,
   ChevronLeft,
@@ -13,18 +23,8 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type ReactElement } from "react";
 
-import { IconButton } from "@/shared/ui/icon-button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/shared/ui/dialog.js";
 import type { TeamWorkItemPrototype, TeamWorkItemStatus } from "./team-runtime-prototype.js";
+import { DeleteTeamWorkItemDialog } from "./team-workspace-dialogs.js";
 import {
   compareTeamWorkItems,
   DEFAULT_TEAM_WORK_ITEM_SORT,
@@ -264,27 +264,12 @@ export function TeamWorkItemBoard({
         })}
       </div>
 
-      <Dialog open={deleteTarget !== null} onOpenChange={(open) => open ? undefined : setDeleteTarget(null)}>
-        <DialogContent className="border border-[var(--app-border)] p-0">
-          <div className="grid gap-[12px] p-[16px]">
-            <DialogHeader className="pr-[30px]">
-              <DialogTitle>删除任务</DialogTitle>
-              <DialogDescription>
-                {deleteTarget?.status === "executing" || deleteTarget?.status === "reviewing"
-                  ? "该任务正在执行。删除后会停止相关 Agent Run，并从看板移除；历史执行记录仍会保留。"
-                  : "任务会从看板移除，已有执行和审计记录仍会保留。"}
-              </DialogDescription>
-            </DialogHeader>
-            <p className="m-0 rounded-[var(--app-radius)] bg-[var(--app-panel-subtle)] px-[10px] py-[8px] text-[length:var(--app-font-size-body)] font-semibold text-[var(--app-foreground)]">{deleteTarget?.title}</p>
-            <DialogFooter className="border-t border-[var(--app-border)] pt-[12px]">
-              <button className="h-[32px] rounded-[var(--app-radius)] px-[10px] text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)] hover:bg-[var(--app-hover)]" type="button" onClick={() => setDeleteTarget(null)}>取消</button>
-              <button className="inline-flex h-[32px] items-center gap-[5px] rounded-[var(--app-radius)] bg-[var(--app-destructive)] px-[12px] text-[length:var(--app-font-size-control)] font-semibold text-white hover:brightness-95 disabled:cursor-wait disabled:opacity-50" disabled={isDeleting} type="button" onClick={() => void confirmDelete()}>
-                {isDeleting ? <Spinner size={14} /> : <Trash2 aria-hidden="true" size={14} />}{isDeleting ? "删除中" : "确认删除"}
-              </button>
-            </DialogFooter>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <DeleteTeamWorkItemDialog
+        isDeleting={isDeleting}
+        target={deleteTarget}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void confirmDelete()}
+      />
     </section>
   );
 }

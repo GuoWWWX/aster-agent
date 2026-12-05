@@ -51,6 +51,7 @@ describe("preview height instrumentation", () => {
     vi.useFakeTimers();
     try {
       let width = 0;
+      let extraHeight = 0;
       const events = new Map<string, (event?: unknown) => void>();
       const postMessage = vi.fn();
       const parent = { postMessage };
@@ -59,9 +60,9 @@ describe("preview height instrumentation", () => {
         const properties = new Map<string, string>();
         return {
           style: { setProperty: (name: string, value: string) => properties.set(name, value), getPropertyValue: (name: string) => properties.get(name) ?? "", getPropertyPriority: () => "", removeProperty: (name: string) => properties.delete(name) },
-          get scrollHeight() { return width === 0 ? 0 : 480; },
-          get offsetHeight() { return width === 0 ? 0 : 480; },
-          getBoundingClientRect: () => ({ top: 0, width, height: width === 0 ? 0 : bodyHeight }),
+          get scrollHeight() { return width === 0 ? 0 : 480 + extraHeight; },
+          get offsetHeight() { return width === 0 ? 0 : 480 + extraHeight; },
+          getBoundingClientRect: () => ({ top: 0, width, height: width === 0 ? 0 : bodyHeight + extraHeight }),
         };
       };
       const script = htmlPreviewDocument("<p>preview</p>", "preview-id").match(/<script data-aster-preview-resize>([\s\S]*?)<\/script>/u)?.[1];
@@ -97,6 +98,16 @@ describe("preview height instrumentation", () => {
       events.get("load")?.();
       await vi.advanceTimersByTimeAsync(60);
       expect(postMessage).not.toHaveBeenCalled();
+
+      // Suppress internal 50ms measurements while host resize is active, then flush on end.
+      width = 720;
+      extraHeight = 40;
+      events.get("message")?.({ source: parent, data: { type: "html-preview.resizing", id: "preview-id", active: true } });
+      events.get("load")?.();
+      await vi.advanceTimersByTimeAsync(120);
+      expect(postMessage).not.toHaveBeenCalled();
+      events.get("message")?.({ source: parent, data: { type: "html-preview.resizing", id: "preview-id", active: false } });
+      expect(postMessage).toHaveBeenCalledWith({ type: "html-preview.resize", id: "preview-id", height: expectedHeight + 40 }, "*");
     } finally { vi.useRealTimers(); }
   });
 });

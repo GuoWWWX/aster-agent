@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import type { TeamWorkItemPrototype } from "./team-runtime-prototype.js";
 import { TeamWorkItemBoard } from "./team-work-item-board.js";
 

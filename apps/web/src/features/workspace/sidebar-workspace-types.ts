@@ -69,7 +69,8 @@ export type BackgroundCommandTab = ToolTabBase & { kind: "background-command"; c
 export type ConversationReviewTab = ToolTabBase & { kind: "conversation-review"; conversationId: string; runId: string | null };
 export type TaskListTab = ToolTabBase & { kind: "task-list"; request: TaskListViewRequest };
 export type TeamChatDetailsTab = ToolTabBase & { kind: "group-details"; instance: TeamInstanceView; section: TeamChatDetailsSection };
-export type ToolTab = TaskListTab | GitReviewTab | TerminalTab | ManagedBrowserTab | BackgroundCommandTab | ConversationReviewTab | TeamChatDetailsTab;
+export type ExtensionWorkspaceTab = ToolTabBase & { extensionTabId: string; kind: "extension-tab" };
+export type ToolTab = TaskListTab | GitReviewTab | TerminalTab | ManagedBrowserTab | BackgroundCommandTab | ConversationReviewTab | TeamChatDetailsTab | ExtensionWorkspaceTab;
 
 export type SidebarTab =
   | FileTab

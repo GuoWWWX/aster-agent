@@ -13,10 +13,19 @@ const EMPTY_CONFIGURATION: IntegrationConfiguration = {
 };
 
 export class IntegrationConfigurationStore {
+  private readonly listeners = new Set<() => void>();
+
   public constructor(
     private readonly configuration: string | SettingsJsoncFile,
     private readonly legacyConfigurationPath?: string,
   ) {}
+
+  public onChanged(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
 
   public getConfiguration(): IntegrationConfiguration {
     if (this.configuration instanceof SettingsJsoncFile) {
@@ -58,9 +67,12 @@ export class IntegrationConfigurationStore {
         Object.entries(parsed).filter(([key]) => key !== "version"),
       );
       this.configuration.writeValues([{ key: "integrations", value: stored }]);
+      for (const listener of this.listeners) listener();
       return structuredClone(parsed);
     }
-    return writeJsonConfiguration(this.configuration, integrationConfigurationSchema, parsed);
+    const saved = writeJsonConfiguration(this.configuration, integrationConfigurationSchema, parsed);
+    for (const listener of this.listeners) listener();
+    return saved;
   }
 }
 import { existsSync } from "node:fs";

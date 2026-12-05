@@ -88,6 +88,14 @@ describe("result viewed IPC notification", () => {
     // Only subscription owners and the handler's lifecycle owner are used at registration.
     dependencies = {
       appUpdates: { subscribe: () => unsubscribe },
+      localControl: {
+        getStatus: vi.fn(() => Promise.resolve({
+          connectionPath: null,
+          enabled: false,
+          envForced: false,
+          running: false,
+        })),
+      },
       scheduledTasks,
       credentials: { deleteProvider },
       skillDocuments: { deleteDocument: deleteSkill },
@@ -511,6 +519,34 @@ describe("result viewed IPC notification", () => {
     }
     expect(markViewed).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("returns local control status only to a trusted sender without exposing any token", async () => {
+    const getStatus = vi.fn(() => Promise.resolve({
+      connectionPath: "C:\\Users\\demo\\AppData\\Roaming\\Aster\\local-control.json",
+      enabled: true,
+      envForced: false,
+      running: true,
+    }));
+    dependencies.localControl = { getStatus };
+    dispose?.();
+    const trustedWindow = { isDestroyed: () => false, on: vi.fn(), webContents: { send } } as unknown as BrowserWindow;
+    electron.fromWebContents.mockReturnValue(trustedWindow);
+    dispose = registerMainIpcHandlers(() => trustedWindow, dependencies, { resumePendingMessages: false });
+    const handler = electron.handle.mock.calls.filter(([name]) => name === IPC_CHANNELS.localControlGetStatus).at(-1)![1];
+    const frame = {};
+    const trusted = { sender: { mainFrame: frame }, senderFrame: frame } as IpcMainInvokeEvent;
+
+    await expect(handler(trusted)).resolves.toEqual({
+      connectionPath: "C:\\Users\\demo\\AppData\\Roaming\\Aster\\local-control.json",
+      enabled: true,
+      envForced: false,
+      running: true,
+    });
+    await expect(handler(trusted, { unexpected: true })).rejects.toThrow();
+    electron.fromWebContents.mockReturnValueOnce(undefined);
+    await expect(handler(trusted)).rejects.toThrow();
+    expect(getStatus).toHaveBeenCalledTimes(1);
   });
 
   it("disposes every registered handler and the bounds listener", () => {

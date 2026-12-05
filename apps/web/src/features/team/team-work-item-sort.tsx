@@ -1,4 +1,11 @@
-import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/shared/ui/menu.js";
+import {
+  IconButton,
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "@agent/ui";
 import {
   ArrowDownUp,
   ArrowDownWideNarrow,
@@ -9,7 +16,6 @@ import {
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
 
-import { IconButton } from "@/shared/ui/icon-button.js";
 import type { TeamWorkItemPrototype } from "./team-runtime-prototype.js";
 
 export type TeamWorkItemSort =
@@ -54,7 +60,7 @@ export function TeamWorkItemSortButton({
         </IconButton>} />
       <MenuContent
         align="end"
-        className="w-[190px] rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-[4px] shadow-lg"
+        className="w-[184px]"
         side="bottom"
         sideOffset={4}
       >

@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalSession, TerminalSessionEvent, TerminalSessionOutput } from "@agent/protocol";
+import { emitWindowResize } from "../../components/layout/live-panel-resize.js";
 import { MockAgentClient, type AgentClient } from "../../runtime/index.js";
 import { TerminalWorkspace } from "./terminal-workspace.js";
 
@@ -152,5 +153,30 @@ describe("terminal startup replay", () => {
     root = null;
     await vi.advanceTimersByTimeAsync(200);
     expect(resize).toHaveBeenCalledOnce();
+  });
+
+  it("defers fit and PTY resize IPC while window resize is active until settled", async () => {
+    const client = new MockAgentClient();
+    vi.spyOn(client, "readTerminalSessionOutput").mockResolvedValue({ data: "PS> ", nextCursor: 4, truncated: false });
+    const resize = vi.spyOn(client, "resizeTerminalSession").mockResolvedValue(undefined);
+    render(client);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    expect(resize).not.toHaveBeenCalled();
+
+    const fitBefore = state.calls.filter((entry) => entry === "fit").length;
+    try {
+      document.body.dataset.resizingWindow = "true";
+      state.observe();
+      await vi.advanceTimersByTimeAsync(240);
+      expect(state.calls.filter((entry) => entry === "fit")).toHaveLength(fitBefore);
+      expect(resize).not.toHaveBeenCalled();
+
+      delete document.body.dataset.resizingWindow;
+      emitWindowResize({ phase: "end" });
+      expect(state.calls.filter((entry) => entry === "fit")).toHaveLength(fitBefore + 1);
+      expect(resize).toHaveBeenCalledOnce();
+    } finally {
+      delete document.body.dataset.resizingWindow;
+    }
   });
 });

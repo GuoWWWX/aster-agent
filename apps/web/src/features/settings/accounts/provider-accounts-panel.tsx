@@ -1,7 +1,14 @@
 import { KeyRound } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
 import type { AccountProvider, ProviderAccountRequest, ProviderAccountResponse, AccountConnection, ModelRuntimeStatus } from "@agent/protocol";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@agent/ui";
 import type { AgentClient } from "../../../runtime/index.js";
 import { errorMessage } from "../configuration-state.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";

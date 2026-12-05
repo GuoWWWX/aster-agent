@@ -33,6 +33,7 @@
     "file-type": "^22.0.2",
     "jose": "^6.2.15",
     "jsonc-parser": "^3.3.1",
+    "jszip": "3.10.1",
     "langchain": "1.5.9",
     "mammoth": "^1.12.1",
     "node-pty": "1.1.0",

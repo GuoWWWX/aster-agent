@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { TeamCollaborationProjection } from "@agent/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import type { AgentClient } from "../../../runtime/agent-client.js";
 import {
   applyCollaborationAssistantDelta,

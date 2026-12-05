@@ -29,6 +29,7 @@ const conversationCreatedPayloadSchema = z.object({
 }).strict();
 
 const HYDRATED_CONVERSATION_HISTORY_LIMIT = 8;
+const TIMELINE_PAGE_CACHE_LIMIT = 32;
 
 export type ThreadLogProjectionResult = {
   cursor: ThreadLogProjectionCursor | null;
@@ -49,6 +50,7 @@ export type ThreadLogProjectionVerification = {
 export class EventProjector {
   private readonly hydratedConversationIds = new Map<string, true>();
   private readonly timeline: ThreadLogTimeline;
+  private readonly timelinePageCache = new Map<string, ConversationTimelinePage>();
 
   public constructor(
     private readonly database: AgentDatabase,
@@ -62,19 +64,69 @@ export class EventProjector {
   }
 
   public listTimelinePage(input: ConversationTimelinePageInput): ConversationTimelinePage {
-    this.database.getConversation(input.conversationId);
-    return this.timeline.page(input);
+    const conversation = this.database.getConversation(input.conversationId);
+    const sourceSignature = this.threadLog.getSourceSignature(input.conversationId);
+    const canCache = conversation.activeRunId === null && sourceSignature !== null;
+    const cacheKey = canCache
+      ? `${input.conversationId}:${sourceSignature.sizeBytes}:${sourceSignature.modifiedAtMs}:${input.limit}:${input.beforeSequence ?? ""}:${input.afterSequence ?? ""}:${input.aroundItemId ?? ""}`
+      : "";
+    if (canCache) {
+      const cached = this.timelinePageCache.get(cacheKey);
+      if (cached !== undefined) {
+        this.timelinePageCache.delete(cacheKey);
+        this.timelinePageCache.set(cacheKey, cached);
+        return { ...cached, items: [...cached.items] };
+      }
+    }
+    const page = this.timeline.page(input);
+    if (canCache) {
+      if (this.timelinePageCache.size >= TIMELINE_PAGE_CACHE_LIMIT) {
+        const oldestKey = this.timelinePageCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.timelinePageCache.delete(oldestKey);
+        }
+      }
+      this.timelinePageCache.set(cacheKey, { ...page, items: [...page.items] });
+    }
+    return page;
   }
 
-  public async prepareTimeline(conversationId: string): Promise<void> {
+  public async prepareTimeline(
+    conversationId: string,
+    options: { includeContext?: boolean; priority?: "high" | "low" } = {},
+  ): Promise<void> {
     this.database.getConversation(conversationId);
-    if (this.readIndexes !== undefined && (this.threadLog.getSourceSignature(conversationId)?.sizeBytes ?? 0) > 1_024 * 1_024
-      && (!this.timeline.hasIndex(conversationId) || !this.threadLog.hasContextIndex(conversationId))) {
-      const snapshot = await this.readIndexes.read(this.threadLog, conversationId);
-      if (snapshot !== null && restoreThreadLogReadIndexes(this.threadLog, this.timeline, conversationId, snapshot)) return;
+    const includeContext = options.includeContext ?? true;
+    const needsTimeline = !this.timeline.hasIndex(conversationId);
+    const needsContext = includeContext && !this.threadLog.hasContextIndex(conversationId);
+    if (!needsTimeline && !needsContext) return;
+    if (
+      this.readIndexes !== undefined
+      && (this.threadLog.getSourceSignature(conversationId)?.sizeBytes ?? 0) > 64 * 1_024
+    ) {
+      const snapshot = await this.readIndexes.read(this.threadLog, conversationId, {
+        priority: options.priority ?? "high",
+      });
+      if (snapshot !== null && restoreThreadLogReadIndexes(this.threadLog, this.timeline, conversationId, snapshot)) {
+        return;
+      }
     }
-    await this.timeline.warm(conversationId);
-    await this.threadLog.warmContext(conversationId);
+    if (needsTimeline) await this.timeline.warm(conversationId);
+    if (needsContext) await this.threadLog.warmContext(conversationId);
+  }
+
+  public async prefetchRecentTimelines(limit = 4): Promise<void> {
+    if (limit <= 0) return;
+    const recent = this.database
+      .listConversations()
+      .filter((conversation) => !conversation.isArchived)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+      .slice(0, limit);
+    await Promise.allSettled(
+      recent.map((conversation) =>
+        this.prepareTimeline(conversation.id, { includeContext: false, priority: "low" }),
+      ),
+    );
   }
 
   public listTimeline(conversationId: string): ConversationTimelineItem[] {

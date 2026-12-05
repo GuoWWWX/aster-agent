@@ -69,7 +69,7 @@ describe("conversation workspace cache", () => {
   });
 
   it("keeps only the most recent cached conversations", () => {
-    const entries = Array.from({ length: 10 }, (_, index) => ({
+    const entries = Array.from({ length: CONVERSATION_WORKSPACE_CACHE_MAX_RETAINED + 2 }, (_, index) => ({
       lastAccessedAt: 1_000 - index,
       session: session(`recent-${index}`),
     }));
@@ -79,13 +79,7 @@ describe("conversation workspace cache", () => {
     expect(retained).toHaveLength(CONVERSATION_WORKSPACE_CACHE_MAX_RETAINED);
     expect(retained.map((entry) => entry.session.id)).toEqual([
       "active",
-      "recent-0",
-      "recent-1",
-      "recent-2",
-      "recent-3",
-      "recent-4",
-      "recent-5",
-      "recent-6",
+      ...Array.from({ length: CONVERSATION_WORKSPACE_CACHE_MAX_RETAINED - 1 }, (_, index) => `recent-${index}`),
     ]);
   });
 

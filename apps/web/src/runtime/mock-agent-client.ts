@@ -24,6 +24,7 @@ import {
   type SkillDiscoveryResult,
   type ApplicationSettings,
   type ApplicationStorageLocation,
+  type LocalControlStatus,
   type AddTeamWorkItemCommentInput,
   type DeleteTeamWorkItemInput,
   type BrowserConfiguration,
@@ -129,6 +130,15 @@ import {
   type SetTeamInstanceArchivedInput,
   type TeamInstanceReferenceInput,
   type TeamInstanceView,
+  type CreatePluginTemplateInput,
+  type InstallMarketplacePluginInput,
+  type InstallPluginFromGithubInput,
+  type OfficeDocumentPreview,
+  type PluginCatalogEntry,
+  type PluginMarketplaceItem,
+  type ReadProjectOfficePreviewInput,
+  type SetPluginEnabledInput,
+  type UninstallPluginInput,
 } from "@agent/protocol";
 
 import type {
@@ -303,6 +313,81 @@ export class MockAgentClient implements AgentClient {
   private readonly teamWorkItems: TeamWorkItemView[] = [];
 
   private readonly teamInstances: TeamInstanceView[] = [];
+
+  private plugins: PluginCatalogEntry[] = [
+    {
+      author: "Aster 官方",
+      contentHash: "0".repeat(64),
+      description: "支持 Word (.docx)、Excel (.xlsx)、PowerPoint (.pptx) 在右侧工作区侧边栏直接渲染查看，并为 AI 提供结构化读写与合并编辑工具。",
+      enabled: true,
+      id: "builtin.office",
+      keywords: ["office", "word", "docx", "excel", "xlsx", "ppt", "pptx", "文档", "侧边预览", "读写编辑"],
+      mcpCount: 0,
+      name: "Office 文档套件（Word / Excel / PPT）",
+      skillCount: 0,
+      source: { kind: "local" },
+      templateCount: 0,
+      themeCount: 0,
+      themes: [],
+      trustTier: "builtin",
+      updatedAt: "2026-04-12T00:00:00.000Z",
+      version: "1.0.0",
+    },
+    {
+      author: "Aster 官方",
+      contentHash: "0".repeat(64),
+      description: "内置安全浏览器引擎与网页交互工具，支持在工作区标签页打开网页、读取结构、点击填表与截图检查。",
+      enabled: true,
+      id: "builtin.browser",
+      keywords: ["browser", "web", "浏览器", "网页控制"],
+      mcpCount: 0,
+      name: "托管浏览器控制",
+      skillCount: 0,
+      source: { kind: "local" },
+      templateCount: 0,
+      themeCount: 0,
+      themes: [],
+      trustTier: "builtin",
+      updatedAt: "2026-04-12T00:00:00.000Z",
+      version: "1.0.0",
+    },
+    {
+      author: "Aster 官方",
+      contentHash: "0".repeat(64),
+      description: "受应用授权矩阵约束的本机桌面控制与屏幕感知插件，可在授权范围内查看窗口并执行键鼠操作。",
+      enabled: true,
+      id: "builtin.computer-use",
+      keywords: ["computer", "desktop", "桌面控制", "电脑控制"],
+      mcpCount: 0,
+      name: "桌面控制",
+      skillCount: 0,
+      source: { kind: "local" },
+      templateCount: 0,
+      themeCount: 0,
+      themes: [],
+      trustTier: "builtin",
+      updatedAt: "2026-04-12T00:00:00.000Z",
+      version: "1.0.0",
+    },
+    {
+      author: "Aster 官方",
+      contentHash: "0".repeat(64),
+      description: "为 AI 提供应用内置功能、设置路径、快捷键与插件索引查询工具，让产品答疑更准确。",
+      enabled: true,
+      id: "builtin.app-manual",
+      keywords: ["manual", "help", "手册", "指南"],
+      mcpCount: 0,
+      name: "应用使用手册",
+      skillCount: 0,
+      source: { kind: "local" },
+      templateCount: 0,
+      themeCount: 0,
+      themes: [],
+      trustTier: "builtin",
+      updatedAt: "2026-04-12T00:00:00.000Z",
+      version: "1.0.0",
+    },
+  ];
 
   private readonly skillDocuments = new Map<string, SkillDocument>();
 
@@ -1301,6 +1386,16 @@ export class MockAgentClient implements AgentClient {
     return Promise.resolve(structuredClone(this.applicationSettings));
   }
 
+  public getLocalControlStatus(): Promise<LocalControlStatus> {
+    const enabled = this.applicationSettings.general.localControlEnabled;
+    return Promise.resolve({
+      connectionPath: enabled ? "C:\\Users\\demo\\AppData\\Roaming\\Aster\\local-control.json" : null,
+      enabled,
+      envForced: false,
+      running: enabled,
+    });
+  }
+
   public getApplicationStorageLocation(): Promise<ApplicationStorageLocation> {
     return Promise.resolve(structuredClone(this.applicationStorageLocation));
   }
@@ -2064,6 +2159,439 @@ export class MockAgentClient implements AgentClient {
       type: "commented",
     });
     return Promise.resolve(structuredClone(item));
+  }
+
+  public listPlugins(): Promise<PluginCatalogEntry[]> {
+    return Promise.resolve(structuredClone(this.plugins));
+  }
+
+  public listMarketplacePlugins(): Promise<PluginMarketplaceItem[]> {
+    return Promise.resolve(
+      structuredClone<PluginMarketplaceItem[]>([
+        {
+          author: "Aster 官方",
+          catalogId: "aster.theme.nord-frost",
+          category: "theme",
+          description: "北欧冰蓝暗色主题，柔化高频刺眼对比，适合长时段编码、Diff 审查与多标签协同。",
+          featured: true,
+          highlights: ["暗色低眩光桌面配色", "支持在「设置 → 外观」实时预览并一键应用"],
+          keywords: ["nord", "dark", "蓝灰", "护眼", "暗色主题"],
+          mcpCount: 0,
+          name: "Nord Frost 极地蓝主题",
+          skillCount: 0,
+          themeCount: 1,
+          themes: [
+            {
+              baseAppearance: "dark",
+              description: "灵感来自北欧极地配色的蓝灰暗夜主题，长时间编码与审阅保持低眩光对比。",
+              id: "nord-frost",
+              name: "Nord Frost 极地蓝",
+              preview: {
+                accent: "#88c0d0",
+                canvas: "#1f2430",
+                foreground: "#e5e9f0",
+                panel: "#252b38",
+              },
+              tokens: {
+                "--app-accent": "#88c0d0",
+                "--app-accent-foreground": "#111827",
+                "--app-border": "#353e50",
+                "--app-canvas": "#1f2430",
+                "--app-foreground": "#e5e9f0",
+                "--app-muted-foreground": "#a5b1c2",
+                "--app-panel": "#252b38",
+                "--app-panel-subtle": "#202633",
+                "--app-primary-action": "#88c0d0",
+                "--app-primary-action-foreground": "#111827",
+                "--app-titlebar": "#1b202b",
+              },
+            },
+          ],
+          version: "1.0.0",
+        },
+        {
+          author: "Aster 官方",
+          catalogId: "aster.theme.midnight-mint",
+          category: "theme",
+          description: "深青暗夜配合薄荷绿强调色，焦点按钮与选中状态更醒目，适合夜间全屏专注工作。",
+          featured: true,
+          highlights: ["高对比夜间专注配色", "完整适配侧边栏、标题栏与对话气泡"],
+          keywords: ["mint", "dark", "薄荷", "夜间模式"],
+          mcpCount: 0,
+          name: "Midnight Mint 暗夜薄荷主题",
+          skillCount: 0,
+          themeCount: 1,
+          themes: [
+            {
+              baseAppearance: "dark",
+              description: "深青墨绿底色配合清晰薄荷绿焦点，突出代码块与运行态反馈。",
+              id: "midnight-mint",
+              name: "Midnight Mint 暗夜薄荷",
+              preview: {
+                accent: "#34d399",
+                canvas: "#0f171a",
+                foreground: "#ecfdf5",
+                panel: "#152125",
+              },
+              tokens: {
+                "--app-accent": "#34d399",
+                "--app-accent-foreground": "#06281e",
+                "--app-border": "#24383e",
+                "--app-canvas": "#0f171a",
+                "--app-foreground": "#ecfdf5",
+                "--app-muted-foreground": "#94b0aa",
+                "--app-panel": "#152125",
+                "--app-panel-subtle": "#111c20",
+                "--app-primary-action": "#34d399",
+                "--app-primary-action-foreground": "#06281e",
+                "--app-titlebar": "#0c1316",
+              },
+            },
+          ],
+          version: "1.0.0",
+        },
+        {
+          author: "Aster 官方",
+          catalogId: "aster.theme.sandstone-ivory",
+          category: "theme",
+          description: "温润沙岩与象牙白浅色主题，搭配赤陶强调色，减少刺眼纯白眩光。",
+          featured: true,
+          highlights: ["浅色温润日间配色", "优化正文对比度与工作区卡片层次"],
+          keywords: ["sandstone", "ivory", "light", "沙岩", "浅色主题"],
+          mcpCount: 0,
+          name: "Sandstone 沙岩素雅主题",
+          skillCount: 0,
+          themeCount: 1,
+          themes: [
+            {
+              baseAppearance: "light",
+              description: "温润石灰岩与象牙白浅色配色，兼顾日间编码清晰度与长时间阅读舒适度。",
+              id: "sandstone-ivory",
+              name: "Sandstone 沙岩素雅",
+              preview: {
+                accent: "#c2410c",
+                canvas: "#f5f2eb",
+                foreground: "#292524",
+                panel: "#ffffff",
+              },
+              tokens: {
+                "--app-accent": "#c2410c",
+                "--app-accent-foreground": "#ffffff",
+                "--app-border": "#e4ded3",
+                "--app-canvas": "#f5f2eb",
+                "--app-foreground": "#292524",
+                "--app-muted-foreground": "#6c645c",
+                "--app-panel": "#ffffff",
+                "--app-panel-subtle": "#f7f4ec",
+                "--app-primary-action": "#c2410c",
+                "--app-primary-action-foreground": "#ffffff",
+                "--app-titlebar": "#efeae0",
+              },
+            },
+          ],
+          version: "1.0.0",
+        },
+        {
+          author: "Aster 官方",
+          catalogId: "aster.theme.rose-mist",
+          category: "theme",
+          description: "晨雾微粉浅色主题配合浆果强调色，轻盈雅致，适合撰写文档与方案拆解。",
+          highlights: ["柔和微粉浅色配色", "内置完整标题栏与高亮边框色板"],
+          keywords: ["rose", "mist", "light", "蔷薇", "浅色主题"],
+          mcpCount: 0,
+          name: "Rose Mist 晨雾蔷薇主题",
+          skillCount: 0,
+          themeCount: 1,
+          themes: [
+            {
+              baseAppearance: "light",
+              description: "淡晨雾微粉底色配浆果玫红强调色，柔和清透。",
+              id: "rose-mist",
+              name: "Rose Mist 晨雾蔷薇",
+              preview: {
+                accent: "#be185d",
+                canvas: "#fbf4f6",
+                foreground: "#331f27",
+                panel: "#ffffff",
+              },
+              tokens: {
+                "--app-accent": "#be185d",
+                "--app-accent-foreground": "#ffffff",
+                "--app-border": "#eedde3",
+                "--app-canvas": "#fbf4f6",
+                "--app-foreground": "#331f27",
+                "--app-muted-foreground": "#745a65",
+                "--app-panel": "#ffffff",
+                "--app-panel-subtle": "#faf2f5",
+                "--app-primary-action": "#be185d",
+                "--app-primary-action-foreground": "#ffffff",
+                "--app-titlebar": "#f6eaee",
+              },
+            },
+          ],
+          version: "1.0.0",
+        },
+        {
+          author: "Aster 工程效率组",
+          catalogId: "aster.skill.git-release-assistant",
+          category: "skills",
+          description: "内置 PR Diff 审查与发布核对清单两条技能，协助梳理提交风险与上线验证。",
+          featured: true,
+          highlights: ["包含 2 个可复用研发技能", "安装即自动加入技能目录"],
+          keywords: ["git", "review", "release", "代码审查"],
+          mcpCount: 0,
+          name: "Git 变更与发布检查",
+          skillCount: 2,
+          themeCount: 0,
+          version: "1.0.0",
+        },
+        {
+          author: "Aster 架构团队",
+          catalogId: "aster.skill.code-refactor-guard",
+          category: "skills",
+          description: "提供结构重构守则与跨层协议一致性检查技能，辅助大型页面拆分与 Schema 边界审计。",
+          highlights: ["包含 2 个架构护航技能", "专注模块拆分规范与契约安全校验"],
+          keywords: ["refactor", "architecture", "schema", "重构"],
+          mcpCount: 0,
+          name: "结构重构与边界审查",
+          skillCount: 2,
+          themeCount: 0,
+          version: "1.0.0",
+        },
+        {
+          author: "Aster 生态适配组",
+          catalogId: "aster.tools.memory-mcp",
+          category: "tools",
+          description: "预置官方知识图谱记忆 MCP 声明模板，方便快速接入外部 MCP 工具生态。",
+          highlights: ["包含 1 套标准 stdio MCP 模板", "默认待按需启用"],
+          keywords: ["mcp", "memory", "知识图谱", "npx", "tool"],
+          mcpCount: 1,
+          name: "Knowledge Memory MCP 套件",
+          skillCount: 0,
+          themeCount: 0,
+          version: "1.0.0",
+        },
+        {
+          author: "Aster 办公效率组",
+          catalogId: "aster.tools.markdown-notes-kit",
+          category: "tools",
+          description: "面向技术文档与会议沉淀的工具包，包含纪要整理、ADR 架构决策撰写技能及标准文档模板。",
+          highlights: ["包含 2 个文档写作技能与 1 套 ADR 模板", "开箱适配 Markdown 协作"],
+          keywords: ["markdown", "adr", "meeting", "纪要", "文档"],
+          mcpCount: 0,
+          name: "知识库与会议纪要助手",
+          skillCount: 2,
+          themeCount: 0,
+          version: "1.0.0",
+        },
+        {
+          author: "Aster 工程效率组",
+          catalogId: "aster.workflow.spec-driven-dev",
+          category: "workflow",
+          description: "沉淀需求拆解与端到端验收工作流技能，适合复杂特性研发协同。",
+          featured: true,
+          highlights: ["包含 2 个全流程工程技能", "对齐契约先行与验收规范"],
+          keywords: ["workflow", "spec", "plan", "工作流"],
+          mcpCount: 0,
+          name: "需求拆解与验收工作流",
+          skillCount: 2,
+          themeCount: 0,
+          version: "1.0.0",
+        },
+      ]),
+    );
+  }
+
+  public async installMarketplacePlugin(input: InstallMarketplacePluginInput): Promise<PluginCatalogEntry> {
+    const items = await this.listMarketplacePlugins();
+    const item = items.find((candidate) => candidate.catalogId === input.catalogId);
+    if (item === undefined) {
+      throw new Error(`未在内置插件市场中找到插件：${input.catalogId}`);
+    }
+    if (this.plugins.some((plugin) => plugin.id === item.catalogId)) {
+      throw new Error(`插件「${item.name}」已安装，如需重装请先卸载。`);
+    }
+    const entry: PluginCatalogEntry = {
+      author: item.author,
+      contentHash: "2".repeat(64),
+      description: item.description,
+      enabled: true,
+      id: item.catalogId,
+      keywords: item.keywords,
+      mcpCount: item.mcpCount,
+      name: item.name,
+      skillCount: item.skillCount,
+      source: {
+        catalogId: item.catalogId,
+        kind: "marketplace",
+      },
+      templateCount: 0,
+      themeCount: item.themeCount,
+      themes: item.themes,
+      trustTier: "local",
+      updatedAt: new Date().toISOString(),
+      version: item.version,
+    };
+    this.plugins = [...this.plugins, entry];
+    return structuredClone(entry);
+  }
+
+  public reloadPlugins(): Promise<PluginCatalogEntry[]> {
+    return Promise.resolve(structuredClone(this.plugins));
+  }
+
+  public setPluginEnabled(input: SetPluginEnabledInput): Promise<PluginCatalogEntry> {
+    const existing = this.plugins.find((plugin) => plugin.id === input.pluginId);
+    if (existing === undefined) {
+      return Promise.reject(new Error(`Plugin ${input.pluginId} was not found.`));
+    }
+    const updated: PluginCatalogEntry = {
+      ...existing,
+      enabled: input.enabled,
+      updatedAt: new Date().toISOString(),
+    };
+    this.plugins = this.plugins.map((plugin) => (plugin.id === input.pluginId ? updated : plugin));
+    return Promise.resolve(structuredClone(updated));
+  }
+
+  public openPluginDirectory(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  public createPluginTemplate(input: CreatePluginTemplateInput): Promise<PluginCatalogEntry> {
+    if (this.plugins.some((plugin) => plugin.id === input.id)) {
+      return Promise.reject(new Error(`Plugin ${input.id} already exists.`));
+    }
+    const now = new Date().toISOString();
+    const hasThemes = input.template === "theme" || input.template === "fullstack";
+    const entry: PluginCatalogEntry = {
+      author: "Local Developer",
+      contentHash: "0".repeat(64),
+      description: input.description ?? `${input.name} 模板插件`,
+      enabled: true,
+      id: input.id,
+      mcpCount: input.template === "theme" ? 0 : 1,
+      name: input.name,
+      skillCount: input.template === "theme" ? 0 : 1,
+      source: { kind: "local" },
+      templateCount: 0,
+      themeCount: hasThemes ? 1 : 0,
+      themes: hasThemes
+        ? [{
+            baseAppearance: "dark",
+            id: "custom-midnight",
+            name: `${input.name} · 夜间主题`,
+            tokens: {
+              "--app-accent": "#38bdf8",
+              "--app-canvas": "#0f172a",
+              "--app-foreground": "#e2e8f0",
+              "--app-panel": "#111827",
+            },
+          }]
+        : [],
+      trustTier: "local",
+      updatedAt: now,
+      version: "0.1.0",
+    };
+    this.plugins = [...this.plugins, entry];
+    return Promise.resolve(structuredClone(entry));
+  }
+
+  public installPluginFromGithub(input: InstallPluginFromGithubInput): Promise<PluginCatalogEntry> {
+    const cleanRepo = input.repository.trim().replace(/^https:\/\/github\.com\//iu, "").replace(/\.git$/iu, "").split("@")[0] ?? "community/plugin";
+    const id = cleanRepo.toLowerCase().replace(/[^a-z0-9._-]+/gu, ".");
+    const now = new Date().toISOString();
+    const entry: PluginCatalogEntry = {
+      contentHash: "1".repeat(64),
+      description: `从 GitHub (${cleanRepo}) 安装的社区插件`,
+      enabled: true,
+      id,
+      mcpCount: 0,
+      name: cleanRepo.split("/").at(-1) ?? cleanRepo,
+      skillCount: 1,
+      source: {
+        kind: "github",
+        ...(input.ref === undefined ? {} : { ref: input.ref }),
+        repository: cleanRepo,
+        ...(input.subPath === undefined ? {} : { subPath: input.subPath }),
+      },
+      templateCount: 0,
+      themeCount: 0,
+      themes: [],
+      trustTier: "community",
+      updatedAt: now,
+      version: "1.0.0",
+    };
+    this.plugins = [...this.plugins.filter((plugin) => plugin.id !== id), entry];
+    return Promise.resolve(structuredClone(entry));
+  }
+
+  public uninstallPlugin(input: UninstallPluginInput): Promise<void> {
+    if (input.pluginId.startsWith("builtin.")) {
+      return Promise.reject(new Error("系统内置插件不支持卸载，可在插件中心关闭启用开关。"));
+    }
+    this.plugins = this.plugins.filter((plugin) => plugin.id !== input.pluginId);
+    return Promise.resolve();
+  }
+
+  public readProjectOfficePreview(input: ReadProjectOfficePreviewInput): Promise<OfficeDocumentPreview> {
+    const name = input.path.split("/").at(-1) ?? input.path;
+    const lower = input.path.toLowerCase();
+    if (lower.endsWith(".xlsx")) {
+      return Promise.resolve({
+        byteLength: 2048,
+        kind: "xlsx",
+        name,
+        path: input.path,
+        projectId: input.projectId,
+        sheets: [{
+          colCount: 3,
+          name: "Sheet1",
+          rowCount: 2,
+          rows: [
+            [
+              { type: "string", value: "项目" },
+              { type: "string", value: "预算" },
+              { type: "string", value: "合计" },
+            ],
+            [
+              { type: "string", value: "示例" },
+              { type: "number", value: "100" },
+              { formula: "=B2*1.1", type: "formula", value: "110" },
+            ],
+          ],
+          truncated: false,
+        }],
+      });
+    }
+    if (lower.endsWith(".pptx")) {
+      return Promise.resolve({
+        byteLength: 4096,
+        kind: "pptx",
+        name,
+        path: input.path,
+        projectId: input.projectId,
+        slides: [{
+          index: 1,
+          notes: "演示备注",
+          tables: [],
+          texts: ["概览要点"],
+          title: name,
+        }],
+      });
+    }
+    return Promise.resolve({
+      byteLength: 1024,
+      headings: ["文档概览"],
+      html: "<h1>文档概览</h1><p>示例 DOCX 预览内容。</p>",
+      kind: "docx",
+      name,
+      path: input.path,
+      plainTextPreview: "文档概览\n示例 DOCX 预览内容。",
+      projectId: input.projectId,
+      stats: { paragraphs: 1, tables: 0, words: 2 },
+      warnings: [],
+    });
   }
 
   public acceptTeamWorkItem(input: AcceptTeamWorkItemInput): Promise<TeamWorkItemView> {

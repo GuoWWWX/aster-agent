@@ -1,7 +1,7 @@
 import type { ConversationToolItem } from "@agent/protocol";
 import { Check, Copy } from "lucide-react";
 import { useRef, useState, type ReactElement } from "react";
-import { IconButton } from "@/shared/ui/icon-button.js";
+import { IconButton } from "@agent/ui";
 import { TerminalText } from "@/shared/ui/terminal-text.js";
 import { useStreamingScroll } from "@/shared/ui/use-streaming-scroll.js";
 import { CommandExecutionStatus } from "./command-execution-status.js";

@@ -1,4 +1,4 @@
-import { LoadingState, Spinner } from "@/shared/ui/loading.js";
+import { Dialog, DialogContent, DialogTitle, LoadingState, Spinner } from "@agent/ui";
 import {
   Check,
   ChevronDown,
@@ -21,7 +21,6 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
 
 import type {
   ConfigurationWorkspaceDirectoryListing,

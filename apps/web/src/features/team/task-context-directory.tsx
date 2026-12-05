@@ -1,10 +1,18 @@
 import { taskContextStatusSchema, type ConversationSummary, type TaskContext, type TaskContextDetail, type TaskContextPage, type TaskContextScope } from "@agent/protocol";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { ArrowLeft, ArrowUpRight, Bot, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, ListTodo, LoaderCircle, MessageSquare, PanelRightOpen, Search } from "lucide-react";
-import { IconButton } from "@/shared/ui/icon-button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
-import { LoadingState } from "@/shared/ui/loading.js";
+import {
+  IconButton,
+  LoadingState,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@agent/ui";
 import type { AgentClient } from "../../runtime/agent-client.js";
 import { getUserErrorMessage } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
@@ -114,12 +122,12 @@ function TaskRows({ agentClient, data, selectedId, onSelect }: { agentClient: Ag
         onClick={() => void complete(task)} className="inline-flex shrink-0 items-center gap-[5px] rounded-[var(--app-radius-small)] text-[length:var(--app-font-size-caption)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] disabled:cursor-default disabled:no-underline">
         {savingId === task.id ? <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" /> : null}<TaskStatus task={task} />
       </button></div></li>)}</ul>
-    {data.page?.items.length === 0 ? <p className="px-3 text-[var(--app-muted-foreground)]">{data.query ? "没有匹配的任务" : "暂无任务"}</p> : null}
-    <footer className="flex shrink-0 items-center gap-1 border-t border-[var(--app-border)] px-3 py-[5px] text-[var(--app-muted-foreground)]">
+    {data.page?.items.length === 0 ? <p className="px-3 py-2 text-center text-[var(--app-muted-foreground)]">{data.query ? "没有匹配的任务" : "暂无任务"}</p> : null}
+    <footer className="flex shrink-0 items-center gap-1 border-t border-[var(--app-border)] px-2.5 py-1 text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
       <span className="min-w-0 flex-1">共 {data.page?.total ?? data.page?.items.length ?? 0} 项</span>
-      <IconButton label="上一页任务" disabled={data.pageNumber === 1 || data.loading} onClick={data.previous}><ChevronLeft size={14} /></IconButton>
+      <IconButton className="size-6" label="上一页任务" size="toolbar" disabled={data.pageNumber === 1 || data.loading} onClick={data.previous}><ChevronLeft size={14} /></IconButton>
       <span>{data.pageNumber} / {Math.max(data.pageNumber, Math.ceil((data.page?.total ?? 0) / pageSize), 1)}</span>
-      <IconButton label="下一页任务" disabled={!data.page?.nextBeforeId || data.loading} onClick={data.next}><ChevronRight size={14} /></IconButton>
+      <IconButton className="size-6" label="下一页任务" size="toolbar" disabled={!data.page?.nextBeforeId || data.loading} onClick={data.next}><ChevronRight size={14} /></IconButton>
     </footer></>;
 }
 
@@ -127,9 +135,10 @@ export function TaskListLauncher({ agentClient, scope, workspaceId, active = tru
   const [open, setOpen] = useState(false);
   const data = useTaskPage({ agentClient, scope, active: active && open });
   const openSidebar = (taskId?: string): void => { useWorkbenchUiStore.getState().openTaskList({ workspaceId, scope, ...(taskId === undefined ? {} : { taskId }) }); setOpen(false); };
+  const isCompactEmpty = data.page !== null && data.page.items.length === 0 && data.query.trim().length === 0;
   return <Popover open={open && active} onOpenChange={setOpen}>
-    <PopoverTrigger render={<button type="button" aria-label="查看任务列表" className="inline-flex shrink-0 items-center gap-[5px] rounded-[var(--app-radius)] px-2 py-1 text-[length:var(--app-font-size-control)] hover:bg-[var(--app-hover)]"><ListTodo size={14} />任务列表<ChevronDown size={12} /></button>} />
-    <PopoverContent side="bottom" align="end" className="flex w-[400px] max-w-[calc(100vw-20px)] flex-col overflow-hidden rounded-[var(--app-radius-large)] border border-[var(--app-border)] bg-[var(--app-panel)] text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] shadow-lg">
+    <PopoverTrigger render={<button type="button" aria-label="查看任务列表" data-open={open && active} className="group inline-flex h-[26px] shrink-0 items-center gap-[5px] rounded-[var(--app-radius)] border border-transparent px-2 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)] transition-[background-color,border-color,color,transform] duration-150 hover:bg-[var(--app-hover)] hover:text-[var(--app-foreground)] active:scale-[0.97] data-[open=true]:border-[var(--app-border)] data-[open=true]:bg-[var(--app-hover)] data-[open=true]:text-[var(--app-foreground)]"><ListTodo size={14} />任务列表<ChevronDown className="transition-transform duration-150 group-data-[open=true]:rotate-180 motion-reduce:transition-none" size={13} /></button>} />
+    <PopoverContent side="bottom" align="end" sideOffset={6} className={`flex ${isCompactEmpty ? "w-[264px]" : "w-[min(340px,calc(100vw-24px))]"} flex-col overflow-hidden text-[length:var(--app-font-size-control)]`}>
       <header className="flex items-center gap-2 border-b border-[var(--app-border)] px-3 py-2"><strong className="flex-1 font-medium">任务列表</strong><button type="button" className={linkClass} onClick={() => openSidebar()}><PanelRightOpen size={14} />在侧边打开</button></header>
       <div className="flex max-h-[min(480px,65vh)] min-h-0 flex-col"><TaskRows agentClient={agentClient} data={data} onSelect={task => openSidebar(task.id)} /></div>
     </PopoverContent>

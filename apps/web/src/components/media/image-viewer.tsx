@@ -1,7 +1,6 @@
-import { LoadingState } from "@/shared/ui/loading.js";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, LoadingState } from "@agent/ui";
 import { ImageIcon } from "lucide-react";
 import { useEffect, useRef, useState, type WheelEvent } from "react";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/shared/ui/dialog.js";
 import { cn } from "../../lib/cn.js";
 import { svgDataUrl } from "../../lib/svg-image.js";
 import { ImagePreviewViewer } from "./image-preview-viewer.js";

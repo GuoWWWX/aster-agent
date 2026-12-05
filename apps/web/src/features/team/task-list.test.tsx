@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { TaskListLauncher, TaskListWorkspace } from "./task-context-directory.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 let root: Root | null = null;

@@ -22,6 +22,7 @@ export function QueryTextarea({ query, references = [], onReferenceDelete, rende
     if (previous !== undefined && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
     else highlights.push({ ...range });
   }
+  const hasHighlights = highlights.length > 0;
   const syncMirror = useCallback((): void => {
     const input = textareaRef.current;
     const mirror = mirrorRef.current;
@@ -36,11 +37,11 @@ export function QueryTextarea({ query, references = [], onReferenceDelete, rende
   });
   useLayoutEffect(() => {
     const input = textareaRef.current;
-    if (input === null) return;
+    if (!hasHighlights || input === null) return;
     const observer = new ResizeObserver(syncMirror);
     observer.observe(input);
     return () => observer.disconnect();
-  }, [textareaRef, syncMirror]);
+  }, [hasHighlights, textareaRef, syncMirror]);
   return <div className="relative">
     {highlights.length === 0 ? null : <div aria-hidden="true" ref={mirrorRef}
       className="pointer-events-none absolute left-0 top-0 overflow-hidden whitespace-pre-wrap break-words px-3 pt-2.5 pb-[5px] text-[length:var(--app-font-size-body)] leading-[18px] text-[var(--app-foreground)]">

@@ -8,8 +8,12 @@ export function htmlPreviewDocument(source: string, id: string): string {
     if (window.parent === window) return;
     const id = ${JSON.stringify(id)};
     const maxHeight = ${HTML_PREVIEW_MAX_HEIGHT};
-    let timer = 0, lastHeight = 0, viewportHeight = innerHeight, viewportWidth = innerWidth, fittedOverflow = null;
-    const schedule = () => { clearTimeout(timer); timer = setTimeout(measure, 50); };
+    let timer = 0, lastHeight = 0, viewportHeight = innerHeight, viewportWidth = innerWidth, fittedOverflow = null, resizing = false, pendingMeasure = false;
+    const schedule = () => {
+      if (resizing) { pendingMeasure = true; clearTimeout(timer); timer = 0; return; }
+      clearTimeout(timer);
+      timer = setTimeout(measure, 50);
+    };
     function measure() {
       const body = document.body, root = document.documentElement;
       if (!body || innerWidth === 0 || root.getBoundingClientRect().width === 0) return;
@@ -60,6 +64,15 @@ export function htmlPreviewDocument(source: string, id: string): string {
       window.addEventListener('message', event => {
         if (event.source !== window.parent || event.data?.id !== id) return;
         if (event.data.type === 'html-preview.measure') schedule();
+        if (event.data.type === 'html-preview.resizing') {
+          resizing = event.data.active === true;
+          if (!resizing && pendingMeasure) {
+            pendingMeasure = false;
+            clearTimeout(timer);
+            timer = 0;
+            measure();
+          }
+        }
         if (event.data.type === 'html-preview.theme' && (event.data.theme === 'light' || event.data.theme === 'dark')) {
           const root = document.documentElement;
           root.style.colorScheme = event.data.theme;

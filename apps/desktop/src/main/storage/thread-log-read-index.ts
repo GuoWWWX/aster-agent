@@ -8,8 +8,14 @@ export type ThreadLogReadIndexes = {
   timeline: ThreadLogTimelineIndex;
   context: ThreadLogContextIndex;
 };
+export type ThreadLogReadPriority = "high" | "low";
+
 export interface ThreadLogReadIndexLoader {
-  read(log: ThreadLog, conversationId: string): Promise<ThreadLogReadIndexes | null>;
+  read(
+    log: ThreadLog,
+    conversationId: string,
+    options?: { priority?: ThreadLogReadPriority },
+  ): Promise<ThreadLogReadIndexes | null>;
 }
 
 /** One canonical scan builds both body-free read indexes in the worker. */

@@ -8,6 +8,13 @@ import type {
   TeamInstanceView,
   TeamWorkItemView,
 } from "@agent/protocol";
+import {
+  classifyConversationMode,
+  isDirectTeamMemberSession,
+  isManagedTeamWorkItemSession,
+  isRootUserConversation,
+  resolveConversationRootId,
+} from "./conversation-mode.js";
 
 export type ProjectSession = {
   coordinationTeamInstanceId?: string | undefined;
@@ -83,15 +90,16 @@ export function aggregateSideConversationState(
   const sideConversationsByParent = new Map<string, ProjectSession[]>();
   const sessionsById = new Map(sessions.map((session) => [session.id, session]));
   for (const session of sessions) {
-    if (session.threadKind === "agent" && session.teamId !== null && session.teamWorkItemId == null
-      && session.parentConversationId !== null && sessionsById.get(session.parentConversationId)?.threadKind === "team_lead") continue;
-    const rootId = session.teamWorkItemId !== null && session.teamWorkItemId !== undefined
+    if (
+      !isManagedTeamWorkItemSession(session)
+      && isDirectTeamMemberSession(session, { sessionsById })
+    ) continue;
+    const rootId = isManagedTeamWorkItemSession(session)
       ? resolveConversationRootId(session, sessionsById)
       : session.parentConversationId;
     if (
       rootId === null
-      || (session.threadKind !== "agent"
-        && (session.teamWorkItemId === null || session.teamWorkItemId === undefined))
+      || (session.threadKind !== "agent" && !isManagedTeamWorkItemSession(session))
     ) continue;
     const siblings = sideConversationsByParent.get(rootId) ?? [];
     siblings.push(session);
@@ -120,25 +128,24 @@ export function getSessionFamilyResultIds(
   sessionId: string,
 ): string[] {
   const selected = sessions.find((session) => session.id === sessionId);
+  const sessionsById = new Map(sessions.map((session) => [session.id, session]));
   if (
     selected === undefined
     || selected.threadKind === "subagent"
     || selected.threadKind === "team_lead"
-    || (selected.threadKind === "agent" && selected.teamId !== null && sessions.some(parent => parent.id === selected.parentConversationId && parent.threadKind === "team_lead"))
-    || (selected.teamWorkItemId !== null && selected.teamWorkItemId !== undefined)
+    || isDirectTeamMemberSession(selected, { sessionsById })
+    || isManagedTeamWorkItemSession(selected)
   ) return [sessionId];
   const parentId = selected.parentConversationId ?? selected.id;
-  const sessionsById = new Map(sessions.map((session) => [session.id, session]));
   return sessions.flatMap((session) => {
     const isOrdinaryResultGroupMember = session.id === parentId
       || (
         session.parentConversationId === parentId
         && session.threadKind === "agent"
-        && (session.teamWorkItemId === null || session.teamWorkItemId === undefined)
+        && !isManagedTeamWorkItemSession(session)
       );
     const isManagedTeamConversation = selected.id === parentId
-      && session.teamWorkItemId !== null
-      && session.teamWorkItemId !== undefined
+      && isManagedTeamWorkItemSession(session)
       && resolveConversationRootId(session, sessionsById) === parentId;
     return isOrdinaryResultGroupMember || isManagedTeamConversation ? [session.id] : [];
   });
@@ -178,9 +185,7 @@ export function getProjectSessions(
     sessions.filter(
       (session) =>
         !session.isArchived
-        && session.coordinationTeamInstanceId === undefined
-        && session.parentConversationId === null
-        && session.threadKind === "agent"
+        && isRootUserConversation(session)
         && session.projectId === projectId,
     ),
   );
@@ -193,9 +198,7 @@ export function getTemporarySessions(
     sessions.filter(
       (session) =>
         !session.isArchived
-        && session.coordinationTeamInstanceId === undefined
-        && session.parentConversationId === null
-        && session.threadKind === "agent"
+        && isRootUserConversation(session)
         && session.projectId === null,
     ),
   );
@@ -208,9 +211,7 @@ export function getPinnedSessions(
     sessions.filter(
       (session) =>
         !session.isArchived
-        && session.coordinationTeamInstanceId === undefined
-        && session.parentConversationId === null
-        && session.threadKind === "agent"
+        && isRootUserConversation(session)
         && session.isPinned,
     ),
   );
@@ -226,6 +227,27 @@ export function getSubagentSessions(
       && session.parentConversationId === parentConversationId
       && session.threadKind === "subagent",
   );
+}
+
+/** Groups ordinary non-archived side conversations under their owning parent conversation. */
+export function groupSideConversationsByParent(
+  sessions: readonly ProjectSession[],
+): Map<string, ProjectSession[]> {
+  const grouped = new Map<string, ProjectSession[]>();
+  const sessionsById = new Map(sessions.map((session) => [session.id, session]));
+  for (const session of sessions) {
+    if (
+      session.isArchived
+      || session.parentConversationId === null
+      || classifyConversationMode(session, { sessionsById }) !== "side"
+    ) {
+      continue;
+    }
+    const children = grouped.get(session.parentConversationId) ?? [];
+    children.push(session);
+    grouped.set(session.parentConversationId, children);
+  }
+  return grouped;
 }
 
 export function groupSubagentSessionsByParent(
@@ -253,7 +275,7 @@ export function groupSubagentSessionsByParent(
   }
   for (const session of sessions) {
     if (session.parentConversationId === null || session.isArchived) continue;
-    if (session.teamWorkItemId !== null && session.teamWorkItemId !== undefined) {
+    if (isManagedTeamWorkItemSession(session)) {
       const rootId = resolveConversationRootId(session, sessionsById);
       if (rootId === null) continue;
       const visibleParticipants = conversationParticipantsBySource.get(rootId);
@@ -390,29 +412,12 @@ export function getTeamSharedMemberSession(
   return null;
 }
 
-function resolveConversationRootId(
-  session: ProjectSession,
-  sessionsById: ReadonlyMap<string, ProjectSession>,
-): string | null {
-  let current = session;
-  const visited = new Set<string>();
-  while (current.parentConversationId !== null) {
-    if (visited.has(current.id)) return null;
-    visited.add(current.id);
-    const parent = sessionsById.get(current.parentConversationId);
-    if (parent === undefined) return null;
-    current = parent;
-  }
-  return current.threadKind === "agent" ? current.id : null;
-}
-
 export function getArchivedSessions(
   sessions: readonly ProjectSession[],
 ): ProjectSession[] {
   return sortPinnedSessions(
     sessions.filter(
-      (session) => session.isArchived && session.parentConversationId === null
-        && session.threadKind === "agent" && session.coordinationTeamInstanceId === undefined,
+      (session) => session.isArchived && isRootUserConversation(session),
     ),
   );
 }

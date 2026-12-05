@@ -22,7 +22,7 @@ import { MockAgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import type { ProjectSession } from "../projects/project-session-model.js";
 import { ConversationWorkspace, WorkspaceContent } from "./workspace-content.js";
 import { ConversationWorkProvider } from "./conversation-work-state.js";

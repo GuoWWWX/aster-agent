@@ -1,24 +1,17 @@
-import { Eye, Palette, PanelRight, RefreshCw, Type } from "lucide-react";
+import { Eye, PanelRight, RefreshCw, Type } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { MermaidAppearanceSettings } from "./mermaid-theme-settings.js";
 import { type ReactElement } from "react";
 import { DEFAULT_APPLICATION_SETTINGS } from "@agent/protocol";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/shared/ui/select.js";
-import { useWorkbenchUiStore, type ThemeMode } from "../../../stores/workbench-ui-store.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
+import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {
   SettingsCategoryHeading,
   SettingsConfigurationCard,
 } from "../components/settings-configuration-card.js";
+import { AppearanceThemeSection } from "./appearance-theme-section.js";
 
 export function AppearanceSettings(): ReactElement {
-  const setThemeMode = useWorkbenchUiStore((state) => state.setThemeMode);
-  const themeMode = useWorkbenchUiStore((state) => state.themeMode);
   const uiFontSize = useWorkbenchUiStore((state) => state.uiFontSize);
   const chatFontSize = useWorkbenchUiStore((state) => state.chatFontSize);
   const codeFontSize = useWorkbenchUiStore((state) => state.codeFontSize);
@@ -32,15 +25,7 @@ export function AppearanceSettings(): ReactElement {
 
   return (
     <SettingsSectionHeader eyebrow="应用界面" title="外观">
-      <section className="settings-general-category" aria-labelledby="theme-heading">
-        <SettingsCategoryHeading id="theme-heading" icon={Palette}>主题</SettingsCategoryHeading>
-        <SettingsConfigurationCard>
-        <div className="flex flex-wrap gap-[5px]" role="group" aria-label="主题">
-          <ThemeButton mode="light" selected={themeMode} onSelect={setThemeMode} label="浅色" />
-          <ThemeButton mode="dark" selected={themeMode} onSelect={setThemeMode} label="深色" />
-        </div>
-        </SettingsConfigurationCard>
-      </section>
+      <AppearanceThemeSection />
 
       <MermaidAppearanceSettings />
 
@@ -100,34 +85,5 @@ export function AppearanceSettings(): ReactElement {
         </SettingsConfigurationCard>
       </section>
     </SettingsSectionHeader>
-  );
-}
-
-function ThemeButton({
-  label,
-  mode,
-  onSelect,
-  selected,
-}: {
-  label: string;
-  mode: ThemeMode;
-  onSelect: (mode: ThemeMode) => void;
-  selected: ThemeMode;
-}): ReactElement {
-  return (
-    <button
-      aria-pressed={selected === mode}
-      className="w-44 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-3 text-left text-[length:var(--app-font-size-body)] aria-pressed:border-[var(--app-selection-border)] aria-pressed:bg-[var(--app-selection)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)]"
-      type="button"
-      onClick={() => onSelect(mode)}
-    >
-      <span aria-hidden="true" className={`mb-3 flex h-20 overflow-hidden rounded-[var(--app-radius-small)] border ${mode === "light" ? "border-[#dedede] bg-[#ffffff]" : "border-[#393b40] bg-[#202020]"}`}>
-        <span className={`w-1/3 border-r ${mode === "light" ? "border-[#dedede] bg-[#f5f5f5]" : "border-[#393b40] bg-[#282828]"}`} />
-        <span className="flex flex-1 flex-col gap-2 p-3">
-          {[0, 1, 2].map((line) => <span key={line} className={`h-1.5 rounded-sm ${mode === "light" ? "bg-[#dedede]" : "bg-[#393b40]"}`} />)}
-        </span>
-      </span>
-      {label}
-    </button>
   );
 }

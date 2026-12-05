@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mcpServerConfigurationSchema, saveModelConfigurationInputSchema } from "@agent/protocol";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
@@ -228,10 +228,21 @@ describe("SettingsWorkspace", () => {
     expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toEqual(["Agent 与团队"]);
     expect(useWorkbenchUiStore.getState().settingsSection).toBe("general");
     expect(container.querySelector(".settings-section__header h2")?.textContent).toBe("常规设置");
+    const clearButton = container.querySelector<HTMLButtonElement>('button[aria-label="清空设置搜索"]');
+    expect(clearButton).not.toBeNull();
+    act(() => {
+      clearButton?.click();
+    });
+    expect(search?.value).toBe("");
+    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
     searchFor("没有此分区");
     expect(container.querySelector('.settings-navigation [role="status"]')?.textContent).toBe("无匹配的设置");
-    searchFor("");
-    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(14);
+    act(() => {
+      search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(search?.value).toBe("");
+    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
+    expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toContain("插件");
     expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toContain("关于");
     expect(useWorkbenchUiStore.getState().settingsSection).toBe("general");
   });
@@ -263,7 +274,7 @@ describe("SettingsWorkspace", () => {
       searchFor("API KEY");
       expect(container.querySelector('[aria-label="模型配置：API Key"]')).not.toBeNull();
       searchFor("");
-      expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(14);
+      expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
     }

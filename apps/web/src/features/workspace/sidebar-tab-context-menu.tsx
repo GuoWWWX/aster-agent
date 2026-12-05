@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import type { ReactElement } from "react";
-import { MenuItem, PointMenu } from "@/shared/ui/menu.js";
+import { MenuItem, PointMenu } from "@agent/ui";
 import type { SidebarTab, TabContextMenuState } from "./sidebar-workspace-types.js";
 
 export function SidebarTabContextMenu({

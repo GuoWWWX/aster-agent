@@ -1,8 +1,7 @@
 import type { ConversationPermissionMode } from "@agent/protocol";
 import { ClipboardList, Hand, ShieldCheck, ShieldAlert } from "lucide-react";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/shared/ui/select.js";
-import { TooltipAnchor } from "@/shared/ui/tooltip.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, TooltipAnchor } from "@agent/ui";
 
 const modes = {
   read_only: { label: "规划", description: "只读分析与规划，不修改文件或执行写入操作。", icon: ClipboardList, color: "text-[var(--app-accent)]!" },
@@ -25,7 +24,7 @@ export function ConversationPermissionSelect({ value, disabled, deferred, onChan
         <Icon aria-hidden="true" size={16} />
       </SelectTrigger>
     </TooltipAnchor>
-    <SelectContent align="start" className="w-[300px] max-w-[calc(100vw-20px)]" side="top">
+    <SelectContent align="start" className="w-[288px] max-w-[calc(100vw-24px)]" side="top">
       {(["request_approval", "auto_review", "full_access"] as const).map(mode => {
         const option = modes[mode]; const ModeIcon = option.icon;
         return <SelectItem key={mode} value={mode} className="h-auto min-h-12 py-2"><span className={`flex items-center gap-2 ${option.color}`}>

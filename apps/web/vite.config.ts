@@ -19,12 +19,30 @@ export default defineConfig({
     },
   },
   resolve: {
-    alias: {
-      "@": fileURLToPath(new URL("./src", import.meta.url)),
-      "@agent/protocol": fileURLToPath(
-        new URL("../../packages/protocol/src/index.ts", import.meta.url),
-      ),
-    },
+    alias: [
+      {
+        find: "@",
+        replacement: fileURLToPath(new URL("./src", import.meta.url)),
+      },
+      {
+        find: "@agent/protocol",
+        replacement: fileURLToPath(
+          new URL("../../packages/protocol/src/index.ts", import.meta.url),
+        ),
+      },
+      {
+        find: /^@agent\/ui$/,
+        replacement: fileURLToPath(
+          new URL("../../packages/ui/src/index.ts", import.meta.url),
+        ),
+      },
+      {
+        find: /^@agent\/ui\/styles\/(.*)$/,
+        replacement: fileURLToPath(
+          new URL("../../packages/ui/src/styles/$1", import.meta.url),
+        ),
+      },
+    ],
   },
   server: {
     host: "127.0.0.1",

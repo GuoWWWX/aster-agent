@@ -32,8 +32,8 @@ export class NativeOverlayController {
     this.parentContents.on("did-create-window", this.attachOverlay);
     this.parentContents.on("did-start-navigation", this.releaseDocumentOverlay);
     this.parentContents.on("zoom-changed", this.synchronize);
-    parentWindow.on("move", this.synchronize);
-    parentWindow.on("resize", this.synchronize);
+    parentWindow.on("move", this.synchronizeParentGeometry);
+    parentWindow.on("resize", this.synchronizeParentGeometry);
     parentWindow.on("show", this.synchronize);
     parentWindow.on("hide", this.synchronize);
     parentWindow.on("minimize", this.synchronize);
@@ -80,8 +80,8 @@ export class NativeOverlayController {
     ipcMain.removeListener(NATIVE_OVERLAY_CHANNEL, this.receiveRegions);
     app.removeListener("before-quit", this.dispose);
     this.parentWindow.removeListener("closed", this.dispose);
-    this.parentWindow.removeListener("move", this.synchronize);
-    this.parentWindow.removeListener("resize", this.synchronize);
+    this.parentWindow.removeListener("move", this.synchronizeParentGeometry);
+    this.parentWindow.removeListener("resize", this.synchronizeParentGeometry);
     this.parentWindow.removeListener("show", this.synchronize);
     this.parentWindow.removeListener("hide", this.synchronize);
     this.parentWindow.removeListener("minimize", this.synchronize);
@@ -239,6 +239,11 @@ export class NativeOverlayController {
     this.tooltipPointerIgnored = undefined;
     this.lastTooltipPointer = undefined;
   }
+
+  private readonly synchronizeParentGeometry = (): void => {
+    if (!this.visible) return;
+    this.synchronize();
+  };
 
   private readonly synchronize = (): void => {
     const window = this.overlayWindow;

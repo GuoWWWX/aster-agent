@@ -4,7 +4,7 @@ import { conversationIdSchema, type ConversationMessageItem, type ConversationSu
 import { UserMessageContent } from "../chat/user-message-content.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
-import { TooltipAnchor } from "@/shared/ui/tooltip.js";
+import { TooltipAnchor } from "@agent/ui";
 import { AgentAvatar, SubagentAvatar } from "./agent-avatar.js";
 
 const receiptPrefix = "[Team group request receipt | reference data]\n";

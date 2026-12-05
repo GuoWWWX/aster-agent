@@ -1,8 +1,9 @@
-import { FileText, Globe2, ListTodo, MessageSquarePlus, SquareCheckBig, Terminal, UsersRound, X } from "lucide-react";
+import { FileText, Globe2, ListTodo, MessageSquarePlus, Puzzle, SquareCheckBig, Terminal, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, type ReactElement, type MouseEvent } from "react";
 import type { TeamInstanceView } from "@agent/protocol";
+import { useWorkspaceTabExtensions } from "@/shared/extensions/index.js";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
-import { TooltipAnchor } from "@/shared/ui/tooltip.js";
+import { TooltipAnchor } from "@agent/ui";
 import { useTabReorder } from "@/shared/ui/use-tab-reorder.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { conversationIdentity } from "../chat/conversation-identity.js";
@@ -31,6 +32,7 @@ export function SidebarWorkspaceTabs({
   onMove: (source: string, target: string, side: "before" | "after") => void;
 }): ReactElement {
   const agentProfiles = useAgentDirectoryStore(state => state.agents);
+  const extensionTabs = useWorkspaceTabExtensions();
   const reorderTabProps = useTabReorder(onMove);
   const workspaceTabsRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -102,6 +104,9 @@ export function SidebarWorkspaceTabs({
                 <Globe2 aria-hidden="true" size={14} />
               ) : tab.kind === "group-details" ? (
                 <UsersRound aria-hidden="true" size={14} />
+              ) : tab.kind === "extension-tab" ? (
+                extensionTabs.find((candidate) => candidate.id === tab.extensionTabId)?.icon
+                  ?? <Puzzle aria-hidden="true" size={14} />
               ) : tab.kind === "agent-prompt" ? (
                 <FileText aria-hidden="true" size={14} />
               ) : (

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationContextUsage, type ConversationRunEvent } from "@agent/protocol";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import type { AgentClient } from "../../runtime/agent-client.js";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";

@@ -1,20 +1,37 @@
 // @vitest-environment jsdom
 
+import type { NativeOverlayResizePointer, NativeOverlayTooltipPointer } from "@agent/protocol";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  TooltipAnchor,
+  TooltipProvider,
+} from "@agent/ui";
 import { act, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { NativeOverlayResizePointer, NativeOverlayTooltipPointer } from "@agent/protocol";
 
 import { emitLivePanelResize } from "../../components/layout/live-panel-resize.js";
-import { Dialog, DialogContent, DialogTitle } from "./dialog.js";
-import { NativeOverlayProvider, useNativeOverlayContainer } from "./native-overlay-provider.js";
-import { Popover, PopoverContent, PopoverTrigger } from "./popover.js";
-import { TooltipAnchor, TooltipProvider } from "./tooltip.js";
+import {
+  resetNativeBrowserSurfacesForTest,
+  setNativeBrowserSurfaceVisible,
+} from "./native-browser-surface.js";
+import {
+  NativeOverlayProvider,
+  useNativeOverlayContainer,
+  type NativeOverlayActivation,
+} from "./native-overlay-provider.js";
 
 let root: Root;
 let host: Window;
 let mount: HTMLElement;
+let openSpy: ReturnType<typeof vi.spyOn>;
+let closeSpy: ReturnType<typeof vi.spyOn>;
 const update = vi.fn();
 let parentFocus: () => void;
 let resizePointer: (pointer: NativeOverlayResizePointer) => void;
@@ -30,14 +47,16 @@ beforeEach(() => {
   document.body.append(iframe);
   host = iframe.contentWindow!;
   host.document.body.innerHTML = '<div id="overlay-root"></div>';
-  Object.assign(host, { nativeOverlay: {
-    update,
-    onParentFocus: (listener: () => void) => { parentFocus = listener; return vi.fn(); },
-    onResizePointer: (listener: typeof resizePointer) => { resizePointer = listener; return vi.fn(); },
-    onTooltipPointer: (listener: typeof tooltipPointer) => { tooltipPointer = listener; return vi.fn(); },
-  } });
-  vi.spyOn(host, "close").mockImplementation(() => undefined);
-  vi.spyOn(window, "open").mockReturnValue(host);
+  Object.assign(host, {
+    nativeOverlay: {
+      update,
+      onParentFocus: (listener: () => void) => { parentFocus = listener; return vi.fn(); },
+      onResizePointer: (listener: typeof resizePointer) => { resizePointer = listener; return vi.fn(); },
+      onTooltipPointer: (listener: typeof tooltipPointer) => { tooltipPointer = listener; return vi.fn(); },
+    },
+  });
+  closeSpy = vi.spyOn(host, "close").mockImplementation(() => undefined);
+  openSpy = vi.spyOn(window, "open").mockReturnValue(host);
   vi.stubGlobal("agentDesktop", {});
   mount = document.createElement("div");
   document.body.append(mount);
@@ -47,14 +66,26 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  resetNativeBrowserSurfacesForTest();
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-function Popup(): ReactElement {
+function Popup({ open = true }: { open?: boolean }): ReactElement {
   const container = useNativeOverlayContainer();
-  return <>{container === undefined ? null : createPortal(<div data-native-view-overlay="" role="dialog">Actual popup</div>, container)}</>;
+  if (!open || container === undefined) return <></>;
+  return <>{createPortal(<div data-native-view-overlay="" role="dialog">Actual popup</div>, container)}</>;
+}
+
+function ContainerProbe({
+  onContainer,
+}: {
+  onContainer: (container: HTMLElement | undefined) => void;
+}): ReactElement {
+  const container = useNativeOverlayContainer();
+  onContainer(container);
+  return <></>;
 }
 
 async function flush(): Promise<void> {
@@ -63,10 +94,20 @@ async function flush(): Promise<void> {
   });
 }
 
-async function ready(): Promise<HTMLElement> {
-  act(() => root.render(<NativeOverlayProvider><Popup /></NativeOverlayProvider>));
-  await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)); });
-  act(() => { window.dispatchEvent(new MessageEvent("message", { data: "aster:native-overlay-ready", origin: location.origin, source: host })); });
+function dispatchReady(): void {
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", {
+      data: "aster:native-overlay-ready",
+      origin: location.origin,
+      source: host,
+    }));
+  });
+}
+
+async function ready(activation: NativeOverlayActivation = "always"): Promise<HTMLElement> {
+  act(() => root.render(<NativeOverlayProvider activation={activation}><Popup /></NativeOverlayProvider>));
+  await flush();
+  dispatchReady();
   const popup = host.document.querySelector<HTMLElement>("[data-native-view-overlay]")!;
   vi.spyOn(popup, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 80, 300, 200));
   await flush();
@@ -144,13 +185,19 @@ it("preserves outside gesture targets and dismisses when focus returns from the 
 
 it("toggles a tooltip-wrapped popover with each first click and lets an outside button execute once", async () => {
   const outside = vi.fn();
-  act(() => root.render(<NativeOverlayProvider><TooltipProvider>
-    <Popover><TooltipAnchor content="查看子代理"><PopoverTrigger>Agent 0</PopoverTrigger></TooltipAnchor>
-      <PopoverContent>暂无子代理</PopoverContent>
-    </Popover><button onClick={outside}>其他操作</button>
-  </TooltipProvider></NativeOverlayProvider>));
+  act(() => root.render(
+    <NativeOverlayProvider activation="always">
+      <TooltipProvider>
+        <Popover>
+          <TooltipAnchor content="查看子代理"><PopoverTrigger>Agent 0</PopoverTrigger></TooltipAnchor>
+          <PopoverContent>暂无子代理</PopoverContent>
+        </Popover>
+        <button onClick={outside}>其他操作</button>
+      </TooltipProvider>
+    </NativeOverlayProvider>,
+  ));
   await flush();
-  act(() => { window.dispatchEvent(new MessageEvent("message", { data: "aster:native-overlay-ready", origin: location.origin, source: host })); });
+  dispatchReady();
   const trigger = mount.querySelector("button")!;
   const click = (button: HTMLButtonElement): void => {
     act(() => {
@@ -162,13 +209,17 @@ it("toggles a tooltip-wrapped popover with each first click and lets an outside 
   };
   for (let cycle = 0; cycle < 5; cycle++) {
     act(() => { trigger.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); });
-    click(trigger); await flush();
+    click(trigger);
+    await flush();
     expect(host.document.querySelector('[role="dialog"]')?.textContent).toBe("暂无子代理");
-    click(trigger); await flush();
+    click(trigger);
+    await flush();
     expect(host.document.querySelector('[role="dialog"]')).toBeNull();
   }
-  click(trigger); await flush();
-  click(mount.querySelectorAll("button")[1]!); await flush();
+  click(trigger);
+  await flush();
+  click(mount.querySelectorAll("button")[1]!);
+  await flush();
   expect(outside).toHaveBeenCalledOnce();
   expect(host.document.querySelector('[role="dialog"]')).toBeNull();
   expect(host.document.querySelector('[role="tooltip"]')).toBeNull();
@@ -202,73 +253,109 @@ it("relays every native drag movement without placing a full-window input layer 
 });
 
 it("ignores readiness messages from any other window", async () => {
-  act(() => root.render(<NativeOverlayProvider><Popup /></NativeOverlayProvider>));
-  await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)); });
-  act(() => { window.dispatchEvent(new MessageEvent("message", { data: "aster:native-overlay-ready", origin: location.origin, source: window })); });
+  act(() => root.render(<NativeOverlayProvider activation="always"><Popup /></NativeOverlayProvider>));
+  await flush();
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", {
+      data: "aster:native-overlay-ready",
+      origin: location.origin,
+      source: window,
+    }));
+  });
   expect(host.document.querySelector("[data-native-view-overlay]")).toBeNull();
   expect(update).not.toHaveBeenCalled();
 });
 
 it("keeps existing stylesheets mounted when a dropdown adds a scroll-lock style", async () => {
-  const theme = document.createElement("style"); theme.dataset.testTheme = ""; theme.textContent = ".themed { color: red }";
+  const theme = document.createElement("style");
+  theme.dataset.testTheme = "";
+  theme.textContent = ".themed { color: red }";
   document.head.append(theme);
   try {
     await ready();
-    const original = host.document.head.querySelector('[data-test-theme]');
-    const lock = document.createElement("style"); lock.dataset.testLock = ""; lock.textContent = "body { overflow: hidden }";
-    document.head.append(lock); await flush();
-    expect(host.document.head.querySelector('[data-test-theme]')).toBe(original);
-    expect(host.document.head.querySelector('[data-test-lock]')).not.toBeNull();
-    lock.remove(); await flush();
-    expect(host.document.head.querySelector('[data-test-theme]')).toBe(original);
-    expect(host.document.head.querySelector('[data-test-lock]')).toBeNull();
-  } finally { theme.remove(); }
+    const original = host.document.head.querySelector("[data-test-theme]");
+    const lock = document.createElement("style");
+    lock.dataset.testLock = "";
+    lock.textContent = "body { overflow: hidden }";
+    document.head.append(lock);
+    await flush();
+    expect(host.document.head.querySelector("[data-test-theme]")).toBe(original);
+    expect(host.document.head.querySelector("[data-test-lock]")).not.toBeNull();
+    lock.remove();
+    await flush();
+    expect(host.document.head.querySelector("[data-test-theme]")).toBe(original);
+    expect(host.document.head.querySelector("[data-test-lock]")).toBeNull();
+  } finally {
+    theme.remove();
+  }
 });
 
 it("updates changed theme CSS and preserves stylesheet cascade order", async () => {
-  const first = document.createElement("style"); first.dataset.testOrder = "first"; first.textContent = ".value { color: red }";
-  const second = document.createElement("style"); second.dataset.testOrder = "second"; second.textContent = ".value { color: blue }";
+  const first = document.createElement("style");
+  first.dataset.testOrder = "first";
+  first.textContent = ".value { color: red }";
+  const second = document.createElement("style");
+  second.dataset.testOrder = "second";
+  second.textContent = ".value { color: blue }";
   document.head.append(first, second);
   try {
     await ready();
     const secondCopy = host.document.head.querySelector('[data-test-order="second"]');
-    first.textContent = ".value { color: green }"; await flush();
+    first.textContent = ".value { color: green }";
+    await flush();
     expect(host.document.head.querySelector('[data-test-order="first"]')?.textContent).toContain("green");
     expect(host.document.head.querySelector('[data-test-order="second"]')).toBe(secondCopy);
-    document.head.insertBefore(second, first); await flush();
+    document.head.insertBefore(second, first);
+    await flush();
     expect([...host.document.head.querySelectorAll<HTMLElement>("[data-test-order]")].map((style) => style.dataset.testOrder)).toEqual(["second", "first"]);
     expect(host.document.head.querySelector('[data-test-order="second"]')).toBe(secondCopy);
     act(() => root.unmount());
     expect(host.document.head.querySelector("[data-test-order]")).toBeNull();
     root = createRoot(mount);
-  } finally { first.remove(); second.remove(); }
+  } finally {
+    first.remove();
+    second.remove();
+  }
 });
 
 it("clones only the new scroll-lock sheet with sixty existing theme sheets", async () => {
   const sheets = Array.from({ length: 60 }, (_, index) => {
-    const sheet = document.createElement("style"); sheet.textContent = `.theme-${index} { color: red }`; return sheet;
+    const sheet = document.createElement("style");
+    sheet.textContent = `.theme-${index} { color: red }`;
+    return sheet;
   });
   document.head.append(...sheets);
-  const lock = document.createElement("style"); lock.textContent = "body { overflow: hidden }";
+  const lock = document.createElement("style");
+  lock.textContent = "body { overflow: hidden }";
   try {
     await ready();
     const clone = vi.spyOn(Node.prototype, "cloneNode");
-    document.head.append(lock); await flush();
+    document.head.append(lock);
+    await flush();
     expect(clone).toHaveBeenCalledTimes(1);
-    lock.remove(); await flush();
+    lock.remove();
+    await flush();
     expect(clone).toHaveBeenCalledTimes(1);
-  } finally { lock.remove(); for (const sheet of sheets) sheet.remove(); }
+  } finally {
+    lock.remove();
+    for (const sheet of sheets) sheet.remove();
+  }
 });
 
 it("wraps Tab in both directions inside a native dialog", async () => {
-  act(() => root.render(<NativeOverlayProvider>
-    <Dialog open><DialogContent showCloseButton={false}><DialogTitle>Native dialog</DialogTitle>
-      <button id="first-native-control" type="button">First</button>
-      <button id="last-native-control" type="button">Last</button>
-    </DialogContent></Dialog>
-  </NativeOverlayProvider>));
+  act(() => root.render(
+    <NativeOverlayProvider activation="always">
+      <Dialog open>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>Native dialog</DialogTitle>
+          <button id="first-native-control" type="button">First</button>
+          <button id="last-native-control" type="button">Last</button>
+        </DialogContent>
+      </Dialog>
+    </NativeOverlayProvider>,
+  ));
   await flush();
-  act(() => { window.dispatchEvent(new MessageEvent("message", { data: "aster:native-overlay-ready", origin: location.origin, source: host })); });
+  dispatchReady();
   const first = host.document.getElementById("first-native-control")!;
   const last = host.document.getElementById("last-native-control")!;
   for (const button of [first, last]) {
@@ -283,4 +370,96 @@ it("wraps Tab in both directions inside a native dialog", async () => {
   act(() => { first.dispatchEvent(backward); });
   expect(backward.defaultPrevented).toBe(true);
   expect(host.document.activeElement).toBe(last);
+});
+
+it("defaults to on-demand activation without calling window.open while still tracking input modality", async () => {
+  let latestContainer: HTMLElement | undefined;
+  act(() => root.render(
+    <NativeOverlayProvider>
+      <Popup />
+      <ContainerProbe onContainer={(container) => { latestContainer = container; }} />
+    </NativeOverlayProvider>,
+  ));
+  await flush();
+
+  expect(openSpy).not.toHaveBeenCalled();
+  expect(latestContainer).toBeUndefined();
+  expect(document.documentElement.dataset.inputModality).toBe("pointer");
+  act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })); });
+  expect(document.documentElement.dataset.inputModality).toBe("keyboard");
+  act(() => { document.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+  expect(document.documentElement.dataset.inputModality).toBe("pointer");
+});
+
+it("activates on-demand when a browser surface becomes visible, keeps open overlays mounted on hide, and reuses the warm window", async () => {
+  const overlayRoot = host.document.getElementById("overlay-root")!;
+  const initialStyle = document.createElement("style");
+  initialStyle.dataset.testInitial = "";
+  initialStyle.textContent = ".initial { color: red }";
+  document.head.append(initialStyle);
+  const dormantStyle = document.createElement("style");
+  dormantStyle.dataset.testDormant = "";
+  dormantStyle.textContent = ".dormant { color: blue }";
+
+  let latestContainer: HTMLElement | undefined;
+  const renderApp = (open: boolean): void => {
+    act(() => root.render(
+      <NativeOverlayProvider>
+        <Popup open={open} />
+        <ContainerProbe onContainer={(container) => { latestContainer = container; }} />
+      </NativeOverlayProvider>,
+    ));
+  };
+
+  try {
+    renderApp(true);
+    await flush();
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(latestContainer).toBeUndefined();
+
+    act(() => { setNativeBrowserSurfaceVisible("b1", true); });
+    await flush();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(latestContainer).toBeUndefined();
+
+    dispatchReady();
+    expect(latestContainer).toBe(overlayRoot);
+    const popup = host.document.querySelector<HTMLElement>("[data-native-view-overlay]")!;
+    expect(popup).not.toBeNull();
+    vi.spyOn(popup, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 80, 300, 200));
+    await flush();
+    expect(host.document.head.querySelector("[data-test-initial]")).not.toBeNull();
+
+    // Hiding the browser surface while an overlay is open keeps container on #overlay-root.
+    act(() => { setNativeBrowserSurfaceVisible("b1", false); });
+    await flush();
+    expect(latestContainer).toBe(overlayRoot);
+    expect(host.document.querySelector("[data-native-view-overlay]")).toBe(popup);
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    // Closing the last overlay allows returning to same-document portals and entering dormant mode.
+    renderApp(false);
+    await flush();
+    expect(latestContainer).toBeUndefined();
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(host.document.head.querySelector("[data-test-initial]")).toBeNull();
+
+    document.head.append(dormantStyle);
+    await flush();
+    expect(host.document.head.querySelector("[data-test-dormant]")).toBeNull();
+
+    // Re-showing a browser surface reuses the warm window without calling window.open again.
+    act(() => { setNativeBrowserSurfaceVisible("b1", true); });
+    await flush();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(latestContainer).toBe(overlayRoot);
+    expect(host.document.head.querySelector("[data-test-dormant]")).not.toBeNull();
+
+    act(() => root.unmount());
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    root = createRoot(mount);
+  } finally {
+    initialStyle.remove();
+    dormantStyle.remove();
+  }
 });

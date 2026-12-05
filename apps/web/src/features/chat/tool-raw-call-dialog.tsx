@@ -1,7 +1,7 @@
 import type { ConversationToolItem } from "@agent/protocol";
 import { X } from "lucide-react";
 import { useRef, type ReactElement } from "react";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@agent/ui";
 import { createDiffPresentation, DiffView } from "../../components/diff/diff-view.js";
 import { useStreamingScroll } from "@/shared/ui/use-streaming-scroll.js";
 import { formatToolPayload } from "./tool-result-payload.js";

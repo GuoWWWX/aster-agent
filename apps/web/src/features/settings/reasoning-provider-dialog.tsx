@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactElement } from "react";
 import { Upload } from "lucide-react";
 import { modelReasoningProviderSchema, type ModelReasoningProvider } from "@agent/protocol";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@agent/ui";
 import { ProviderIconPicker, ProviderLogo } from "./provider-logo.js";
 import { REASONING_API_FORMATS } from "./model-reasoning-catalog-draft.js";
 

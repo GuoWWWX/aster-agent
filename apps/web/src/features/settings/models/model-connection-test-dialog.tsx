@@ -1,4 +1,4 @@
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/shared/ui/dialog.js";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@agent/ui";
 import { TestTube2, X } from "lucide-react";
 import { type ReactElement } from "react";
 import type { ModelSettingsController } from "./use-model-settings-controller.js";

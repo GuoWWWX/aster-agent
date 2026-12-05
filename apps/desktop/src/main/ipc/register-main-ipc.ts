@@ -34,8 +34,7 @@ import {
   conversationMessageSubmissionSchema,
   conversationPendingMessageListSchema,
   pendingConversationMessageReferenceIpcArgumentsSchema,
-  pluginCatalogEntrySchema,
-  pluginCatalogListSchema,
+  localControlStatusSchema,
   conversationReferenceIpcArgumentsSchema,
   conversationRunEventSchema,
   conversationStreamSubscriptionSchema,
@@ -58,7 +57,6 @@ import {
   runtimeInfoSchema,
   runtimePlatformSchema,
   runAcceptedSchema,
-  setPluginEnabledIpcArgumentsSchema,
   terminalSessionEventSchema,
   workspaceBrowserTabCloseRequestSchema,
   workspaceBrowserTabOpenedIpcArgumentsSchema,
@@ -93,6 +91,7 @@ import { registerTerminalSettingsHandlers, registerTerminalSessionHandlers } fro
 import { registerSkillDocumentHandlers } from "./skill-document-handlers.js";
 import { registerConfigurationWorkspaceHandlers } from "./configuration-workspace-handlers.js";
 import { registerAppUpdateHandlers } from "./app-update-handlers.js";
+import { registerPluginHandlers } from "./plugin-handlers.js";
 
 function getWindowState(window: BrowserWindow) {
   return windowStateSchema.parse({
@@ -146,6 +145,7 @@ export function registerMainIpcHandlers(
   getMainWindow: () => BrowserWindow | undefined,
   {
     appUpdates,
+    localControl,
     agentRuntime,
     scheduledTasks,
     applicationStorageLocation,
@@ -160,6 +160,7 @@ export function registerMainIpcHandlers(
     contextCompression,
     configurationWorkspaces,
     modelCatalog,
+    officeDocuments,
     pluginCatalog,
     database,
     eventProjector,
@@ -350,34 +351,22 @@ export function registerMainIpcHandlers(
     return backgroundCommandOutputSchema.parse(agentRuntime.readBackgroundCommand(input));
   });
 
-  ipcMain.handle(IPC_CHANNELS.pluginList, (event, ...args: unknown[]) => {
+  registerPluginHandlers({ ipcMain, getMainWindow }, { pluginCatalog });
+
+  ipcMain.handle(IPC_CHANNELS.localControlGetStatus, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     parseNoArguments(args);
-    return pluginCatalogListSchema.parse(pluginCatalog.list().map((plugin) => ({
-      contentHash: plugin.contentHash,
-      enabled: plugin.enabled,
-      id: plugin.id,
-      name: plugin.name,
-      updatedAt: plugin.updatedAt,
-      version: plugin.version,
-    })));
+    return localControlStatusSchema.parse(await localControl.getStatus());
   });
 
-  ipcMain.handle(IPC_CHANNELS.pluginSetEnabled, (event, ...args: unknown[]) => {
-    getTrustedWindow(event, getMainWindow);
-    const [input] = setPluginEnabledIpcArgumentsSchema.parse(args);
-    const plugin = pluginCatalog.setEnabled(input.pluginId, input.enabled);
-    return pluginCatalogEntrySchema.parse({
-      contentHash: plugin.contentHash,
-      enabled: plugin.enabled,
-      id: plugin.id,
-      name: plugin.name,
-      updatedAt: plugin.updatedAt,
-      version: plugin.version,
-    });
-  });
-
-  registerProjectHandlers({ ipcMain, getMainWindow }, { projectRegistry, tools });
+  registerProjectHandlers(
+    { ipcMain, getMainWindow },
+    {
+      ...(officeDocuments === undefined ? {} : { officeDocuments }),
+      projectRegistry,
+      tools,
+    },
+  );
 
   registerConversationCatalogHandlers({ ipcMain, getMainWindow }, { agentRuntime, conversationDeletion, conversationLifecycle, credentials, database, eventProjector, projectRegistry, threadLogLegacyImporter, teamWorkItems }, emitConversationRunEvent);
 
@@ -533,7 +522,10 @@ export function registerMainIpcHandlers(
     async (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = conversationTimelinePageIpcArgumentsSchema.parse(args);
-      await eventProjector.prepareTimeline(input.conversationId);
+      await eventProjector.prepareTimeline(input.conversationId, {
+        includeContext: false,
+        priority: "high",
+      });
       return conversationTimelinePageSchema.parse(eventProjector.listTimelinePage(input));
     },
   );

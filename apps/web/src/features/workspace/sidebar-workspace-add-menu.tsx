@@ -1,8 +1,7 @@
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/shared/ui/menu.js";
-import { FolderOpen, Globe2, Plus, SquareCheckBig, SquarePen, Terminal } from "lucide-react";
+import { IconButton, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Spinner } from "@agent/ui";
+import { FolderOpen, Globe2, Plus, Puzzle, SquareCheckBig, SquarePen, Terminal } from "lucide-react";
 import type { MouseEvent, ReactElement } from "react";
-import { IconButton } from "@/shared/ui/icon-button.js";
-import { Spinner } from "@/shared/ui/loading.js";
+import type { WorkspaceTabExtension } from "@/shared/extensions/index.js";
 
 export function SidebarWorkspaceAddMenu({
   hasActiveBrowser,
@@ -11,10 +10,12 @@ export function SidebarWorkspaceAddMenu({
   canOpenTerminal,
   canOpenBrowser,
   canCreateSideChat,
+  extensionTabs,
   isCreatingChat,
   menuOpen,
   onMenuOpenChange,
   onNativeAddMenu,
+  onOpenExtensionTab,
   onOpenGitReview,
   onOpenTerminal,
   onOpenBrowser,
@@ -27,10 +28,12 @@ export function SidebarWorkspaceAddMenu({
   canOpenTerminal: boolean;
   canOpenBrowser: boolean;
   canCreateSideChat: boolean;
+  extensionTabs?: readonly WorkspaceTabExtension[] | undefined;
   isCreatingChat: boolean;
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
   onNativeAddMenu: (event: MouseEvent<HTMLButtonElement>) => void;
+  onOpenExtensionTab?: ((tab: WorkspaceTabExtension) => void) | undefined;
   onOpenGitReview: () => void;
   onOpenTerminal: () => void;
   onOpenBrowser: () => void;
@@ -42,6 +45,7 @@ export function SidebarWorkspaceAddMenu({
       {hasActiveBrowser ? (
         <IconButton
           className="right-sidebar-workspace__add"
+          iconMotion="spin-cw"
           label="打开项目"
           size="compact"
           onClick={(event) => onNativeAddMenu(event)}
@@ -50,7 +54,7 @@ export function SidebarWorkspaceAddMenu({
         </IconButton>
       ) : (
         <Menu open={menuOpen} onOpenChange={onMenuOpenChange}>
-          <MenuTrigger render={<IconButton className="right-sidebar-workspace__add" label="打开项目" size="compact">
+          <MenuTrigger render={<IconButton className="right-sidebar-workspace__add" iconMotion="spin-cw" label="打开项目" size="compact">
               <Plus aria-hidden="true" size={16} />
             </IconButton>} />
           <MenuContent
@@ -101,6 +105,20 @@ export function SidebarWorkspaceAddMenu({
             )}
             侧边聊天
           </MenuItem>
+          {extensionTabs !== undefined && extensionTabs.length > 0 && onOpenExtensionTab !== undefined ? (
+            <>
+              <MenuSeparator />
+              {extensionTabs.map((extensionTab) => (
+                <MenuItem
+                  key={extensionTab.id}
+                  onClick={() => onOpenExtensionTab(extensionTab)}
+                >
+                  {extensionTab.icon ?? <Puzzle aria-hidden="true" size={15} />}
+                  {extensionTab.title}
+                </MenuItem>
+              ))}
+            </>
+          ) : null}
           </MenuContent>
         </Menu>
       )}

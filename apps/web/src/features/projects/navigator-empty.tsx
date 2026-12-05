@@ -1,6 +1,6 @@
 import { Folder } from "lucide-react";
 import type { ReactElement } from "react";
-import { LoadingState } from "@/shared/ui/loading.js";
+import { LoadingState } from "@agent/ui";
 
 export function NavigatorEmpty({
   actionLabel,

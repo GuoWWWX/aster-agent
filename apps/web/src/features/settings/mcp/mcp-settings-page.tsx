@@ -2,13 +2,7 @@ import { Database, Globe2, PlugZap, Terminal } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { type McpServerConfiguration, mcpServerConfigurationListSchema } from "@agent/protocol";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/shared/ui/select.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
 import { type AgentClient } from "../../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {

@@ -63,6 +63,7 @@ import type {
   RenameConversationInput,
   RenameProjectInput,
   ReadProjectFileInput,
+  ReadProjectOfficePreviewInput,
   ReadProjectPreviewImageInput,
   ReadConfigurationWorkspaceFileInput,
   ReorderConversationsInput,
@@ -86,12 +87,17 @@ import type {
   UpdateTeamWorkItemPermissionInput,
   AcceptTeamWorkItemInput,
   PluginCatalogEntry,
+  PluginMarketplaceItem,
+  CreatePluginTemplateInput,
+  InstallMarketplacePluginInput,
+  InstallPluginFromGithubInput,
   ManagedBrowserBoundsInput,
   ManagedBrowserCommandInput,
   ManagedBrowserNavigateInput,
   ManagedBrowserOpenInput,
   ManagedBrowserReferenceInput,
   SetPluginEnabledInput,
+  UninstallPluginInput,
   UpdatePendingConversationMessageInput,
   SetConversationArchivedInput,
   SetConversationModelSelectionInput,
@@ -343,8 +349,32 @@ export function createDesktopBridge(): DesktopBridge {
     listPlugins() {
       return invoke<PluginCatalogEntry[]>(IPC_CHANNELS.pluginList);
     },
+    listMarketplacePlugins() {
+      return invoke<PluginMarketplaceItem[]>(IPC_CHANNELS.pluginListMarketplace);
+    },
+    installMarketplacePlugin(input: InstallMarketplacePluginInput) {
+      return invoke<PluginCatalogEntry>(IPC_CHANNELS.pluginInstallMarketplace, input);
+    },
+    reloadPlugins() {
+      return invoke<PluginCatalogEntry[]>(IPC_CHANNELS.pluginReload);
+    },
     setPluginEnabled(input: SetPluginEnabledInput) {
       return invoke<PluginCatalogEntry>(IPC_CHANNELS.pluginSetEnabled, input);
+    },
+    async openPluginDirectory() {
+      await invoke<void>(IPC_CHANNELS.pluginOpenDirectory);
+    },
+    createPluginTemplate(input: CreatePluginTemplateInput) {
+      return invoke<PluginCatalogEntry>(IPC_CHANNELS.pluginCreateTemplate, input);
+    },
+    installPluginFromGithub(input: InstallPluginFromGithubInput) {
+      return invoke<PluginCatalogEntry>(IPC_CHANNELS.pluginInstallFromGithub, input);
+    },
+    async uninstallPlugin(input: UninstallPluginInput) {
+      await invoke<void>(IPC_CHANNELS.pluginUninstall, input);
+    },
+    getLocalControlStatus() {
+      return invoke<BridgeResult<"getLocalControlStatus">>(IPC_CHANNELS.localControlGetStatus);
     },
     getConversationTaskList(input: ConversationReferenceInput) {
       return invoke<ConversationTaskList | null>(
@@ -581,6 +611,12 @@ export function createDesktopBridge(): DesktopBridge {
       return invoke<BridgeResult<"readProjectPreviewImage">>(
         IPC_CHANNELS.projectReadPreviewImage,
         input
+      );
+    },
+    readProjectOfficePreview(input: ReadProjectOfficePreviewInput) {
+      return invoke<BridgeResult<"readProjectOfficePreview">>(
+        IPC_CHANNELS.projectReadOfficePreview,
+        input,
       );
     },
     readConfigurationWorkspaceFile(input: ReadConfigurationWorkspaceFileInput) {

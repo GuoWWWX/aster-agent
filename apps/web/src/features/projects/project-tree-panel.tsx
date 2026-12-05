@@ -1,5 +1,17 @@
-import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/shared/ui/menu.js";
-import { LoadingState, Spinner } from "@/shared/ui/loading.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  LoadingState,
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+  Spinner,
+  useLastOpenValue,
+} from "@agent/ui";
 import {
   ArrowDownAZ,
   ArrowDownUp,
@@ -25,11 +37,8 @@ import {
   type FormEvent,
   type ReactElement,
 } from "react";
-import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
-import { useLastOpenValue } from "@/shared/ui/use-last-open-value.js";
 import type { ProjectEntry } from "@agent/protocol";
 
-import { IconButton } from "@/shared/ui/icon-button.js";
 import { ProjectTreeNode } from "./project-tree-node.js";
 import {
   reorderProjectPaths,

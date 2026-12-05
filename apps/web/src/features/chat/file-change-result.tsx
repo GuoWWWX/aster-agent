@@ -2,7 +2,7 @@ import { Copy } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import { createDiffPresentation, DiffView, type DiffPresentation } from "../../components/diff/diff-view.js";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
-import { IconButton } from "@/shared/ui/icon-button.js";
+import { IconButton } from "@agent/ui";
 import { ToolErrorNotice, ToolResultNotice, copyTextWithFeedback } from "./tool-result-content.js";
 import { parseToolError } from "./tool-result-payload.js";
 import { fileNameFromPath } from "./workspace-tool-result-model.js";

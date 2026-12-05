@@ -38,6 +38,7 @@ export function useWorkspaceToolTabs(agentClient: AgentClient, activeTabId: stri
         || tab.kind === "task-list"
         || tab.kind === "conversation-review"
         || tab.kind === "group-details"
+        || tab.kind === "extension-tab"
         || tab.session === null
         || releasingToolTabIdsRef.current.has(tab.id)
       ) {

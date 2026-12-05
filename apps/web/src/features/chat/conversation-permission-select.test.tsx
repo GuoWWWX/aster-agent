@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
 import { ConversationPermissionSelect } from "./conversation-permission-select.js";
 

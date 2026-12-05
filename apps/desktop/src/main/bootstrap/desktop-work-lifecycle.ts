@@ -2,6 +2,7 @@ type DesktopWork = {
   agentRuntime: { stopAllRuns(): Promise<void> };
   scheduledTasks: { dispose(): void };
   managedBrowser: { dispose(): void };
+  mcpRuntime?: { dispose(): Promise<void> };
   htmlPreviews: { closeAll(): void };
   terminalSessions: { dispose(): Promise<void> };
   workspaceTerminalTabs: { dispose(): void };
@@ -14,6 +15,7 @@ export async function stopDesktopWork(services: DesktopWork): Promise<void> {
   const cleanups = [
     () => services.scheduledTasks.dispose(),
     () => services.agentRuntime.stopAllRuns(),
+    () => services.mcpRuntime?.dispose(),
     () => services.workspaceTerminalTabs.dispose(),
     () => services.workspaceBrowserTabs.dispose(),
     () => services.managedBrowser.dispose(),

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { rememberModelStatus } from "../../runtime/model-status-cache.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";

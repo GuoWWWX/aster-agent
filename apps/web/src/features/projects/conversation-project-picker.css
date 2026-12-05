@@ -3,10 +3,10 @@
   width: min(284px, calc(100vw - 16px));
   overflow: auto;
   max-height: var(--available-height);
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
-  background: var(--app-panel);
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+  border: 1px solid var(--app-popover-border);
+  border-radius: 10px;
+  background: var(--app-popover);
+  box-shadow: var(--app-shadow-popup);
   padding: 6px;
 }
 
@@ -46,6 +46,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.conversation-project-picker__trigger > svg:last-child {
+  transition: transform 150ms ease;
+}
+
+.conversation-project-picker__trigger[data-popup-open] > svg:last-child {
+  transform: rotate(180deg);
 }
 
 .conversation-project-picker__trigger > svg {

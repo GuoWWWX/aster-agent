@@ -5,12 +5,12 @@
   min-width: 0;
   flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
   background: var(--app-panel);
   color: var(--app-subtle-foreground);
-  padding: 0 8px;
+  padding: 0 5px 0 8px;
 }
 
 .app-search-field:focus-within {
@@ -39,10 +39,10 @@
   opacity: 1;
 }
 
-.app-search-field button {
+.app-search-field button:not([data-slot="icon-button"]) {
   display: grid;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   flex: 0 0 auto;
   place-items: center;
   border: 0;
@@ -53,12 +53,12 @@
   padding: 0;
 }
 
-.app-search-field button:hover {
+.app-search-field button:not([data-slot="icon-button"]):hover {
   background: var(--app-hover);
   color: var(--app-foreground);
 }
 
-.app-search-field button:focus-visible {
+.app-search-field button:not([data-slot="icon-button"]):focus-visible {
   outline: 2px solid var(--app-focus-ring);
   outline-offset: -2px;
 }

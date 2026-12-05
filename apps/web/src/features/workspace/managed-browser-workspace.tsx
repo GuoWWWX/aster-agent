@@ -1,4 +1,4 @@
-import { LoadingState, Spinner } from "@/shared/ui/loading.js";
+import { IconButton, LoadingState, Spinner } from "@agent/ui";
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,14 +24,9 @@ import type {
   ManagedBrowserWorkspaceTabAction,
 } from "@agent/protocol";
 
-import { IconButton } from "@/shared/ui/icon-button.js";
-import {
-  LIVE_PANEL_RESIZE_EVENT,
-  type LivePanelResizeDetail,
-} from "../../components/layout/live-panel-resize.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { createManagedBrowserBoundsDispatcher } from "./managed-browser-bounds-dispatcher.js";
+import { useManagedBrowserBounds } from "./use-managed-browser-bounds.js";
 
 type BrowserToolbarCommand = Exclude<
   ManagedBrowserCommandInput["command"],
@@ -85,18 +80,23 @@ export function ManagedBrowserWorkspace({
   onWorkspaceTabMenuAction: (action: ManagedBrowserWorkspaceTabAction) => void;
 }): ReactElement {
   const surfaceRef = useRef<HTMLDivElement>(null);
-  const scheduleBoundsRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(false);
   const onSessionChangedRef = useRef(onSessionChanged);
   const onWorkspaceAddMenuActionRef = useRef(onWorkspaceAddMenuAction);
   const onWorkspaceTabMenuActionRef = useRef(onWorkspaceTabMenuAction);
   const sessionRef = useRef(session);
-  const activeRef = useRef(active);
   const openingRef = useRef(false);
   const handledMenuRequestIdRef = useRef<number | null>(null);
   const [address, setAddress] = useState(session?.url ?? initialUrl);
   const addressRef = useRef(address);
   const [error, setError] = useState<string | null>(null);
+  const { isProxyVisible, previewSnapshot } = useManagedBrowserBounds({
+    active,
+    agentClient,
+    isLoading: session?.isLoading ?? false,
+    sessionId: session?.sessionId ?? null,
+    surfaceRef,
+  });
 
   useEffect(() => {
     onSessionChangedRef.current = onSessionChanged;
@@ -216,104 +216,6 @@ export function ManagedBrowserWorkspace({
     });
   }, [agentClient, colorScheme, session?.sessionId]);
 
-  useEffect(() => {
-    const surface = surfaceRef.current;
-    if (surface === null) return undefined;
-    let animationFrame: number | null = null;
-    const observedElements = new Set<Element>();
-    const dispatcher = createManagedBrowserBoundsDispatcher((input) => (
-      agentClient.setManagedBrowserBounds(input)
-    ));
-    const measureBounds = (): void => {
-      const current = sessionRef.current;
-      if (current === null) return;
-      const bounds = surface.getBoundingClientRect();
-      let left = Math.max(0, bounds.left);
-      let top = Math.max(0, bounds.top);
-      let right = Math.min(window.innerWidth, bounds.right);
-      let bottom = Math.min(window.innerHeight, bounds.bottom);
-      for (let parent = surface.parentElement; parent !== null; parent = parent.parentElement) {
-        const style = window.getComputedStyle(parent);
-        const clipX = /^(hidden|clip|scroll|auto)$/u.test(style.overflowX || style.overflow);
-        const clipY = /^(hidden|clip|scroll|auto)$/u.test(style.overflowY || style.overflow);
-        if (!clipX && !clipY) continue;
-        const parentBounds = parent.getBoundingClientRect();
-        if (clipX) {
-          left = Math.max(left, parentBounds.left + parent.clientLeft);
-          right = Math.min(right, parentBounds.left + parent.clientLeft + parent.clientWidth);
-        }
-        if (clipY) {
-          top = Math.max(top, parentBounds.top + parent.clientTop);
-          bottom = Math.min(bottom, parentBounds.top + parent.clientTop + parent.clientHeight);
-        }
-        if (!observedElements.has(parent)) { observer.observe(parent); observedElements.add(parent); }
-      }
-      for (const element of observedElements) {
-        if (!element.isConnected) { observer.unobserve(element); observedElements.delete(element); }
-      }
-      const x = Math.ceil(left);
-      const y = Math.ceil(top);
-      const width = Math.max(0, Math.floor(right) - x);
-      const height = Math.max(0, Math.floor(bottom) - y);
-      dispatcher.push({
-        height,
-        sessionId: current.sessionId,
-        visible: activeRef.current && width > 0 && height > 0,
-        width,
-        x,
-        y,
-      });
-    };
-    const scheduleBounds = (): void => {
-      if (animationFrame !== null) return;
-      animationFrame = window.requestAnimationFrame(() => {
-        animationFrame = null;
-        measureBounds();
-      });
-    };
-    const handleLiveResize = (event: Event): void => {
-      const detail = (event as CustomEvent<LivePanelResizeDetail>).detail;
-      if (detail.id !== "right-workspace") return;
-      measureBounds();
-      if (detail.phase === "end") scheduleBounds();
-    };
-    // ResizeObserver already runs after layout and before paint. Send its latest
-    // geometry immediately so the native view can join the same visual frame.
-    const observer = new ResizeObserver(measureBounds);
-    observer.observe(surface);
-    observedElements.add(surface);
-    window.addEventListener(LIVE_PANEL_RESIZE_EVENT, handleLiveResize);
-    window.addEventListener("resize", scheduleBounds);
-    window.addEventListener("scroll", scheduleBounds, true);
-    scheduleBoundsRef.current = scheduleBounds;
-    measureBounds();
-    return () => {
-      scheduleBoundsRef.current = null;
-      observer.disconnect();
-      window.removeEventListener(LIVE_PANEL_RESIZE_EVENT, handleLiveResize);
-      window.removeEventListener("resize", scheduleBounds);
-      window.removeEventListener("scroll", scheduleBounds, true);
-      if (animationFrame !== null) window.cancelAnimationFrame(animationFrame);
-      dispatcher.stop();
-      const current = sessionRef.current;
-      if (current !== null) {
-        void agentClient.setManagedBrowserBounds({
-          height: 0,
-          sessionId: current.sessionId,
-          visible: false,
-          width: 0,
-          x: 0,
-          y: 0,
-        }).catch(() => undefined);
-      }
-    };
-  }, [agentClient, session?.sessionId]);
-
-  useEffect(() => {
-    activeRef.current = active;
-    scheduleBoundsRef.current?.();
-  }, [active, session?.sessionId]);
-
   const command = (value: BrowserToolbarCommand): void => {
     const current = sessionRef.current;
     if (current !== null) {
@@ -363,29 +265,67 @@ export function ManagedBrowserWorkspace({
     <section className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden bg-[var(--app-panel)]" aria-label="内置浏览器" data-managed-browser-workspace onKeyDownCapture={handleFindShortcut}>
       <form className="flex h-11 flex-none items-center gap-1 border-b border-[var(--app-border)] px-2" onSubmit={navigate}>
         <div className="flex shrink-0 items-center gap-0.5">
-          <button aria-label="后退" className="grid size-7 place-items-center rounded-md hover:bg-[var(--app-hover)] disabled:opacity-40" disabled={!session?.canGoBack} type="button" onClick={() => command("back")}><ArrowLeft aria-hidden="true" size={15} /></button>
-          <button aria-label="前进" className="grid size-7 place-items-center rounded-md hover:bg-[var(--app-hover)] disabled:opacity-40" disabled={!session?.canGoForward} type="button" onClick={() => command("forward")}><ArrowRight aria-hidden="true" size={15} /></button>
-          <button aria-label={session?.isLoading ? "停止" : "刷新"} className="grid size-7 place-items-center rounded-md hover:bg-[var(--app-hover)]" type="button" onClick={() => command(session?.isLoading ? "stop" : "reload")}>
+          <IconButton
+            disabled={!session?.canGoBack}
+            iconMotion="nudge-left"
+            label="后退"
+            size="toolbar"
+            variant="quiet"
+            onClick={() => command("back")}
+          >
+            <ArrowLeft aria-hidden="true" size={15} />
+          </IconButton>
+          <IconButton
+            disabled={!session?.canGoForward}
+            iconMotion="nudge-right"
+            label="前进"
+            size="toolbar"
+            variant="quiet"
+            onClick={() => command("forward")}
+          >
+            <ArrowRight aria-hidden="true" size={15} />
+          </IconButton>
+          <IconButton
+            iconMotion={session?.isLoading ? "none" : "spin-cw"}
+            label={session?.isLoading ? "停止" : "刷新"}
+            size="toolbar"
+            variant="quiet"
+            onClick={() => command(session?.isLoading ? "stop" : "reload")}
+          >
             {session?.isLoading ? <X aria-hidden="true" size={15} /> : <RefreshCw aria-hidden="true" size={15} />}
-          </button>
+          </IconButton>
         </div>
         <input aria-label="网址或搜索内容" className="h-7 min-w-0 flex-1 rounded-md border border-[var(--app-border)] bg-[var(--app-input)] px-2 text-xs outline-none focus:border-[var(--app-accent)]" placeholder="输入网址或搜索内容" value={address} onChange={(event) => setAddress(event.target.value)} onFocus={(event) => event.currentTarget.select()} />
         {session === null ? <Spinner aria-hidden="true" className="text-[var(--app-muted-foreground)]" size={15} /> : null}
         <div className="flex shrink-0 items-center gap-0">
-          <IconButton label="下载内容" size="compact" variant="quiet" onClick={(event) => showAnchoredMenu("showDownloads", event)}>
+          <IconButton iconMotion="lift" label="下载内容" size="compact" variant="quiet" onClick={(event) => showAnchoredMenu("showDownloads", event)}>
             <Download aria-hidden="true" size={15} />
           </IconButton>
-          <IconButton label="浏览器菜单" size="compact" variant="quiet" onClick={(event) => showAnchoredMenu("showMenu", event)}>
+          <IconButton iconMotion="pulse" label="浏览器菜单" size="compact" variant="quiet" onClick={(event) => showAnchoredMenu("showMenu", event)}>
             <EllipsisVertical aria-hidden="true" size={15} />
           </IconButton>
         </div>
       </form>
       {error !== null ? <div className="border-b border-red-500/20 bg-red-500/10 px-3 py-1.5 text-xs text-red-600 dark:text-red-400" role="alert">{error}</div> : null}
       <div
-        className="min-h-0 flex-1 bg-[var(--app-canvas)]"
+        className="relative min-h-0 flex-1 overflow-hidden bg-[var(--app-canvas)]"
         data-managed-browser-surface
         ref={surfaceRef}
       >
+        {isProxyVisible && previewSnapshot !== null ? (
+          <img
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 block max-w-none select-none"
+            data-managed-browser-proxy="true"
+            draggable={false}
+            src={`data:${previewSnapshot.mimeType};base64,${previewSnapshot.data}`}
+            style={{
+              height: `${previewSnapshot.height}px`,
+              width: `${previewSnapshot.width}px`,
+            }}
+          />
+        ) : null}
         {session === null && error === null ? <LoadingState label="正在打开浏览器…" className="h-full" /> : null}
       </div>
     </section>

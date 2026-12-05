@@ -1,5 +1,13 @@
-import type { AgentTeam, ConversationRunEvent, ConversationSummary } from "@agent/protocol";
+import type { ConversationRunEvent, ConversationSummary } from "@agent/protocol";
+import {
+  getConversationCapabilities,
+  isDirectTeamMemberSession,
+  isManagedTeamWorkItemSession,
+  type TeamMembership,
+} from "../projects/conversation-mode.js";
 import { updateSessionRunState, type ProjectSession } from "../projects/project-session-model.js";
+
+export type { TeamMembership };
 
 export function toProjectSession(conversation: ConversationSummary): ProjectSession {
   return {
@@ -63,7 +71,6 @@ export function updateSideSessionsForRunEvent(
   return next;
 }
 
-export type TeamMembership = Pick<AgentTeam, "id" | "leadAgentId" | "memberIds">;
 type SidebarConversation = Pick<
   ConversationSummary,
   "agentId" | "parentConversationId" | "teamId" | "threadKind"
@@ -73,7 +80,7 @@ type SidebarConversationSource = Pick<ConversationSummary, "id" | "teamId" | "th
 export function isManagedTeamMember(
   conversation: { teamWorkItemId?: string | null },
 ): boolean {
-  return conversation.teamWorkItemId !== null && conversation.teamWorkItemId !== undefined;
+  return isManagedTeamWorkItemSession(conversation);
 }
 
 export function isDirectTeamMemberConversation(
@@ -81,19 +88,7 @@ export function isDirectTeamMemberConversation(
   sourceConversation: SidebarConversationSource | null,
   team: TeamMembership | null,
 ): boolean {
-  if (
-    sourceConversation === null
-    || sourceConversation.threadKind !== "team_lead"
-    || sourceConversation.teamId === null
-    || team?.id !== sourceConversation.teamId
-    || conversation.threadKind !== "agent"
-    || conversation.parentConversationId !== sourceConversation.id
-    || conversation.teamId !== team.id
-    || conversation.agentId === null
-  ) {
-    return false;
-  }
-  return conversation.agentId !== team.leadAgentId && team.memberIds.includes(conversation.agentId);
+  return isDirectTeamMemberSession(conversation, { sourceConversation, team });
 }
 
 export function isAutoOpenedSideConversation(
@@ -112,18 +107,11 @@ export function shouldDeleteSidebarChat(
   sourceConversation: SidebarConversationSource | null = null,
   team: TeamMembership | null = null,
 ): boolean {
-  // A missing or switched owner is not evidence that a Team conversation is disposable.
-  if (conversation.teamId !== null && (
-    sourceConversation?.id !== conversation.parentConversationId
-    || team?.id !== conversation.teamId
-  )) return false;
-  return conversation.threadKind !== "subagent"
-    && !isManagedTeamMember(conversation)
-    && !isDirectTeamMemberConversation(conversation, sourceConversation, team);
+  return getConversationCapabilities(conversation, { sourceConversation, team }).canDeleteOnSideTabClose;
 }
 
 export function shouldLoadSideConversations(
   conversation: { teamWorkItemId?: string | null } | null,
 ): boolean {
-  return !isManagedTeamMember(conversation ?? {});
+  return !isManagedTeamWorkItemSession(conversation ?? {});
 }

@@ -1,17 +1,19 @@
 import { isImageGenerationModel } from "@agent/protocol";
-import { Spinner } from "@/shared/ui/loading.js";
-import { Bot, Check, ChevronDown, CirclePlus, RefreshCw, TestTube2, Trash2 } from "lucide-react";
-import { type ReactElement } from "react";
-import { isReasoningOptionEnabled } from "@agent/protocol";
-import { IconButton } from "@/shared/ui/icon-button.js";
 import {
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/shared/ui/select.js";
-import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
+  Spinner,
+} from "@agent/ui";
+import { Bot, Check, ChevronDown, CirclePlus, RefreshCw, TestTube2, Trash2 } from "lucide-react";
+import { type ReactElement } from "react";
+import { isReasoningOptionEnabled } from "@agent/protocol";
 import { ModelReasoningOptionsEditor } from "../model-reasoning-options-editor.js";
 import { parseModelContextWindow } from "../model-context-window.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";

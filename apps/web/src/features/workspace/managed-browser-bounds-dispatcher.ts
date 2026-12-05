@@ -2,6 +2,7 @@ import type { ManagedBrowserBoundsInput } from "@agent/protocol";
 
 type ManagedBrowserBoundsDispatcher = {
   push: (input: ManagedBrowserBoundsInput) => void;
+  reset: () => void;
   stop: () => void;
 };
 
@@ -38,6 +39,9 @@ export function createManagedBrowserBoundsDispatcher(
       if (stopped) return;
       pending = input;
       drain();
+    },
+    reset() {
+      completedKey = null;
     },
     stop() {
       stopped = true;

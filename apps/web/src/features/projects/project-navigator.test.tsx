@@ -10,7 +10,8 @@ import {
   type TeamInstanceView,
 } from "@agent/protocol";
 
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { LazyMotion, domMax } from "motion/react";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
 import { ProjectNavigator } from "./project-navigator.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { createProjectSession, type ProjectSession } from "./project-session-model.js";
@@ -24,6 +25,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearMessages();
   act(() => root?.unmount());
   root = null;
   document.body.replaceChildren();
@@ -176,9 +178,15 @@ describe("ProjectNavigator", () => {
       await Promise.resolve();
     });
     expect(onOpenProjectDirectory).toHaveBeenCalledWith(project.id);
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("无法打开项目目录");
-    act(() => container.querySelector<HTMLButtonElement>('[role="status"] button')?.click());
-    expect(container.querySelector('[role="status"]')).toBeNull();
+    expect(document.querySelector('[data-slot="app-message"]')?.textContent).toContain("无法打开项目目录");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[aria-label="关闭通知"]')?.click();
+      const deadline = Date.now() + 800;
+      while (Date.now() < deadline && document.querySelector('[data-slot="app-message"]') !== null) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    });
+    expect(document.querySelector('[data-slot="app-message"]')).toBeNull();
   });
   it("groups project actions in the rightmost menu and copies the root path", async () => {
     const project = createProject();
@@ -356,6 +364,160 @@ describe("ProjectNavigator", () => {
 
     expect(onSetTeamInstanceArchived).toHaveBeenCalledWith(teamInstance.id, true);
   });
+
+  it("renders side conversations nested under their parent, auto-expands on creation, supports search and click focusing", async () => {
+    const project = createProject();
+    const parent: ProjectSession = {
+      ...createProjectSession(project.id, [], "parent-conv"),
+      title: "架构重构主对话",
+    };
+    const onSelectSideSession = vi.fn();
+    const tree = createTreeController(project);
+    const renderArgs = (sessions: ProjectSession[], activeSideSessionId: string | null = null) => (
+      <TooltipProvider>
+        <ProjectNavigator
+          activeSessionId={parent.id}
+          activeSideSessionId={activeSideSessionId}
+          agents={DEFAULT_AGENT_DIRECTORY_CONFIGURATION.agents}
+          isCreatingSession={false}
+          isLoadingSessions={false}
+          locateRequest={null}
+          operationError={null}
+          sessions={sessions}
+          teamInstances={[]}
+          teams={DEFAULT_AGENT_DIRECTORY_CONFIGURATION.teams}
+          teamWorkItems={[]}
+          tree={tree}
+          onClearOperationError={() => undefined}
+          onCopyText={() => Promise.resolve()}
+          onCreateProjectSession={() => undefined}
+          onCreateTeamInstance={() => Promise.resolve(true)}
+          onCreateTemporarySession={() => undefined}
+          onDeleteSession={() => Promise.resolve(true)}
+          onDeleteTeamInstance={() => Promise.resolve(true)}
+          onOpenTeamMember={() => undefined}
+          onRemoveProject={() => Promise.resolve(true)}
+          onRenameProject={() => Promise.resolve(true)}
+          onRenameSession={() => Promise.resolve(true)}
+          onRenameTeamInstance={() => Promise.resolve(true)}
+          onReorderSessions={() => Promise.resolve(true)}
+          onSetSessionProject={() => Promise.resolve(true)}
+          onReorderTeamInstances={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+          onSelectSideSession={onSelectSideSession}
+          onSetSessionArchived={() => Promise.resolve(true)}
+          onSetSessionPinned={() => Promise.resolve(true)}
+          onSetTeamInstanceArchived={() => Promise.resolve(true)}
+        />
+      </TooltipProvider>
+    );
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => { root?.render(renderArgs([parent])); await Promise.resolve(); });
+    expect(container.querySelector('[data-side-conversation="true"]')).toBeNull();
+
+    const sideChat: ProjectSession = {
+      ...createProjectSession(project.id, [parent], "side-chat-1"),
+      parentConversationId: parent.id,
+      title: "侧边对比分析",
+    };
+    await act(async () => { root?.render(renderArgs([parent, sideChat], sideChat.id)); await Promise.resolve(); });
+
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="收起 架构重构主对话 的侧边对话"]');
+    expect(toggle).not.toBeNull();
+    const sideRow = container.querySelector<HTMLButtonElement>(`[data-navigator-key="session:${sideChat.id}"]`)!;
+    expect(sideRow).not.toBeNull();
+    expect(sideRow.dataset.sideConversation).toBe("true");
+    expect(sideRow.dataset.active).toBe("true");
+
+    const branch = sideRow.closest(".project-navigator__session-branch")!;
+    expect(branch.querySelector(`[data-navigator-key="session:${parent.id}"]`)).not.toBeNull();
+
+    act(() => { sideRow.click(); });
+    expect(onSelectSideSession).toHaveBeenCalledWith(sideChat);
+
+    act(() => { sideRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 24, clientY: 24 })); });
+    const menu = document.querySelector('[role="menu"]')!;
+    expect(menu.textContent).toContain("重命名");
+    expect(menu.textContent).toContain("归档");
+    expect(menu.textContent).toContain("删除对话");
+    expect(menu.textContent).not.toContain("置顶");
+    expect(menu.textContent).not.toContain("创建团队");
+
+    act(() => { toggle?.click(); });
+    expect(container.querySelector(`[data-navigator-key="session:${sideChat.id}"]`)).toBeNull();
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="搜索项目、团队或对话"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(searchInput, "对比分析");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector(`[data-navigator-key="session:${parent.id}"]`)).not.toBeNull();
+    expect(container.querySelector(`[data-navigator-key="session:${sideChat.id}"]`)).not.toBeNull();
+  });
+
+  it("renders CollapsibleSection panels and preserves rotating single-chevron toggles across expand and collapse", () => {
+    const project = createProject();
+    const parent: ProjectSession = {
+      ...createProjectSession(project.id, [], "parent-conv"),
+      title: "父对话",
+    };
+    const side: ProjectSession = {
+      ...createProjectSession(project.id, [parent], "side-conv"),
+      parentConversationId: parent.id,
+      title: "侧边分支",
+    };
+    const container = renderNavigator(project, [parent, side]);
+
+    const groupToggle = container.querySelector<HTMLButtonElement>(".project-navigator__group-button")!;
+    const groupChevron = groupToggle.querySelector(".project-navigator__group-chevron")!;
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(groupChevron.classList.contains("lucide-chevron-right")).toBe(true);
+
+    const projectToggle = container.querySelector<HTMLButtonElement>(".project-navigator__project-toggle")!;
+    const projectChevron = projectToggle.querySelector("svg")!;
+    expect(projectToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(projectChevron.classList.contains("lucide-chevron-right")).toBe(true);
+    expect(
+      container.querySelector('.project-navigator__project > [data-ui-collapsible] > [data-ui-collapsible-panel]'),
+    ).not.toBeNull();
+
+    const sessionToggle = container.querySelector<HTMLButtonElement>(".project-navigator__session-toggle")!;
+    const sessionChevron = sessionToggle.querySelector("svg")!;
+    expect(sessionToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(sessionChevron.classList.contains("lucide-chevron-right")).toBe(true);
+    expect(
+      container.querySelector('.project-navigator__session-branch > [data-ui-collapsible] > [data-ui-collapsible-panel]'),
+    ).toBeNull();
+
+    act(() => {
+      sessionToggle.click();
+    });
+    expect(sessionToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(sessionToggle.querySelector("svg")).toBe(sessionChevron);
+    expect(
+      container.querySelector('.project-navigator__session-branch > [data-ui-collapsible] > [data-ui-collapsible-panel]'),
+    ).not.toBeNull();
+
+    act(() => {
+      sessionToggle.click();
+    });
+    expect(sessionToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      container.querySelector('.project-navigator__session-branch > [data-ui-collapsible] > [data-ui-collapsible-panel]'),
+    ).toBeNull();
+
+    act(() => {
+      projectToggle.click();
+    });
+    expect(projectToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(projectToggle.querySelector("svg")).toBe(projectChevron);
+    expect(
+      container.querySelector('.project-navigator__project > [data-ui-collapsible] > [data-ui-collapsible-panel]'),
+    ).toBeNull();
+  });
 });
 
 function dispatchDrag(target: HTMLElement, type: string): void {
@@ -429,41 +591,44 @@ function renderNavigator(
   document.body.append(container);
   root = createRoot(container);
   act(() => root?.render(
-    <TooltipProvider>
-      <ProjectNavigator
-        activeSessionId={sessions.find((session) => session.projectId === project.id)?.id ?? null}
-        agents={DEFAULT_AGENT_DIRECTORY_CONFIGURATION.agents}
-        isCreatingSession={false}
-        isLoadingSessions={false}
-        locateRequest={null}
-        operationError={null}
-        sessions={sessions}
-        teamInstances={[]}
-        teams={DEFAULT_AGENT_DIRECTORY_CONFIGURATION.teams}
-        teamWorkItems={[]}
-        tree={createTreeController(project)}
-       onClearOperationError={() => undefined}
-        onCopyText={() => Promise.resolve()}
-        onCreateProjectSession={() => undefined}
-        onCreateTeamInstance={() => Promise.resolve(true)}
-        onCreateTemporarySession={() => undefined}
-        onDeleteSession={() => Promise.resolve(true)}
-        onDeleteTeamInstance={() => Promise.resolve(true)}
-        onOpenTeamMember={() => undefined}
-        onRemoveProject={() => Promise.resolve(true)}
-        onRenameProject={() => Promise.resolve(true)}
-        onRenameSession={() => Promise.resolve(true)}
-        onRenameTeamInstance={() => Promise.resolve(true)}
-        onReorderSessions={() => Promise.resolve(true)}
-        onSetSessionProject={() => Promise.resolve(true)}
-        onReorderTeamInstances={() => Promise.resolve(true)}
-        onSelectSession={() => undefined}
-        onSetSessionArchived={() => Promise.resolve(true)}
-        onSetSessionPinned={() => Promise.resolve(true)}
-        onSetTeamInstanceArchived={() => Promise.resolve(true)}
-        {...overrides}
-      />
-    </TooltipProvider>,
+    <LazyMotion features={domMax}>
+      <TooltipProvider>
+        <MessageViewport />
+        <ProjectNavigator
+          activeSessionId={sessions.find((session) => session.projectId === project.id)?.id ?? null}
+          agents={DEFAULT_AGENT_DIRECTORY_CONFIGURATION.agents}
+          isCreatingSession={false}
+          isLoadingSessions={false}
+          locateRequest={null}
+          operationError={null}
+          sessions={sessions}
+          teamInstances={[]}
+          teams={DEFAULT_AGENT_DIRECTORY_CONFIGURATION.teams}
+          teamWorkItems={[]}
+          tree={createTreeController(project)}
+         onClearOperationError={() => undefined}
+          onCopyText={() => Promise.resolve()}
+          onCreateProjectSession={() => undefined}
+          onCreateTeamInstance={() => Promise.resolve(true)}
+          onCreateTemporarySession={() => undefined}
+          onDeleteSession={() => Promise.resolve(true)}
+          onDeleteTeamInstance={() => Promise.resolve(true)}
+          onOpenTeamMember={() => undefined}
+          onRemoveProject={() => Promise.resolve(true)}
+          onRenameProject={() => Promise.resolve(true)}
+          onRenameSession={() => Promise.resolve(true)}
+          onRenameTeamInstance={() => Promise.resolve(true)}
+          onReorderSessions={() => Promise.resolve(true)}
+          onSetSessionProject={() => Promise.resolve(true)}
+          onReorderTeamInstances={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+          onSetSessionArchived={() => Promise.resolve(true)}
+          onSetSessionPinned={() => Promise.resolve(true)}
+          onSetTeamInstanceArchived={() => Promise.resolve(true)}
+          {...overrides}
+        />
+      </TooltipProvider>
+    </LazyMotion>,
   ));
   return container;
 }

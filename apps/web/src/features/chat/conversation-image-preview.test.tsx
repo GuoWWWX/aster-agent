@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { conversationMessageItemSchema, conversationToolItemSchema, type ConversationAttachment } from "@agent/protocol";
 import { MockAgentClient } from "../../runtime/index.js";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MediaPreviewDialogHost, useMediaPreview } from "../../components/media/image-viewer.js";
 import { ConversationImagePreviewScope, conversationPreviewImages, imageDisplayName } from "./conversation-image-preview.js";
 

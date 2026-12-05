@@ -1,4 +1,4 @@
-import { LoadingState } from "@/shared/ui/loading.js";
+import { IconButton, LoadingState, MenuItem, PointMenu } from "@agent/ui";
 import { ArrowRight, ArrowUpRight, GitBranch, LocateFixed, MessageSquareText, PanelRightOpen } from "lucide-react";
 import {
   useEffect,
@@ -13,7 +13,6 @@ import {
   type ReactNode,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import { MenuItem, PointMenu } from "@/shared/ui/menu.js";
 import {
   MAX_TEAM_COLLABORATION_OUTPUT_LENGTH,
   type ConversationRunEvent,
@@ -23,7 +22,6 @@ import {
 } from "@agent/protocol";
 
 import type { AgentClient } from "../../../runtime/agent-client.js";
-import { IconButton } from "@/shared/ui/icon-button.js";
 import { cn } from "../../../lib/cn.js";
 import { resolveAgentAvatarIcon } from "../agent-avatar.js";
 import "./collaboration-graph.css";

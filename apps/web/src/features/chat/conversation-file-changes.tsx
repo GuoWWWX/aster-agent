@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { ChevronDown, ChevronUp, FileDiff } from "lucide-react";
-import { Popover, PopoverContent } from "@/shared/ui/popover.js";
+import { Popover, PopoverContent } from "@agent/ui";
 import { cn } from "../../lib/cn.js";
 import type { TaskFileChange, TaskFileChangeSummary } from "./task-file-change-summary.js";
 

@@ -5,7 +5,7 @@ import type { AppUpdateState } from "@agent/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentClient } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { ActivityBar } from "./activity-bar.js";
 
 let root: Root | null = null;
@@ -27,4 +27,27 @@ it("opens About from the update indicator when a new version is announced", asyn
   expect(indicator).not.toBeNull();
   await act(() => Promise.resolve().then(() => { indicator?.click(); }));
   expect(useWorkbenchUiStore.getState()).toMatchObject({ activeActivity: "settings", settingsSection: "about" });
+});
+
+it("opens the Plugins workspace directly when clicking the sidebar Plugins icon", async () => {
+  useWorkbenchUiStore.setState({ activeActivity: "conversations", settingsSection: "general" });
+  const client = {
+    getAppUpdateState: vi.fn().mockResolvedValue({ status: "idle", currentVersion: "0.1.0", availableVersion: null, progress: null, message: null }),
+    onAppUpdateChanged: () => () => undefined,
+  } as unknown as AgentClient;
+  const element = document.createElement("div");
+  document.body.append(element);
+  root = createRoot(element);
+  await act(() => Promise.resolve().then(() => {
+    root?.render(<TooltipProvider><ActivityBar agentClient={client} /></TooltipProvider>);
+  }));
+  const pluginsButton = element.querySelector<HTMLButtonElement>('[aria-label="插件"]');
+  expect(pluginsButton).not.toBeNull();
+  await act(() => Promise.resolve().then(() => {
+    pluginsButton?.click();
+  }));
+  expect(useWorkbenchUiStore.getState()).toMatchObject({
+    activeActivity: "settings",
+    settingsSection: "plugins",
+  });
 });

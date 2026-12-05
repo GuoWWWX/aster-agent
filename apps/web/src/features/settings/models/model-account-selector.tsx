@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import type { AccountConnection, ModelRuntimeStatus } from "@agent/protocol";
 import type { AgentClient } from "../../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
 import { errorMessage } from "../configuration-state.js";
 
 type Account = AccountConnection & { kind: string; providerName: string };

@@ -1,5 +1,9 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
+import {
+  isWorkbenchPanelResizing,
+  subscribeWorkbenchPanelResizeEnd,
+} from "../../components/layout/live-panel-resize.js";
 import { referenceProseSegments, useChatReferences, type InlineReference } from "../../components/markdown/chat-reference-scope.js";
 import { useMarkdownLayout } from "../../components/markdown/markdown-layout-scope.js";
 import { findComposerReferenceRanges } from "./composer-reference-ranges.js";
@@ -49,9 +53,13 @@ export function UserMessageContent({ content, children, inlineReferences = [] }:
   useEffect(() => {
     const element = paragraph.current;
     if (element === null) return;
+    let cachedLineHeight: number | null = null;
+    let pendingMeasure = false;
     const measure = (): void => {
-      const lineHeight = Number.parseFloat(window.getComputedStyle(element).lineHeight);
-      setOverflows(element.scrollHeight > lineHeight * 6 + 1);
+      if (cachedLineHeight === null) {
+        cachedLineHeight = Number.parseFloat(window.getComputedStyle(element).lineHeight);
+      }
+      setOverflows(element.scrollHeight > cachedLineHeight * 6 + 1);
     };
     if (typeof ResizeObserver === "undefined") {
       const frame = window.requestAnimationFrame(measure);
@@ -60,10 +68,24 @@ export function UserMessageContent({ content, children, inlineReferences = [] }:
     // The initial notification runs after layout. Hidden cached messages keep
     // their disclosure state and do not force layout while switching chats.
     const observer = new ResizeObserver(entries => {
-      if (entries.some(entry => entry.contentRect.width > 0)) measure();
+      if (!entries.some(entry => entry.contentRect.width > 0)) return;
+      if (isWorkbenchPanelResizing()) {
+        pendingMeasure = true;
+        return;
+      }
+      pendingMeasure = false;
+      measure();
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(() => {
+      if (!pendingMeasure) return;
+      pendingMeasure = false;
+      measure();
+    });
+    return () => {
+      observer.disconnect();
+      unsubscribeResizeEnd();
+    };
   }, [content, children]);
   return <div ref={host} className="min-w-0" data-user-message-content>
     <p ref={paragraph} id={contentId} className={expanded ? undefined : "line-clamp-6"}>{children ?? referencedText(content, references)}</p>

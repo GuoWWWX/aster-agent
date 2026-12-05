@@ -21,11 +21,7 @@ import { useState, type ReactElement } from "react";
 
 import type { ModelProviderIcon } from "@agent/protocol";
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/shared/ui/popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 
 import "./provider-logo.css";
 import geminiLogo from "./brand-assets/gemini.png";

@@ -1,4 +1,4 @@
-import { Spinner } from "@/shared/ui/loading.js";
+import { Popover, PopoverContent, PopoverTrigger, Spinner } from "@agent/ui";
 import { ConversationWorkIndicator } from "./conversation-work-state.js";
 import { Check, ChevronDown, MessageSquareText, Search, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -13,11 +13,11 @@ import {
   type TeamInstanceView,
 } from "@agent/protocol";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
-import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { ConversationIdentityIcon, conversationIdentity } from "./conversation-identity.js";
 import { useTeamChatActivity } from "./use-team-chat-activity.js";
 import { formatConversationTime, formatConversationDateTime } from "./chat-message-meta.js";
+import { isHiddenCoordinatorSession, isManagedTeamWorkItemSession } from "../projects/conversation-mode.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
 
 import { ConversationActivityHydration, updateActivityTools, type LiveTool, type LiveTools } from "./conversation-activity-hydration.js";
@@ -47,7 +47,7 @@ function resolveConversationRoot<T extends Pick<ProjectSession, "id" | "parentCo
   const visited = new Set<string>();
   while (root.parentConversationId !== null && !visited.has(root.id)) {
     visited.add(root.id);
-    if (root.teamId != null && root.teamWorkItemId == null && root.threadKind !== "subagent") break;
+    if (root.teamId != null && !isManagedTeamWorkItemSession(root) && root.threadKind !== "subagent") break;
     const parent = byId.get(root.parentConversationId);
     if (parent === undefined) break;
     root = parent;
@@ -63,8 +63,8 @@ export function conversationActivityRows(sessions: readonly ProjectSession[], to
     const root = resolveConversationRoot(session, byId);
     // Subagents are intentionally omitted from ordinary unread/running rows.
     // Their pending approvals are merged into the root below instead.
-    if (session.coordinationTeamInstanceId !== undefined || session.isArchived || session.threadKind === "subagent"
-      || root.coordinationTeamInstanceId !== undefined || root.isArchived || root.threadKind === "subagent"
+    if (isHiddenCoordinatorSession(session) || session.isArchived || session.threadKind === "subagent"
+      || isHiddenCoordinatorSession(root) || root.isArchived || root.threadKind === "subagent"
       || (root.parentConversationId !== null && root.teamId === null)) continue;
     const family = families.get(root.id) ?? [];
     family.push(session);
@@ -81,7 +81,7 @@ export function conversationActivityRows(sessions: readonly ProjectSession[], to
     const source = byId.get(tool.conversationId);
     if (source === undefined || source.isArchived) continue;
     const root = resolveConversationRoot(source, byId);
-    if (root.coordinationTeamInstanceId !== undefined || root.isArchived || root.threadKind === "subagent") continue;
+    if (isHiddenCoordinatorSession(root) || root.isArchived || root.threadKind === "subagent") continue;
     const current = approvalsByRoot.get(root.id);
     const updatedAt = (tool.createdAt ?? "") > (source.updatedAt ?? "") ? tool.createdAt! : source.updatedAt ?? "";
     if (current === undefined || updatedAt > current.updatedAt) {
@@ -271,20 +271,21 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
       return source === undefined ? undefined : resolveConversationRoot(source, byId);
     })(),
   }));
+  const isCompactEmpty = filtered.length === 0 && unresolvedApprovalItems.length === 0 && query.trim().length === 0;
   return <>
     <span className="inline-flex items-center gap-0.5">
     <Popover open={open} onOpenChange={(value) => { setOpen(value); if (!value) setQuery(""); }}>
     <PopoverTrigger render={<button type="button" title={approvalCount > 0 ? `有 ${approvalCount} 个审批待处理` : "对话动态"}
-        aria-label={approvalCount > 0 ? `对话动态，${attentionCount} 个待处理，其中 ${approvalCount} 个审批` : `对话动态，${unreadCount} 个未读`} data-app-drag-region="false"
-        className="flex h-8 shrink-0 items-center gap-1 rounded-[var(--app-radius)] px-2 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)] hover:bg-[var(--app-hover)]">
+        aria-label={approvalCount > 0 ? `对话动态，${attentionCount} 个待处理，其中 ${approvalCount} 个审批` : `对话动态，${unreadCount} 个未读`} data-app-drag-region="false" data-open={open}
+        className="group flex h-8 shrink-0 items-center gap-1 rounded-[var(--app-radius)] px-2 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--app-hover)] hover:text-[var(--app-foreground)] active:scale-[0.97] data-[open=true]:bg-[var(--app-hover)] data-[open=true]:text-[var(--app-foreground)]">
         <MessageSquareText size={16} />{approvalCount > 0 ? <ShieldAlert size={16} aria-label="有待处理审批" className="text-[var(--app-accent)]" /> : null}<span className="max-[700px]:hidden">对话动态</span>
         {attentionCount > 0 ? <span className={approvalCount > 0
           ? "rounded-full bg-[var(--app-selection)] px-1.5 text-[var(--app-accent)]"
           : "rounded-full bg-[var(--app-accent)] px-1.5 text-[var(--app-accent-foreground)]"}>{attentionCount}</span> : null}
-        <ChevronDown size={16} />
+        <ChevronDown className="transition-transform duration-150 group-data-[open=true]:rotate-180 motion-reduce:transition-none" size={14} />
       </button>} />
-    <PopoverContent side="bottom" align="end" sideOffset={5} aria-label="对话动态列表"
-      className="w-[340px] max-w-[calc(100vw-20px)] rounded-[var(--app-radius-large)] border border-[var(--app-border)] bg-[var(--app-panel)] p-2 text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] shadow-lg">
+    <PopoverContent side="bottom" align="end" sideOffset={6} aria-label="对话动态列表"
+      className={`${isCompactEmpty ? "w-[264px]" : "w-[min(320px,calc(100vw-24px))]"} p-2 text-[length:var(--app-font-size-control)]`}>
       <label className="app-search-field"><Search size={14} /><input aria-label="搜索动态对话" placeholder="搜索对话或项目" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       {loadError || groupLoadError ? <p role="status" className="py-1 text-[var(--app-muted-foreground)]">部分动态暂不可用 <button type="button" className="text-[var(--app-accent)]" onClick={() => { setLoadError(false); setRetry((value) => value + 1); }}>重试</button></p> : null}
       <div className="max-h-[min(480px,65vh)] overflow-y-auto">
@@ -292,7 +293,7 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
           const items = filtered.filter((row) => row.group === group);
           const showUnresolvedApprovals = group === "待处理" && unresolvedApprovalItems.length > 0;
           return items.length === 0 && !showUnresolvedApprovals ? null : <section key={group} aria-label={group}>
-            <h3 className="my-1 bg-[var(--app-panel-subtle)] px-2 py-1 text-[length:var(--app-font-size-control)]">{group} · {items.length + (showUnresolvedApprovals ? unresolvedApprovalItems.length : 0)}</h3>
+            <h3 className="px-2 pt-2 pb-1 text-[length:var(--app-font-size-caption)] font-medium text-[var(--app-muted-foreground)]">{group} · {items.length + (showUnresolvedApprovals ? unresolvedApprovalItems.length : 0)}</h3>
             {items.map(({ session, status, updatedAt, unreadSession, approvalToolId }) => {
               const identity = conversationIdentity(session, agents, teamInstances, sessions);
               return (

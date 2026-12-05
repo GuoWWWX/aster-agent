@@ -8,12 +8,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ChangeEvent, type ReactElement } from "react";
 
-import { IconButton } from "@/shared/ui/icon-button.js";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/shared/ui/popover.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 import type {
   AgentAvatar as AgentAvatarValue,
   AgentAvatarIcon,

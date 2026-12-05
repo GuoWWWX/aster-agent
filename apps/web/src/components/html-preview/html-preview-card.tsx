@@ -1,9 +1,13 @@
-import { LoadingState, Spinner } from "@/shared/ui/loading.js";
+import { IconButton, LoadingState, Spinner } from "@agent/ui";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { CircleAlert, CodeXml, Copy, ExternalLink, Play } from "lucide-react";
 import { htmlPreviewResizeMessageSchema, type HtmlPreview, type CodePreviewLanguage } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/agent-client.js";
-import { IconButton } from "@/shared/ui/icon-button.js";
+import {
+  isWorkbenchPanelResizing,
+  subscribeWorkbenchPanelResizeEnd,
+  subscribeWorkbenchPanelResizeStart,
+} from "../layout/live-panel-resize.js";
 import { CodeSourceView } from "../markdown/code-source-view.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { useViewportActivation } from "@/shared/ui/use-viewport-activation.js";
@@ -79,13 +83,50 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
     const frame = frameRef.current;
     if (frame === null) return;
     let lastWidth = 0;
+    let pendingMeasure = false;
+    let sentResizing = false;
+    const postMeasure = (): void => {
+      frame.contentWindow?.postMessage({ type: "html-preview.measure", id: preview.id }, "*");
+    };
+    const postResizing = (active: boolean): void => {
+      frame.contentWindow?.postMessage({ type: "html-preview.resizing", id: preview.id, active }, "*");
+    };
+    if (isWorkbenchPanelResizing()) {
+      sentResizing = true;
+      postResizing(true);
+    }
     const observer = new ResizeObserver(([entry]) => {
       if (entry === undefined) return;
       const width = entry.contentRect.width;
-      if (width > 0 && width !== lastWidth) frame.contentWindow?.postMessage({ type: "html-preview.measure", id: preview.id }, "*");
-      lastWidth = width;
+      if (width === 0) {
+        lastWidth = 0;
+        return;
+      }
+      if (width !== lastWidth) {
+        lastWidth = width;
+        if (isWorkbenchPanelResizing()) {
+          pendingMeasure = true;
+          return;
+        }
+        pendingMeasure = false;
+        postMeasure();
+      }
     });
     observer.observe(frame);
+    const unsubscribeResizeStart = subscribeWorkbenchPanelResizeStart(() => {
+      if (!sentResizing) {
+        sentResizing = true;
+        postResizing(true);
+      }
+    });
+    const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(() => {
+      const wasSentResizing = sentResizing;
+      sentResizing = false;
+      if (wasSentResizing) postResizing(false);
+      if (!pendingMeasure) return;
+      pendingMeasure = false;
+      if (lastWidth > 0 && !wasSentResizing) postMeasure();
+    });
     const resize = (event: MessageEvent<unknown>): void => {
       if (event.source !== frame.contentWindow || event.origin !== "null" || frame.getBoundingClientRect().width === 0) return;
       const message = htmlPreviewResizeMessageSchema.safeParse(event.data);
@@ -99,7 +140,12 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
       }
     };
     window.addEventListener("message", resize);
-    return () => { observer.disconnect(); window.removeEventListener("message", resize); };
+    return () => {
+      observer.disconnect();
+      unsubscribeResizeStart();
+      unsubscribeResizeEnd();
+      window.removeEventListener("message", resize);
+    };
   }, [preview, mode, onPreviewHeight]);
   const sourceText = source.kind === "code" ? source.html : preview?.source;
   const title = source.kind === "file" ? source.path.split(/[\\/]/u).at(-1) : language;
@@ -110,16 +156,16 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
     <header className="flex min-w-0 flex-wrap items-center gap-[5px] border-b border-[var(--app-border)] px-2 py-1">
       <CodeXml size={15} className="shrink-0" /><span className="min-w-0 flex-1 truncate text-[length:var(--app-font-size-control)]" title={source.kind === "file" ? source.path : `${languageLabel} 代码块`}>{title}</span>
       {error !== null ? <IconButton label={`${languageLabel} 预览错误`} tooltip={error} size="compact" className="text-[var(--app-destructive)]"><CircleAlert size={14} /></IconButton> : null}
-      <IconButton label={mode === "source" ? `预览 ${languageLabel}` : "显示源码"} aria-busy={loading} size="compact" onClick={() => onModeChange(mode === "source" ? "preview" : "source")}>
+      <IconButton iconMotion={loading ? "none" : "pulse"} label={mode === "source" ? `预览 ${languageLabel}` : "显示源码"} aria-busy={loading} size="compact" onClick={() => onModeChange(mode === "source" ? "preview" : "source")}>
         {mode === "source" ? <Play size={14} /> : loading ? <Spinner size={14} /> : <CodeXml size={14} />}
       </IconButton>
-      <IconButton label={`在侧边浏览器打开 ${languageLabel}`} tooltip={openingBrowser ? "正在打开侧边浏览器…" : `在侧边浏览器打开 ${languageLabel}`} size="compact" disabled={preview === null || openingBrowser} aria-busy={openingBrowser} onClick={() => {
+      <IconButton iconMotion={openingBrowser ? "none" : "lift"} label={`在侧边浏览器打开 ${languageLabel}`} tooltip={openingBrowser ? "正在打开侧边浏览器…" : `在侧边浏览器打开 ${languageLabel}`} size="compact" disabled={preview === null || openingBrowser} aria-busy={openingBrowser} onClick={() => {
         if (preview === null || context === null || openingBrowser) return;
         setOpeningBrowser(true);
         void context.client.htmlPreview({ kind: "browser", id: preview.id, conversationId: context.conversationId }).then(() => setError(null))
           .catch(reason => setError(reason instanceof Error ? reason.message : "浏览器打开失败。")).finally(() => setOpeningBrowser(false));
       }}>{openingBrowser ? <Spinner size={14} /> : <ExternalLink size={14} />}</IconButton>
-      <IconButton label="复制代码" size="compact" disabled={sourceText === undefined} onClick={() => {
+      <IconButton iconMotion="pulse" label="复制代码" size="compact" disabled={sourceText === undefined} onClick={() => {
         if (sourceText !== undefined) void navigator.clipboard.writeText(sourceText).catch(() => setError("复制失败，请重试。"));
       }}><Copy size={14} /></IconButton>
     </header>
@@ -133,7 +179,11 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
         className="block w-full border-0 bg-[var(--app-panel)]" style={{ height, colorScheme: themeMode }} onLoad={() => {
           setLoadingFrame(false);
           syncAppearance();
-          frameRef.current?.contentWindow?.postMessage({ type: "html-preview.measure", id: preview.id }, "*");
+          if (isWorkbenchPanelResizing()) {
+            frameRef.current?.contentWindow?.postMessage({ type: "html-preview.resizing", id: preview.id, active: true }, "*");
+          } else {
+            frameRef.current?.contentWindow?.postMessage({ type: "html-preview.measure", id: preview.id }, "*");
+          }
         }} />
       </div>}
   </section>;

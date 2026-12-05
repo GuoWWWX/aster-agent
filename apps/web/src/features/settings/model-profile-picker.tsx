@@ -1,4 +1,19 @@
-import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/shared/ui/menu.js";
+import {
+  IconButton,
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@agent/ui";
 import { isImageGenerationModel } from "@agent/protocol";
 import {
   ArrowDownAZ,
@@ -19,13 +34,6 @@ import type {
   ModelProviderIcon,
 } from "@agent/protocol";
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/shared/ui/popover.js";
-import { IconButton } from "@/shared/ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select.js";
 import { cn } from "../../lib/cn.js";
 import { ProviderLogo } from "./provider-logo.js";
 import "./model-profile-picker.css";

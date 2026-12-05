@@ -6,7 +6,7 @@ import {
   type ContextCompressionThreshold,
   type ModelProfile,
 } from "@agent/protocol";
-import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 import { type AgentClient } from "../../../runtime/index.js";
 import { ModelProfilePicker } from "../model-profile-picker.js";
 import { ProviderLogo } from "../provider-logo.js";

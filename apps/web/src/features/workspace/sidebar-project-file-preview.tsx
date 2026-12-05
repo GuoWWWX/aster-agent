@@ -4,8 +4,9 @@ import type { ProjectEntry } from "@agent/protocol";
 import { DocumentCodeEditor } from "../../components/editor/document-code-editor.js";
 import { LiveMarkdownEditor, type LiveMarkdownEditorHandle } from "../../components/editor/live-markdown-editor.js";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
-import { IconButton } from "@/shared/ui/icon-button.js";
-import { LoadingState } from "@/shared/ui/loading.js";
+import { useFileViewerExtension } from "@/shared/extensions/index.js";
+import type { AgentClient } from "../../runtime/index.js";
+import { IconButton, LoadingState } from "@agent/ui";
 import { ProjectImageViewer } from "./project-image-viewer.js";
 import {
   directoryLabelForFile,
@@ -17,6 +18,7 @@ import {
 import type { FilePreviewState, ProjectFileTab } from "./sidebar-workspace-types.js";
 
 export function FilePreview({
+  agentClient,
   imageNavigation,
   isDark,
   isTreeCollapsed,
@@ -32,6 +34,7 @@ export function FilePreview({
   onRequestSave,
   onToggleTree,
 }: {
+  agentClient?: AgentClient | undefined;
   imageNavigation: ProjectImageNavigation | null;
   isDark: boolean;
   isTreeCollapsed: boolean;
@@ -48,6 +51,7 @@ export function FilePreview({
   onToggleTree: () => void;
 }): ReactElement {
   const file = state?.file ?? null;
+  const extensionViewer = useFileViewerExtension(tab.path);
   const isImagePreview = isProjectPreviewImagePath(tab.path);
   const editorRef = useRef<LiveMarkdownEditorHandle | null>(null);
   const canEdit = file !== null
@@ -129,6 +133,25 @@ export function FilePreview({
       </header>
       {state === undefined || state.isLoading ? (
         <LoadingState label="正在读取文件" className="h-full flex-1" />
+      ) : extensionViewer !== null && (file !== null || (isImagePreview && state.imageDataUrl !== null)) ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-extension-file-viewer={extensionViewer.id}>
+          {extensionViewer.render({
+            ...(agentClient === undefined ? {} : { agentClient }),
+            content: file === null || file.isBinary ? null : draft,
+            contentRevision: state?.contentRevision ?? 0,
+            filePath: tab.path,
+            isDark,
+            onReload,
+            projectId: tab.projectId,
+            readOnly: !extensionViewer.editable || (file !== null && !file.isBinary && !canEdit),
+            ...(extensionViewer.editable ? {
+              onSave: (nextContent: string) => {
+                onChange(nextContent);
+                onRequestSave(nextContent);
+              },
+            } : {}),
+          })}
+        </div>
       ) : isImagePreview ? (
         state.error !== null || state.imageDataUrl === null ? (
           <div className="right-sidebar-file__state">

@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 import { Check, Copy, Pencil } from "lucide-react";
-import { IconButton } from "@/shared/ui/icon-button.js";
+import { IconButton } from "@agent/ui";
 
 export function ChatMessageMeta({ role, content, createdAt, completedAt, copied = false, editing = false, onCopy, onEdit, children }: {
   role: "user" | "assistant"; content: string; createdAt: string; completedAt?: string | null;

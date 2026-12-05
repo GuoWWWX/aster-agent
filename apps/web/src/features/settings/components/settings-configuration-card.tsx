@@ -10,8 +10,8 @@ export function SettingsCategoryHeading({
   ...props
 }: ComponentProps<"h3"> & { icon: LucideIcon }): ReactElement {
   return (
-    <h3 {...props} className={cn("mb-3 flex min-w-0 items-center gap-2 text-[length:var(--app-font-size-body)] font-semibold", className)}>
-      <Icon aria-hidden="true" size={16} className="shrink-0 text-[var(--app-muted-foreground)]" />
+    <h3 {...props} className={cn("mb-2 flex min-w-0 items-center gap-2 text-[length:var(--app-font-size-control)] font-semibold text-[var(--app-muted-foreground)]", className)}>
+      <Icon aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
       {children}
     </h3>
   );
@@ -25,7 +25,7 @@ export function SettingsConfigurationCard({
     <section
       {...props}
       className={cn(
-        "settings-configuration-card min-w-0 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-4 [--settings-control-background:var(--app-panel-subtle)]",
+        "settings-configuration-card min-w-0 rounded-[var(--app-radius-xl)] border border-[var(--settings-card-border,var(--app-border))] bg-[var(--settings-card-bg,var(--app-panel))] p-4 shadow-[var(--app-shadow-card)] [--settings-control-background:var(--settings-control-bg,var(--app-panel-subtle))]",
         className,
       )}
     />

@@ -1,0 +1,78 @@
+.plugin-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--app-radius-xl);
+  border: 1px solid var(--settings-card-border, var(--app-border));
+  background: var(--settings-card-bg, var(--app-panel));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 10%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 6px 16px -10px rgba(0, 0, 0, 0.14);
+  transition: border-color 150ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.plugin-card:hover {
+  border-color: color-mix(in srgb, var(--app-accent) 34%, var(--app-border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 14%, transparent),
+    0 4px 12px -4px rgba(0, 0, 0, 0.08),
+    0 12px 24px -12px rgba(0, 0, 0, 0.18);
+  transform: translateY(-1px);
+}
+
+.plugin-card__body {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+
+.plugin-card__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--app-border);
+  background: color-mix(in srgb, var(--app-panel-subtle) 78%, transparent);
+  padding: 10px 16px;
+}
+
+.plugin-logo-squircle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--app-border) 85%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 35%, transparent),
+    0 2px 6px -2px rgba(0, 0, 0, 0.14);
+}
+
+.plugin-format-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--app-radius-large);
+  border: 1px solid var(--app-border);
+  background: var(--app-panel-subtle);
+  padding: 3px 9px;
+  font-size: var(--app-font-size-caption);
+  font-weight: 500;
+  color: var(--app-foreground);
+  line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plugin-card,
+  .plugin-card:hover {
+    transform: none;
+    transition: none;
+  }
+}

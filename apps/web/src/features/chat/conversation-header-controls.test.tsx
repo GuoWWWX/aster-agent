@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConversationTimelineItem, ProjectSummary } from "@agent/protocol";
 
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
 import { ConversationHeaderControls, gitStatusLabel } from "./conversation-header-controls.js";

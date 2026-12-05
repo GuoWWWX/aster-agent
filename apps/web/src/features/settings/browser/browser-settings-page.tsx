@@ -1,4 +1,14 @@
-import { LoadingState, Spinner } from "@/shared/ui/loading.js";
+import {
+  IconButton,
+  LoadingState,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  showMessage,
+  Spinner,
+} from "@agent/ui";
 import { Eye, EyeOff, FolderOpen, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { useEffect, useRef, useState, type ReactElement } from "react";
@@ -8,15 +18,8 @@ import {
   type BrowserSavedPassword,
   browserConfigurationSchema,
 } from "@agent/protocol";
-import { IconButton } from "@/shared/ui/icon-button.js";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/shared/ui/select.js";
 import { type AgentClient } from "../../../runtime/index.js";
+import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useQueuedAutoSave } from "../use-queued-auto-save.js";
 import { autoSaveStateLabel, errorMessage } from "../configuration-state.js";
 
@@ -45,10 +48,12 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
     structuredClone(DEFAULT_BROWSER_CONFIGURATION),
   );
   const [operationError, setOperationError] = useState<string | null>(null);
-  const [clearState, setClearState] = useState<"idle" | "clearing" | "cleared">("idle");
+  const [clearState, setClearState] = useState<"idle" | "clearing">("idle");
   const [saveRevision, setSaveRevision] = useState(0);
   const draftRef = useRef(draft);
   const latestSaveRevisionRef = useRef(0);
+
+  useErrorMessageToast(operationError, () => setOperationError(null), "browser-settings");
   const [defaultDownloadDirectory, setDefaultDownloadDirectory] = useState<string | null>(null);
   const [savedPasswords, setSavedPasswords] = useState<BrowserSavedPassword[] | null>(null);
   const [passwordListError, setPasswordListError] = useState<string | null>(null);
@@ -170,10 +175,11 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
       setVisiblePassword(null);
       setRevealingOrigin(null);
       setPasswordListError(null);
-      setClearState("cleared");
+      showMessage({ id: "browser-data-cleared", title: "浏览数据已清除。", type: "success" });
     } catch (error) {
-      setClearState("idle");
       setOperationError(errorMessage(error));
+    } finally {
+      setClearState("idle");
     }
   };
 
@@ -353,12 +359,7 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
         </div>
       </section>
 
-      {clearState === "cleared" ? (
-        <p className="settings-terminal-status" role="status">浏览数据已清除。</p>
-      ) : null}
-      {operationError !== null ? (
-        <p className="settings-terminal-status" role="alert">{operationError}</p>
-      ) : autoSave.state === "idle" ? null : (
+      {autoSave.state === "idle" ? null : (
         <p className="settings-terminal-status" role="status">
           {autoSaveStateLabel(autoSave.state)}
         </p>

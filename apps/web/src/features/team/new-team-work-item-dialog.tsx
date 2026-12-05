@@ -1,12 +1,3 @@
-import { Spinner } from "@/shared/ui/loading.js";
-import { Plus, Send } from "lucide-react";
-import { useState, type FormEvent, type ReactElement } from "react";
-import type {
-  ProjectSummary,
-  TeamInstanceView,
-  TeamWorkItemPriority,
-} from "@agent/protocol";
-
 import {
   Dialog,
   DialogContent,
@@ -15,14 +6,21 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/shared/ui/dialog.js";
-import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/shared/ui/select.js";
+  Spinner,
+} from "@agent/ui";
+import { Plus, Send } from "lucide-react";
+import { useState, type FormEvent, type ReactElement } from "react";
+import type {
+  ProjectSummary,
+  TeamInstanceView,
+  TeamWorkItemPriority,
+} from "@agent/protocol";
+
 
 export type NewTeamWorkItemDraft = {
   acceptanceCriteria: string[];

@@ -1,6 +1,6 @@
 import { useChatReferences, type InlineReference } from "./chat-reference-scope.js";
 import { markdownArtifactPlugin, standaloneArtifactReferences, useMarkdownArtifacts } from "./artifact-references.js";
-import { Spinner } from "@/shared/ui/loading.js";
+import { MenuItem, PointMenu, Spinner } from "@agent/ui";
 import { createPortal } from "react-dom";
 import { HtmlPreviewCard, HtmlPreviewContext, type HtmlPreviewSource } from "../html-preview/html-preview-card.js";
 import { markdownMathPlugin } from "../../lib/markdown-math-plugin.js";
@@ -28,7 +28,6 @@ import { CodeSourceView } from "./code-source-view.js";
 import { useViewportActivation } from "@/shared/ui/use-viewport-activation.js";
 import { useMarkdownLayout } from "./markdown-layout-scope.js";
 import { terminalTokens } from "@/shared/ui/terminal-tokens.js";
-import { MenuItem, PointMenu } from "@/shared/ui/menu.js";
 import { resolveWorkspaceFileLink } from "./workspace-file-link.js";
 import { useStreamingScroll } from "@/shared/ui/use-streaming-scroll.js";
 
@@ -470,8 +469,40 @@ function isClosedFence(line: string, opening: string): boolean {
   return closing !== undefined && closing[0] === opening[0] && closing.length >= opening.length;
 }
 
+const MARKDOWN_HTML_CACHE_LIMIT = 256;
+const MARKDOWN_HTML_CACHE_MAX_LENGTH = 120_000;
+const renderedMarkdownHtmlCache = new Map<string, string>();
+
 export function renderAgentMarkdown(content: string, htmlPreview = false, virtualCodeSources = false, referenceKey = "[]", artifactKey = "[]", streaming = false): string {
+  const canCache = !streaming && content.length <= MARKDOWN_HTML_CACHE_MAX_LENGTH;
+  const cacheKey = canCache
+    ? `${htmlPreview ? "1" : "0"}:${virtualCodeSources ? "1" : "0"}:${referenceKey}:${artifactKey}:${content}`
+    : "";
+  if (canCache) {
+    const cached = renderedMarkdownHtmlCache.get(cacheKey);
+    if (cached !== undefined) {
+      renderedMarkdownHtmlCache.delete(cacheKey);
+      renderedMarkdownHtmlCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
   const extracted = extractExplicitImageCaptions(separateMarkdownCallouts(content));
   const markdown = normalizeAdjacentBoldTableCaptions(extracted.markdown);
-  return renderer.render(markdown, { markdown, streaming, htmlPreview, virtualCodeSources, referenceLabels: JSON.parse(referenceKey), artifactRefs: JSON.parse(artifactKey), imageCaptions: extracted.captionsByImageIndex }) + (htmlPreview ? '<div data-html-file-preview-slot></div>' : "");
+  const html = renderer.render(markdown, {
+    markdown,
+    streaming,
+    htmlPreview,
+    virtualCodeSources,
+    referenceLabels: JSON.parse(referenceKey),
+    artifactRefs: JSON.parse(artifactKey),
+    imageCaptions: extracted.captionsByImageIndex,
+  }) + (htmlPreview ? '<div data-html-file-preview-slot></div>' : "");
+  if (canCache) {
+    if (renderedMarkdownHtmlCache.size >= MARKDOWN_HTML_CACHE_LIMIT) {
+      const oldestKey = renderedMarkdownHtmlCache.keys().next().value;
+      if (oldestKey !== undefined) renderedMarkdownHtmlCache.delete(oldestKey);
+    }
+    renderedMarkdownHtmlCache.set(cacheKey, html);
+  }
+  return html;
 }

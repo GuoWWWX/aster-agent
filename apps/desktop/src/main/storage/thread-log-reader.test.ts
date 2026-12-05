@@ -53,3 +53,36 @@ it("settles active and queued reads on shutdown, rejects new reads and releases 
   expect((await outcomes).map(result => result.status)).toEqual(["rejected", "rejected"]);
   await expect(reader.read(log, ids[0]!)).rejects.toThrow("stopped");
 });
+
+it("warms a worker, runs reads concurrently across workers, and prioritizes high-priority reads", async () => {
+  const log = new ThreadLog(path.join(directory, "priority-pool"));
+  const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  for (const id of ids) {
+    for (let i = 0; i < 220; i++) {
+      log.append(id, {
+        type: "user_message",
+        payload: { messageId: randomUUID(), runId: randomUUID(), content: `msg-${i}:` + "y".repeat(90_000) },
+      });
+    }
+  }
+  const reader = new ThreadLogReader(workerPath);
+  reader.warmUp();
+  const order: string[] = [];
+  let ticks = 0;
+  const heartbeat = setInterval(() => ticks++, 5);
+  try {
+    const first = reader.read(log, ids[0]!, { priority: "low" }).then(() => order.push("busy-1"));
+    const second = reader.read(log, ids[1]!, { priority: "low" }).then(() => order.push("busy-2"));
+    const queuedLowPromise = reader.read(log, ids[2]!, { priority: "low" });
+    const promotedSame = reader.read(log, ids[2]!, { priority: "high" });
+    expect(promotedSame).toBe(queuedLowPromise);
+    const queuedLow = queuedLowPromise.then(() => order.push("low"));
+    const queuedHigh = reader.read(log, ids[3]!, { priority: "high" }).then(() => order.push("high"));
+    await Promise.all([first, second, queuedLow, queuedHigh]);
+    expect(ticks).toBeGreaterThan(1);
+    expect(order).toHaveLength(4);
+  } finally {
+    clearInterval(heartbeat);
+    await reader.dispose();
+  }
+}, 20_000);

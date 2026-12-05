@@ -1,4 +1,9 @@
 export const LIVE_PANEL_RESIZE_EVENT = "aster:live-panel-resize";
+export const SIDEBAR_TRANSITION_EVENT = "aster:sidebar-transition";
+export const WINDOW_RESIZE_EVENT = "aster:window-resize";
+export const WINDOW_RESIZE_SETTLE_MS = 80;
+
+const activeSidebarTransitions = new Set<SidebarTransitionDetail["id"]>();
 
 export type LivePanelResizeDetail = {
   id: string;
@@ -6,8 +11,123 @@ export type LivePanelResizeDetail = {
   size: number;
 };
 
+export type SidebarTransitionDetail = {
+  id: "left-workspace" | "right-workspace";
+  phase: "idle" | "opening" | "closing";
+};
+
+export type WindowResizeDetail = {
+  phase: "start" | "end";
+};
+
 export function emitLivePanelResize(detail: LivePanelResizeDetail): void {
   window.dispatchEvent(new CustomEvent<LivePanelResizeDetail>(LIVE_PANEL_RESIZE_EVENT, {
     detail,
   }));
+}
+
+export function emitSidebarTransition(detail: SidebarTransitionDetail): void {
+  if (detail.phase === "idle") activeSidebarTransitions.delete(detail.id);
+  else activeSidebarTransitions.add(detail.id);
+  window.dispatchEvent(new CustomEvent<SidebarTransitionDetail>(SIDEBAR_TRANSITION_EVENT, {
+    detail,
+  }));
+}
+
+export function emitWindowResize(detail: WindowResizeDetail): void {
+  window.dispatchEvent(new CustomEvent<WindowResizeDetail>(WINDOW_RESIZE_EVENT, {
+    detail,
+  }));
+}
+
+/** Tracks real window size changes and emits settled "end" notifications once dragging pauses. */
+export function installWorkbenchWindowResizeTracker(): () => void {
+  let lastWidth = window.innerWidth;
+  let lastHeight = window.innerHeight;
+  let resizing = false;
+  let settleTimer: number | null = null;
+
+  const handleResize = (): void => {
+    if (window.innerWidth === lastWidth && window.innerHeight === lastHeight) return;
+    lastWidth = window.innerWidth;
+    lastHeight = window.innerHeight;
+    if (!resizing) {
+      resizing = true;
+      document.body.dataset.resizingWindow = "true";
+      emitWindowResize({ phase: "start" });
+    }
+    if (settleTimer !== null) window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(() => {
+      settleTimer = null;
+      resizing = false;
+      delete document.body.dataset.resizingWindow;
+      emitWindowResize({ phase: "end" });
+    }, WINDOW_RESIZE_SETTLE_MS);
+  };
+
+  window.addEventListener("resize", handleResize);
+  return () => {
+    window.removeEventListener("resize", handleResize);
+    if (settleTimer !== null) window.clearTimeout(settleTimer);
+    delete document.body.dataset.resizingWindow;
+  };
+}
+
+export function isWorkbenchPanelResizing(): boolean {
+  return (
+    typeof document !== "undefined"
+    && (
+      document.body.dataset.resizingPanel === "true"
+      || document.body.dataset.resizingWindow === "true"
+      || activeSidebarTransitions.size > 0
+    )
+  );
+}
+
+/** Invoke listener when divider drag, sidebar transition, or window resize starts. */
+export function subscribeWorkbenchPanelResizeStart(listener: () => void): () => void {
+  const handleLiveResize = (event: Event): void => {
+    const detail = (event as CustomEvent<LivePanelResizeDetail>).detail;
+    if (detail.phase === "start") listener();
+  };
+  const handleSidebarTransition = (event: Event): void => {
+    const detail = (event as CustomEvent<SidebarTransitionDetail>).detail;
+    if (detail.phase !== "idle") listener();
+  };
+  const handleWindowResize = (event: Event): void => {
+    const detail = (event as CustomEvent<WindowResizeDetail>).detail;
+    if (detail.phase === "start") listener();
+  };
+  window.addEventListener(LIVE_PANEL_RESIZE_EVENT, handleLiveResize);
+  window.addEventListener(SIDEBAR_TRANSITION_EVENT, handleSidebarTransition);
+  window.addEventListener(WINDOW_RESIZE_EVENT, handleWindowResize);
+  return () => {
+    window.removeEventListener(LIVE_PANEL_RESIZE_EVENT, handleLiveResize);
+    window.removeEventListener(SIDEBAR_TRANSITION_EVENT, handleSidebarTransition);
+    window.removeEventListener(WINDOW_RESIZE_EVENT, handleWindowResize);
+  };
+}
+
+/** Invoke listener when divider drag finishes, sidebar transition settles, or window resize settles. */
+export function subscribeWorkbenchPanelResizeEnd(listener: () => void): () => void {
+  const handleLiveResize = (event: Event): void => {
+    const detail = (event as CustomEvent<LivePanelResizeDetail>).detail;
+    if (detail.phase === "end") listener();
+  };
+  const handleSidebarTransition = (event: Event): void => {
+    const detail = (event as CustomEvent<SidebarTransitionDetail>).detail;
+    if (detail.phase === "idle") listener();
+  };
+  const handleWindowResize = (event: Event): void => {
+    const detail = (event as CustomEvent<WindowResizeDetail>).detail;
+    if (detail.phase === "end") listener();
+  };
+  window.addEventListener(LIVE_PANEL_RESIZE_EVENT, handleLiveResize);
+  window.addEventListener(SIDEBAR_TRANSITION_EVENT, handleSidebarTransition);
+  window.addEventListener(WINDOW_RESIZE_EVENT, handleWindowResize);
+  return () => {
+    window.removeEventListener(LIVE_PANEL_RESIZE_EVENT, handleLiveResize);
+    window.removeEventListener(SIDEBAR_TRANSITION_EVENT, handleSidebarTransition);
+    window.removeEventListener(WINDOW_RESIZE_EVENT, handleWindowResize);
+  };
 }

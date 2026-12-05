@@ -1,7 +1,7 @@
+import { useOverlayPortalContainer } from "@agent/ui";
 import { useLayoutEffect, useState, type CSSProperties } from "react";
-import { useNativeOverlayContainer } from "./native-overlay-provider.js";
 
-export const WORKBENCH_MODAL_BACKDROP_CLASS = "bg-black/10 backdrop-blur-[3px]";
+export const WORKBENCH_MODAL_BACKDROP_CLASS = "bg-[var(--app-backdrop)] backdrop-blur-[3px]";
 const nativeBlurOwners = new WeakMap<HTMLElement, { count: number; filter: string }>();
 
 /** Measure the host workbench even when the modal lives in a separate native document. */
@@ -28,12 +28,12 @@ export function useWorkbenchOverlayBounds(active = true): CSSProperties {
 }
 
 export function useWorkbenchModalBackdrop(): CSSProperties {
-  const container = useNativeOverlayContainer();
+  const container = useOverlayPortalContainer();
   const bounds = useWorkbenchOverlayBounds();
   useLayoutEffect(() => {
     // A native overlay cannot sample the parent window with backdrop-filter.
     if (container === undefined || container.ownerDocument === document) return;
-    const surfaces = [...document.querySelectorAll<HTMLElement>(".workbench-grid > .workbench-main, .workbench-grid > .workbench-sidebar")];
+    const surfaces = [...document.querySelectorAll<HTMLElement>(".workbench-grid > .workbench-main, .workbench-grid > .workbench-sidebar, .app-shell > .workbench-sidebar--left")];
     for (const element of surfaces) {
       const owner = nativeBlurOwners.get(element);
       if (owner !== undefined) owner.count += 1;

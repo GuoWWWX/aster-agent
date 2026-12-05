@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_MODEL_CATALOG, DEFAULT_MODEL_REASONING_RULES } from "@agent/protocol";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { ModelReasoningCatalogSettings } from "./model-reasoning-catalog-settings.js";
 import { createReasoningCatalogDraft, reasoningCatalogModels } from "./model-reasoning-catalog-draft.js";
 

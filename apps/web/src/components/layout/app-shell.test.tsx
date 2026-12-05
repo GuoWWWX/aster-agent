@@ -6,8 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MockAgentClient } from "../../runtime/index.js";
 import { PROJECT_NAVIGATOR_WIDTH_RANGE, useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { AppShell } from "./app-shell.js";
+import {
+  isWorkbenchPanelResizing,
+  WINDOW_RESIZE_EVENT,
+  WINDOW_RESIZE_SETTLE_MS,
+  type WindowResizeDetail,
+} from "./live-panel-resize.js";
+import { SIDEBAR_TRANSITION_MS } from "./use-sidebar-transition.js";
 
 let root: Root | null = null;
 
@@ -37,6 +44,8 @@ afterEach(() => {
   root = null;
   document.body.replaceChildren();
   document.documentElement.removeAttribute("data-theme");
+  delete document.body.dataset.resizingWindow;
+  vi.unstubAllGlobals();
 });
 
 describe("AppShell", () => {
@@ -114,11 +123,12 @@ describe("AppShell", () => {
       act(() => { panel.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })); vi.advanceTimersByTime(300); });
       expect(container.querySelector("[data-navigator-peek]")).not.toBeNull();
       act(() => { panel.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })); vi.advanceTimersByTime(280); });
-      expect(container.querySelector(".workbench-sidebar--left")).toBeNull();
+      expect(container.querySelector<HTMLElement>(".workbench-sidebar--left")?.hidden).toBe(true);
+      expect(container.querySelector("[data-navigator-peek]")).toBeNull();
       act(() => useWorkbenchUiStore.getState().setProjectNavigatorOpen(true));
-      const pinned = container.querySelector(".workbench-sidebar--left")!;
+      const pinned = container.querySelector<HTMLElement>(".workbench-sidebar--left")!;
       act(() => { pinned.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })); vi.advanceTimersByTime(500); });
-      expect(container.querySelector(".workbench-sidebar--left")).not.toBeNull();
+      expect(pinned.hidden).toBe(false);
     } finally { vi.useRealTimers(); }
   });
   it("cancels a brief conversation icon hover and hides a preview when the pointer leaves the icon", () => {
@@ -147,7 +157,7 @@ describe("AppShell", () => {
       expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(false);
     } finally { vi.useRealTimers(); }
   });
-  it("does not reveal the navigator or switch pages when hovering the conversation icon from a feature page", () => {
+  it("temporarily reveals the collapsed navigator on feature page hover without switching pages or saving expansion", () => {
     vi.useFakeTimers();
     try {
       useWorkbenchUiStore.setState({ activeActivity: "settings", isProjectNavigatorOpen: false });
@@ -158,9 +168,9 @@ describe("AppShell", () => {
         filePanel={null} mainContent={null} projectNavigator={<div>对话树</div>} /></TooltipProvider>));
       act(() => {
         container.querySelector('[aria-label="对话"]')?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-        vi.advanceTimersByTime(500);
+        vi.advanceTimersByTime(180);
       });
-      expect(container.querySelector("[data-navigator-peek]")).toBeNull();
+      expect(container.querySelector("[data-navigator-peek]")).not.toBeNull();
       expect(useWorkbenchUiStore.getState().activeActivity).toBe("settings");
       expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(false);
     } finally { vi.useRealTimers(); }
@@ -239,19 +249,14 @@ describe("AppShell", () => {
     expect(container.querySelector('[aria-label="实现顶部标签 正在工作"]')).not.toBeNull();
     expect(container.querySelector(".lucide-message-square-text")).not.toBeNull();
     const titlebar = container.querySelector<HTMLElement>(".app-titlebar");
-    const leadingDragRegion = container.querySelector<HTMLElement>(
-      ".app-titlebar__conversation-leading",
-    );
     const trailingDragRegion = container.querySelector<HTMLElement>(
       ".app-titlebar__conversation-surface",
     );
     expect(titlebar?.dataset.appDragRegion).toBe("true");
-    expect(leadingDragRegion?.dataset.appDragRegion).toBe("true");
     expect(trailingDragRegion?.dataset.appDragRegion).toBe("true");
-    expect(container.querySelector(".activity-bar")).not.toBeNull();
-    expect(leadingDragRegion?.style.getPropertyValue(
-      "--app-titlebar-conversation-leading-width",
-    )).toBe("168px");
+    expect(container.querySelector(".app-titlebar__conversation-leading")).toBeNull();
+    expect(container.querySelector(".workbench-sidebar--left .activity-bar")).not.toBeNull();
+    expect(container.querySelector(".app-titlebar .activity-bar")).toBeNull();
 
     const idleTab = container.querySelector<HTMLButtonElement>('[role="tab"]');
     const openIdleTabMenu = (): void => {
@@ -290,9 +295,9 @@ describe("AppShell", () => {
     expect(onClose).toHaveBeenCalledWith("running");
 
     act(() => useWorkbenchUiStore.getState().setProjectNavigatorOpen(false));
-    expect(leadingDragRegion?.style.getPropertyValue(
-      "--app-titlebar-conversation-leading-width",
-    )).toBe("0px");
+    expect(container.querySelector<HTMLElement>(".workbench-sidebar--left")?.hidden).toBe(true);
+    expect(container.querySelector(".app-titlebar .activity-bar")).not.toBeNull();
+    expect(container.querySelector('.app-titlebar [aria-label="展开对话列表"]')).not.toBeNull();
 
     const tabList = container.querySelector<HTMLElement>(
       ".app-titlebar__conversation-tabs",
@@ -651,7 +656,6 @@ describe("AppShell", () => {
     ));
     const shell = container.querySelector<HTMLElement>(".app-shell")!;
     const titlebar = container.querySelector<HTMLElement>(".app-titlebar")!;
-    const activityBar = container.querySelector<HTMLElement>(".activity-bar")!;
     const navigator = container.querySelector<HTMLElement>(".workbench-sidebar--left")!;
     const rightPanel = container.querySelector<HTMLElement>(".workbench-sidebar--right")!;
     const click = (label: string): void => {
@@ -662,8 +666,8 @@ describe("AppShell", () => {
     const expectSharedFrame = (): void => {
       expect(container.querySelector(".app-shell")).toBe(shell);
       expect(container.querySelector(".app-titlebar")).toBe(titlebar);
-      expect(container.querySelector(".activity-bar")).toBe(activityBar);
       expect(container.querySelector(".workbench-sidebar--left")).toBe(navigator);
+      expect(container.querySelector(".workbench-sidebar--left .activity-bar")).not.toBeNull();
       expect(container.querySelector(".workbench-sidebar--right")).toBe(rightPanel);
       expect(shell.dataset.theme).toBe("dark");
       expect(document.documentElement.dataset.theme).toBe("dark");
@@ -678,7 +682,7 @@ describe("AppShell", () => {
 
     click("设置");
     expectSharedFrame();
-    expect(navigator.hidden).toBe(true);
+    expect(navigator.hidden).toBe(false);
     expect(rightPanel.hidden).toBe(true);
     click("展开右侧工作区");
     expect(rightPanel.style.width).toBe("520px");
@@ -693,7 +697,7 @@ describe("AppShell", () => {
     for (const activity of ["tasks", "schedules"] as const) {
       act(() => useWorkbenchUiStore.getState().setActiveActivity(activity));
       expectSharedFrame();
-      expect(navigator.hidden).toBe(true);
+      expect(navigator.hidden).toBe(false);
       expect(rightPanel.hidden).toBe(true);
       expect(container.querySelector('[aria-label="展开右侧工作区"]')?.hasAttribute("disabled")).toBe(true);
     }
@@ -715,7 +719,7 @@ describe("AppShell", () => {
     expect(useWorkbenchUiStore.getState().isSettingsFilePanelOpen).toBe(false);
   });
 
-  it.each(["settings", "team", "tasks", "schedules"] as const)("keeps the titlebar stable while hiding the navigator on %s", async (activity) => {
+  it.each(["settings", "team", "tasks", "schedules"] as const)("keeps the full-height sidebar and titlebar mounted across %s", async (activity) => {
     useWorkbenchUiStore.setState({ projectNavigatorWidth: 320 });
     const agentClient = new MockAgentClient();
     const projects = await agentClient.listProjects();
@@ -750,8 +754,7 @@ describe("AppShell", () => {
     const shell = container.querySelector<HTMLElement>('.app-shell')!;
     const gradientStyle = shell.getAttribute("style");
     expect(shell.dataset.projectAccent).toBe("true");
-    const leading = container.querySelector<HTMLElement>('.app-titlebar__conversation-leading')!;
-    const leadingWidth = leading.style.getPropertyValue("--app-titlebar-conversation-leading-width");
+    expect(container.querySelector('.workbench-column .workbench-sidebar--left')).toBeNull();
     const leftToggle = () => container.querySelector<HTMLButtonElement>('[aria-label="收起对话列表"]')!;
     const headerButtonLayout = () => Array.from(container.querySelectorAll('.app-titlebar button'), (button) => ({
       label: button.getAttribute("aria-label")?.replace(/^(收起|展开)/, ""),
@@ -762,11 +765,10 @@ describe("AppShell", () => {
     act(() => useWorkbenchUiStore.getState().setActiveActivity(activity));
     expect(shell.dataset.projectAccent).toBe("true");
     expect(shell.getAttribute("style")).toBe(gradientStyle);
-    expect(leading.style.getPropertyValue("--app-titlebar-conversation-leading-width")).toBe(leadingWidth);
     expect(headerButtonLayout()).toEqual(headerButtons);
-    expect(leftToggle().disabled).toBe(true);
-    expect(panel.hidden).toBe(true);
-    expect(container.querySelector('[aria-label="调整项目栏宽度"]')).toBeNull();
+    expect(leftToggle().disabled).toBe(false);
+    expect(panel.hidden).toBe(false);
+    expect(container.querySelector('[aria-label="调整项目栏宽度"]')).not.toBeNull();
     expect(container.querySelector('[data-navigator-hover-edge]')).toBeNull();
     expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(true);
     expect(onMount).toHaveBeenCalledTimes(1);
@@ -802,5 +804,302 @@ describe("AppShell", () => {
       expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(false);
       expect(container.querySelector('[aria-label="展开对话列表"]')).not.toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+
+  it("places history and undo controls inside the left sidebar header when expanded and in the titlebar when collapsed while keeping shortcuts active", () => {
+    const goBack = vi.fn();
+    const goForward = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => root?.render(
+      <TooltipProvider>
+        <AppShell
+          agentClient={new MockAgentClient()}
+          filePanel={null}
+          mainContent={<div>主内容</div>}
+          navigation={{ canGoBack: true, canGoForward: false, goBack, goForward }}
+          projectNavigator={<div>项目列表</div>}
+        />
+      </TooltipProvider>,
+    ));
+
+    for (const label of ["返回", "前进", "撤销", "重做"]) {
+      expect(container.querySelector(`.workbench-sidebar--left .workbench-sidebar__header [aria-label="${label}"]`)).not.toBeNull();
+      expect(container.querySelector(`.app-titlebar [aria-label="${label}"]`)).toBeNull();
+    }
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.workbench-sidebar--left [aria-label="返回"]')?.click();
+    });
+    expect(goBack).toHaveBeenCalledTimes(1);
+
+    act(() => useWorkbenchUiStore.getState().setProjectNavigatorOpen(false));
+    for (const label of ["返回", "前进", "撤销", "重做"]) {
+      expect(container.querySelector(`.app-titlebar [aria-label="${label}"]`)).not.toBeNull();
+    }
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, bubbles: true, key: "ArrowLeft" }));
+    });
+    expect(goBack).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not expand the collapsed navigator on toggle button hover and only opens on click", () => {
+    vi.useFakeTimers();
+    try {
+      useWorkbenchUiStore.setState({ isProjectNavigatorOpen: false });
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => root?.render(
+        <TooltipProvider>
+          <AppShell
+            agentClient={new MockAgentClient()}
+            filePanel={null}
+            mainContent={<div>内容</div>}
+            projectNavigator={<div>对话树</div>}
+          />
+        </TooltipProvider>,
+      ));
+
+      const toggleButton = container.querySelector<HTMLButtonElement>('.app-titlebar [aria-label="展开对话列表"]')!;
+      expect(toggleButton).not.toBeNull();
+      act(() => {
+        toggleButton.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        vi.advanceTimersByTime(500);
+      });
+      expect(container.querySelector("[data-navigator-peek]")).toBeNull();
+      expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(false);
+
+      act(() => {
+        toggleButton.click();
+      });
+      expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(true);
+      expect(container.querySelector<HTMLElement>(".workbench-sidebar--left")?.hidden).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("animates both left and right sidebars smoothly on click toggles while preserving navigator mount state", () => {
+    vi.useFakeTimers();
+    try {
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      useWorkbenchUiStore.setState({ filePanelOpenByConversationId: { test: true } });
+      act(() => root?.render(
+        <TooltipProvider>
+          <AppShell
+            activeConversationId="test"
+            agentClient={new MockAgentClient()}
+            filePanel={<div>右侧内容</div>}
+            mainContent={<div>主内容</div>}
+            projectNavigator={<input aria-label="侧栏输入框" defaultValue="保持输入" />}
+          />
+        </TooltipProvider>,
+      ));
+
+      const leftPanel = container.querySelector<HTMLElement>(".workbench-sidebar--left")!;
+      const rightPanel = container.querySelector<HTMLElement>(".workbench-sidebar--right")!;
+      expect(leftPanel.dataset.snapAnimating).toBeUndefined();
+      expect(rightPanel.dataset.snapAnimating).toBeUndefined();
+
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[aria-label="收起对话列表"]')?.click();
+      });
+      expect(leftPanel.hidden).toBe(true);
+      expect(leftPanel.dataset.snapAnimating).toBe("true");
+      expect(container.querySelector<HTMLInputElement>('[aria-label="侧栏输入框"]')?.value).toBe("保持输入");
+
+      act(() => {
+        vi.advanceTimersByTime(SIDEBAR_TRANSITION_MS);
+      });
+      expect(leftPanel.dataset.snapAnimating).toBeUndefined();
+
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[aria-label="展开对话列表"]')?.click();
+      });
+      expect(leftPanel.hidden).toBe(false);
+      expect(leftPanel.dataset.snapAnimating).toBe("true");
+      expect(container.querySelector<HTMLInputElement>('[aria-label="侧栏输入框"]')?.value).toBe("保持输入");
+
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[aria-label="收起右侧工作区"]')?.click();
+      });
+      expect(rightPanel.hidden).toBe(true);
+      expect(rightPanel.dataset.snapAnimating).toBe("true");
+
+      act(() => {
+        vi.advanceTimersByTime(SIDEBAR_TRANSITION_MS);
+      });
+      expect(leftPanel.dataset.snapAnimating).toBeUndefined();
+      expect(rightPanel.dataset.snapAnimating).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("enables snap animation on drag-to-collapse and drag-to-expand and clears it once continuous resizing resumes", () => {
+    vi.useFakeTimers();
+    try {
+      const min = PROJECT_NAVIGATOR_WIDTH_RANGE.min;
+      useWorkbenchUiStore.setState({ projectNavigatorWidth: min });
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => root?.render(
+        <TooltipProvider>
+          <AppShell
+            agentClient={new MockAgentClient()}
+            filePanel={<div>右侧</div>}
+            mainContent={<div>主区域</div>}
+            projectNavigator={<div>项目栏</div>}
+          />
+        </TooltipProvider>,
+      ));
+
+      const leftPanel = container.querySelector<HTMLElement>(".workbench-sidebar--left")!;
+      const divider = container.querySelector<HTMLElement>(".workbench-resizable-divider--left")!;
+      divider.setPointerCapture = vi.fn();
+      divider.hasPointerCapture = vi.fn(() => true);
+      divider.releasePointerCapture = vi.fn();
+
+      const pointer = (target: EventTarget, type: string, clientX: number): void => {
+        act(() => {
+          target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }));
+        });
+      };
+
+      pointer(divider, "pointerdown", 300);
+      expect(leftPanel.dataset.resizing).toBe("true");
+      expect(leftPanel.dataset.snapAnimating).toBeUndefined();
+
+      pointer(window, "pointermove", 260);
+      expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(false);
+      expect(leftPanel.dataset.resizing).toBe("true");
+      expect(leftPanel.dataset.snapAnimating).toBe("true");
+
+      pointer(window, "pointermove", 340);
+      expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(true);
+      expect(leftPanel.dataset.resizing).toBe("true");
+      expect(leftPanel.dataset.snapAnimating).toBe("true");
+
+      pointer(window, "pointermove", 380);
+      expect(useWorkbenchUiStore.getState().projectNavigatorWidth).toBe(min + 40);
+      expect(leftPanel.dataset.snapAnimating).toBeUndefined();
+
+      pointer(window, "pointerup", 380);
+      expect(leftPanel.dataset.resizing).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tracks real window resize start/settle while ignoring same-dimension synthetic resize events", () => {
+    vi.useFakeTimers();
+    const phases: Array<WindowResizeDetail["phase"]> = [];
+    const onResizeEvent = (event: Event): void => {
+      phases.push((event as CustomEvent<WindowResizeDetail>).detail.phase);
+    };
+    window.addEventListener(WINDOW_RESIZE_EVENT, onResizeEvent);
+    try {
+      vi.stubGlobal("innerWidth", 1440);
+      vi.stubGlobal("innerHeight", 900);
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      act(() => root?.render(
+        <TooltipProvider>
+          <AppShell
+            agentClient={new MockAgentClient()}
+            filePanel={<div />}
+            mainContent={<div />}
+            projectNavigator={<div />}
+          />
+        </TooltipProvider>,
+      ));
+
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(phases).toEqual([]);
+      expect(document.body.dataset.resizingWindow).toBeUndefined();
+
+      vi.stubGlobal("innerWidth", 1220);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(phases).toEqual(["start"]);
+      expect(document.body.dataset.resizingWindow).toBe("true");
+
+      vi.stubGlobal("innerWidth", 1120);
+      act(() => {
+        vi.advanceTimersByTime(WINDOW_RESIZE_SETTLE_MS - 40);
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(phases).toEqual(["start"]);
+      expect(document.body.dataset.resizingWindow).toBe("true");
+
+      act(() => {
+        vi.advanceTimersByTime(WINDOW_RESIZE_SETTLE_MS);
+      });
+      expect(phases).toEqual(["start", "end"]);
+      expect(document.body.dataset.resizingWindow).toBeUndefined();
+    } finally {
+      window.removeEventListener(WINDOW_RESIZE_EVENT, onResizeEvent);
+      vi.useRealTimers();
+    }
+  });
+
+  it("defers heavy resize observers during sidebar transitions and docks smoothly from hover peek", () => {
+    vi.useFakeTimers();
+    try {
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      useWorkbenchUiStore.setState({ filePanelOpenByConversationId: { test: true } });
+      act(() => root?.render(
+        <TooltipProvider>
+          <AppShell
+            activeConversationId="test"
+            agentClient={new MockAgentClient()}
+            filePanel={<div>右侧内容</div>}
+            mainContent={<div>主内容</div>}
+            projectNavigator={<div>导航内容</div>}
+          />
+        </TooltipProvider>,
+      ));
+
+      const leftPanel = container.querySelector<HTMLElement>(".workbench-sidebar--left")!;
+      expect(leftPanel.querySelector(".workbench-sidebar__surface")).not.toBeNull();
+      expect(isWorkbenchPanelResizing()).toBe(false);
+
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[aria-label="收起对话列表"]')?.click();
+      });
+      expect(isWorkbenchPanelResizing()).toBe(true);
+      expect(leftPanel.dataset.transitionPhase).toBe("closing");
+
+      act(() => {
+        vi.advanceTimersByTime(SIDEBAR_TRANSITION_MS);
+      });
+      expect(isWorkbenchPanelResizing()).toBe(false);
+
+      // Hover edge to reveal peek, then dock by clicking expand without replaying slide-in.
+      act(() => {
+        container.querySelector("[data-navigator-hover-edge]")
+          ?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        vi.advanceTimersByTime(180);
+      });
+      expect(leftPanel.dataset.navigatorPeek).toBe("true");
+
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[aria-label="展开对话列表"]')?.click();
+      });
+      expect(leftPanel.dataset.transitionPhase).toBe("idle");
+      expect(isWorkbenchPanelResizing()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

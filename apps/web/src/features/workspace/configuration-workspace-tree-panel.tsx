@@ -1,5 +1,17 @@
-import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/shared/ui/menu.js";
-import { LoadingState, Spinner } from "@/shared/ui/loading.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  LoadingState,
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+  Spinner,
+  useLastOpenValue,
+} from "@agent/ui";
 import {
   ArrowDownAZ,
   ArrowDownUp,
@@ -27,13 +39,10 @@ import {
   type FormEvent,
   type ReactElement,
 } from "react";
-import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog.js";
-import { useLastOpenValue } from "@/shared/ui/use-last-open-value.js";
 
 import type { ConfigurationWorkspaceEntry } from "@agent/protocol";
 
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
-import { IconButton } from "@/shared/ui/icon-button.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import type { ConfigurationWorkspaceTarget } from "../../stores/workbench-ui-store.js";
 import "./configuration-workspace-tree-panel.css";

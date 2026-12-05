@@ -3,16 +3,16 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationRunEvent, type ConversationTaskList } from "@agent/protocol";
-import { TooltipProvider } from "@/shared/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
-type OpenChange = NonNullable<ComponentProps<typeof import("@/shared/ui/popover.js").Popover>["onOpenChange"]>;
+type OpenChange = NonNullable<ComponentProps<typeof import("@agent/ui").Popover>["onOpenChange"]>;
 const popover = vi.hoisted(() => ({ change: undefined as OpenChange | undefined }));
-vi.mock("@/shared/ui/popover.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/shared/ui/popover.js")>();
+vi.mock("@agent/ui", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@agent/ui")>();
   return { ...actual, Popover: (props: ComponentProps<typeof actual.Popover>) => {
     popover.change = props.onOpenChange;
     return <actual.Popover {...props} />;

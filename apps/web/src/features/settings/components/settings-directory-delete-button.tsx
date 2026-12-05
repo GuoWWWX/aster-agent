@@ -1,6 +1,6 @@
 import { Trash2 } from "lucide-react";
 import type { ReactElement } from "react";
-import { IconButton } from "@/shared/ui/icon-button.js";
+import { IconButton } from "@agent/ui";
 
 export function SettingsDirectoryDeleteButton({
   disabled = false,

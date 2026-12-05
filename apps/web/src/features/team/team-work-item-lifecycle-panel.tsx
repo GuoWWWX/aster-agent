@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
 
-import { IconButton } from "@/shared/ui/icon-button.js";
+import { IconButton } from "@agent/ui";
 import type {
   TeamFinalizationAction,
   TeamWorkItemPrototype,

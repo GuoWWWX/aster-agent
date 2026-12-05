@@ -1,6 +1,20 @@
 import type { ConfigurationWorkspaceKind } from "@agent/protocol";
-import type { ConfigurationWorkspaceTarget } from "../../stores/workbench-ui-store.js";
-import type { ConfigurationFileTab, ToolTab } from "./sidebar-workspace-types.js";
+import { appendNewTabIds } from "@/shared/ui/tab-order.js";
+import type {
+  ActiveSettingsWorkspaceTarget,
+  ActivityView,
+  ConfigurationWorkspaceTarget,
+} from "../../stores/workbench-ui-store.js";
+import { teamChatTabId } from "../chat/workbench-tabs.js";
+import type { ProjectSession } from "../projects/project-session-model.js";
+import type {
+  AgentPromptTab,
+  ConfigurationFileTab,
+  FileTab,
+  ProjectFileTab,
+  SidebarTab,
+  ToolTab,
+} from "./sidebar-workspace-types.js";
 
 type TerminalTabNameCandidate = {
   kind: ToolTab["kind"];
@@ -131,4 +145,157 @@ export function targetForConfigurationTab(tab: ConfigurationFileTab): Configurat
     kind: tab.configurationKind,
     title: tab.title,
   };
+}
+
+/** Appends a file tab only if no tab with the same id already exists. */
+export function appendFileTabIfMissing(current: readonly FileTab[], tab: FileTab): FileTab[] {
+  return current.some((candidate) => candidate.id === tab.id) ? [...current] : [...current, tab];
+}
+
+/** Filters file tabs to those visible in the current activity and settings workspace target. */
+export function resolveVisibleFileTabs(
+  fileTabs: readonly FileTab[],
+  activeActivity: ActivityView,
+  activeSettingsWorkspaceTarget: ActiveSettingsWorkspaceTarget | null,
+): FileTab[] {
+  if (activeActivity !== "settings") {
+    return fileTabs.filter((tab): tab is ProjectFileTab => tab.kind === "file");
+  }
+  if (activeSettingsWorkspaceTarget?.kind === "agent-prompt") {
+    return fileTabs.filter((tab): tab is AgentPromptTab => (
+      tab.kind === "agent-prompt"
+      && tab.agentId === activeSettingsWorkspaceTarget.target.agentId
+    ));
+  }
+  if (activeSettingsWorkspaceTarget?.kind === "configuration") {
+    return fileTabs.filter((tab): tab is ConfigurationFileTab => (
+      tab.kind === "configuration-file"
+      && tab.configurationId === activeSettingsWorkspaceTarget.target.configurationId
+      && tab.configurationKind === activeSettingsWorkspaceTarget.target.kind
+    ));
+  }
+  return [];
+}
+
+/** Builds the unordered list of sidebar tabs for the active activity and workspace. */
+export function buildUnorderedSidebarTabs({
+  activeActivity,
+  openSideSessions,
+  toolTabs,
+  visibleFileTabs,
+  workspaceId,
+}: {
+  activeActivity: ActivityView;
+  openSideSessions: readonly ProjectSession[];
+  toolTabs: readonly ToolTab[];
+  visibleFileTabs: readonly FileTab[];
+  workspaceId: string | null;
+}): SidebarTab[] {
+  if (activeActivity === "settings") return [...visibleFileTabs];
+  return [
+    ...visibleFileTabs,
+    ...toolTabs.filter((tab) => tab.kind !== "group-details" || workspaceId === teamChatTabId(tab.instance.id)),
+    ...openSideSessions.map((session): SidebarTab => ({
+      id: `chat:${session.id}`,
+      kind: "chat",
+      name: session.title,
+      session,
+    })),
+  ];
+}
+
+/** Orders sidebar tabs by remembered tab order while appending newly opened tab ids. */
+export function sortSidebarTabsByOrder(
+  unorderedTabs: readonly SidebarTab[],
+  tabOrder: string[],
+): { nextTabOrder: string[]; tabs: SidebarTab[] } {
+  const nextTabOrder = appendNewTabIds(tabOrder, unorderedTabs.map((tab) => tab.id));
+  const tabRanks = new Map(nextTabOrder.map((id, index) => [id, index]));
+  const tabs = [...unorderedTabs].sort((a, b) => tabRanks.get(a.id)! - tabRanks.get(b.id)!);
+  return { nextTabOrder, tabs };
+}
+
+/** Inserts a new tool tab or updates the matching existing tool tab in place. */
+export function upsertSidebarToolTab<T extends ToolTab>(
+  current: readonly ToolTab[],
+  id: string,
+  updateExisting: (existing: T) => T,
+  create: () => T,
+): ToolTab[] {
+  return current.some((tab) => tab.id === id)
+    ? current.map((tab) => (tab.id === id ? updateExisting(tab as T) : tab))
+    : [...current, create()];
+}
+
+/** Computes remaining tool tabs and next active tab when closing external tool tabs by id. */
+export function resolveClosedToolTabSelection({
+  activeTabId,
+  closedTabIds,
+  fileTabs,
+  openChatIds,
+  sideSessions,
+  toolTabs,
+}: {
+  activeTabId: string | null;
+  closedTabIds: ReadonlySet<string>;
+  fileTabs: readonly FileTab[];
+  openChatIds: ReadonlySet<string>;
+  sideSessions: readonly ProjectSession[];
+  toolTabs: readonly ToolTab[];
+}): {
+  closedActiveTab: boolean;
+  nextActiveTabId: string | null;
+  nextToolTabs: ToolTab[];
+} {
+  const openTabs = [
+    ...fileTabs.filter((tab) => tab.kind === "file"),
+    ...toolTabs,
+    ...sideSessions
+      .filter((session) => openChatIds.has(session.id))
+      .map((session) => ({ id: `chat:${session.id}` })),
+  ];
+  const nextActiveTabId = activeSidebarTabIdAfterClosingTabs(openTabs, activeTabId, closedTabIds);
+  const nextToolTabs = toolTabs.filter((tab) => !closedTabIds.has(tab.id));
+  const closedActiveTab = activeTabId !== null && closedTabIds.has(activeTabId);
+  return { closedActiveTab, nextActiveTabId, nextToolTabs };
+}
+
+/** Collects settings targets and chat session ids affected by closing the specified tabs. */
+export function collectClosedTabTargets(
+  tabsToClose: readonly SidebarTab[],
+  fileTabs: readonly FileTab[],
+): {
+  agentPromptIds: string[];
+  configurationTargets: Array<{ configurationId: string; kind: ConfigurationWorkspaceKind }>;
+  sessionIds: Set<string>;
+  tabIds: Set<string>;
+} {
+  const tabIds = new Set(tabsToClose.map((tab) => tab.id));
+  const sessionIds = new Set(
+    tabsToClose
+      .filter((tab): tab is Extract<SidebarTab, { kind: "chat" }> => tab.kind === "chat")
+      .map((tab) => tab.session.id),
+  );
+  const agentPromptIds: string[] = [];
+  const configurationTargets: Array<{ configurationId: string; kind: ConfigurationWorkspaceKind }> = [];
+  for (const tab of tabsToClose) {
+    if (tab.kind === "agent-prompt") {
+      agentPromptIds.push(tab.agentId);
+      continue;
+    }
+    if (tab.kind !== "configuration-file") continue;
+    const hasRemainingConfigurationTab = fileTabs.some((candidate) => (
+      candidate.kind === "configuration-file"
+      && candidate.configurationId === tab.configurationId
+      && candidate.configurationKind === tab.configurationKind
+      && !tabIds.has(candidate.id)
+    ));
+    if (!hasRemainingConfigurationTab) {
+      configurationTargets.push({
+        configurationId: tab.configurationId,
+        kind: tab.configurationKind,
+      });
+    }
+  }
+  return { agentPromptIds, configurationTargets, sessionIds, tabIds };
 }
