@@ -1,4 +1,5 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { Combobox } from "@base-ui/react/combobox";
+import { Spinner } from "@agent/ui";
 import {
   Check,
   ChevronDown,
@@ -10,17 +11,14 @@ import {
 } from "lucide-react";
 import {
   useMemo,
+  useRef,
   useState,
   type ReactElement,
 } from "react";
 
 import type { ProjectSummary } from "@agent/protocol";
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../components/ui/popover.js";
+import { useNativeOverlayContainer } from "@/shared/ui/native-overlay-provider.js";
 import "./conversation-project-picker.css";
 
 type ConversationProjectPickerProps = {
@@ -42,6 +40,8 @@ export function ConversationProjectPicker({
   onAddProject,
   onProjectChange,
 }: ConversationProjectPickerProps): ReactElement {
+  const container = useNativeOverlayContainer();
+  const search = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [isChangingProject, setIsChangingProject] = useState(false);
@@ -87,15 +87,24 @@ export function ConversationProjectPicker({
   }
 
   return (
-    <Popover
+    <Combobox.Root<string>
       open={open}
-      onOpenChange={(nextOpen) => {
+      inputValue={query}
+      items={visibleProjects.map((project) => project.id)}
+      filter={null}
+      value={selectedProjectId}
+      onInputValueChange={(value, details) => { if (details.reason === "input-change" || details.reason === "clear-press") setQuery(value); }}
+      onValueChange={(value, details) => { if (value !== null && details.reason === "item-press") void selectProject(value); }}
+      onOpenChange={(nextOpen, details) => {
+        if (details.reason === "item-press") {
+          details.cancel();
+          return;
+        }
         setOpen(nextOpen);
         if (nextOpen) setQuery("");
       }}
     >
-      <PopoverTrigger asChild>
-        <button
+      <Combobox.Trigger render={<button
           aria-label="选择对话项目"
           className="conversation-project-picker__trigger"
           disabled={disabled || isAddingProject || isChangingProject}
@@ -108,52 +117,39 @@ export function ConversationProjectPicker({
           )}
           <span>{selectedProject?.name ?? "不选项目"}</span>
           <ChevronDown aria-hidden="true" size={13} />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="conversation-project-picker"
-        collisionPadding={8}
-        side="top"
-        sideOffset={5}
-      >
+        </button>} />
+      <Combobox.Portal container={container}>
+        <Combobox.Positioner align="start" collisionPadding={8} side="top" sideOffset={5} className="z-[100]">
+        <Combobox.Popup className="conversation-project-picker" data-native-view-overlay="" data-ui-popup="" initialFocus={search}>
         <label className="conversation-project-picker__search app-search-field">
           <Search aria-hidden="true" size={14} />
-          <input
-            aria-label="搜索项目"
-            autoFocus
-            placeholder="搜索项目"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+          <Combobox.Input ref={search} aria-label="搜索项目" placeholder="搜索项目" />
           {query.length > 0 ? (
-            <button aria-label="清除项目搜索" type="button" onClick={() => setQuery("")}>
+            <button aria-label="清除项目搜索" type="button" onClick={() => { setQuery(""); search.current?.focus(); }}>
               <X aria-hidden="true" size={13} />
             </button>
           ) : null}
         </label>
 
-        <div className="conversation-project-picker__projects" role="menu">
+        <Combobox.List className="conversation-project-picker__projects">
           {visibleProjects.length > 0 ? (
             visibleProjects.map((project) => (
-              <button
+              <Combobox.Item
                 key={project.id}
+                value={project.id}
                 disabled={disabled || isAddingProject || isChangingProject}
-                role="menuitem"
-                type="button"
-                onClick={() => void selectProject(project.id)}
+                className="conversation-project-picker__option"
               >
                 <Folder aria-hidden="true" size={16} />
                 <span>{project.name}</span>
                 {project.id === selectedProjectId ? (
                   <Check aria-label="当前项目" size={15} />
                 ) : null}
-              </button>
+              </Combobox.Item>
             ))
-          ) : (
-            <p>没有匹配的项目</p>
-          )}
-        </div>
+          ) : null}
+        </Combobox.List>
+        <Combobox.Empty className="conversation-project-picker__empty">没有匹配的项目</Combobox.Empty>
 
         <div className="conversation-project-picker__separator" role="separator" />
         <button
@@ -176,7 +172,9 @@ export function ConversationProjectPicker({
           <span>不选项目</span>
           {selectedProjectId === null ? <Check aria-label="当前选择" size={15} /> : null}
         </button>
-      </PopoverContent>
-    </Popover>
+        </Combobox.Popup>
+        </Combobox.Positioner>
+      </Combobox.Portal>
+    </Combobox.Root>
   );
 }

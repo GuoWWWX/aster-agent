@@ -1,7 +1,6 @@
 import { X } from "lucide-react";
-import { useEffect, type ReactElement } from "react";
-import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../../components/ui/native-overlay-provider.js";
+import type { ReactElement } from "react";
+import { MenuItem, PointMenu } from "@agent/ui";
 import type { SidebarTab, TabContextMenuState } from "./sidebar-workspace-types.js";
 
 export function SidebarTabContextMenu({
@@ -11,48 +10,29 @@ export function SidebarTabContextMenu({
   onDismiss,
 }: {
   tabs: readonly SidebarTab[];
-  tabContextMenu: TabContextMenuState;
+  tabContextMenu: TabContextMenuState | null;
   onClose: (tabs: SidebarTab[]) => void;
   onDismiss: () => void;
 }): ReactElement {
-  const nativeOverlayContainer = useNativeOverlayContainer();
-  useEffect(() => {
-    const dismissOnEscape = (event: KeyboardEvent): void => { if (event.key === "Escape") onDismiss(); };
-    window.addEventListener("keydown", dismissOnEscape);
-    return () => window.removeEventListener("keydown", dismissOnEscape);
-  }, [onDismiss]);
-  return createPortal(
-    <>
-      <div
-        aria-hidden="true"
-        className="right-sidebar-workspace__context-menu-backdrop"
-        data-native-view-overlay=""
-        onMouseDown={() => onDismiss()}
-      />
-      <div
-        className="right-sidebar-workspace__context-menu"
-        role="menu"
-        style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
-      >
-        <button role="menuitem" type="button" onClick={() => onClose([tabContextMenu.tab])}>
+  return (
+    <PointMenu point={tabContextMenu} aria-label="标签操作" className="right-sidebar-workspace__context-menu" onDismiss={onDismiss}>
+      {(menu) => <>
+        <MenuItem onClick={() => onClose([menu.tab])}>
           <X aria-hidden="true" size={16} />
           关闭
-        </button>
-        <button
+        </MenuItem>
+        <MenuItem
           disabled={tabs.length <= 1}
-          role="menuitem"
-          type="button"
-          onClick={() => onClose(tabs.filter((tab) => tab.id !== tabContextMenu.tab.id))}
+          onClick={() => onClose(tabs.filter((tab) => tab.id !== menu.tab.id))}
         >
           <X aria-hidden="true" size={16} />
           关闭其他
-        </button>
-        <button role="menuitem" type="button" onClick={() => onClose([...tabs])}>
+        </MenuItem>
+        <MenuItem onClick={() => onClose([...tabs])}>
           <X aria-hidden="true" size={16} />
           关闭全部
-        </button>
-      </div>
-    </>,
-    nativeOverlayContainer ?? document.body,
+        </MenuItem>
+      </>}
+    </PointMenu>
   );
 }

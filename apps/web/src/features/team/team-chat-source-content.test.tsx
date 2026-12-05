@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TeamChatSourceContent, TeamChatSourceHeader } from "./team-chat-source-content.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";

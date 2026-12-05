@@ -1,7 +1,7 @@
 import type { DesktopBridge } from "@agent/protocol";
 
 import type { AgentClient } from "./agent-client.js";
-import { DesktopAgentClientAdapter } from "./desktop-agent-client.js";
+import { createDesktopAgentClient } from "./desktop-agent-client.js";
 import { MockAgentClient } from "./mock-agent-client.js";
 
 declare global {
@@ -19,5 +19,5 @@ export function createAgentClientForCurrentHost(): AgentClient {
 
   return desktopBridge === undefined
     ? new MockAgentClient()
-    : new DesktopAgentClientAdapter(desktopBridge);
+    : createDesktopAgentClient(desktopBridge);
 }

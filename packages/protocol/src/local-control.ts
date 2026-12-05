@@ -41,4 +41,12 @@ export const localControlCommandSchema = z.discriminatedUnion("command", [
   z.object({ command: z.literal("runs.cancel"), input: z.object({ conversationId: conversationIdSchema }).strict() }).strict(),
 ]);
 
+export const localControlStatusSchema = z.object({
+  connectionPath: z.string().trim().min(1).max(4_096).nullable(),
+  enabled: z.boolean(),
+  envForced: z.boolean(),
+  running: z.boolean(),
+}).strict();
+
 export type LocalControlCommand = z.infer<typeof localControlCommandSchema>;
+export type LocalControlStatus = z.infer<typeof localControlStatusSchema>;

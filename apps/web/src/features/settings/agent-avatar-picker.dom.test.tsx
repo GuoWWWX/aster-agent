@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentAvatarPicker } from "./agent-avatar-picker.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import type { AgentAvatar } from "@agent/protocol";
 
 let root: Root | null = null;

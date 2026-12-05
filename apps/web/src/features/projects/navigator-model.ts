@@ -1,4 +1,11 @@
-import type { ProjectSession, TeamInstanceNavigatorGroup } from "./project-session-model.js";
+import type { ProjectSummary } from "@agent/protocol";
+import {
+  getPinnedSessions,
+  getProjectSessions,
+  getTemporarySessions,
+  type ProjectSession,
+  type TeamInstanceNavigatorGroup,
+} from "./project-session-model.js";
 import type { NavigatorSortOption } from "./navigator-types.js";
 
 export const NAVIGATOR_SORT_OPTIONS: readonly {
@@ -27,11 +34,16 @@ export function sortNavigatorItems<Item>(
   });
 }
 
+const EMPTY_SIDE_CONVERSATIONS_MAP: ReadonlyMap<string, readonly ProjectSession[]> = new Map();
+
 export function sessionTreeMatchesQuery(
   session: ProjectSession,
   normalizedQuery: string,
+  sideSessions: readonly ProjectSession[] = [],
 ): boolean {
-  return session.title.toLocaleLowerCase().includes(normalizedQuery);
+  if (normalizedQuery.length === 0) return true;
+  return session.title.toLocaleLowerCase().includes(normalizedQuery)
+    || sideSessions.some((side) => side.title.toLocaleLowerCase().includes(normalizedQuery));
 }
 
 export function teamGroupMatchesQuery(
@@ -61,4 +73,106 @@ export function reorderIdentifiers(
   if (targetIndex < 0) return [...identifiers];
   reordered.splice(position === "before" ? targetIndex : targetIndex + 1, 0, sourceId);
   return reordered;
+}
+
+export function filterVisiblePinnedSessions(
+  sessions: readonly ProjectSession[],
+  normalizedQuery: string,
+  sortOption: NavigatorSortOption,
+  sideConversationsByParent: ReadonlyMap<string, readonly ProjectSession[]> = EMPTY_SIDE_CONVERSATIONS_MAP,
+): ProjectSession[] {
+  return sortNavigatorItems(
+    getPinnedSessions(sessions).filter((session) =>
+      sessionTreeMatchesQuery(
+        session,
+        normalizedQuery,
+        sideConversationsByParent.get(session.id),
+      ),
+    ),
+    sortOption,
+    (session) => session.title,
+  );
+}
+
+export function filterVisibleTemporarySessions(
+  sessions: readonly ProjectSession[],
+  normalizedQuery: string,
+  sortOption: NavigatorSortOption,
+  sideConversationsByParent: ReadonlyMap<string, readonly ProjectSession[]> = EMPTY_SIDE_CONVERSATIONS_MAP,
+): ProjectSession[] {
+  return sortNavigatorItems(
+    getTemporarySessions(sessions).filter(
+      (session) =>
+        !session.isPinned &&
+        sessionTreeMatchesQuery(
+          session,
+          normalizedQuery,
+          sideConversationsByParent.get(session.id),
+        ),
+    ),
+    sortOption,
+    (session) => session.title,
+  );
+}
+
+export function filterVisibleProjects(
+  projects: readonly ProjectSummary[],
+  sessions: readonly ProjectSession[],
+  teamInstanceGroups: readonly TeamInstanceNavigatorGroup[],
+  normalizedQuery: string,
+  sortOption: NavigatorSortOption,
+  sideConversationsByParent: ReadonlyMap<string, readonly ProjectSession[]> = EMPTY_SIDE_CONVERSATIONS_MAP,
+): ProjectSummary[] {
+  return projects
+    .filter((project) => {
+      if (normalizedQuery.length === 0) return true;
+      if (project.name.toLocaleLowerCase().includes(normalizedQuery)) {
+        return true;
+      }
+      return teamInstanceGroups.some((group) =>
+        project.showTeamsInNavigator === true
+        && group.instance.scope === "project"
+        && group.instance.projectId === project.id
+        && teamGroupMatchesQuery(group, normalizedQuery),
+      ) || getProjectSessions(sessions, project.id).some(
+        (session) =>
+          !session.isPinned &&
+          sessionTreeMatchesQuery(
+            session,
+            normalizedQuery,
+            sideConversationsByParent.get(session.id),
+          ),
+      );
+    })
+    .sort((left, right) => {
+      const pinComparison =
+        Number(right.isPinned === true) - Number(left.isPinned === true);
+      if (pinComparison !== 0 || sortOption === "custom") return pinComparison;
+      const nameComparison = navigatorLabelCollator.compare(left.name, right.name);
+      return sortOption === "name-descending" ? -nameComparison : nameComparison;
+    });
+}
+
+export function filterVisibleTeamGroups(
+  teamInstanceGroups: readonly TeamInstanceNavigatorGroup[],
+  projectNamesById: ReadonlyMap<string, string>,
+  normalizedQuery: string,
+  sortOption: NavigatorSortOption,
+): TeamInstanceNavigatorGroup[] {
+  return sortNavigatorItems(
+    teamInstanceGroups.filter((group) =>
+      (group.instance.scope === "global" || group.instance.scope === "project")
+      && (
+        teamGroupMatchesQuery(group, normalizedQuery)
+        || (
+          normalizedQuery.length > 0
+          && group.instance.projectId !== null
+          && projectNamesById.get(group.instance.projectId)
+            ?.toLocaleLowerCase().includes(normalizedQuery) === true
+        )
+      ),
+    ),
+    sortOption,
+    (group) => group.instance.name,
+  );
 }

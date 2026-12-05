@@ -1,9 +1,8 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { IconButton, Spinner } from "@agent/ui";
 import { FileText, Image, Paperclip, Send, X } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactElement } from "react";
 import type { ConversationAttachment } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/index.js";
-import { IconButton } from "../../components/ui/icon-button.js";
 import { QueryTextarea } from "./query-textarea.js";
 import { createPastedTextAttachment } from "./pasted-text-attachment.js";
 import { MAX_DRAFT_ATTACHMENTS, MAX_DRAFT_ATTACHMENT_BYTES, getClipboardAttachmentFiles, pastedAttachmentName, readAttachmentFileAsBase64 } from "./clipboard-attachments.js";

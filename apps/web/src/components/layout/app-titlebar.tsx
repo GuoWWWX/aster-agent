@@ -1,9 +1,5 @@
 import { ConversationWorkIndicator } from "../../features/chat/conversation-work-state.js";
 import {
-  ArrowLeft,
-  ArrowRight,
-  Undo2,
-  Redo2,
   Copy,
   MessageSquareText,
   Minus,
@@ -15,13 +11,13 @@ import {
   X,
   Pin,
 } from "lucide-react";
-import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../ui/native-overlay-provider.js";
+import { IconButton, MenuItem, PointMenu, TooltipSideContext } from "@agent/ui";
 import {
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactElement,
   type ReactNode,
@@ -30,21 +26,24 @@ import {
 import type { WindowState } from "@agent/protocol";
 
 import type { AgentClient } from "../../runtime/index.js";
-import { IconButton } from "../ui/icon-button.js";
-import { useUndoStore } from "../../stores/undo-store.js";
-import { useTabReorder } from "../ui/use-tab-reorder.js";
+import { prefetchConversationTimeline } from "../../features/chat/conversation-timeline-cache.js";
+import { isFunctionTab, teamChatInstanceId } from "../../features/chat/workbench-tabs.js";
+import { isWorkbenchPanelResizing, subscribeWorkbenchPanelResizeEnd } from "./live-panel-resize.js";
+import { useTabReorder } from "@/shared/ui/use-tab-reorder.js";
 
 type AppTitlebarProps = {
   activity?: ReactNode;
+  collapsedHistoryControls?: ReactNode;
+  collapsedUtilities?: ReactNode;
   onKeepConversationTab?: (id: string) => void;
-  navigation?: { canGoBack: boolean; canGoForward: boolean; goBack: () => void; goForward: () => void };
   activeConversationId?: string | null;
   agentClient: AgentClient;
   conversationTabs?: readonly AppTitlebarConversationTab[];
-  conversationTabsLeadingWidth: number;
+  conversationTabsLeadingWidth?: number;
   contextText: string;
   isFilePanelOpen: boolean;
   isProjectNavigatorOpen: boolean;
+  showProjectNavigatorToggle?: boolean;
   onToggleFilePanel: () => void;
   onToggleProjectNavigator: () => void;
   onCloseAllConversationTabs?: () => void;
@@ -73,9 +72,37 @@ type HostWindowState = {
 
 type ConversationTabContextMenuState = {
   conversationId: string;
+  trigger: HTMLElement;
   x: number;
   y: number;
 };
+
+type WindowControlsOverlayLike = {
+  visible?: boolean;
+  addEventListener?: (type: string, listener: () => void) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+};
+
+function readWindowControlsOverlay(): WindowControlsOverlayLike | null {
+  if (typeof navigator === "undefined") return null;
+  const overlay = (navigator as Navigator & {
+    windowControlsOverlay?: WindowControlsOverlayLike;
+  }).windowControlsOverlay;
+  return overlay ?? null;
+}
+
+function isNativeWindowControlsVisible(): boolean {
+  return readWindowControlsOverlay()?.visible === true;
+}
+
+function subscribeWindowControlsOverlay(onStoreChange: () => void): () => void {
+  const overlay = readWindowControlsOverlay();
+  if (overlay === null) return () => undefined;
+  overlay.addEventListener?.("geometrychange", onStoreChange);
+  return () => {
+    overlay.removeEventListener?.("geometrychange", onStoreChange);
+  };
+}
 
 const INITIAL_HOST_WINDOW_STATE: HostWindowState = {
   canControlWindow: false,
@@ -86,15 +113,17 @@ const CONVERSATION_TAB_WIDTH = 220;
 
 export function AppTitlebar({
   activity,
+  collapsedHistoryControls,
+  collapsedUtilities,
   onKeepConversationTab,
-  navigation,
   activeConversationId = null,
   agentClient,
   conversationTabs = [],
-  conversationTabsLeadingWidth,
+  conversationTabsLeadingWidth = 0,
   contextText,
   isFilePanelOpen,
   isProjectNavigatorOpen,
+  showProjectNavigatorToggle = true,
   onToggleFilePanel,
   onToggleProjectNavigator,
   onCloseAllConversationTabs,
@@ -105,7 +134,6 @@ export function AppTitlebar({
   canToggleFilePanel = true,
   canToggleProjectNavigator = true,
 }: AppTitlebarProps): ReactElement {
-  const nativeOverlayContainer = useNativeOverlayContainer();
   const tabsRef = useRef<HTMLDivElement>(null);
   const tabIds = conversationTabs.map((tab) => tab.id).join(",");
   useLayoutEffect(() => {
@@ -119,46 +147,44 @@ export function AppTitlebar({
       if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
       else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
     };
+    let pendingReveal = false;
+    const syncActiveTab = (): void => {
+      if (isWorkbenchPanelResizing()) {
+        pendingReveal = true;
+        return;
+      }
+      pendingReveal = false;
+      revealActive();
+    };
+    const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(() => {
+      if (!pendingReveal) return;
+      pendingReveal = false;
+      revealActive();
+    });
     if (typeof ResizeObserver === "undefined") {
-      const frame = window.requestAnimationFrame(revealActive);
-      return () => window.cancelAnimationFrame(frame);
+      const frame = window.requestAnimationFrame(syncActiveTab);
+      return () => {
+        window.cancelAnimationFrame(frame);
+        unsubscribeResizeEnd();
+      };
     }
     // The initial observer notification already follows layout. Measuring
     // during React's commit forces the newly visible conversation to reflow.
-    const observer = new ResizeObserver(revealActive);
+    const observer = new ResizeObserver(syncActiveTab);
     observer.observe(list);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      unsubscribeResizeEnd();
+    };
   }, [activeConversationId, tabIds]);
-  const undoState = useUndoStore();
-  const undo = (): void => { if (undoState.editor !== null) undoState.editor.undo(); else void undoState.undo(); };
-  const redo = (): void => { if (undoState.editor !== null) undoState.editor.redo(); else void undoState.redo(); };
-  useEffect(() => {
-    const onFocus = (event: FocusEvent): void => {
-      if (event.target !== useUndoStore.getState().editor?.element) useUndoStore.getState().setEditor(null);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.isComposing) return;
-      if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-        event.preventDefault();
-        if (event.key === "ArrowLeft") navigation?.goBack(); else navigation?.goForward();
-        return;
-      }
-      const element = event.target instanceof Element ? event.target : null;
-      if (element?.closest('input, textarea, [contenteditable="true"], .xterm')) return;
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      if (event.key.toLowerCase() === "z" || event.key.toLowerCase() === "y") {
-        event.preventDefault();
-        const state = useUndoStore.getState();
-        if (event.shiftKey || event.key.toLowerCase() === "y") void state.redo(); else void state.undo();
-      }
-    };
-    document.addEventListener("focusin", onFocus);
-    window.addEventListener("keydown", onKeyDown);
-    return () => { document.removeEventListener("focusin", onFocus); window.removeEventListener("keydown", onKeyDown); };
-  }, [navigation]);
   const reorderTabProps = useTabReorder((source, target, side) => onMoveConversationTab?.(source, target, side));
   const [hostWindowState, setHostWindowState] = useState<HostWindowState>(
     INITIAL_HOST_WINDOW_STATE,
+  );
+  const hasNativeWindowControls = useSyncExternalStore(
+    subscribeWindowControlsOverlay,
+    isNativeWindowControlsVisible,
+    () => false,
   );
   const [windowActionError, setWindowActionError] = useState<string | null>(
     null,
@@ -204,14 +230,6 @@ export function AppTitlebar({
     };
   }, [agentClient]);
 
-  useEffect(() => {
-    if (conversationTabContextMenu === null) return;
-    const closeOnEscape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setConversationTabContextMenu(null);
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [conversationTabContextMenu]);
 
   function runWindowAction(action: () => Promise<void>): void {
     void action()
@@ -227,55 +245,39 @@ export function AppTitlebar({
   const maximizeLabel = isMaximized ? "还原窗口" : "最大化窗口";
 
   return (
-    <header
-      className="app-titlebar"
-      {...reorderTabProps.listProps}
-      data-app-drag-region="true"
-      data-slot="app-titlebar"
-      onDoubleClick={() => {
-        if (canControlWindow) {
-          runWindowAction(() => agentClient.toggleMaximizeWindow());
-        }
-      }}
-    >
-      <IconButton
-        aria-pressed={isProjectNavigatorOpen}
-        disabled={!canToggleProjectNavigator}
-        label={isProjectNavigatorOpen ? "收起对话列表" : "展开对话列表"}
-        size="titlebar"
-        variant="titlebar"
-        onClick={onToggleProjectNavigator}
-        onDoubleClick={(event) => event.stopPropagation()}
+    <TooltipSideContext.Provider value="bottom">
+      <header
+        className="app-titlebar"
+        {...reorderTabProps.listProps}
+        data-app-drag-region="true"
+        data-slot="app-titlebar"
+        onDoubleClick={() => {
+          if (canControlWindow) {
+            runWindowAction(() => agentClient.toggleMaximizeWindow());
+          }
+        }}
       >
-        {isProjectNavigatorOpen ? (
-          <PanelLeftClose aria-hidden="true" size={16} />
-        ) : (
-          <PanelLeftOpen aria-hidden="true" size={16} />
-        )}
-      </IconButton>
+        {showProjectNavigatorToggle ? (
+          <IconButton
+            aria-pressed={isProjectNavigatorOpen}
+            disabled={!canToggleProjectNavigator}
+            iconMotion={isProjectNavigatorOpen ? "nudge-left" : "nudge-right"}
+            label={isProjectNavigatorOpen ? "收起对话列表" : "展开对话列表"}
+            size="titlebar"
+            tooltipSide="bottom"
+            variant="titlebar"
+            onClick={onToggleProjectNavigator}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+          {isProjectNavigatorOpen ? (
+            <PanelLeftClose aria-hidden="true" size={16} />
+          ) : (
+            <PanelLeftOpen aria-hidden="true" size={16} />
+          )}
+        </IconButton>
+      ) : null}
 
-      <div className="flex shrink-0 items-center" data-app-drag-region="false"
-        onDoubleClick={(event) => event.stopPropagation()}>
-        <IconButton label="返回" tooltip="返回上一个页面" size="titlebar" variant="titlebar"
-          disabled={!navigation?.canGoBack} onClick={navigation?.goBack}>
-          <ArrowLeft aria-hidden="true" size={16} />
-        </IconButton>
-        <IconButton label="前进" tooltip="前进到下一个页面" size="titlebar" variant="titlebar"
-          disabled={!navigation?.canGoForward} onClick={navigation?.goForward}>
-          <ArrowRight aria-hidden="true" size={16} />
-        </IconButton>
-        <span aria-hidden="true" className="mx-1 h-3 border-l border-[var(--app-border)]" />
-        <IconButton label="撤销" tooltip={undoState.editor !== null ? "撤销输入（Ctrl+Z）" : `撤销${undoState.past.at(-1)?.label ?? ""}（Ctrl+Z）`}
-          size="titlebar" variant="titlebar" disabled={undoState.busy || !(undoState.editor?.canUndo ?? undoState.past.length > 0)}
-          onMouseDown={(event) => event.preventDefault()} onClick={undo}>
-          <Undo2 aria-hidden="true" size={16} />
-        </IconButton>
-        <IconButton label="重做" tooltip={undoState.editor !== null ? "重做输入（Ctrl+Shift+Z）" : `重做${undoState.future.at(-1)?.label ?? ""}（Ctrl+Shift+Z）`}
-          size="titlebar" variant="titlebar" disabled={undoState.busy || !(undoState.editor?.canRedo ?? undoState.future.length > 0)}
-          onMouseDown={(event) => event.preventDefault()} onClick={redo}>
-          <Redo2 aria-hidden="true" size={16} />
-        </IconButton>
-      </div>
+      {collapsedHistoryControls ?? null}
 
       {conversationTabs.length === 0 ? (
         <div className="app-titlebar__context" data-app-drag-region="true">
@@ -283,14 +285,16 @@ export function AppTitlebar({
         </div>
       ) : (
         <>
-          <div
-            aria-hidden="true"
-            className="app-titlebar__conversation-leading"
-            data-app-drag-region="true"
-            style={{
-              "--app-titlebar-conversation-leading-width": `${Math.max(0, conversationTabsLeadingWidth - 137)}px`,
-            } as CSSProperties}
-          />
+          {conversationTabsLeadingWidth > 0 ? (
+            <div
+              aria-hidden="true"
+              className="app-titlebar__conversation-leading"
+              data-app-drag-region="true"
+              style={{
+                "--app-titlebar-conversation-leading-width": `${Math.max(0, conversationTabsLeadingWidth - 137)}px`,
+              } as CSSProperties}
+            />
+          ) : null}
           <div
             className="app-titlebar__conversation-surface"
             {...reorderTabProps.listProps}
@@ -336,8 +340,9 @@ export function AppTitlebar({
                       event.preventDefault();
                       setConversationTabContextMenu({
                         conversationId: tab.id,
-                        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 176)),
-                        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 168)),
+                        trigger: event.currentTarget,
+                        x: event.clientX,
+                        y: event.clientY,
                       });
                     }}
                   >
@@ -347,6 +352,16 @@ export function AppTitlebar({
                       role="tab"
                       title={tab.title}
                       type="button"
+                      onPointerDown={() => {
+                        if (
+                          !isActive
+                          && tab.kind !== "page"
+                          && !isFunctionTab(tab.id)
+                          && teamChatInstanceId(tab.id) === null
+                        ) {
+                          void prefetchConversationTimeline(agentClient, tab.id);
+                        }
+                      }}
                       onClick={() => onSelectConversationTab?.(tab.id)}
                       onDoubleClick={(event) => { event.stopPropagation(); if (tab.kind !== "page") onKeepConversationTab?.(tab.id); }}
                     >
@@ -357,7 +372,7 @@ export function AppTitlebar({
                           <MessageSquareText aria-hidden="true" size={13} />
                         ))}
                         {tab.icon !== undefined && tab.isRunning ? (
-                          <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} className="absolute -right-0.5 -bottom-0.5 rounded-full bg-[var(--app-titlebar)]" size={9} />
+                          <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} className="absolute -right-0.5 -bottom-0.5 rounded-full bg-[var(--app-panel)]" size={9} />
                         ) : null}
                       </span>
                       <span className={`app-titlebar__conversation-tab-title${tab.isPreview ? " italic" : ""}`}>{tab.title}</span>
@@ -380,6 +395,14 @@ export function AppTitlebar({
       )}
 
       <div data-app-drag-region="false" className="flex shrink-0 items-center" onDoubleClick={(event) => event.stopPropagation()}>{activity}</div>
+      {collapsedUtilities === undefined ? null : (
+        <>
+          <div data-app-drag-region="false" className="flex shrink-0 items-center" onDoubleClick={(event) => event.stopPropagation()}>
+            {collapsedUtilities}
+          </div>
+          <span aria-hidden="true" className="mx-1 h-3 border-l border-[var(--app-border)]" />
+        </>
+      )}
       <div
         className="app-titlebar__panel-controls"
         onDoubleClick={(event) => event.stopPropagation()}
@@ -388,6 +411,7 @@ export function AppTitlebar({
           tooltipSide="left"
           aria-pressed={isFilePanelOpen}
           disabled={!canToggleFilePanel}
+          iconMotion={isFilePanelOpen ? "nudge-right" : "nudge-left"}
           label={isFilePanelOpen ? "收起右侧工作区" : "展开右侧工作区"}
           tooltip={!canToggleFilePanel ? "当前页面暂无可展开的右侧内容" : isFilePanelOpen ? "收起右侧工作区" : "展开右侧工作区"}
           size="titlebar"
@@ -402,105 +426,90 @@ export function AppTitlebar({
         </IconButton>
       </div>
 
-      <div
-        className="app-titlebar__window-controls"
-        onDoubleClick={(event) => event.stopPropagation()}
-      >
-        <IconButton
-          disabled={!canControlWindow}
-          label={canControlWindow ? "最小化窗口" : "最小化窗口（仅桌面端可用）"}
-          size="titlebar"
-          variant="titlebar"
-          onClick={() => runWindowAction(() => agentClient.minimizeWindow())}
+      {hasNativeWindowControls ? (
+        <div
+          aria-hidden="true"
+          className="app-titlebar__native-window-controls-spacer"
+          data-app-drag-region="true"
+          data-slot="native-window-controls-spacer"
+        />
+      ) : (
+        <div
+          className="app-titlebar__window-controls"
+          onDoubleClick={(event) => event.stopPropagation()}
         >
-          <Minus aria-hidden="true" size={15} />
-        </IconButton>
-        <IconButton
-          disabled={!canControlWindow}
-          label={
-            canControlWindow ? maximizeLabel : `${maximizeLabel}（仅桌面端可用）`
-          }
-          size="titlebar"
-          variant="titlebar"
-          onClick={() =>
-            runWindowAction(() => agentClient.toggleMaximizeWindow())
-          }
-        >
-          {isMaximized ? (
-            <Copy aria-hidden="true" size={13} />
-          ) : (
-            <Square aria-hidden="true" size={13} />
-          )}
-        </IconButton>
-        <IconButton
-          disabled={!canControlWindow}
-          label={canControlWindow ? "关闭窗口" : "关闭窗口（仅桌面端可用）"}
-          size="titlebar"
-          variant="destructive"
-          onClick={() => runWindowAction(() => agentClient.closeWindow())}
-        >
-          <X aria-hidden="true" size={16} />
-        </IconButton>
-      </div>
+          <IconButton
+            disabled={!canControlWindow}
+            label={canControlWindow ? "最小化窗口" : "最小化窗口（仅桌面端可用）"}
+            size="titlebar"
+            variant="titlebar"
+            onClick={() => runWindowAction(() => agentClient.minimizeWindow())}
+          >
+            <Minus aria-hidden="true" size={15} />
+          </IconButton>
+          <IconButton
+            disabled={!canControlWindow}
+            label={
+              canControlWindow ? maximizeLabel : `${maximizeLabel}（仅桌面端可用）`
+            }
+            size="titlebar"
+            variant="titlebar"
+            onClick={() =>
+              runWindowAction(() => agentClient.toggleMaximizeWindow())
+            }
+          >
+            {isMaximized ? (
+              <Copy aria-hidden="true" size={13} />
+            ) : (
+              <Square aria-hidden="true" size={13} />
+            )}
+          </IconButton>
+          <IconButton
+            disabled={!canControlWindow}
+            label={canControlWindow ? "关闭窗口" : "关闭窗口（仅桌面端可用）"}
+            size="titlebar"
+            variant="destructive"
+            onClick={() => runWindowAction(() => agentClient.closeWindow())}
+          >
+            <X aria-hidden="true" size={16} />
+          </IconButton>
+        </div>
+      )}
 
       <span className="sr-only" role="status">
         {windowActionError}
       </span>
-      {undoState.error === null ? null : <div role="alert" className="absolute left-12 top-10 z-50 flex max-w-sm items-center gap-1 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-2 text-[length:var(--app-font-size-body)] text-[var(--app-destructive)]">
-        {undoState.error}<IconButton label="关闭撤销错误" onClick={undoState.clearError}><X size={14} /></IconButton>
-      </div>}
 
-      {conversationTabContextMenu !== null ? createPortal(
-        <>
-          <div
-            aria-hidden="true"
-            className="app-titlebar__conversation-context-menu-backdrop"
-            data-native-view-overlay=""
-            onMouseDown={() => setConversationTabContextMenu(null)}
-          />
-          <div
-            aria-label="标签操作"
-            className="app-titlebar__conversation-context-menu"
-            role="menu"
-            style={{
-              left: conversationTabContextMenu.x,
-              top: conversationTabContextMenu.y,
-            }}
-          >
-            {conversationTabs.find((tab) => tab.id === conversationTabContextMenu.conversationId)?.isPreview ? (
-              <button role="menuitem" type="button" onClick={() => {
-                onKeepConversationTab?.(conversationTabContextMenu.conversationId);
+      <PointMenu point={conversationTabContextMenu} aria-label="标签操作" className="app-titlebar__conversation-context-menu" onDismiss={() => setConversationTabContextMenu(null)}>
+        {(menu) => <>
+            {conversationTabs.find((tab) => tab.id === menu.conversationId)?.isPreview ? (
+              <MenuItem onClick={() => {
+                onKeepConversationTab?.(menu.conversationId);
                 setConversationTabContextMenu(null);
-              }}><Pin aria-hidden="true" size={16} />保留标签</button>
+              }}><Pin aria-hidden="true" size={16} />保留标签</MenuItem>
             ) : null}
-            <button
-              role="menuitem"
-              type="button"
+            <MenuItem
               onClick={() => {
                 setConversationTabContextMenu(null);
-                onCloseConversationTab?.(conversationTabContextMenu.conversationId);
+                onCloseConversationTab?.(menu.conversationId);
               }}
             >
               <X aria-hidden="true" size={16} />
               关闭标签
-            </button>
-            <button
+            </MenuItem>
+            <MenuItem
               disabled={conversationTabs.length <= 1}
-              role="menuitem"
-              type="button"
               onClick={() => {
                 setConversationTabContextMenu(null);
                 onCloseOtherConversationTabs?.(
-                  conversationTabContextMenu.conversationId,
+                  menu.conversationId,
                 );
               }}
             >
               <X aria-hidden="true" size={16} />
               关闭其他标签
-            </button>
-            <button
-              role="menuitem"
-              type="button"
+            </MenuItem>
+            <MenuItem
               onClick={() => {
                 setConversationTabContextMenu(null);
                 onCloseAllConversationTabs?.();
@@ -508,11 +517,10 @@ export function AppTitlebar({
             >
               <X aria-hidden="true" size={16} />
               关闭全部标签
-            </button>
-          </div>
-        </>,
-        nativeOverlayContainer ?? document.body,
-      ) : null}
-    </header>
+            </MenuItem>
+        </>}
+      </PointMenu>
+      </header>
+    </TooltipSideContext.Provider>
   );
 }

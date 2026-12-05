@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_MODEL_CATALOG, DEFAULT_MODEL_REASONING_RULES } from "@agent/protocol";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { ModelReasoningCatalogSettings } from "./model-reasoning-catalog-settings.js";
 import { createReasoningCatalogDraft, reasoningCatalogModels } from "./model-reasoning-catalog-draft.js";
 
@@ -44,7 +44,7 @@ async function save(): Promise<void> {
   await act(async () => { button("保存修改").click(); await Promise.resolve(); });
 }
 async function selectProtocol(label: string, trigger = "推理配置对话协议"): Promise<void> {
-  await act(async () => { button(trigger).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await Promise.resolve(); });
+  await act(async () => { button(trigger).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); await Promise.resolve(); });
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent === label);
   expect(option, label).toBeDefined();
   act(() => option?.click());
@@ -102,7 +102,7 @@ it("adds and edits a provider in a dialog and restricts the model protocol menu"
   const checked = [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')][1]!;
   act(() => checked.click()); click("确定");
   expect(button("推理配置对话协议").textContent).toContain("OpenAI Chat Completions");
-  await act(async () => { button("推理配置对话协议").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await Promise.resolve(); });
+  await act(async () => { button("推理配置对话协议").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); await Promise.resolve(); });
   expect([...document.querySelectorAll('[role="option"]')].map(node => node.textContent)).toEqual(["OpenAI Chat Completions"]);
   act(() => document.querySelector<HTMLElement>('[role="option"]')?.click());
   await save();

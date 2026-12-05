@@ -904,4 +904,87 @@ describe("ManagedBrowserController", () => {
       type: "workspaceTabMenu",
     });
   });
+
+  it("synchronously updates visible browser bounds on OS window resize and respects breakpoint hiding", async () => {
+    const windowEmitter = new EventEmitter();
+    let contentSize: [number, number] = [1_400, 900];
+    const window = {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      getContentSize: () => contentSize,
+      isDestroyed: () => false,
+      on: windowEmitter.on.bind(windowEmitter),
+      removeListener: windowEmitter.removeListener.bind(windowEmitter),
+      webContents: {
+        on: vi.fn(),
+        removeListener: vi.fn(),
+      },
+    } as unknown as BrowserWindow;
+
+    const visiblePage = createFakePage();
+    const hiddenPage = createFakePage();
+    const pages = [visiblePage, hiddenPage];
+    const controller = new ManagedBrowserController(
+      () => window,
+      { getConfiguration: () => browserConfiguration() },
+      () => pages.shift() ?? createFakePage(),
+    );
+    const detach = controller.attachRenderer(window, () => undefined);
+    const visibleSession = await controller.open({});
+    const hiddenSession = await controller.open({});
+
+    controller.setBounds({
+      height: 820,
+      sessionId: visibleSession.sessionId,
+      visible: true,
+      width: 500,
+      x: 900,
+      y: 80,
+    });
+    controller.setBounds({
+      height: 820,
+      sessionId: hiddenSession.sessionId,
+      visible: false,
+      width: 500,
+      x: 900,
+      y: 80,
+    });
+    visiblePage.setBounds.mockClear();
+    visiblePage.setVisible.mockClear();
+    hiddenPage.setBounds.mockClear();
+    hiddenPage.setVisible.mockClear();
+
+    contentSize = [1_600, 1_000];
+    windowEmitter.emit("resize");
+    expect(visiblePage.setBounds).toHaveBeenCalledWith({
+      height: 920,
+      width: 500,
+      x: 1_100,
+      y: 80,
+    });
+    expect(visiblePage.setVisible).toHaveBeenLastCalledWith(true);
+    expect(hiddenPage.setBounds).not.toHaveBeenCalled();
+    expect(hiddenPage.setVisible).not.toHaveBeenCalled();
+
+    // Below 1180px the right sidebar is hidden by CSS media query.
+    contentSize = [1_100, 900];
+    windowEmitter.emit("resize");
+    expect(visiblePage.setVisible).toHaveBeenLastCalledWith(false);
+
+    // Growing back restores the view with width clamped above main content reserve.
+    contentSize = [1_220, 900];
+    windowEmitter.emit("resize");
+    expect(visiblePage.setBounds).toHaveBeenLastCalledWith({
+      height: 820,
+      width: 500,
+      x: 720,
+      y: 80,
+    });
+    expect(visiblePage.setVisible).toHaveBeenLastCalledWith(true);
+
+    detach();
+    visiblePage.setBounds.mockClear();
+    contentSize = [1_500, 900];
+    windowEmitter.emit("resize");
+    expect(visiblePage.setBounds).not.toHaveBeenCalled();
+  });
 });

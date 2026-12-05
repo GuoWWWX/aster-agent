@@ -1,17 +1,19 @@
 import { isImageGenerationModel } from "@agent/protocol";
-import { Spinner } from "../../../components/ui/loading.js";
-import { Bot, Check, ChevronDown, CirclePlus, RefreshCw, TestTube2, Trash2 } from "lucide-react";
-import { type ReactElement } from "react";
-import { isReasoningOptionEnabled } from "@agent/protocol";
-import { IconButton } from "../../../components/ui/icon-button.js";
 import {
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../../components/ui/select.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover.js";
+  Spinner,
+} from "@agent/ui";
+import { Bot, Check, ChevronDown, CirclePlus, RefreshCw, TestTube2, Trash2 } from "lucide-react";
+import { type ReactElement } from "react";
+import { isReasoningOptionEnabled } from "@agent/protocol";
 import { ModelReasoningOptionsEditor } from "../model-reasoning-options-editor.js";
 import { parseModelContextWindow } from "../model-context-window.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";
@@ -243,8 +245,7 @@ export function ProviderModelList({ controller }: {
                       ));
                     }}
                   >
-                    <PopoverTrigger asChild>
-                      <button
+                    <PopoverTrigger render={<button
                         aria-controls={`model-reasoning-options-${model.id}`}
                         aria-label={`${model.modelId || "模型"}的已启用推理强度：${reasoningSummary}`}
                         className="settings-model-reasoning-button"
@@ -252,8 +253,7 @@ export function ProviderModelList({ controller }: {
                       >
                         <ReasoningOptionsSummary options={enabledReasoningOptions} />
                         <ChevronDown aria-hidden="true" size={14} />
-                      </button>
-                    </PopoverTrigger>
+                      </button>} />
                     <PopoverContent
                       align="end"
                       className="settings-model-reasoning-popover"

@@ -3,6 +3,7 @@ import type { ConversationToolItem } from "@agent/protocol";
 
 import type { AgentProfile } from "../../stores/agent-directory-store.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
+import { conversationModeLabel } from "../projects/conversation-mode.js";
 import { AgentAvatar, SubagentAvatar } from "../team/agent-avatar.js";
 
 type ConversationTarget = { id: string; title?: string };
@@ -44,12 +45,10 @@ export function toolConversationTargets(
   return [{ id: requestedId ?? item.conversationId }];
 }
 
-export function conversationTypeLabel(session: Pick<ProjectSession, "threadKind" | "teamId" | "parentConversationId" | "projectId">): string {
-  if (session.threadKind === "subagent") return "Subagent";
-  if (session.threadKind === "team_lead") return "团队负责人";
-  if (session.teamId !== null) return "团队成员";
-  if (session.parentConversationId !== null) return "侧边对话";
-  return session.projectId === null ? "临时对话" : "对话";
+export function conversationTypeLabel(
+  session: Pick<ProjectSession, "threadKind" | "teamId" | "parentConversationId" | "projectId">,
+): string {
+  return conversationModeLabel(session);
 }
 
 export function ToolConversationIdentity({

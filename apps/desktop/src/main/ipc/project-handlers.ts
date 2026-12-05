@@ -8,10 +8,12 @@ import {
   projectEntrySchema,
   projectFileSchema,
   projectListResponseSchema,
+  officeDocumentPreviewSchema,
   projectPreviewImageSchema,
   projectReferenceIpcArgumentsSchema,
   projectSummarySchema,
   readProjectFileIpcArgumentsSchema,
+  readProjectOfficePreviewIpcArgumentsSchema,
   readProjectPreviewImageIpcArgumentsSchema,
   reorderProjectsIpcArgumentsSchema,
   renameProjectIpcArgumentsSchema,
@@ -20,6 +22,7 @@ import {
   writeProjectFileIpcArgumentsSchema,
   voidIpcResponseSchema,
 } from "@agent/protocol";
+import { OfficeDocumentService } from "../plugins/office/office-document-service.js";
 import {
   getTrustedWindow,
   parseNoArguments,
@@ -29,7 +32,7 @@ import type { MainIpcDependencies } from "./main-ipc-dependencies.js";
 
 export function registerProjectHandlers(
   { ipcMain, getMainWindow }: IpcHandlerRegistrationContext,
-  { projectRegistry, tools }: Pick<MainIpcDependencies, "projectRegistry" | "tools">,
+  { officeDocuments, projectRegistry, tools }: Pick<MainIpcDependencies, "officeDocuments" | "projectRegistry" | "tools">,
 ): void {
   ipcMain.handle(IPC_CHANNELS.projectList, (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
@@ -140,6 +143,16 @@ export function registerProjectHandlers(
       const [input] = readProjectPreviewImageIpcArgumentsSchema.parse(args);
       return projectPreviewImageSchema.parse(await projectRegistry.readPreviewImage(input));
     }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.projectReadOfficePreview,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      const [input] = readProjectOfficePreviewIpcArgumentsSchema.parse(args);
+      const service = officeDocuments ?? new OfficeDocumentService(projectRegistry);
+      return officeDocumentPreviewSchema.parse(await service.readPreview(input));
+    },
   );
 
   ipcMain.handle(

@@ -7,6 +7,8 @@ type WorkbenchLayoutProps = {
   children: ReactNode;
   hasProjectAccent: boolean;
   isConversationWorkspace: boolean;
+  leftDivider?: ReactNode;
+  leftSidebar?: ReactNode;
   projectAccentStyle: CSSProperties | undefined;
   themeMode: ThemeMode;
   titlebar: ReactNode;
@@ -18,19 +20,30 @@ export function WorkbenchLayout({
   children,
   hasProjectAccent,
   isConversationWorkspace,
+  leftDivider,
+  leftSidebar,
   projectAccentStyle,
   themeMode,
   titlebar,
 }: WorkbenchLayoutProps): ReactElement {
   return (
-    <div className="app-shell" data-theme={themeMode} data-project-accent={hasProjectAccent || undefined} style={projectAccentStyle}>
-      {titlebar}
-      <div
-        className="workbench-grid relative"
-        data-active-activity={activeActivity}
-        data-full-page={String(!isConversationWorkspace)}
-      >
-        {children}
+    <div
+      className="app-shell"
+      data-project-accent={hasProjectAccent || undefined}
+      data-theme={themeMode}
+      style={projectAccentStyle}
+    >
+      {leftSidebar}
+      {leftDivider}
+      <div className="workbench-column">
+        {titlebar}
+        <div
+          className="workbench-grid relative"
+          data-active-activity={activeActivity}
+          data-full-page={String(!isConversationWorkspace)}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );

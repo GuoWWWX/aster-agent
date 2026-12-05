@@ -6,6 +6,10 @@ import "@xterm/xterm/css/xterm.css";
 
 import type { TerminalSession, TerminalSessionEvent } from "@agent/protocol";
 
+import {
+  isWorkbenchPanelResizing,
+  subscribeWorkbenchPanelResizeEnd,
+} from "../../components/layout/live-panel-resize.js";
 import { type AgentClient } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 
@@ -239,40 +243,62 @@ export function TerminalWorkspace({
     openSessionRef.current = () => {
       if (activeRef.current && sessionRef.current === null) void open();
     };
+    let pendingResize = false;
+    const runFit = (): void => {
+      if (disposed || replaying || !activeRef.current) return;
+      try {
+        fitAddon.fit();
+      } catch {
+        return;
+      }
+      const nextSize = {
+        columns: Math.max(2, terminal.cols),
+        rows: Math.max(1, terminal.rows),
+      };
+      if (terminalSize?.columns === nextSize.columns && terminalSize.rows === nextSize.rows) return;
+      terminalSize = nextSize;
+      const current = sessionRef.current;
+      if (current !== null) {
+        void agentClient.resizeTerminalSession({
+          ...nextSize,
+          sessionId: current.sessionId,
+        }).catch(() => undefined);
+      }
+    };
     const resize = (): void => {
-      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      if (isWorkbenchPanelResizing()) {
+        pendingResize = true;
+        return;
+      }
+      pendingResize = false;
       resizeTimer = window.setTimeout(() => {
         resizeTimer = null;
-        if (disposed || replaying || !activeRef.current) return;
-        try {
-          fitAddon.fit();
-        } catch {
-          return;
-        }
-        const nextSize = {
-          columns: Math.max(2, terminal.cols),
-          rows: Math.max(1, terminal.rows),
-        };
-        if (terminalSize?.columns === nextSize.columns && terminalSize.rows === nextSize.rows) return;
-        terminalSize = nextSize;
-        const current = sessionRef.current;
-        if (current !== null) {
-          void agentClient.resizeTerminalSession({
-            ...nextSize,
-            sessionId: current.sessionId,
-          }).catch(() => undefined);
-        }
+        runFit();
       }, 120);
     };
     resizeRef.current = resize;
     const observer = new ResizeObserver(resize);
     observer.observe(container);
+    const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(() => {
+      if (!pendingResize) return;
+      pendingResize = false;
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      runFit();
+    });
     openSessionRef.current();
     if (sessionRef.current !== null) void replayExistingOutput();
 
     return () => {
       disposed = true;
       observer.disconnect();
+      unsubscribeResizeEnd();
       if (outputFrame !== null) window.cancelAnimationFrame(outputFrame);
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       replayEvents.length = 0;

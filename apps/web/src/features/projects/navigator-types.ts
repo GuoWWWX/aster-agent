@@ -8,6 +8,7 @@ export type NavigatorMenuTarget =
 
 export type NavigatorContextMenu = {
   target: NavigatorMenuTarget;
+  trigger: Element;
   x: number;
   y: number;
 };

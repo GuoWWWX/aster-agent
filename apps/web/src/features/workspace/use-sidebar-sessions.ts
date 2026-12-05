@@ -39,6 +39,7 @@ async function listSideConversations(
 export function useSidebarSessions({
   agentClient,
   activeSession,
+  knownSessions,
   teamChat,
   teamMemberOpenRequest,
   onSessionUpdated,
@@ -48,6 +49,7 @@ export function useSidebarSessions({
 }: {
   agentClient: AgentClient;
   activeSession: ProjectSession | null;
+  knownSessions?: readonly ProjectSession[] | undefined;
   teamChat: TeamInstanceView | null;
   teamMemberOpenRequest: TeamMemberOpenRequest | null;
   onSessionUpdated: (conversation: ConversationSummary) => void;
@@ -261,6 +263,42 @@ export function useSidebarSessions({
   const forgetCoordinationSessions = useCallback((sessionIds: ReadonlySet<string>): void => {
     for (const id of sessionIds) coordinationSessions.current.delete(id);
   }, []);
+
+  const knownActiveSessionIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (knownSessions === undefined) return undefined;
+    const knownById = new Map(knownSessions.map((session) => [session.id, session]));
+    for (const session of knownSessions) {
+      if (!session.isArchived) knownActiveSessionIdsRef.current.add(session.id);
+    }
+    const removedIds = new Set<string>();
+    for (const side of sideSessions) {
+      if (!knownActiveSessionIdsRef.current.has(side.id)) continue;
+      const candidate = knownById.get(side.id);
+      if (candidate === undefined || candidate.isArchived) {
+        removedIds.add(side.id);
+        knownActiveSessionIdsRef.current.delete(side.id);
+      }
+    }
+    if (removedIds.size === 0) return undefined;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setSideSessions((current) => current.filter((session) => !removedIds.has(session.id)));
+      updateOpenChatIds((current) => {
+        let next: Set<string> | null = null;
+        for (const id of removedIds) {
+          if (!current.has(id)) continue;
+          next ??= new Set(current);
+          next.delete(id);
+        }
+        return next ?? current;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [knownSessions, sideSessions, updateOpenChatIds]);
 
   return {
     activeTabId,

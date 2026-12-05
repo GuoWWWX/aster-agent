@@ -1,4 +1,12 @@
 import {
+  IconButton,
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "@agent/ui";
+import {
   ArrowDownUp,
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -8,8 +16,6 @@ import {
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
 
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
 import type { TeamWorkItemPrototype } from "./team-runtime-prototype.js";
 
 export type TeamWorkItemSort =
@@ -45,32 +51,27 @@ export function TeamWorkItemSortButton({
     ?? "更新时间降序";
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <IconButton
+    <Menu open={open} onOpenChange={setOpen}>
+      <MenuTrigger render={<IconButton
           className="size-[30px] border border-[var(--app-border)] bg-[var(--app-panel)]"
           label={`${ariaLabel}：${activeLabel}`}
         >
           <ArrowDownUp aria-hidden="true" size={14} />
-        </IconButton>
-      </PopoverTrigger>
-      <PopoverContent
+        </IconButton>} />
+      <MenuContent
         align="end"
-        className="w-[190px] rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] p-[4px] shadow-lg"
+        className="w-[184px]"
         side="bottom"
         sideOffset={4}
       >
         <p className="px-[8px] py-[5px] text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">排序方式</p>
-        <div className="grid gap-[2px]" role="menu">
+        <MenuRadioGroup className="grid gap-[2px]" value={value}>
           {TEAM_WORK_ITEM_SORT_OPTIONS.map((option) => {
             const OptionIcon = option.icon;
             return (
-              <button
+              <MenuRadioItem value={option.value}
                 key={option.value}
-                aria-checked={option.value === value}
                 className="flex h-[30px] items-center justify-between gap-[8px] rounded-[var(--app-radius-small)] px-[8px] text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
-                role="menuitemradio"
-                type="button"
                 onClick={() => {
                   onChange(option.value);
                   setOpen(false);
@@ -81,12 +82,12 @@ export function TeamWorkItemSortButton({
                   <span>{option.label}</span>
                 </span>
                 {option.value === value ? <Check aria-hidden="true" className="shrink-0" size={14} /> : null}
-              </button>
+              </MenuRadioItem>
             );
           })}
-        </div>
-      </PopoverContent>
-    </Popover>
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
   );
 }
 

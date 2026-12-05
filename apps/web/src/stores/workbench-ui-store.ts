@@ -23,6 +23,7 @@ export type SettingsSection =
   | "agents"
   | "mcp"
   | "skills"
+  | "plugins"
   | "permissions"
   | "browser"
   | "computer-use"
@@ -92,6 +93,8 @@ export function clampWorkbenchPanelWidth(
 export type TaskListViewRequest = { workspaceId: string; scope: TaskContextScope; taskId?: string; requestId: string };
 
 type WorkbenchUiState = {
+  isGlobalSearchOpen: boolean;
+  setGlobalSearchOpen: (open: boolean) => void;
   taskListViewRequest: TaskListViewRequest | null;
   openTaskList: (input: Omit<TaskListViewRequest, "requestId">) => void;
   teamChatDetailsTarget: { instanceId: string; section: "info" | "history" | "settings"; requestId: string } | null;
@@ -144,9 +147,13 @@ type WorkbenchUiState = {
   setSettings: () => void;
   setSettingsSection: (settingsSection: SettingsSection) => void;
   setTerminalConfiguration: (terminalConfiguration: TerminalConfiguration) => void;
+  setThemeId: (themeId: string | null, baseAppearance?: ThemeMode) => void;
   setThemeMode: (themeMode: ThemeMode) => void;
   terminalConfiguration: TerminalConfiguration;
+  themeId: string | null;
   themeMode: ThemeMode;
+  pluginCatalogRevision: number;
+  notifyPluginCatalogChanged: () => void;
   toggleFilePanel: () => void;
   toggleProjectNavigator: () => void;
   toggleSettingsFilePanel: () => void;
@@ -158,6 +165,8 @@ type WorkbenchUiState = {
  * tasks, and agent execution will be queried from AgentClient when available.
  */
 export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
+  isGlobalSearchOpen: false,
+  setGlobalSearchOpen: (isGlobalSearchOpen) => set({ isGlobalSearchOpen }),
   taskListViewRequest: null,
   openTaskList: input => set(state => ({ taskListViewRequest: { ...input, requestId: crypto.randomUUID() },
     filePanelOpenByConversationId: { ...state.filePanelOpenByConversationId, [input.workspaceId]: true } })),
@@ -279,10 +288,15 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
         appearance.projectNavigatorWidth,
         PROJECT_NAVIGATOR_WIDTH_RANGE,
       ),
+      themeId: appearance.themeId ?? null,
       themeMode: appearance.themeMode,
       settingsNavigationWidth: appearance.settingsNavigationWidth,
     });
   },
+  pluginCatalogRevision: 0,
+  notifyPluginCatalogChanged: () => set((state) => ({
+    pluginCatalogRevision: state.pluginCatalogRevision + 1,
+  })),
   setProjectNavigatorOpen: (isProjectNavigatorOpen) =>
     set({ isProjectNavigatorOpen }),
   setProjectNavigatorWidth: (projectNavigatorWidth) =>
@@ -296,8 +310,14 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
   setSettings: () => set({ activeActivity: "settings" }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setTerminalConfiguration: (terminalConfiguration) => set({ terminalConfiguration }),
-  setThemeMode: (themeMode) => set({ themeMode }),
+  setThemeId: (themeId, baseAppearance) => set((state) => ({
+    themeId,
+    ...(baseAppearance === undefined ? {} : { themeMode: baseAppearance }),
+    ...(themeId === null && baseAppearance === undefined ? { themeMode: state.themeMode } : {}),
+  })),
+  setThemeMode: (themeMode) => set({ themeId: null, themeMode }),
   terminalConfiguration: structuredClone(DEFAULT_TERMINAL_CONFIGURATION),
+  themeId: null,
   themeMode: "light",
   toggleFilePanel: () =>
     set((state) => ({ isFilePanelOpen: !state.isFilePanelOpen })),
@@ -306,5 +326,5 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
   toggleSettingsFilePanel: () =>
     set((state) => ({ isSettingsFilePanelOpen: !state.isSettingsFilePanelOpen })),
   toggleThemeMode: () =>
-    set((state) => ({ themeMode: state.themeMode === "light" ? "dark" : "light" })),
+    set((state) => ({ themeId: null, themeMode: state.themeMode === "light" ? "dark" : "light" })),
 }));

@@ -1,4 +1,4 @@
-import { Spinner } from "../../components/ui/loading.js";
+import { Popover, PopoverContent, PopoverTrigger, Spinner } from "@agent/ui";
 import apachemaven from "@iconify-icons/simple-icons/apachemaven";
 import springboot from "@iconify-icons/simple-icons/springboot";
 import gradle from "@iconify-icons/simple-icons/gradle";
@@ -9,7 +9,6 @@ import { Icon, type IconifyIcon } from "@iconify/react";
 import { ChevronDown, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import type { BackgroundCommand } from "@agent/protocol";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
 import type { AgentClient } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 
@@ -58,10 +57,10 @@ export function BackgroundPrograms({ active = true, agentClient, conversationId 
   };
   const running = commands.filter((command) => command.status === "running").length;
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><button aria-label="查看后台程序" title="查看后台程序" type="button" className="conversation-header-control" data-open={open}>
-      <Terminal aria-hidden="true" size={14} /><span>运行</span>{running > 0 ? <span className="conversation-header-control__count">{running}</span> : null}<ChevronDown aria-hidden="true" size={13} />
-    </button></PopoverTrigger>
-    <PopoverContent align="end" side="bottom" sideOffset={5} className="conversation-header-popover w-[min(420px,calc(100vw-24px))]">
+    <PopoverTrigger render={<button aria-label="查看后台程序" title="查看后台程序" type="button" className="conversation-header-control" data-open={open}>
+      <Terminal aria-hidden="true" size={14} /><span>运行</span>{running > 0 ? <span className="conversation-header-control__count">{running}</span> : null}<ChevronDown aria-hidden="true" className="conversation-header-control__chevron" size={13} />
+    </button>} />
+    <PopoverContent align="end" side="bottom" sideOffset={6} className={commands.length === 0 ? "conversation-header-popover conversation-header-popover--compact" : "conversation-header-popover conversation-header-popover--programs"}>
       <div className="flex items-center justify-between px-2 py-2 text-[length:var(--app-font-size-auxiliary)]"><strong>后台程序</strong><span className="text-[var(--app-muted-foreground)]">{running} 个运行中</span></div>
       {commands.length === 0 ? <p className="conversation-header-popover__empty">暂无后台程序</p> : <ul className="m-0 max-h-[420px] list-none overflow-auto p-0">
         {commands.map((command) => {

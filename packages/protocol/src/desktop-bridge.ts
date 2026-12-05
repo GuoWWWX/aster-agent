@@ -55,7 +55,15 @@ import type {
   SendTeamMessageInput,
   UpdatePendingConversationMessageInput
 } from "./conversation.js";
-import type { PluginCatalogEntry, SetPluginEnabledInput } from "./plugin.js";
+import type {
+  CreatePluginTemplateInput,
+  InstallMarketplacePluginInput,
+  InstallPluginFromGithubInput,
+  PluginCatalogEntry,
+  PluginMarketplaceItem,
+  SetPluginEnabledInput,
+  UninstallPluginInput,
+} from "./plugin.js";
 import type { ContextCompressionConfiguration } from "./context-compression.js";
 import type { ApplicationSettings } from "./application-settings.js";
 import type { ApplicationStorageLocation } from "./application-storage.js";
@@ -63,12 +71,14 @@ import type { ModelCatalog } from "./model-catalog.js";
 import type {
   CreateProjectEntryInput,
   ListProjectEntriesInput,
+  OfficeDocumentPreview,
   ProjectDirectoryListing,
   ProjectEntry,
   ProjectFile,
   ProjectPreviewImage,
   ProjectReferenceInput,
   ReadProjectFileInput,
+  ReadProjectOfficePreviewInput,
   ReadProjectPreviewImageInput,
   RenameProjectInput,
   ReorderProjectsInput,
@@ -78,6 +88,7 @@ import type {
   WriteProjectFileInput
 } from "./project.js";
 import type { RuntimeInfo } from "./runtime.js";
+import type { LocalControlStatus } from "./local-control.js";
 import type { WindowState } from "./window.js";
 import type { IntegrationConfiguration } from "./integration.js";
 import type { BrowserConfiguration, BrowserSavedPassword, BrowserPasswordReference } from "./browser.js";
@@ -257,7 +268,15 @@ export interface DesktopBridge {
   requestTeamWorkItemRework(input: RequestTeamWorkItemReworkInput): Promise<TeamWorkItemView>;
   acceptTeamWorkItem(input: AcceptTeamWorkItemInput): Promise<TeamWorkItemView>;
   listPlugins(): Promise<PluginCatalogEntry[]>;
+  listMarketplacePlugins(): Promise<PluginMarketplaceItem[]>;
+  installMarketplacePlugin(input: InstallMarketplacePluginInput): Promise<PluginCatalogEntry>;
+  reloadPlugins(): Promise<PluginCatalogEntry[]>;
   setPluginEnabled(input: SetPluginEnabledInput): Promise<PluginCatalogEntry>;
+  getLocalControlStatus(): Promise<LocalControlStatus>;
+  openPluginDirectory(): Promise<void>;
+  createPluginTemplate(input: CreatePluginTemplateInput): Promise<PluginCatalogEntry>;
+  installPluginFromGithub(input: InstallPluginFromGithubInput): Promise<PluginCatalogEntry>;
+  uninstallPlugin(input: UninstallPluginInput): Promise<void>;
   getConversationTaskList(
     input: ConversationReferenceInput
   ): Promise<ConversationTaskList | null>;
@@ -360,6 +379,7 @@ export interface DesktopBridge {
   readProjectFile(input: ReadProjectFileInput): Promise<ProjectFile>;
   writeProjectFile(input: WriteProjectFileInput): Promise<ProjectFile>;
   readProjectPreviewImage(input: ReadProjectPreviewImageInput): Promise<ProjectPreviewImage>;
+  readProjectOfficePreview(input: ReadProjectOfficePreviewInput): Promise<OfficeDocumentPreview>;
   readConfigurationWorkspaceFile(
     input: ReadConfigurationWorkspaceFileInput
   ): Promise<ConfigurationWorkspaceFile>;

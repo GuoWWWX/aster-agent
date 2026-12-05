@@ -54,7 +54,7 @@ import { SubagentTool } from "./subagent-tool.js";
 import { QuickCoordinationTool } from "./quick-coordination-tool.js";
 import { TEAM_HANDOFF_POLICY, TeamWorkItemTool, type TeamWorkItemDispatcher } from "./team-work-item-tool.js";
 import { baseSystemPromptForTools, TEAM_CHAT_COORDINATOR_PROMPT } from "./prompts/prompt-assets.js";
-import { agentToolRoleInstructions, toolsForAgentRole, type AgentToolRole } from "./agent-tool-scope.js";
+import { agentToolRoleInstructions, capabilitiesForAgentRole, resolveAllowedToolsForRole, type AgentToolRole } from "./agent-tool-scope.js";
 import { teamChatContext } from "./team-chat-context.js";
 import { ToolHandlerRegistry, type ToolHandler } from "../tools/tool-handler-registry.js";
 import { MAX_PARALLEL_COMMAND_TOOL_CALLS, MAX_PARALLEL_READ_TOOL_CALLS } from "../tools/tool-execution-policy.js";
@@ -71,6 +71,7 @@ import { executeRuntimeToolBatch } from "./runtime-tool-batch-executor.js";
 import { agentResultReceiptContent } from "./runtime-agent-receipts.js";
 import type { RuntimeToolContext } from "./runtime-tool-context.js";
 import { createAttachmentToolHandler, createHtmlPresentationToolHandler, createWorkspaceToolHandlers } from "./runtime-workspace-tool-handlers.js";
+import { createToolPluginIndex, toToolHandler, type AgentToolPlugin, type ToolPluginIndex } from "../plugins/tool-plugin.js";
 
 // This is an emergency circuit breaker, not a normal task budget. Ordinary
 // runs should stop because the model finishes, not because this limit is low.
@@ -352,6 +353,10 @@ export class AgentRuntime {
 
   private readonly toolHandlers: ToolHandlerRegistry<RuntimeToolContext>;
 
+  private readonly toolPlugins: readonly AgentToolPlugin<RuntimeToolContext>[];
+
+  private readonly toolPluginIndex: ToolPluginIndex<RuntimeToolContext>;
+
   public constructor(
     private readonly database: AgentDatabase,
     private readonly credentials: ModelConfigurationProvider,
@@ -375,7 +380,7 @@ export class AgentRuntime {
     workspaceTerminalTabs: WorkspaceTerminalTabPort | null = null,
     terminalSessions: TerminalSessionPort | null = null,
     browserToolPlugin: BrowserToolPlugin | null = null,
-    features: { generateTurnSummaries?: boolean } = {},
+    features: { generateTurnSummaries?: boolean; toolPlugins?: readonly AgentToolPlugin<RuntimeToolContext>[] } = {},
     private readonly conversationLifecycle: ConversationLifecycleService | null = null,
     private readonly computerUseTool: ComputerUseTool | null = null,
     private readonly titleGenerator: Pick<ConversationTitleGenerator, "generate"> | null = null,
@@ -451,6 +456,8 @@ export class AgentRuntime {
       ? null
       : new ConversationAttachmentTool(attachments);
     this.contextCompiler = new ContextCompiler(database, attachments, threadLog);
+    this.toolPlugins = features.toolPlugins ?? [];
+    this.toolPluginIndex = createToolPluginIndex(this.toolPlugins);
     this.toolHandlers = this.createToolHandlerRegistry();
   }
 
@@ -584,8 +591,8 @@ export class AgentRuntime {
         getExecutionPolicy: ({ toolName }) => collaborationTool.policy(toolName),
         isAvailable: ({ conversationId }) => conversationId !== undefined && this.database.getTeamInstanceForConversation(conversationId) !== null,
       },
-      createHtmlPresentationToolHandler(htmlPresentationTool, conversationId =>
-        ["conversation", "subagent", "team_member"].includes(this.toolRole(this.database.getConversation(conversationId)))),
+      createHtmlPresentationToolHandler(htmlPresentationTool, (conversationId) =>
+        capabilitiesForAgentRole(this.toolRole(this.database.getConversation(conversationId))).canInspectHtmlInline),
       {
         execute: ({ context, rawArguments, toolName }) => this.userQuestionTool.execute({ toolName, rawArguments,
           conversationId: context.conversationId, runId: context.runId, toolCallId: context.toolCallId ?? context.runId, signal: context.signal, emit: context.emit }),
@@ -666,7 +673,7 @@ export class AgentRuntime {
           .filter(definition => definition.name === "set_team_collaboration_plan"),
         getExecutionPolicy: ({ toolName }) => this.agentCommunicationTool.getExecutionPolicy(toolName),
         isAvailable: ({ conversationId }) => conversationId !== undefined
-          && this.database.getConversation(conversationId).threadKind === "team_lead"
+          && capabilitiesForAgentRole(this.toolRole(this.database.getConversation(conversationId))).canManageTeamPlan
           && this.database.getRunningTeamWorkItemByExecutionTreeConversation(conversationId)?.executionConversationId === conversationId,
       },
       {
@@ -678,7 +685,7 @@ export class AgentRuntime {
           .filter(definition => definition.name === "resize_team_workers"),
         getExecutionPolicy: ({ toolName }) => this.agentCommunicationTool.getExecutionPolicy(toolName),
         isAvailable: ({ conversationId }) => conversationId !== undefined
-          && this.database.getConversation(conversationId).threadKind === "team_lead"
+          && capabilitiesForAgentRole(this.toolRole(this.database.getConversation(conversationId))).canResizeTeamWorkers
           && this.database.getTeamInstanceForConversation(conversationId) !== null,
       },
       {
@@ -832,14 +839,21 @@ export class AgentRuntime {
       });
     }
     handlers.push(...createWorkspaceToolHandlers({
-      browserToolPlugin: this.browserToolPlugin,
-      computerUseTool: this.computerUseTool,
+      browserToolPlugin: this.toolPluginIndex.hasPlugin("builtin.browser") ? null : this.browserToolPlugin,
+      computerUseTool: this.toolPluginIndex.hasPlugin("builtin.computer-use") ? null : this.computerUseTool,
       tools: this.tools,
       webSearchTool: this.webSearchTool,
       workspaceTerminalTool: this.workspaceTerminalTool,
     }));
-    return new ToolHandlerRegistry(handlers, ({ conversationId }) => conversationId === undefined ? null
-      : toolsForAgentRole(this.toolRole(this.database.getConversation(conversationId))));
+    handlers.push(...this.toolPlugins.map((plugin) => toToolHandler(plugin)));
+    return new ToolHandlerRegistry(handlers, (context) => context.conversationId === undefined ? null
+      : resolveAllowedToolsForRole(
+        this.toolRole(this.database.getConversation(context.conversationId)),
+        this.toolPluginIndex.allowedToolNamesForRole(
+          this.toolRole(this.database.getConversation(context.conversationId)),
+          context,
+        ),
+      ));
   }
 
   public sendMessage(
@@ -2604,9 +2618,32 @@ export class AgentRuntime {
         type: "run.finished"
       });
     } finally {
-      this.computerUseTool?.releaseRun(controller.signal);
+      if (!this.toolPluginIndex.hasPlugin("builtin.computer-use")) {
+        this.computerUseTool?.releaseRun(controller.signal);
+      }
       this.clearPendingChangeApprovals(runId);
-      this.browserToolPlugin?.closeBackground(conversationId);
+      if (!this.toolPluginIndex.hasPlugin("builtin.browser")) {
+        this.browserToolPlugin?.closeBackground(conversationId);
+      }
+      for (const plugin of this.toolPlugins) {
+        if (plugin.onRunFinished !== undefined) {
+          try {
+            await plugin.onRunFinished({
+              conversationId,
+              runId,
+              signal: controller.signal,
+            });
+          } catch (error) {
+            console.error(`Tool plugin ${plugin.id} run cleanup failed.`, error);
+          }
+        }
+        if (plugin.disposeConversation === undefined) continue;
+        try {
+          await plugin.disposeConversation(conversationId);
+        } catch (error) {
+          console.error(`Tool plugin ${plugin.id} cleanup failed.`, error);
+        }
+      }
       for (const tool of this.database.expirePendingToolApprovalsForRun(runId)) {
         this.appendShadowThreadLog(tool.conversationId, {
           payload: {
@@ -2719,18 +2756,20 @@ export class AgentRuntime {
 
   private canManageSubagents(conversationId: string | undefined): boolean {
     if (conversationId === undefined) return false;
-    const conversation = this.database.getConversation(conversationId);
-    return conversation.threadKind !== "team_lead"
-      && !this.database.isTeamMemberConversation(conversation.id);
+    return capabilitiesForAgentRole(
+      this.toolRole(this.database.getConversation(conversationId)),
+    ).canManageSubagents;
   }
 
   private canUseAgentCommunication(conversationId: string | undefined): boolean {
     if (conversationId === undefined) return false;
-    return this.database.getConversation(conversationId).threadKind !== "subagent";
+    return capabilitiesForAgentRole(
+      this.toolRole(this.database.getConversation(conversationId)),
+    ).canUseAgentCommunication;
   }
 
   private teamWorkerContext(conversation: ConversationSummary): string[] {
-    if (!this.database.isTeamMemberConversation(conversation.id)) return [];
+    if (!capabilitiesForAgentRole(this.toolRole(conversation)).isTeamWorker) return [];
     return [
       "You are a persistent Team member. The latest runtime Team execution context identifies channel=group or channel=private. Work only on the current assigned request; do not create Subagents, repeat assignments already dispatched, or poll shared history. For group work, read the current group message and choose public reply, private communication with relevant teammates, or no outgoing message according to its request and your group role. An @ does not require an acknowledgement. User questions usually need a public answer; keep work details private through send_agent_message(conversationIds=[...]). Publish important milestones, blockers and shared decisions with post_team_message(intent=notify), using continueWork=true if you must keep working. Honor explicit reply-channel requirements and let the lead verify and deliver complex tasks. For private work, report progress or clarification with send_agent_message to the relevant Team participant. Start the final answer with the requested concise completion receipt, then a standalone Markdown --- line and supporting details; only the bounded receipt is returned automatically.",
       "channel=group 时，先判断本轮消息是否有问题、工作或纯信息同步；@ 不代表必须确认。问候、提问或明确要求确认时自然回应；没有新增事项的通知读完即结束，不发收到或重复现状。无需为闲聊读取旧未读消息或维护任务。完成当前请求后结束本轮；历史里尚未完成的任务、此前的承诺和参考摘要都不是继续授权，不要在回复后顺手恢复旧工作。用户明确要求继续，或当前委派实际收到完成回执时，再处理对应任务。",
@@ -2744,7 +2783,7 @@ export class AgentRuntime {
   }
 
   private coordinationContext(conversation: ConversationSummary): string[] {
-    if (this.toolRole(conversation) !== "quick_coordinator") return [];
+    if (!capabilitiesForAgentRole(this.toolRole(conversation)).isQuickCoordinator) return [];
     return [
       "Quick coordination mode is enabled with full_access. You own a persistent queue of independent user requests and coordinate reusable Subagents. First arrange the current request through a successful child spawn or queued assignment; only then claim another request. New requests never replace or cancel earlier assignments. Preview the queue only to select candidates. After handing off the CURRENT accepted request, if real pending candidates exist, call claim_pending_messages immediately with their exact IDs for the selected next request or related batch. If the queue is empty, do not claim or invent placeholder IDs; finish current work or wait for already assigned children. A claimed request's full original input arrives at the next model boundary; only then register its task and delegate it. Never register, dispatch or use a task source from contentPreview, and never omit a source to work around an unclaimed preview.",
       "You, the main conversation, maintain the persistent task list (任务列表). Before delegating each accepted user task, use list_task_contexts to find a matching goal, then update_task_context to create or revise its record, including small tasks delegated for quick coordination. Different independent goals need different records; related follow-ups reuse the existing record. After claiming queued requests, use each original request ID as source.messageId with kind=conversation and this conversation as containerId. When updating an earlier task after another request has arrived, pass its original source explicitly, reading get_task_context if needed; never associate a different task's latest input by accident. Use update_task_context with updates:[{...}]; combine known changes for each task in one entry and batch several ready changes in one call. Keep the task ID and current revision, include the planned assignment in registration and reconcile actual results and evidence before final delivery. A handoff proceeding as planned needs no separate waiting-status update; update sooner only if the assignee, scope or failure changes. Do not make bookkeeping-only intermediate updates or repeat completion requests. Report completionRequested as awaiting confirmation unless completion was actually authorized. Closing a local execution checklist does not close or delete persistent task entries. Children report results without duplicating this list; their own multi-step work may use a local execution checklist (任务清单). Do not delegate work directly from queue previews before claiming its original input.",
@@ -3749,13 +3788,16 @@ export class AgentRuntime {
     const toolImageRefs: ConversationAttachment[] = [];
     try {
       const unavailableReason = this.unavailableToolReason(input.toolCall.name);
-      if (unavailableReason === null && requiredSkillForTool(input.toolCall.name, input.toolCall.arguments) !== null) {
+      const requiredSkill = requiredSkillForTool(input.toolCall.name, input.toolCall.arguments)
+        ?? this.toolPluginIndex.requiredSkillFor(input.toolCall.name, input.toolCall.arguments);
+      if (unavailableReason === null && requiredSkill !== null) {
         if (this.skillRuntime === null) throw new Error("Skill Runtime 不可用，操作未执行。");
         this.skillRuntime.requireActiveSkill(
           input.toolCall.name,
           input.toolCall.arguments,
           this.modelVisibleSkillsByRun.get(input.runId) ?? [],
           this.skillRuntimeContext(this.database.getConversation(input.conversationId), input.projectId),
+          requiredSkill,
         );
       }
       if (unavailableReason !== null) {
@@ -3922,14 +3964,20 @@ export class AgentRuntime {
     this.emit(input.emit, {
       conversationId: input.conversationId,
       fileChange:
-        proposal?.kind === "change"
-        && completedTool.status === "completed"
-        && input.projectId !== undefined
-          ? {
-              operation: proposal.change.operation,
-              path: proposal.change.path,
-              projectId: input.projectId,
-            }
+        completedTool.status === "completed" && input.projectId !== undefined
+          ? proposal?.kind === "change"
+            ? {
+                operation: proposal.change.operation,
+                path: proposal.change.path,
+                projectId: input.projectId,
+              }
+            : execution.kind === "completed" && execution.fileChange !== undefined
+              ? {
+                  operation: execution.fileChange.operation,
+                  path: execution.fileChange.path,
+                  projectId: input.projectId,
+                }
+              : null
           : null,
       runId: input.runId,
       tool: completedTool,
@@ -3976,7 +4024,7 @@ export class AgentRuntime {
   }
 
   private permissionPolicyFor(toolName: string): PermissionPolicy {
-    const category = runtimeToolPermissionCategory(toolName);
+    const category = runtimeToolPermissionCategory(toolName) ?? this.toolPluginIndex.permissionCategoryFor(toolName);
     if (category === "ask") return "ask";
     const policies = this.applicationSettings?.getConfiguration().permissionPolicies
       ?? DEFAULT_APPLICATION_PERMISSION_POLICIES;
@@ -3984,7 +4032,8 @@ export class AgentRuntime {
   }
 
   private unavailableToolReason(toolName: string): string | null {
-    return unavailableRuntimeToolReason(toolName, this.permissionPolicyFor(toolName));
+    const category = runtimeToolPermissionCategory(toolName) ?? this.toolPluginIndex.permissionCategoryFor(toolName);
+    return unavailableRuntimeToolReason(toolName, this.permissionPolicyFor(toolName), category);
   }
 
   private agentForConversation(conversationId: string): {
@@ -4589,6 +4638,11 @@ export class AgentRuntime {
       : this.skillRuntime.getCatalogPrompt(
           this.skillRuntimeContext(conversation, workspace?.id),
         ) ?? "No enabled Skill currently satisfies the scope and dependency requirements.";
+    const pluginPromptSummaries = this.toolPluginIndex.promptSummariesFor(
+      this.toolRole(conversation),
+      { conversationId, projectId: workspace?.id },
+      toolNames,
+    );
     const systemMessage: ModelMessage = {
       attachments: [],
       content: [
@@ -4620,7 +4674,8 @@ export class AgentRuntime {
             `Authorized root: ${workspace.rootPath}`,
             "Every file-tool path is a POSIX path relative to the authorized root; an empty path means the root. Do not call a tool merely to discover the authorized root."
           ]),
-        ...(skillCatalogPrompt === null ? [] : [skillCatalogPrompt])
+        ...(skillCatalogPrompt === null ? [] : [skillCatalogPrompt]),
+        ...pluginPromptSummaries,
       ].join("\n"),
       role: "system",
       toolCallId: null,

@@ -1,0 +1,13 @@
+import { BUILTIN_OFFICE_EXTENSION } from "../../features/workspace/office-viewer/office-extension.js";
+import { BUILTIN_THEMES_EXTENSION } from "./builtin-themes-extension.js";
+import type { WorkbenchExtension } from "./types.js";
+
+/**
+ * Single registration point for built-in frontend workbench extensions
+ * (fileViewers, workspaceTabs, toolRenderers, themes, commands).
+ * Add new built-in UI extension modules here instead of modifying shell components.
+ */
+export const BUILTIN_WORKBENCH_EXTENSIONS: readonly WorkbenchExtension[] = [
+  BUILTIN_OFFICE_EXTENSION,
+  BUILTIN_THEMES_EXTENSION,
+];

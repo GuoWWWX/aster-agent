@@ -36,12 +36,19 @@ import {
   sendTeamMessageInputSchema,
   updatePendingConversationMessageInputSchema
 } from "./conversation.js";
-import { setPluginEnabledInputSchema } from "./plugin.js";
+import {
+  createPluginTemplateInputSchema,
+  installMarketplacePluginInputSchema,
+  installPluginFromGithubInputSchema,
+  setPluginEnabledInputSchema,
+  uninstallPluginInputSchema,
+} from "./plugin.js";
 import {
   createProjectEntryInputSchema,
   listProjectEntriesInputSchema,
   projectReferenceInputSchema,
   readProjectFileInputSchema,
+  readProjectOfficePreviewInputSchema,
   readProjectPreviewImageInputSchema,
   reorderProjectsInputSchema,
   renameProjectInputSchema,
@@ -130,6 +137,10 @@ export const writeProjectFileIpcArgumentsSchema = z.tuple([
 
 export const readProjectPreviewImageIpcArgumentsSchema = z.tuple([
   readProjectPreviewImageInputSchema
+]);
+
+export const readProjectOfficePreviewIpcArgumentsSchema = z.tuple([
+  readProjectOfficePreviewInputSchema,
 ]);
 
 export const projectReferenceIpcArgumentsSchema = z.tuple([
@@ -322,6 +333,22 @@ export const sendTeamMessageIpcArgumentsSchema = z.tuple([
 
 export const setPluginEnabledIpcArgumentsSchema = z.tuple([
   setPluginEnabledInputSchema,
+]);
+
+export const createPluginTemplateIpcArgumentsSchema = z.tuple([
+  createPluginTemplateInputSchema,
+]);
+
+export const installMarketplacePluginIpcArgumentsSchema = z.tuple([
+  installMarketplacePluginInputSchema,
+]);
+
+export const installPluginFromGithubIpcArgumentsSchema = z.tuple([
+  installPluginFromGithubInputSchema,
+]);
+
+export const uninstallPluginIpcArgumentsSchema = z.tuple([
+  uninstallPluginInputSchema,
 ]);
 
 export const replaceLatestConversationMessageIpcArgumentsSchema = z.tuple([

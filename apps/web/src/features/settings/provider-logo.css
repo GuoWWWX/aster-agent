@@ -220,7 +220,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
-  max-height: min(312px, var(--radix-popover-content-available-height));
+  max-height: min(312px, var(--available-height));
   overflow-y: auto;
   scrollbar-gutter: stable;
   padding: 1px;

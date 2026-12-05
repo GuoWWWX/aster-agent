@@ -2,6 +2,7 @@
 import { act, StrictMode, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emitLivePanelResize } from "../layout/live-panel-resize.js";
 import { MarkdownLayoutScope, useMarkdownLayout } from "./markdown-layout-scope.js";
 
 let root: Root;
@@ -28,7 +29,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", TestResizeObserver);
   const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); observers.length = 0; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); observers.length = 0; document.body.replaceChildren(); delete document.body.dataset.resizingPanel; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("uses one observer to handle a batch of message sizes after browser layout", () => {
   const resize = vi.fn(); show(resize);
@@ -57,4 +58,21 @@ it("releases all observed elements and ignores late notifications on unmount", (
   act(() => observer.callback([{ target: document.body, contentRect: new DOMRect(0, 0, 200, 100),
     borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [] }], observer));
   expect(resize).not.toHaveBeenCalled();
+});
+
+it("defers layout resize callbacks during divider dragging and runs once after resize ends", () => {
+  const resize = vi.fn();
+  show(resize);
+  document.body.dataset.resizingPanel = "true";
+  act(() => {
+    observers[0]?.resize();
+    observers[0]?.resize();
+  });
+  expect(resize).not.toHaveBeenCalled();
+
+  delete document.body.dataset.resizingPanel;
+  act(() => {
+    emitLivePanelResize({ id: "right-workspace", phase: "end", size: 420 });
+  });
+  expect(resize).toHaveBeenCalledTimes(1);
 });

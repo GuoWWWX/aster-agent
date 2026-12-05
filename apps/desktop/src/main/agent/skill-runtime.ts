@@ -14,6 +14,7 @@ import path from "node:path";
 import type {
   ConfigurationScope,
   SkillConfiguration,
+  SkillDocument,
 } from "@agent/protocol";
 import { estimateContextTokens, parseSkillMarkdown } from "@agent/protocol";
 import { z } from "zod";
@@ -196,6 +197,11 @@ function activeSkillContent(snapshots: readonly LoadedSkillSnapshot[]): string {
   ].join("\n\n");
 }
 
+export type PluginSkillSourcePort = {
+  listSkills(): readonly SkillConfiguration[];
+  readSkillDocument(entryPath: string): SkillDocument | null;
+};
+
 /**
  * Resolves configured SKILL.md documents into bounded, hash-addressed model
  * context. It deliberately does not execute Skill scripts or grant tools.
@@ -207,6 +213,7 @@ export class SkillRuntime {
     private readonly documents: SkillDocumentStore,
     private readonly integrationConfiguration: IntegrationConfigurationStore,
     mcpRuntime: McpRuntimeAvailability = emptyMcpRuntime,
+    private readonly extraSkillSource: PluginSkillSourcePort | null = null,
   ) {
     this.mcpRuntime = mcpRuntime;
   }
@@ -243,12 +250,19 @@ export class SkillRuntime {
     }
   }
 
+  private allConfiguredSkills(): SkillConfiguration[] {
+    const base = this.integrationConfiguration.getConfiguration().skills;
+    if (this.extraSkillSource === null) return base;
+    const seenIds = new Set(base.map((skill) => skill.id));
+    const extras = this.extraSkillSource.listSkills().filter((skill) => !seenIds.has(skill.id));
+    return extras.length === 0 ? base : [...base, ...extras];
+  }
+
   public getCatalog(context: SkillRuntimeContext = { projectId: undefined }): SkillCatalogEntry[] {
-    const configuration = this.integrationConfiguration.getConfiguration();
     const allowed = context.allowedSkillIds === undefined
       ? null
       : new Set(context.allowedSkillIds);
-    return configuration.skills
+    return this.allConfiguredSkills()
       .filter((skill) => skill.enabled)
       .filter((skill) => allowed === null || allowed.has(skill.id))
       .filter((skill) => isScopeAvailable(skill.scope, context))
@@ -286,7 +300,8 @@ export class SkillRuntime {
     if (stats.size > MAX_SKILL_FILE_BYTES) {
       throw new Error(`Skill ${skillId} 的 SKILL.md 超过 ${MAX_SKILL_FILE_BYTES} 字节，无法读取。`);
     }
-    const document = this.documents.readDocument(configuration.entryPath);
+    const document = this.extraSkillSource?.readSkillDocument(configuration.entryPath)
+      ?? this.documents.readDocument(configuration.entryPath);
     if (document.content.length > MAX_SKILL_FILE_CHARACTERS) {
       throw new Error(`Skill ${skillId} 的 SKILL.md 超过 ${MAX_SKILL_FILE_CHARACTERS} 个字符，无法一次注入上下文。`);
     }
@@ -361,8 +376,16 @@ export class SkillRuntime {
     return restored.reverse().map(({ id, version, contentHash }) => ({ id, version, contentHash }));
   }
 
-  public requireActiveSkill(toolName: string, rawArguments: string, active: readonly SkillSnapshotRef[], context: SkillRuntimeContext): void {
-    const name = requiredSkillForTool(toolName, rawArguments);
+  public requireActiveSkill(
+    toolName: string,
+    rawArguments: string,
+    active: readonly SkillSnapshotRef[],
+    context: SkillRuntimeContext,
+    requiredSkillOverride?: string | null,
+  ): void {
+    const name = requiredSkillOverride !== undefined
+      ? requiredSkillOverride
+      : requiredSkillForTool(toolName, rawArguments);
     if (name === null) return;
     const skill = this.getCatalog(context).find(entry => entry.name === name);
     if (skill === undefined) throw new Error(`所需 ${name} Skill 未启用或不在当前 Agent 的可用范围内，操作未执行。`);
@@ -541,9 +564,7 @@ export class SkillRuntime {
     skillId: string,
     context: SkillRuntimeContext,
   ): SkillConfiguration {
-    const configuration = this.integrationConfiguration
-      .getConfiguration()
-      .skills.find((candidate) => candidate.id === skillId);
+    const configuration = this.allConfiguredSkills().find((candidate) => candidate.id === skillId);
     if (configuration === undefined || !configuration.enabled) {
       throw new Error(`Skill ${skillId} 不存在或未启用。`);
     }

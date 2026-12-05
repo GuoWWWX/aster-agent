@@ -32,8 +32,8 @@ export class NativeOverlayController {
     this.parentContents.on("did-create-window", this.attachOverlay);
     this.parentContents.on("did-start-navigation", this.releaseDocumentOverlay);
     this.parentContents.on("zoom-changed", this.synchronize);
-    parentWindow.on("move", this.synchronize);
-    parentWindow.on("resize", this.synchronize);
+    parentWindow.on("move", this.synchronizeParentGeometry);
+    parentWindow.on("resize", this.synchronizeParentGeometry);
     parentWindow.on("show", this.synchronize);
     parentWindow.on("hide", this.synchronize);
     parentWindow.on("minimize", this.synchronize);
@@ -80,8 +80,8 @@ export class NativeOverlayController {
     ipcMain.removeListener(NATIVE_OVERLAY_CHANNEL, this.receiveRegions);
     app.removeListener("before-quit", this.dispose);
     this.parentWindow.removeListener("closed", this.dispose);
-    this.parentWindow.removeListener("move", this.synchronize);
-    this.parentWindow.removeListener("resize", this.synchronize);
+    this.parentWindow.removeListener("move", this.synchronizeParentGeometry);
+    this.parentWindow.removeListener("resize", this.synchronizeParentGeometry);
     this.parentWindow.removeListener("show", this.synchronize);
     this.parentWindow.removeListener("hide", this.synchronize);
     this.parentWindow.removeListener("minimize", this.synchronize);
@@ -118,7 +118,7 @@ export class NativeOverlayController {
     const notifyParentFocus = (): void => {
       if (pendingParentFocus && this.visible && this.interactive && this.parentWindow.isFocused()) {
         pendingParentFocus = false;
-        // Renderer clicks already reach Radix. Escape here would close the layer
+        // Renderer clicks already reach the popup. Escape here would close the layer
         // before its trigger click, making that same click reopen it.
         if (!this.parentContents.isFocused()) contents.send(NATIVE_OVERLAY_BLUR_CHANNEL);
       }
@@ -240,6 +240,11 @@ export class NativeOverlayController {
     this.lastTooltipPointer = undefined;
   }
 
+  private readonly synchronizeParentGeometry = (): void => {
+    if (!this.visible) return;
+    this.synchronize();
+  };
+
   private readonly synchronize = (): void => {
     const window = this.overlayWindow;
     if (window === undefined || window.isDestroyed() || this.parentWindow.isDestroyed()) return;
@@ -270,18 +275,22 @@ export class NativeOverlayController {
       return;
     }
     window.setShape(regions);
+    const passThrough = !this.input.interactive && this.input.pointerPassthrough === true;
+    const restoreFocus = passThrough && window.isFocused();
     window.setFocusable(this.input.interactive);
     if (!this.visible) window.showInactive();
     const focus = this.input.interactive && !this.interactive;
     this.visible = true;
     this.interactive = this.input.interactive;
-    if (this.input.tooltipOnly === true) {
+    if (this.input.tooltipOnly === true && !passThrough) {
       this.startTooltipPointer();
       if (focus && !this.tooltipPointerIgnored) window.focus();
     } else {
       this.stopTooltipPointer();
-      window.setIgnoreMouseEvents(false);
-      if (focus) window.focus();
+      if (passThrough) window.setIgnoreMouseEvents(true, { forward: true });
+      else window.setIgnoreMouseEvents(false);
+      if (restoreFocus) this.parentWindow.focus();
+      else if (focus) window.focus();
     }
   };
 

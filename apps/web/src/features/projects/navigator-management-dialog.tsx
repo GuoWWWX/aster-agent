@@ -1,14 +1,24 @@
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Spinner,
+  useLastOpenValue,
+} from "@agent/ui";
 import { X } from "lucide-react";
 import type { ReactElement } from "react";
 import type { AgentTeam, ProjectSummary } from "@agent/protocol";
-import { Spinner } from "../../components/ui/loading.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select.js";
 import type { NavigatorDialog } from "./navigator-types.js";
 
 const UNASSOCIATED_PROJECT_SELECT_VALUE = "__unassociated_project__";
 
 export function NavigatorManagementDialog({
-  dialog,
+  dialog: activeDialog,
   draftName,
   draftProjectId,
   draftTeamId,
@@ -21,7 +31,7 @@ export function NavigatorManagementDialog({
   teams,
   projects,
 }: {
-  dialog: NavigatorDialog;
+  dialog: NavigatorDialog | null;
   draftName: string;
   draftProjectId: string;
   draftTeamId: string;
@@ -34,6 +44,8 @@ export function NavigatorManagementDialog({
   teams: readonly AgentTeam[];
   projects: readonly ProjectSummary[];
 }): ReactElement {
+  const dialog = useLastOpenValue(activeDialog);
+  if (dialog === null) return <></>;
   const isCreate = dialog.kind === "create-team-instance";
   const isEditTeam = dialog.kind === "edit-team-instance";
   const isRename = dialog.kind === "rename-project"
@@ -67,19 +79,14 @@ export function NavigatorManagementDialog({
       : null;
 
   return (
-    <div className="project-navigator__dialog-backdrop" data-native-view-overlay="">
-      <form
-        aria-labelledby="navigator-management-dialog-title"
-        aria-modal="true"
-        className="project-navigator__dialog"
-        role="dialog"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onSubmit();
-        }}
+    <Dialog open={activeDialog !== null} disablePointerDismissal onOpenChange={(open) => { if (!open && !isSubmitting) onCancel(); }}>
+      <DialogContent
+        className="project-navigator__dialog max-w-none"
+        showCloseButton={false}
+        render={<form onSubmit={(event) => { event.preventDefault(); onSubmit(); }} />}
       >
         <div className="project-navigator__dialog-header">
-          <h2 id="navigator-management-dialog-title">{title}</h2>
+          <DialogTitle>{title}</DialogTitle>
           <button aria-label="关闭" disabled={isSubmitting} type="button" onClick={onCancel}>
             <X aria-hidden="true" size={15} />
           </button>
@@ -198,7 +205,7 @@ export function NavigatorManagementDialog({
               : isCreate ? "创建" : isRename || isEditTeam ? "保存" : "确认"}
           </button>
         </div>
-      </form>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -83,7 +83,7 @@ export const PROJECT_SEARCH_TOOL_NAMES = new Set([
   "search_text",
 ]);
 
-type RuntimeToolPermissionCategory = keyof ApplicationPermissionPolicies | "ask" | null;
+export type RuntimeToolPermissionCategory = keyof ApplicationPermissionPolicies | "ask" | null;
 
 const COMMAND_PERMISSION_TOOL_NAMES = new Set([
   "run_command", "terminal_control", "create_terminal", "open_terminal", "execute_terminal_command",
@@ -110,10 +110,14 @@ export function runtimeToolPermissionCategory(toolName: string): RuntimeToolPerm
   return null;
 }
 
-export function unavailableRuntimeToolReason(toolName: string, policy: PermissionPolicy): string | null {
+export function unavailableRuntimeToolReason(
+  toolName: string,
+  policy: PermissionPolicy,
+  categoryOverride?: RuntimeToolPermissionCategory,
+): string | null {
   if (policy !== "unavailable") return null;
   const genericReason = "该工具已在应用权限设置中禁用。";
-  switch (runtimeToolPermissionCategory(toolName)) {
+  switch (categoryOverride ?? runtimeToolPermissionCategory(toolName)) {
     case "workspace-read":
       return "工作区读取已在应用权限设置中禁用。";
     case "workspace-search":

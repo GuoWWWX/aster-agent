@@ -1,0 +1,41 @@
+# 插件体系、开发规范与 GitHub 安装
+
+Aster 将工具能力按定位拆分为 **Skill**、**MCP** 与 **Plugin（全栈插件）** 三层：
+
+| 维度 | Skill | MCP | Plugin（软件插件） |
+| --- | --- | --- | --- |
+| 定位 | 提示词 SOP 与流程规范 | 外部无头工具/资源服务 | **前后端一体化扩展包** |
+| 载体 | `SKILL.md` + `references/` | Stdio / HTTP JSON-RPC | `plugin.json` 清单 + Tools / MCP / Skill / Themes / UI 扩展点 |
+| 界面扩展 | 无 | 无 | 支持注册文件查看器、工具卡片、工作区标签页、命令与主题包 |
+
+## 1. 第一方内置插件清单
+
+- **`builtin.browser`**（`browser_control`）：内置受控浏览器交互，需配合 `browser-use` Skill。
+- **`builtin.computer-use`**（`computer_use`）：桌面控制能力插件，受应用权限与进程黑名单保护，Run 结束自动通过 `onRunFinished` 释放控制权，需配合 `computer-use` Skill。
+- **`builtin.office`**（`office_read_document`、`office_write_document`）：Word/Excel/PPT 结构化读写 + 右侧栏预览渲染与工具卡片联动。
+- **`builtin.themes`**：官方内置浅色/深色主题包（可在「设置 → 外观与主题」一键切换）。
+- **`builtin.mcp`**（`mcp_list_tools`、`mcp_call_tool`、`mcp__<server>__<tool>`）：动态挂载已启用的用户/项目/插件 MCP 服务。
+- **`builtin.app-manual`**（`read_app_manual`）：提供本软件内置手册按需查阅与已启用外部插件清单查询。
+
+## 2. 外部插件目录与 `plugin.json` v2 规范
+
+- 外部插件存放在应用数据目录下的 `plugins/<plugin-id>/` 目录中。
+- 每个插件目录必须包含正则校验通过的 `plugin.json`（禁止符号链接与目录越界 `..` 路径）。
+- `manifestVersion: 2` 支持的核心结构：
+  - 基本元数据：`id`、`name`、`version`、`description`、`author`、`repository`、`keywords`、`trustTier`（`"builtin" | "local" | "community"`）
+  - `contributions`：
+    - `skills`：相对目录数组（目录内含 `<skill-id>/SKILL.md`）
+    - `mcp` / `mcpServers`：相对 JSON 配置文件或目录数组
+    - `themes`：内联主题对象或相对 `.json` 主题文件路径数组
+    - `templates`、`fileViewers`、`workspaceTabs`、`toolRenderers`、`commands`、`tools`
+
+## 3. 自建模板与 GitHub 社区安装
+
+1. **快速打开插件中心**：点击左侧栏导航底部的 **「插件」** 按钮（或进入「设置 → 插件」）。
+2. **开发自建插件**：在插件中心「开发者工具与社区安装」卡片中：
+   - 点击 **打开插件目录** 直接定位本地 `plugins/` 根目录；
+   - 选择 **主题插件**、**Skill + MCP** 或 **全栈插件模板**，输入插件 ID 与名称即可一键生成可直接生效的完整目录结构。
+3. **从 GitHub 安装与卸载**：
+   - 输入 `owner/repo`、`owner/repo@branch` 或 `https://github.com/owner/repo`；
+   - 宿主会下载仓库 ZIP 压缩包、限定压缩包体积与路径安全，解压至插件目录后自动写入 `.aster-plugin-source.json` 并将信任等级标为 `community`（不可越权提升为 `builtin`/`local`）；
+   - 安装或卸载后自动重新同步插件目录、MCP 运行时与主题列表。

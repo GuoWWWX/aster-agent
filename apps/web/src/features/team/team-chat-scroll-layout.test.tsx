@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
 import { TeamChatPanel } from "./team-chat-panel.js";
 

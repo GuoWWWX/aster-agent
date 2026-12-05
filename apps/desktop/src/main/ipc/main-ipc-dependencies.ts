@@ -5,6 +5,7 @@ import type { ModelCatalogStore } from "../model/model-catalog-store.js";
 import type { ModelCredentialStore } from "../model/model-credential-store.js";
 import type { ProjectRegistry } from "../projects/project-registry.js";
 import type { PluginCatalog } from "../plugins/plugin-catalog.js";
+import type { OfficeDocumentService } from "../plugins/office/office-document-service.js";
 import type { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import type { GitReviewReader } from "../tools/git-review-reader.js";
 import type { TerminalSessionController } from "../tools/terminal-session-controller.js";
@@ -31,9 +32,11 @@ import type { TeamWorkItemRuntime } from "../teams/team-work-item-runtime.js";
 import type { ComputerUseConfigurationStore } from "../settings/computer-use-configuration-store.js";
 import type { WindowsComputerController } from "../computer-use/windows-computer-controller.js";
 import type { AppUpdateController } from "../updates/app-update-controller.js";
+import type { LocalControlRuntime } from "../control/local-control-runtime.js";
 
 export type MainIpcDependencies = {
   appUpdates: AppUpdateController;
+  localControl: Pick<LocalControlRuntime, "getStatus">;
   scheduledTasks: ScheduledTaskController;
   agentRuntime: AgentRuntime;
   applicationStorageLocation: ApplicationStorageLocationStore;
@@ -48,6 +51,7 @@ export type MainIpcDependencies = {
   contextCompression: ContextCompressionConfigurationStore;
   configurationWorkspaces: ConfigurationWorkspaceStore;
   modelCatalog: ModelCatalogStore;
+  officeDocuments?: OfficeDocumentService;
   pluginCatalog: PluginCatalog;
   database: AgentDatabase;
   eventProjector: EventProjector;

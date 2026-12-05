@@ -2,8 +2,14 @@ import { Boxes, Layers3, RefreshCw, Sparkles, type LucideIcon } from "lucide-rea
 import { useEffect, useState, type ReactElement } from "react";
 import type { AgentCapabilityScope, AgentProfile, IntegrationConfiguration } from "@agent/protocol";
 
-import { IconButton } from "../../../components/ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../components/ui/select.js";
+import {
+  IconButton,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@agent/ui";
 import type { AgentClient } from "../../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";

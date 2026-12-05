@@ -1,11 +1,10 @@
-import { LoadingState } from "../ui/loading.js";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, LoadingState } from "@agent/ui";
 import { ImageIcon } from "lucide-react";
 import { useEffect, useRef, useState, type WheelEvent } from "react";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog.js";
 import { cn } from "../../lib/cn.js";
 import { svgDataUrl } from "../../lib/svg-image.js";
 import { ImagePreviewViewer } from "./image-preview-viewer.js";
-import { useWorkbenchOverlayBounds } from "../ui/use-workbench-modal-backdrop.js";
+import { useWorkbenchOverlayBounds } from "@/shared/ui/use-workbench-modal-backdrop.js";
 import { mediaPreviewRequestEvent, type MediaPreviewImage, type MediaPreviewRequest } from "./media-preview-request.js";
 export { requestMediaPreview, useMediaPreview } from "./media-preview-request.js";
 

@@ -87,4 +87,28 @@ describe("Desktop preload bridge", () => {
     await createDesktopBridge().openProjectDirectory(input);
     expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.projectOpenDirectory, input);
   });
+  it("routes Office preview and plugin marketplace/template IPC channels cleanly", async () => {
+    const bridge = createDesktopBridge();
+    const officeInput = { path: "docs/spec.docx", projectId: "00000000-0000-4000-8000-000000000001" };
+    const templateInput = { id: "custom.theme", name: "My Theme", template: "theme" as const };
+    const marketplaceInput = { catalogId: "aster.theme.nord-frost" };
+    const githubInput = { repository: "owner/repo" };
+    const uninstallInput = { pluginId: "custom.theme" };
+
+    await bridge.readProjectOfficePreview(officeInput);
+    await bridge.listMarketplacePlugins();
+    await bridge.installMarketplacePlugin(marketplaceInput);
+    await bridge.openPluginDirectory();
+    await bridge.createPluginTemplate(templateInput);
+    await bridge.installPluginFromGithub(githubInput);
+    await bridge.uninstallPlugin(uninstallInput);
+
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.projectReadOfficePreview, officeInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginListMarketplace);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginInstallMarketplace, marketplaceInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginOpenDirectory);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginCreateTemplate, templateInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginInstallFromGithub, githubInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginUninstall, uninstallInput);
+  });
 });

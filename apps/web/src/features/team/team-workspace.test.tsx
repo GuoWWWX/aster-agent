@@ -16,7 +16,7 @@ import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { TeamWorkspace } from "./team-workspace.js";
 

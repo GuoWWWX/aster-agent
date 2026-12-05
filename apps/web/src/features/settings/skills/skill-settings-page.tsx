@@ -1,18 +1,22 @@
-import { LoadingState, Spinner } from "../../../components/ui/loading.js";
-import { Eye, FolderOpen, RefreshCw, Sparkles, Trash2 } from "lucide-react";
-import { SettingsSectionHeader } from "../components/settings-section-header.js";
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { type SkillConfiguration, type SkillDocument, parseSkillMarkdown } from "@agent/protocol";
-import { IconButton } from "../../../components/ui/icon-button.js";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../../components/ui/dialog.js";
-import { AgentMarkdown } from "../../../components/markdown/agent-markdown.js";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  IconButton,
+  LoadingState,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../../components/ui/select.js";
+  Spinner,
+} from "@agent/ui";
+import { Eye, FolderOpen, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { SettingsSectionHeader } from "../components/settings-section-header.js";
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { type SkillConfiguration, type SkillDocument, parseSkillMarkdown } from "@agent/protocol";
+import { AgentMarkdown } from "../../../components/markdown/agent-markdown.js";
 import { type AgentClient } from "../../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {

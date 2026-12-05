@@ -12,6 +12,7 @@ import {
   getTemporarySessions,
   getTeamSharedMemberSession,
   getTeamNavigatorGroups,
+  groupSideConversationsByParent,
   groupSubagentSessionsByParent,
   getSessionFamilyResultIds,
   updateSessionRunState,
@@ -548,5 +549,66 @@ describe("project session model", () => {
       team.leadAgentId,
       "frontend-engineer",
     ]);
+  });
+
+  it("groups ordinary side conversations under their parent while excluding subagents, archived items, and persistent team members", () => {
+    const parent = createProjectSession("project-a", [], "parent");
+    const sideA: ProjectSession = {
+      ...createProjectSession("project-a", [parent], "side-a"),
+      parentConversationId: parent.id,
+      title: "侧边对比讨论",
+    };
+    const archivedSide: ProjectSession = {
+      ...createProjectSession("project-a", [parent], "archived-side"),
+      isArchived: true,
+      parentConversationId: parent.id,
+    };
+    const subagent: ProjectSession = {
+      ...createProjectSession("project-a", [parent], "subagent"),
+      parentConversationId: parent.id,
+      threadKind: "subagent",
+    };
+    const managedMember: ProjectSession = {
+      ...createProjectSession("project-a", [parent], "managed-member"),
+      parentConversationId: parent.id,
+      teamId: "default-team",
+      teamWorkItemId: "work-item-1",
+      threadKind: "agent",
+    };
+    const lead: ProjectSession = {
+      ...createProjectSession("project-a", [], "lead"),
+      agentId: "team-lead",
+      teamId: "default-team",
+      threadKind: "team_lead",
+    };
+    const persistentMember: ProjectSession = {
+      ...createProjectSession("project-a", [lead], "persistent-member"),
+      agentId: "frontend-engineer",
+      parentConversationId: lead.id,
+      teamId: "default-team",
+      threadKind: "agent",
+    };
+    const leadSideChat: ProjectSession = {
+      ...createProjectSession("project-a", [lead], "lead-side-chat"),
+      agentId: "team-lead",
+      parentConversationId: lead.id,
+      teamId: "default-team",
+      threadKind: "agent",
+      title: "负责人侧边对话",
+    };
+
+    const grouped = groupSideConversationsByParent([
+      parent,
+      sideA,
+      archivedSide,
+      subagent,
+      managedMember,
+      lead,
+      persistentMember,
+      leadSideChat,
+    ]);
+
+    expect(grouped.get(parent.id)?.map((session) => session.id)).toEqual([sideA.id]);
+    expect(grouped.get(lead.id)?.map((session) => session.id)).toEqual([leadSideChat.id]);
   });
 });

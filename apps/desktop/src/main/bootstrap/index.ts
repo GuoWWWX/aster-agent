@@ -43,6 +43,13 @@ import {
 } from "../security/renderer-policy.js";
 import { ProjectRegistry } from "../projects/project-registry.js";
 import { PluginCatalog, migrateLegacyPluginSettings } from "../plugins/plugin-catalog.js";
+import { PluginSkillSource } from "../plugins/plugin-skill-source.js";
+import { McpToolRuntime } from "../plugins/mcp-tool-runtime.js";
+import { createMcpToolPlugin } from "../plugins/mcp-tool-plugin.js";
+import { createBuiltinToolPlugins } from "../plugins/builtin-tool-plugins.js";
+import { OfficeDocumentService } from "../plugins/office/office-document-service.js";
+import { createOfficeToolPlugin } from "../plugins/office/office-tool-plugin.js";
+import { createAppManualToolPlugin } from "../plugins/manual/app-manual-tool-plugin.js";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ApplicationStorageLocationStore } from "../storage/application-storage-location-store.js";
 import {
@@ -73,7 +80,13 @@ import { TerminalSessionController } from "../tools/terminal-session-controller.
 import { WorkspaceTerminalTabController } from "../tools/workspace-terminal-tab-controller.js";
 import { WorkspaceBrowserTabController } from "../tools/workspace-browser-tab-controller.js";
 import { BrowserToolPlugin } from "../plugins/browser-tool-plugin.js";
-import { createMainWindow, getAppUserModelId } from "../windows/main-window.js";
+import {
+  applyMainWindowThemeAppearance,
+  createMainWindow,
+  getAppUserModelId,
+  resolveMainWindowAppearance,
+  type MainWindowThemeAppearance,
+} from "../windows/main-window.js";
 import { WindowCloseController } from "../windows/window-close-controller.js";
 import { publishConversationAttentionEvent } from "../windows/conversation-attention.js";
 import { attachNativeConversationAttention } from "../windows/native-conversation-attention.js";
@@ -82,6 +95,7 @@ import { NativeOverlayController } from "../windows/native-overlay-controller.js
 import { parseBackendSendCommand } from "./backend-command.js";
 import { dispatchBackendSendCommand as submitBackendSendCommand } from "./backend-command-dispatch.js";
 import { ConversationControl } from "../control/conversation-control.js";
+import { LocalControlRuntime } from "../control/local-control-runtime.js";
 import { LocalControlServer } from "../control/local-control-server.js";
 import { stopDesktopWork } from "./desktop-work-lifecycle.js";
 import { AppUpdateController } from "../updates/app-update-controller.js";
@@ -89,6 +103,7 @@ import { ResumableNsisUpdater } from "../updates/resumable-nsis-updater.js";
 
 type DesktopServices = {
   appUpdates: AppUpdateController;
+  localControl: LocalControlRuntime;
   htmlPreviews: HtmlPreviewServer;
   scheduledTasks: ScheduledTaskController;
   agentRuntime: AgentRuntime;
@@ -101,7 +116,9 @@ type DesktopServices = {
   conversationDeletion: ConversationDeletionService;
   conversationLifecycle: ConversationLifecycleService;
   modelCatalog: ModelCatalogStore;
+  officeDocuments: OfficeDocumentService;
   pluginCatalog: PluginCatalog;
+  mcpRuntime: McpToolRuntime;
   credentials: ModelCredentialStore;
   database: AgentDatabase;
   eventProjector: EventProjector;
@@ -128,7 +145,6 @@ let mainWindow: BrowserWindow | undefined;
 let windowCloseController: WindowCloseController | undefined;
 let disposeIpcHandlers: (() => void) | undefined;
 let services: DesktopServices | undefined;
-let localControl: LocalControlServer | undefined;
 let archivedConversationCleanupTimer: ReturnType<typeof setInterval> | undefined;
 let stoppingDesktopWork: Promise<void> | undefined;
 let shutdownPromise: Promise<void> | undefined;
@@ -148,9 +164,7 @@ async function shutdownDesktop(): Promise<void> {
     clearInterval(archivedConversationCleanupTimer);
     archivedConversationCleanupTimer = undefined;
   }
-  const closingControl = localControl;
-  localControl = undefined;
-  const results = await Promise.allSettled([closingControl?.close(), stopOwnedDesktopWork(), services?.appUpdates.dispose()]);
+  const results = await Promise.allSettled([services?.localControl.close(), stopOwnedDesktopWork(), services?.appUpdates.dispose()]);
   for (const result of results) {
     if (result.status === "rejected") reportUnhandledError(result.reason, "desktop.shutdown");
   }
@@ -388,6 +402,12 @@ async function initializeServices(): Promise<DesktopServices> {
   database.syncTeamDirectory(initialApplicationSettings.agentDirectory);
   applicationSettings.onChanged((configuration) => {
     nativeTheme.themeSource = configuration.appearance.themeMode;
+    if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+      applyMainWindowThemeAppearance(
+        mainWindow,
+        resolveCurrentMainWindowAppearance(applicationSettings, pluginCatalog),
+      );
+    }
     database.syncTeamDirectory(configuration.agentDirectory);
   });
   const contextCompression = new ContextCompressionConfigurationStore(
@@ -407,7 +427,22 @@ async function initializeServices(): Promise<DesktopServices> {
     }
   }
   skillDocuments.discoverDocuments();
-  const skillRuntime = new SkillRuntime(skillDocuments, integrationConfiguration);
+  const pluginSkillSource = new PluginSkillSource(pluginCatalog);
+  const mcpRuntime = new McpToolRuntime(integrationConfiguration, pluginCatalog);
+  pluginCatalog.onChanged(() => {
+    pluginSkillSource.invalidate();
+    mcpRuntime.invalidate();
+    if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+      applyMainWindowThemeAppearance(
+        mainWindow,
+        resolveCurrentMainWindowAppearance(applicationSettings, pluginCatalog),
+      );
+    }
+  });
+  integrationConfiguration.onChanged(() => {
+    mcpRuntime.invalidate();
+  });
+  const skillRuntime = new SkillRuntime(skillDocuments, integrationConfiguration, mcpRuntime, pluginSkillSource);
   const configurationWorkspaces = new ConfigurationWorkspaceStore(
     integrationConfiguration,
     agentHome.paths.mcpPath,
@@ -444,6 +479,16 @@ async function initializeServices(): Promise<DesktopServices> {
   const computerPermissions = new ComputerApplicationPermissions(computerUseConfiguration,
     (application, signal) => requestComputerApplicationAccess(() => mainWindow ?? null, application, signal));
   const computerUse = new WindowsComputerController(computerUseConfiguration, computerPermissions);
+  const computerUseTool = new ComputerUseTool(computerUse, computerUseConfiguration);
+  const officeDocuments = new OfficeDocumentService(projectRegistry);
+  const builtinToolPlugins = createBuiltinToolPlugins({
+    appManualToolPlugin: createAppManualToolPlugin({ pluginCatalog }),
+    browserToolPlugin,
+    computerUseTool,
+    isPluginEnabled: (pluginId) => pluginCatalog.isBuiltinEnabled(pluginId),
+    mcpToolPlugin: createMcpToolPlugin(mcpRuntime),
+    officeToolPlugin: createOfficeToolPlugin(officeDocuments),
+  });
   await attachments.resumeCancelledPendingMessageAttachmentCleanup();
   eventProjector.releaseInactiveConversationHistories();
 
@@ -470,10 +515,10 @@ async function initializeServices(): Promise<DesktopServices> {
     pluginCatalog,
     workspaceTerminalTabs,
     terminalSessions,
-    browserToolPlugin,
-    { generateTurnSummaries: true },
+    null,
+    { generateTurnSummaries: true, toolPlugins: builtinToolPlugins },
     conversationLifecycle,
-    new ComputerUseTool(computerUse, computerUseConfiguration),
+    computerUseTool,
     new ConversationTitleGenerator(new ModelAdapterRegistry()),
     new HtmlPresentationTool(async conversationId => {
       const conversation = database.getConversation(conversationId);
@@ -501,8 +546,40 @@ async function initializeServices(): Promise<DesktopServices> {
     new AgentScheduledTaskRunner(conversationLifecycle, agentRuntime, database, projectRegistry, applicationSettings),
     sendConversationRunEvent, (error) => reportMainError(toMainAgentError(error, { operation: "scheduled_task.execute" }), error),
   );
+  const localControl = new LocalControlRuntime({
+    connectionPath: path.join(app.getPath("userData"), "local-control.json"),
+    createServer: () => {
+      const control = new ConversationControl(
+        database,
+        conversationLifecycle,
+        agentRuntime,
+        eventProjector,
+        applicationSettings,
+        teamWorkItems,
+        sendConversationRunEvent,
+        credentials,
+        computerUse,
+      );
+      return new LocalControlServer(
+        (command) => control.execute(command),
+        (error) => reportUnhandledError(error, "local_control.command"),
+      );
+    },
+    envForced: process.env.ASTER_CONTROL_ENABLED === "1",
+    onStarted: (connectionPath) => {
+      console.log(`[local-control] connection file: ${connectionPath}`);
+    },
+    reportError: (error) => reportUnhandledError(error, "local_control.command"),
+  });
+  await localControl.sync(initialApplicationSettings.general.localControlEnabled);
+  applicationSettings.onChanged((configuration) => {
+    void localControl.sync(configuration.general.localControlEnabled).catch((error: unknown) => {
+      reportUnhandledError(error, "local_control.toggle");
+    });
+  });
   return {
     appUpdates,
+    localControl,
     scheduledTasks,
     agentRuntime,
     applicationStorageLocation,
@@ -519,7 +596,9 @@ async function initializeServices(): Promise<DesktopServices> {
     gitReview,
     configurationWorkspaces,
     modelCatalog,
+    officeDocuments,
     pluginCatalog,
+    mcpRuntime,
     database,
     eventProjector,
     integrationConfiguration,
@@ -550,7 +629,7 @@ const conversationEventStreams = new ConversationStreamSubscriptions();
 
 function sendConversationRunEvent(event: unknown): void {
   const validated = conversationRunEventSchema.parse(event);
-  localControl?.publish(validated);
+  services?.localControl.publish(validated);
   publishConversationAttentionEvent(validated);
   const window = mainWindow;
   conversationEventStreams.publish(window === undefined || window.isDestroyed() ? undefined : window.webContents, validated);
@@ -562,9 +641,34 @@ function sendConversationRunEvent(event: unknown): void {
   }
 }
 
+function resolveCurrentMainWindowAppearance(
+  applicationSettings: ApplicationSettingsStore,
+  pluginCatalog: PluginCatalog,
+): MainWindowThemeAppearance {
+  const { themeId } = applicationSettings.getConfiguration().appearance;
+  const activeTheme = themeId === null
+    ? null
+    : pluginCatalog.listEnabledThemes().find((candidate) => candidate.id === themeId) ?? null;
+  return resolveMainWindowAppearance({
+    isDark: nativeTheme.shouldUseDarkColors,
+    theme: activeTheme,
+  });
+}
+
 async function openMainWindow(): Promise<void> {
-  getServices().agentRuntime.resumeAfterWindowOpen();
-  const window = createMainWindow();
+  const currentServices = getServices();
+  currentServices.agentRuntime.resumeAfterWindowOpen();
+  const resolveAppearance = (): MainWindowThemeAppearance => resolveCurrentMainWindowAppearance(
+    currentServices.applicationSettings,
+    currentServices.pluginCatalog,
+  );
+  const appearance = resolveAppearance();
+  const window = createMainWindow({ isDark: appearance.isDark, theme: null });
+  applyMainWindowThemeAppearance(window, appearance);
+  const syncWindowBackground = (): void => {
+    applyMainWindowThemeAppearance(window, resolveAppearance());
+  };
+  nativeTheme.on("updated", syncWindowBackground);
   let rendererRecoveryAttempted = false;
   mainWindow = window;
   windowCloseController = new WindowCloseController(window, getServices().applicationSettings,
@@ -613,7 +717,14 @@ async function openMainWindow(): Promise<void> {
     );
   });
 
+  let timelinePrefetchTimer: ReturnType<typeof setTimeout> | undefined;
+
   window.once("closed", () => {
+    if (timelinePrefetchTimer !== undefined) {
+      clearTimeout(timelinePrefetchTimer);
+      timelinePrefetchTimer = undefined;
+    }
+    nativeTheme.removeListener("updated", syncWindowBackground);
     nativeOverlay.dispose();
     if (mainWindow === window) {
       windowCloseController?.beginQuit();
@@ -628,6 +739,16 @@ async function openMainWindow(): Promise<void> {
   window.once("ready-to-show", () => window.show());
   window.webContents.once("did-finish-load", () => {
     services?.teamWorkItems.resumeQueued(sendConversationRunEvent);
+    if (timelinePrefetchTimer !== undefined) {
+      clearTimeout(timelinePrefetchTimer);
+    }
+    timelinePrefetchTimer = setTimeout(() => {
+      timelinePrefetchTimer = undefined;
+      services?.conversationReads.warmUp();
+      void services?.eventProjector.prefetchRecentTimelines(4).catch((error: unknown) =>
+        reportUnhandledError(error, "desktop.timeline_prefetch"));
+    }, 350);
+    timelinePrefetchTimer.unref();
   });
   await loadRenderer(window, rendererTarget);
 }
@@ -683,16 +804,6 @@ async function bootstrap(): Promise<void> {
   await app.whenReady();
   app.setAppUserModelId(getAppUserModelId());
   services = await initializeServices();
-  if (process.env.ASTER_CONTROL_ENABLED === "1") {
-    const control = new ConversationControl(services.database, services.conversationLifecycle,
-      services.agentRuntime, services.eventProjector, services.applicationSettings,
-      services.teamWorkItems, sendConversationRunEvent, services.credentials, services.computerUse);
-    localControl = new LocalControlServer((command) => control.execute(command),
-      (error) => reportUnhandledError(error, "local_control.command"));
-    const connectionPath = path.join(app.getPath("userData"), "local-control.json");
-    await localControl.start(connectionPath);
-    console.log(`[local-control] connection file: ${connectionPath}`);
-  }
   archivedConversationCleanupTimer = setInterval(() => {
     const currentServices = services;
     if (currentServices === undefined) return;

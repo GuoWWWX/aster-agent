@@ -1,5 +1,5 @@
-import { Spinner } from "../../../components/ui/loading.js";
-import { Database, FolderOpen, MessageSquareText, PanelRight } from "lucide-react";
+import { Spinner } from "@agent/ui";
+import { AppWindow, Database, FolderOpen, MessageSquareText, PanelRight } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { useEffect, useState, type ReactElement } from "react";
 import {
@@ -8,7 +8,9 @@ import {
   LEGACY_APPLICATION_HOME_ENVIRONMENT_VARIABLE,
   type ApplicationStorageLocation,
 } from "@agent/protocol";
+import { ExternalControlCard } from "../plugins/external-control-card.js";
 import { getUserErrorMessage, type AgentClient } from "../../../runtime/index.js";
+import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { useApplicationSettingsStore } from "../../../stores/application-settings-store.js";
 
@@ -36,6 +38,8 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
   const [storageLocation, setStorageLocation] = useState<ApplicationStorageLocation | null>(null);
   const [storageLocationBusy, setStorageLocationBusy] = useState(false);
   const [storageLocationError, setStorageLocationError] = useState<string | null>(null);
+
+  useErrorMessageToast(storageLocationError, () => setStorageLocationError(null), "general-storage");
 
   useEffect(() => {
     let disposed = false;
@@ -86,7 +90,10 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
       title="常规设置"
     >
       <section className="settings-general-category" aria-labelledby="application-close-heading">
-        <h3 id="application-close-heading">窗口与托盘</h3>
+        <h3 id="application-close-heading">
+          <AppWindow aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          窗口与托盘
+        </h3>
         <div className="settings-general-card">
           <article className="settings-general-row">
             <div>
@@ -103,7 +110,7 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
       </section>
       <section className="settings-general-category" aria-labelledby="conversation-editor-heading">
         <h3 id="conversation-editor-heading">
-          <MessageSquareText aria-hidden="true" size={16} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          <MessageSquareText aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
           对话与编辑器
         </h3>
         <div className="settings-general-card">
@@ -178,7 +185,7 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
 
       <section className="settings-general-category" aria-labelledby="workspace-heading">
         <h3 id="workspace-heading">
-          <PanelRight aria-hidden="true" size={16} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          <PanelRight aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
           工作区
         </h3>
         <div className="settings-general-card">
@@ -218,7 +225,7 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
 
       <section className="settings-general-category" aria-labelledby="storage-location-heading">
         <h3 id="storage-location-heading">
-          <Database aria-hidden="true" size={16} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          <Database aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
           数据存储
         </h3>
         <div className="settings-general-card">
@@ -281,9 +288,10 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
             </div>
           </article>
         </div>
-        {storageLocationError === null ? null : (
-          <p className="settings-operation-error" role="alert">{storageLocationError}</p>
-        )}
+      </section>
+
+      <section className="settings-general-category">
+        <ExternalControlCard agentClient={agentClient} />
       </section>
     </SettingsSectionHeader>
   );

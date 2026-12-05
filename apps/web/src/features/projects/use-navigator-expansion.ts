@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProjectSession, TeamInstanceNavigatorGroup } from "./project-session-model.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  groupSideConversationsByParent,
+  type ProjectSession,
+  type TeamInstanceNavigatorGroup,
+} from "./project-session-model.js";
 import type { ProjectNavigatorLocateRequest } from "./navigator-types.js";
 import { loadNavigatorExpansionState, saveNavigatorExpansionState } from "./navigator-expansion-storage.js";
 
 /** Owns navigation expansion, persistence and the locate request's reveal/scroll lifecycle. */
 export function useNavigatorExpansion({
   activeProjectId,
+  isLoadingSessions = false,
   locateRequest,
   sessions,
 }: {
   activeProjectId: string | null;
+  isLoadingSessions?: boolean;
   locateRequest: ProjectNavigatorLocateRequest | null;
   sessions: readonly ProjectSession[];
 }) {
@@ -40,6 +46,46 @@ export function useNavigatorExpansion({
   const [expandedTeamIds, setExpandedTeamIds] = useState<ReadonlySet<string>>(
     () => new Set(initialExpansionState.expandedTeamIds),
   );
+  const sideConversationsByParent = useMemo(
+    () => groupSideConversationsByParent(sessions),
+    [sessions],
+  );
+  const seenSideIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (isLoadingSessions) {
+      seenSideIdsRef.current = null;
+      return undefined;
+    }
+    const currentSideIds = new Set<string>();
+    const parentsToExpand: string[] = [];
+    for (const [parentId, children] of sideConversationsByParent) {
+      for (const child of children) {
+        currentSideIds.add(child.id);
+        if (seenSideIdsRef.current !== null && !seenSideIdsRef.current.has(child.id)) {
+          parentsToExpand.push(parentId);
+        }
+      }
+    }
+    seenSideIdsRef.current = currentSideIds;
+    if (parentsToExpand.length === 0) return undefined;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setExpandedSessionIds((current) => {
+        let next: Set<string> | null = null;
+        for (const parentId of parentsToExpand) {
+          if (current.has(parentId)) continue;
+          next ??= new Set(current);
+          next.add(parentId);
+        }
+        return next ?? current;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoadingSessions, sideConversationsByParent]);
+
   useEffect(() => {
     saveNavigatorExpansionState({
       collapsedProjectIds: [...collapsedProjectIds],
@@ -183,7 +229,10 @@ export function useNavigatorExpansion({
     setIsPinnedGroupExpanded(expanded);
     setIsTemporaryGroupExpanded(expanded);
     setExpandedProjectIds(new Set(expanded ? projectIds : []));
-    setExpandedSessionIds(new Set(expanded ? teamGroups.flatMap(group => group.instance.scope === "conversation" && group.instance.sourceConversationId !== null ? [group.instance.sourceConversationId] : []) : []));
+    setExpandedSessionIds(new Set(expanded ? [
+      ...sideConversationsByParent.keys(),
+      ...teamGroups.flatMap(group => group.instance.scope === "conversation" && group.instance.sourceConversationId !== null ? [group.instance.sourceConversationId] : []),
+    ] : []));
     setExpandedTeamIds(new Set(expanded ? teamGroups.map(group => group.instance.id) : []));
     setCollapsedProjectIds(new Set(expanded ? [] : projectIds));
     if (!expanded) setProjectSessionLimits({});

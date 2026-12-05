@@ -10,7 +10,7 @@ import {
 } from "react";
 
 import { cn } from "../../lib/cn.js";
-import { IconButton } from "../ui/icon-button.js";
+import { IconButton } from "@agent/ui";
 
 const MIN_ZOOM_PERCENT = 5;
 const MAX_ZOOM_PERCENT = 800;

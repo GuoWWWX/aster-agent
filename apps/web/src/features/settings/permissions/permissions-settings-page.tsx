@@ -13,13 +13,7 @@ import {
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { type ReactElement } from "react";
 import { type ConversationPermissionMode } from "@agent/protocol";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../../../components/ui/select.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
 import { useApplicationSettingsStore } from "../../../stores/application-settings-store.js";
 import { SettingsCategoryHeading } from "../components/settings-configuration-card.js";
 

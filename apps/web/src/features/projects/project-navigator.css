@@ -8,7 +8,7 @@
 .project-navigator__top {
   flex: 0 0 auto;
   border-bottom: 1px solid var(--app-border);
-  padding: 8px 8px 6px;
+  padding: 4px 8px 6px;
 }
 
 .project-navigator__toolbar {
@@ -39,13 +39,15 @@
 }
 
 .project-navigator__sort-menu {
-  width: 220px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
-  background: var(--app-panel);
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  min-width: 176px;
+  width: max-content;
+  max-width: 212px;
+  border: 1px solid var(--app-popover-border);
+  border-radius: 10px;
+  background: var(--app-popover);
+  box-shadow: var(--app-shadow-popup);
   color: var(--app-foreground);
-  padding: 5px;
+  padding: 4px;
 }
 
 .project-navigator__sort-menu p {
@@ -55,7 +57,7 @@
   font-size: var(--app-font-size-control);
 }
 
-.project-navigator__sort-menu [role="menu"] {
+.project-navigator__sort-menu [role="group"] {
   display: grid;
 }
 
@@ -150,6 +152,7 @@
   flex: 1;
   overflow: auto;
   scrollbar-gutter: stable;
+  contain: layout style;
   padding: 2px 6px 8px;
 }
 
@@ -278,6 +281,77 @@
   color: var(--app-foreground);
   padding: 4px 7px 4px 5px;
   text-align: left;
+  transition: background-color 150ms ease, color 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.project-navigator__project-button:active,
+.project-navigator__session:active,
+.project-navigator__start-session:active {
+  transform: scale(0.985);
+}
+
+.project-navigator__session > svg {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center;
+}
+
+.project-navigator__session:hover > svg {
+  transform: scale(1.1);
+}
+
+.project-navigator__session:active > svg {
+  transform: scale(0.92);
+}
+
+.project-navigator__project-toggle > svg,
+.project-navigator__session-toggle > svg {
+  --chevron-rotate: 0deg;
+  --chevron-scale: 1;
+  transform: rotate(var(--chevron-rotate)) scale(var(--chevron-scale));
+  transform-origin: center;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.project-navigator__project-toggle[aria-expanded="true"] > svg,
+.project-navigator__session-toggle[aria-expanded="true"] > svg {
+  --chevron-rotate: 90deg;
+}
+
+.project-navigator__project-toggle:hover > svg,
+.project-navigator__session-toggle:hover > svg {
+  --chevron-scale: 1.1;
+}
+
+.project-navigator__project-toggle:active > svg,
+.project-navigator__session-toggle:active > svg {
+  --chevron-scale: 0.92;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-navigator__project-button,
+  .project-navigator__session,
+  .project-navigator__start-session,
+  .project-navigator__session > svg,
+  .project-navigator__project-toggle > svg,
+  .project-navigator__session-toggle > svg,
+  .project-navigator__group-chevron {
+    transition: none;
+  }
+
+  .project-navigator__project-button:active,
+  .project-navigator__session:active,
+  .project-navigator__start-session:active,
+  .project-navigator__session:hover > svg,
+  .project-navigator__session:active > svg {
+    transform: none;
+  }
+
+  .project-navigator__project-toggle:hover > svg,
+  .project-navigator__project-toggle:active > svg,
+  .project-navigator__session-toggle:hover > svg,
+  .project-navigator__session-toggle:active > svg {
+    --chevron-scale: 1;
+  }
 }
 
 .project-navigator__project-button {
@@ -309,7 +383,13 @@
 
 .project-navigator__group-chevron {
   opacity: 0;
-  transition: opacity 120ms ease;
+  transform: rotate(0deg);
+  transform-origin: center;
+  transition: opacity 120ms ease, transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.project-navigator__group-button[aria-expanded="true"] .project-navigator__group-chevron {
+  transform: rotate(90deg);
 }
 
 .project-navigator__project-row:hover .project-navigator__group-chevron,
@@ -399,12 +479,22 @@
   gap: 1px;
   margin-left: 18px;
   border-left: 1px solid var(--app-border);
+  padding-block: 1px;
   padding-left: 7px;
 }
 
 .project-navigator__session--subagent {
   min-height: 26px;
   color: var(--app-muted-foreground);
+}
+
+.project-navigator__session--side {
+  min-height: 25px;
+  color: var(--app-muted-foreground);
+}
+
+.project-navigator__session-shell--side .project-navigator__session[data-active="true"] {
+  color: var(--app-selection-foreground);
 }
 
 .project-navigator__subagent-count {
@@ -557,8 +647,8 @@
 .project-navigator__sessions {
   display: grid;
   gap: 1px;
-  margin: 1px 0 5px;
-  padding-left: 22px;
+  margin: 0;
+  padding: 1px 0 5px 22px;
 }
 
 .project-navigator__pinned {
@@ -688,22 +778,16 @@ button.project-navigator__team-member:focus-visible:where(:root:not([data-input-
   content: "";
 }
 
-.project-navigator__context-menu-backdrop {
-  position: fixed;
-  z-index: 90;
-  inset: 0;
-}
-
 .project-navigator__context-menu {
-  position: fixed;
-  z-index: 91;
   display: grid;
-  width: 188px;
+  min-width: 168px;
+  width: max-content;
+  max-width: 210px;
   overflow: hidden;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
-  background: var(--app-panel);
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+  border: 1px solid var(--app-popover-border);
+  border-radius: 10px;
+  background: var(--app-popover);
+  box-shadow: var(--app-shadow-popup);
   padding: 4px;
 }
 
@@ -739,22 +823,12 @@ button.project-navigator__team-member:focus-visible:where(:root:not([data-input-
   background: var(--app-border);
 }
 
-.project-navigator__dialog-backdrop {
-  position: fixed;
-  z-index: 100;
-  display: grid;
-  inset: 0;
-  place-items: center;
-  background: rgba(15, 23, 42, 0.28);
-  padding: 20px;
-}
-
 .project-navigator__dialog {
-  width: min(380px, 100%);
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-large);
-  background: var(--app-panel);
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+  width: min(380px, calc(100vw - 40px));
+  border: 1px solid var(--app-popover-border);
+  border-radius: 12px;
+  background: var(--app-popover);
+  box-shadow: var(--app-shadow-dialog);
   color: var(--app-foreground);
   padding: 16px;
 }
@@ -872,9 +946,4 @@ button.project-navigator__team-member:focus-visible:where(:root:not([data-input-
   border-color: rgba(96, 165, 250, 0.28);
   background: rgba(30, 58, 138, 0.3);
   color: #bfdbfe;
-}
-
-[data-theme="dark"] .project-navigator__context-menu,
-[data-theme="dark"] .project-navigator__dialog {
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
 }

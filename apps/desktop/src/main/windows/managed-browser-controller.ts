@@ -55,6 +55,9 @@ import { z } from "zod";
 
 const MANAGED_BROWSER_PARTITION = "persist:aster-managed-browser";
 const TITLEBAR_HEIGHT = 36;
+const RIGHT_SIDEBAR_HIDE_BREAKPOINT_WIDTH = 1180;
+const RIGHT_SIDEBAR_MIN_WIDTH = 320;
+const RIGHT_SIDEBAR_MAIN_RESERVED_WIDTH = 360;
 const MANAGED_BROWSER_ZOOM_BASE_FACTOR = 0.8;
 const ZOOM_PERCENT_STEPS = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500] as const;
 const SEARCH_ENGINE_URLS: Record<BrowserConfiguration["searchEngine"], string> = {
@@ -215,12 +218,21 @@ type BrowserViewport = { width: number; height: number };
 type BackgroundBrowserOptions = { background?: BrowserViewport; isolated?: boolean; signal?: AbortSignal };
 type BrowserPageFactory = (window: BrowserWindow, shortcuts: BrowserPageShortcuts, passwords?: BrowserPasswordStore, isolated?: boolean, background?: BrowserViewport) => ManagedBrowserPage;
 
+type BrowserLayoutAnchor = {
+  bottomInset: number;
+  rightInset: number;
+  top: number;
+  width: number;
+};
+
 type ActiveBrowserSession = {
   conversationId: string | null;
   onClose?: () => void;
   background: boolean;
   disposeAbort: () => void;
   bounds: Rectangle | null;
+  layoutAnchor: BrowserLayoutAnchor | null;
+  visible: boolean;
   disposeError: () => void;
   disposeFindResult: () => void;
   disposeState: () => void;
@@ -252,11 +264,42 @@ export class ManagedBrowserController {
     const navigate = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>): void => {
       if (event.isMainFrame && !event.isSameDocument) release();
     };
+    const syncVisibleBoundsOnWindowResize = (): void => {
+      if (window.isDestroyed()) return;
+      const [contentWidth = 1, contentHeight = 1] = window.getContentSize();
+      for (const session of this.sessions.values()) {
+        if (session.background || !session.visible || session.layoutAnchor === null) continue;
+        if (contentWidth <= RIGHT_SIDEBAR_HIDE_BREAKPOINT_WIDTH) {
+          session.page.setVisible(false);
+          continue;
+        }
+        const anchor = session.layoutAnchor;
+        const maxWidth = Math.max(RIGHT_SIDEBAR_MIN_WIDTH, contentWidth - RIGHT_SIDEBAR_MAIN_RESERVED_WIDTH);
+        const width = Math.max(1, Math.min(anchor.width, maxWidth, contentWidth));
+        const x = Math.max(0, Math.min(contentWidth - width, contentWidth - anchor.rightInset - width));
+        const y = Math.min(Math.max(TITLEBAR_HEIGHT, anchor.top), Math.max(TITLEBAR_HEIGHT, contentHeight - 1));
+        const height = Math.max(1, contentHeight - anchor.bottomInset - y);
+        const nextBounds = { height, width, x, y };
+        if (
+          session.bounds === null
+          || session.bounds.x !== x
+          || session.bounds.y !== y
+          || session.bounds.width !== width
+          || session.bounds.height !== height
+        ) {
+          session.page.setBounds(nextBounds);
+          session.bounds = nextBounds;
+        }
+        session.page.setVisible(true);
+      }
+    };
     contents.on("did-start-navigation", navigate);
     contents.on("render-process-gone", release);
+    if (typeof window.on === "function") window.on("resize", syncVisibleBoundsOnWindowResize);
     return () => {
       contents.removeListener("did-start-navigation", navigate);
       contents.removeListener("render-process-gone", release);
+      if (typeof window.removeListener === "function") window.removeListener("resize", syncVisibleBoundsOnWindowResize);
     };
   }
 
@@ -287,6 +330,8 @@ export class ManagedBrowserController {
       background: options.background !== undefined,
       disposeAbort: () => options.signal?.removeEventListener("abort", onAbort),
       bounds: null,
+      layoutAnchor: null,
+      visible: false,
       disposeError,
       disposeFindResult,
       disposeState,
@@ -418,6 +463,7 @@ export class ManagedBrowserController {
     if (session === undefined) return;
     const page = session.page;
     if (!input.visible || input.width === 0 || input.height === 0) {
+      session.visible = false;
       page.setVisible(false);
       return;
     }
@@ -432,6 +478,13 @@ export class ManagedBrowserController {
     };
     page.setBounds(bounds);
     session.bounds = bounds;
+    session.visible = true;
+    session.layoutAnchor = {
+      bottomInset: Math.max(0, contentHeight - (bounds.y + bounds.height)),
+      rightInset: Math.max(0, contentWidth - (bounds.x + bounds.width)),
+      top: bounds.y,
+      width: bounds.width,
+    };
     page.setVisible(true);
   }
 

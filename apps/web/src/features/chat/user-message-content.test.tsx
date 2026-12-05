@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emitLivePanelResize } from "../../components/layout/live-panel-resize.js";
 import { UserMessageContent } from "./user-message-content.js";
 import { MarkdownLayoutScope } from "../../components/markdown/markdown-layout-scope.js";
 
@@ -25,7 +26,7 @@ beforeEach(() => {
   const computedStyle = document.createElement("p").style; computedStyle.lineHeight = "20px";
   vi.spyOn(window, "getComputedStyle").mockReturnValue(computedStyle);
 });
-afterEach(() => { act(() => root?.unmount()); root = undefined; observers.length = 0; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root?.unmount()); root = undefined; observers.length = 0; document.body.replaceChildren(); delete document.body.dataset.resizingPanel; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function render(content: string, measured = true): HTMLDivElement {
   const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   act(() => root?.render(<UserMessageContent content={content} />));
@@ -85,4 +86,23 @@ it("detects wrapping after resize and folds edited text afresh", () => {
   act(() => root?.render(<UserMessageContent content="编辑后的另一条长消息" />));
   act(() => observers.at(-1)?.resize());
   expect(container.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("defers overflow measurement while dragging a panel divider and flushes once drag ends", () => {
+  const measure = vi.spyOn(window, "getComputedStyle");
+  textHeight = 200;
+  const container = render("长消息\n".repeat(20), false);
+  document.body.dataset.resizingPanel = "true";
+  act(() => {
+    observers.at(-1)?.resize(320);
+  });
+  expect(measure).not.toHaveBeenCalled();
+  expect(container.querySelector("button")).toBeNull();
+
+  delete document.body.dataset.resizingPanel;
+  act(() => {
+    emitLivePanelResize({ id: "right-workspace", phase: "end", size: 420 });
+  });
+  expect(measure).toHaveBeenCalledOnce();
+  expect(container.querySelector("button")?.textContent).toContain("展开全文");
 });

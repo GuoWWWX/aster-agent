@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mcpServerConfigurationSchema, saveModelConfigurationInputSchema } from "@agent/protocol";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
@@ -196,12 +196,13 @@ describe("SettingsWorkspace", () => {
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="命令与终端权限"]');
     expect(trigger).not.toBeNull();
     expect(container.querySelectorAll('button[aria-label$="权限"]')).toHaveLength(6);
+    expect(trigger?.textContent).toContain("请求审批");
     const previous = useApplicationSettingsStore.getState().permissionPolicies["command-run"];
     const scrollIntoView = vi.fn();
     vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
     await act(async () => {
-      trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
       await Promise.resolve();
     });
     const disabledOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === "禁用");
@@ -227,10 +228,21 @@ describe("SettingsWorkspace", () => {
     expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toEqual(["Agent 与团队"]);
     expect(useWorkbenchUiStore.getState().settingsSection).toBe("general");
     expect(container.querySelector(".settings-section__header h2")?.textContent).toBe("常规设置");
+    const clearButton = container.querySelector<HTMLButtonElement>('button[aria-label="清空设置搜索"]');
+    expect(clearButton).not.toBeNull();
+    act(() => {
+      clearButton?.click();
+    });
+    expect(search?.value).toBe("");
+    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
     searchFor("没有此分区");
     expect(container.querySelector('.settings-navigation [role="status"]')?.textContent).toBe("无匹配的设置");
-    searchFor("");
-    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(14);
+    act(() => {
+      search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(search?.value).toBe("");
+    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
+    expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toContain("插件");
     expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toContain("关于");
     expect(useWorkbenchUiStore.getState().settingsSection).toBe("general");
   });
@@ -262,7 +274,7 @@ describe("SettingsWorkspace", () => {
       searchFor("API KEY");
       expect(container.querySelector('[aria-label="模型配置：API Key"]')).not.toBeNull();
       searchFor("");
-      expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(14);
+      expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
     }

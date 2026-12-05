@@ -1,5 +1,7 @@
-import { Archive, ChevronDown, ChevronRight, MoreHorizontal, Send, UsersRound } from "lucide-react";
+import { Archive, ChevronRight, MoreHorizontal, Send, UsersRound } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactElement } from "react";
+import { CollapsibleSection } from "@agent/ui";
+import type { AgentClient } from "../../runtime/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { AgentAvatar } from "../team/agent-avatar.js";
 import {
@@ -8,9 +10,11 @@ import {
   type TeamInstanceNavigatorGroup,
 } from "./project-session-model.js";
 import { SessionStatusIndicator } from "./navigator-session-status.js";
+import { SessionPreviewTooltip } from "./session-preview-tooltip.js";
 
 export function TeamInstanceTreeItem({
   activeSessionId,
+  agentClient,
   draggable,
   dragging,
   dropPosition,
@@ -27,6 +31,7 @@ export function TeamInstanceTreeItem({
   projectName = null,
 }: {
   activeSessionId: string | null;
+  agentClient?: AgentClient | undefined;
   draggable?: boolean;
   dragging?: boolean;
   dropPosition?: "after" | "before" | null;
@@ -62,7 +67,7 @@ export function TeamInstanceTreeItem({
           type="button"
           onClick={onToggle}
         >
-          {expanded ? <ChevronDown aria-hidden="true" size={13} /> : <ChevronRight aria-hidden="true" size={13} />}
+          <ChevronRight aria-hidden="true" size={13} />
         </button>
         <div className="project-navigator__session-shell">
           <button
@@ -111,7 +116,7 @@ export function TeamInstanceTreeItem({
           </div>
         </div>
       </div>
-      {expanded ? (
+      <CollapsibleSection open={expanded}>
         <div className="project-navigator__subagents project-navigator__team-members">
           {group.members.length === 0 ? (
             <p className="project-navigator__team-empty">
@@ -122,15 +127,15 @@ export function TeamInstanceTreeItem({
             const role = configuredRole === undefined || configuredRole.length === 0
               ? profile.role
               : configuredRole;
-            return (
+            const memberButton = (
               <button
                 aria-current={session?.id === activeSessionId ? "page" : undefined}
                 aria-label={`打开 ${profile.name} 的团队对话`}
                 className="project-navigator__team-member"
                 data-active={session?.id === activeSessionId}
                 data-navigator-key={session === null ? undefined : `session:${session.id}`}
-                key={session?.id ?? profile.id}
-                title={`打开 ${profile.name} 的团队对话`}
+                key={session === null ? profile.id : undefined}
+                title={session === null ? `打开 ${profile.name} 的团队对话` : undefined}
                 type="button"
                 onClick={() => onOpenMember(profile.id, session)}
               >
@@ -144,9 +149,14 @@ export function TeamInstanceTreeItem({
                 {session === null ? null : <SessionStatusIndicator session={session} />}
               </button>
             );
+            return session === null ? memberButton : (
+              <SessionPreviewTooltip agentClient={agentClient} key={session.id} session={session}>
+                {memberButton}
+              </SessionPreviewTooltip>
+            );
           })}
         </div>
-      ) : null}
+      </CollapsibleSection>
     </div>
   );
 }

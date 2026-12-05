@@ -3,26 +3,38 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationRunEvent, type ConversationTaskList } from "@agent/protocol";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
-const popover = vi.hoisted(() => ({ change: undefined as ((open: boolean) => void) | undefined,
-  outside: undefined as ComponentProps<typeof import("../../components/ui/popover.js").PopoverContent>["onInteractOutside"],
-  escape: undefined as ComponentProps<typeof import("../../components/ui/popover.js").PopoverContent>["onEscapeKeyDown"] }));
-vi.mock("../../components/ui/popover.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../components/ui/popover.js")>();
+type OpenChange = NonNullable<ComponentProps<typeof import("@agent/ui").Popover>["onOpenChange"]>;
+const popover = vi.hoisted(() => ({ change: undefined as OpenChange | undefined }));
+vi.mock("@agent/ui", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@agent/ui")>();
   return { ...actual, Popover: (props: ComponentProps<typeof actual.Popover>) => {
     popover.change = props.onOpenChange;
     return <actual.Popover {...props} />;
-  }, PopoverContent: (props: ComponentProps<typeof actual.PopoverContent>) => {
-    popover.outside = props.onInteractOutside;
-    popover.escape = props.onEscapeKeyDown;
-    return <actual.PopoverContent {...props} />;
   } };
 });
+
+function dismiss(reason: "outside-press" | "focus-out" | "escape-key" | "imperative-action"): boolean {
+  let canceled = false;
+  const interaction = reason === "outside-press" ? { reason, event: new PointerEvent("pointerdown") } as const
+    : reason === "focus-out" ? { reason, event: new FocusEvent("focusout") } as const
+    : reason === "escape-key" ? { reason, event: new KeyboardEvent("keydown", { key: "Escape" }) } as const
+    : { reason, event: new Event(reason) } as const;
+  popover.change?.(false, {
+    ...interaction, cancel: () => { canceled = true; },
+    get isCanceled() { return canceled; },
+    allowPropagation: () => undefined,
+    isPropagationAllowed: false,
+    preventUnmountOnClose: () => undefined,
+    trigger: undefined,
+  });
+  return canceled;
+}
 
 const conversationId = "00000000-0000-4000-8000-000000000001";
 const session: ProjectSession = { id: conversationId, title: "任务列表", activeRunId: null, agentId: null,
@@ -67,23 +79,10 @@ it("switches directly between complete up and down chevrons with the disclosure 
   expect(summary().querySelector(".lucide-chevron-down")).not.toBeNull();
 });
 
-it.each(["pointer", "focus", "escape"] as const)("keeps details open after an outside %s interaction", (kind) => {
+it.each(["outside-press", "focus-out", "escape-key"] as const)("keeps details open after %s", (reason) => {
   act(() => summary().click());
   let prevented = false;
-  act(() => {
-    if (kind === "escape") {
-      const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-      popover.escape?.(event);
-      prevented = event.defaultPrevented;
-    } else {
-      const event = kind === "pointer"
-        ? new CustomEvent("dismissableLayer.pointerDownOutside", { cancelable: true, detail: { originalEvent: new PointerEvent("pointerdown") } })
-        : new CustomEvent("dismissableLayer.focusOutside", { cancelable: true, detail: { originalEvent: new FocusEvent("focusin") } });
-      popover.outside?.(event);
-      prevented = event.defaultPrevented;
-    }
-    if (!prevented) popover.change?.(false);
-  });
+  act(() => { prevented = dismiss(reason); });
   expect(prevented).toBe(true);
   expect(summary().getAttribute("aria-expanded")).toBe("true");
   expect(document.querySelector(".conversation-task-list__details")).not.toBeNull();
@@ -112,7 +111,7 @@ it("opens and closes task details without reprocessing the conversation history"
 
 it("treats repeated dismiss notifications as closing rather than toggling back open", () => {
   act(() => summary().click());
-  act(() => { popover.change?.(false); popover.change?.(false); });
+  act(() => { dismiss("imperative-action"); dismiss("imperative-action"); });
   expect(summary().getAttribute("aria-expanded")).toBe("false");
   expect(document.querySelector(".conversation-task-list__details")).toBeNull();
   act(() => summary().click());

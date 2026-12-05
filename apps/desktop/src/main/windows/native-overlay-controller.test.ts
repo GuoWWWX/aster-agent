@@ -218,6 +218,38 @@ describe("native overlay host", () => {
     expect(child.setBounds).toHaveBeenCalledTimes(2);
   });
 
+  it("skips move and resize bounds synchronization while the native overlay is hidden", () => {
+    const { parent, child, open, update } = fixture();
+    open();
+    child.setBounds.mockClear();
+    child.hide.mockClear();
+
+    parent.bounds = { x: 80, y: 90, width: 1020, height: 760 };
+    parent.emit("move");
+    parent.emit("resize");
+    expect(child.setBounds).not.toHaveBeenCalled();
+    expect(child.hide).not.toHaveBeenCalled();
+
+    update({ regions: [{ x: 12, y: 24, width: 240, height: 90 }], interactive: true });
+    expect(child.setBounds).toHaveBeenCalledExactlyOnceWith(parent.bounds);
+    expect(child.showInactive).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an exiting popup visible while returning mouse input and focus", () => {
+    const { parent, child, open, update } = fixture();
+    open();
+    const regions = [{ x: 10, y: 20, width: 300, height: 100 }];
+    update({ regions, interactive: true });
+    child.focused = true;
+    update({ regions, interactive: false, pointerPassthrough: true });
+    if (process.platform !== "darwin") expect(child.setShape).toHaveBeenLastCalledWith(regions);
+    expect(child.hide).toHaveBeenCalledOnce();
+    expect(child.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    expect(parent.focus).toHaveBeenCalledOnce();
+    update({ regions, interactive: true });
+    expect(child.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+  });
+
   it("hides empty regions and hidden/minimized parents without retaining a native rectangle", () => {
     const { parent, child, open, update } = fixture();
     open();

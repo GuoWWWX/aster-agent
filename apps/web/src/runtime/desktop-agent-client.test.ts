@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ConversationRunEvent, DesktopBridge } from "@agent/protocol";
 
-import { DesktopAgentClientAdapter } from "./desktop-agent-client.js";
+import { createDesktopAgentClient } from "./desktop-agent-client.js";
 
-describe("DesktopAgentClientAdapter", () => {
+describe("createDesktopAgentClient", () => {
   it("subscribes only to requested conversation streams and releases them with the view", async () => {
     const subscribe = vi.fn().mockResolvedValue(undefined);
-    const client = new DesktopAgentClientAdapter({
-      onConversationRunEvent: () => () => {}, setConversationStreamSubscriptions: subscribe,
+    const client = createDesktopAgentClient({
+      onConversationRunEvent: () => () => {},
+      setConversationStreamSubscriptions: subscribe,
     } as unknown as DesktopBridge);
     const first = client.onConversationRunEvent(() => {}, ["first"]);
     const second = client.onConversationRunEvent(() => {}, ["second"]);
@@ -29,7 +30,7 @@ describe("DesktopAgentClientAdapter", () => {
       bridgeListener = listener;
       return disposeBridgeListener;
     });
-    const client = new DesktopAgentClientAdapter({
+    const client = createDesktopAgentClient({
       onConversationRunEvent,
       setConversationStreamSubscriptions: vi.fn().mockResolvedValue(undefined),
     } as unknown as DesktopBridge);
@@ -49,5 +50,25 @@ describe("DesktopAgentClientAdapter", () => {
     expect(disposeBridgeListener).not.toHaveBeenCalled();
     disposeSecond();
     expect(disposeBridgeListener).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards standard bridge methods directly and adapts wrapped signatures", async () => {
+    const renameConversation = vi.fn().mockResolvedValue({ id: "conv-1", title: "Renamed" });
+    const getRuntimeInfo = vi.fn().mockResolvedValue({ capabilities: { git: true, mode: "desktop" } });
+    const getTeamWorkItemExecution = vi.fn().mockResolvedValue({ workItemId: "wi-1", agents: [] });
+    const client = createDesktopAgentClient({
+      getRuntimeInfo,
+      getTeamWorkItemExecution,
+      renameConversation,
+    } as unknown as DesktopBridge);
+
+    await expect(client.renameConversation({ conversationId: "conv-1", title: "Renamed" })).resolves.toEqual({
+      id: "conv-1",
+      title: "Renamed",
+    });
+    expect(renameConversation).toHaveBeenCalledWith({ conversationId: "conv-1", title: "Renamed" });
+    await expect(client.getCapabilities()).resolves.toEqual({ git: true, mode: "desktop" });
+    await client.getTeamWorkItemExecution("wi-1");
+    expect(getTeamWorkItemExecution).toHaveBeenCalledWith({ workItemId: "wi-1" });
   });
 });

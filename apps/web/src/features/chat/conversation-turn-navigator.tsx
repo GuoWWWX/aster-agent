@@ -1,7 +1,11 @@
 import type { ConversationMessageItem, ConversationTimelineItem } from "@agent/protocol";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 
-import { TooltipAnchor } from "../../components/ui/tooltip.js";
+import { TooltipAnchor } from "@agent/ui";
+import {
+  isWorkbenchPanelResizing,
+  subscribeWorkbenchPanelResizeEnd,
+} from "../../components/layout/live-panel-resize.js";
 
 const QUESTION_SUMMARY_CHARACTERS = 58;
 const ANSWER_SUMMARY_CHARACTERS = 110;
@@ -247,8 +251,14 @@ export function ConversationTurnNavigator({
     const root = containerRef.current;
     if (root === null) return undefined;
     let frameId: number | null = null;
+    let pendingAfterResize = false;
     const updateNavigator = (): void => {
       frameId = null;
+      if (isWorkbenchPanelResizing()) {
+        pendingAfterResize = true;
+        return;
+      }
+      pendingAfterResize = false;
       setHiddenByWidth(isConversationTurnNavigatorNarrow(root.clientWidth));
       const nextVisibleTurnIds = visibleConversationTurnIds(root, turnIds);
       setVisibleTurnIds((current) =>
@@ -286,10 +296,16 @@ export function ConversationTurnNavigator({
       ? null
       : new ResizeObserver(scheduleUpdate);
     resizeObserver?.observe(root);
+    const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(() => {
+      if (!pendingAfterResize) return;
+      pendingAfterResize = false;
+      scheduleUpdate();
+    });
     return () => {
       root.removeEventListener("scroll", scheduleUpdate);
       window.removeEventListener("resize", scheduleUpdate);
       resizeObserver?.disconnect();
+      unsubscribeResizeEnd();
       if (frameId !== null) window.cancelAnimationFrame(frameId);
       if (dragFrameRef.current !== null) window.cancelAnimationFrame(dragFrameRef.current);
     };

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useReducer, type ComponentProps, type ReactNode } from "react";
 import type { ConversationRunEvent } from "@agent/protocol";
 import type { AgentClient } from "../../runtime/index.js";
-import { ModelWorkingIndicator, type ModelWorkPhase } from "../../components/ui/model-working-indicator.js";
+import { ModelWorkingIndicator, type ModelWorkPhase } from "@/shared/ui/model-working-indicator.js";
 
 type WorkState = { phase: ModelWorkPhase; tools: Readonly<Record<string, ModelWorkPhase>> };
 type WorkStates = Readonly<Record<string, WorkState>>;

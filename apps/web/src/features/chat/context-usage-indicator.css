@@ -51,11 +51,11 @@
 }
 
 .context-usage-indicator__content {
-  width: min(390px, calc(100vw - 24px));
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
-  background: var(--app-panel);
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  width: min(328px, calc(100vw - 24px));
+  border: 1px solid var(--app-popover-border);
+  border-radius: 10px;
+  background: var(--app-popover);
+  box-shadow: var(--app-shadow-popup);
   color: var(--app-foreground);
   padding: 11px;
 }

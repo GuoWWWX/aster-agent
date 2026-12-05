@@ -1,5 +1,4 @@
 import {
-  ChevronDown,
   ChevronRight,
   FileSymlink,
   Folder,
@@ -7,9 +6,10 @@ import {
 } from "lucide-react";
 import type { DragEvent, ReactElement } from "react";
 
+import { CollapsibleSection } from "@agent/ui";
 import type { ProjectEntry } from "@agent/protocol";
 
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import {
   filterProjectEntries,
   sortProjectEntries,
@@ -114,14 +114,11 @@ export function ProjectTreeNode({
           <button
             aria-label={isExpanded ? `收起 ${entry.name}` : `展开 ${entry.name}`}
             className="project-tree__toggle"
+            data-expanded={isExpanded}
             type="button"
             onClick={() => onToggle(entry.path)}
           >
-            {isExpanded ? (
-              <ChevronDown aria-hidden="true" size={14} />
-            ) : (
-              <ChevronRight aria-hidden="true" size={14} />
-            )}
+            <ChevronRight aria-hidden="true" size={14} />
           </button>
         ) : (
           <span className="project-tree__toggle-placeholder" aria-hidden="true" />
@@ -154,52 +151,54 @@ export function ProjectTreeNode({
         </button>
       </div>
 
-      {isDirectory && isExpanded ? (
-        <ul className="project-tree" role="group">
-          {childState?.errorMessage ? (
-            <li className="project-tree__message" role="none">
-              <span>读取失败</span>
-              <button type="button" onClick={() => onReload(entry.path)}>
-                重试
-              </button>
-            </li>
-          ) : visibleChildren.length === 0 && !childState?.isLoading && query.length > 0 ? (
-            <li className="project-tree__message" role="none">
-              没有匹配项
-            </li>
-          ) : (
-            visibleChildren.map((child) => (
-              <ProjectTreeNode
-                key={child.path}
-                customOrders={customOrders}
-                depth={depth + 1}
-                directories={directories}
-                draggingPath={draggingPath}
-                dropIndicator={dropIndicator}
-                entry={child}
-                expandedDirectories={expandedDirectories}
-                locatedPath={locatedPath}
-                onDragEnd={onDragEnd}
-                onDragOver={onDragOver}
-                onDragStart={onDragStart}
-                onDrop={onDrop}
-                onReload={onReload}
-                onOpenFile={onOpenFile}
-                onSelect={onSelect}
-                onToggle={onToggle}
-                parentPath={entry.path}
-                query={query}
-                selectedPath={selectedPath}
-                sortOption={sortOption}
-              />
-            ))
-          )}
-          {childState?.truncated ? (
-            <li className="project-tree__message" role="none">
-              当前目录仅显示前 1000 项。
-            </li>
-          ) : null}
-        </ul>
+      {isDirectory ? (
+        <CollapsibleSection open={isExpanded}>
+          <ul className="project-tree" role="group">
+            {childState?.errorMessage ? (
+              <li className="project-tree__message" role="none">
+                <span>读取失败</span>
+                <button type="button" onClick={() => onReload(entry.path)}>
+                  重试
+                </button>
+              </li>
+            ) : visibleChildren.length === 0 && !childState?.isLoading && query.length > 0 ? (
+              <li className="project-tree__message" role="none">
+                没有匹配项
+              </li>
+            ) : (
+              visibleChildren.map((child) => (
+                <ProjectTreeNode
+                  key={child.path}
+                  customOrders={customOrders}
+                  depth={depth + 1}
+                  directories={directories}
+                  draggingPath={draggingPath}
+                  dropIndicator={dropIndicator}
+                  entry={child}
+                  expandedDirectories={expandedDirectories}
+                  locatedPath={locatedPath}
+                  onDragEnd={onDragEnd}
+                  onDragOver={onDragOver}
+                  onDragStart={onDragStart}
+                  onDrop={onDrop}
+                  onReload={onReload}
+                  onOpenFile={onOpenFile}
+                  onSelect={onSelect}
+                  onToggle={onToggle}
+                  parentPath={entry.path}
+                  query={query}
+                  selectedPath={selectedPath}
+                  sortOption={sortOption}
+                />
+              ))
+            )}
+            {childState?.truncated ? (
+              <li className="project-tree__message" role="none">
+                当前目录仅显示前 1000 项。
+              </li>
+            ) : null}
+          </ul>
+        </CollapsibleSection>
       ) : null}
     </li>
   );

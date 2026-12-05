@@ -15,8 +15,6 @@ export function ModelsSettings({ agentClient }: { agentClient: AgentClient }): R
   const {
     globalContextCompression,
     isDefaultModelSaving,
-    isModelTestDialogOpen,
-    setIsModelTestDialogOpen,
     deletingProviderId,
     status,
     handleGlobalContextCompressionChange,
@@ -59,16 +57,7 @@ export function ModelsSettings({ agentClient }: { agentClient: AgentClient }): R
 
             <ProviderModelList controller={controller} />
 
-            {isModelTestDialogOpen ? (
-              <div
-                className="settings-model-test-dialog-backdrop"
-                onClick={(event) => {
-                  if (event.currentTarget === event.target) setIsModelTestDialogOpen(false);
-                }}
-              >
-                <ModelConnectionTestDialog controller={controller} />
-              </div>
-            ) : null}
+            <ModelConnectionTestDialog controller={controller} />
           </div>
         </div>
       </div>

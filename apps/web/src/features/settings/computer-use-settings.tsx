@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { AppWindow, MonitorCog, Plus, ShieldCheck, ShieldOff, Square, Trash2 } from "lucide-react";
 import { computerUseConfigurationSchema, DEFAULT_COMPUTER_USE_CONFIGURATION, type ComputerApplicationIcons, type ComputerUseConfiguration, type ComputerUseStatus } from "@agent/protocol";
-import { LoadingState } from "../../components/ui/loading.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select.js";
+import {
+  IconButton,
+  LoadingState,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@agent/ui";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
+import { useErrorMessageToast } from "../../shared/ui/use-error-message-toast.js";
 import { SettingsConfigurationGroup } from "./components/settings-configuration-card.js";
 import { SettingsSectionHeader } from "./components/settings-section-header.js";
 import { useQueuedAutoSave } from "./use-queued-auto-save.js";
@@ -21,6 +28,7 @@ export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient 
   const loadedIcons = useRef<string | null>(null);
   const baseline = useRef<ComputerUseConfiguration>(structuredClone(DEFAULT_COMPUTER_USE_CONFIGURATION));
   const currentRevision = useRef(0);
+  useErrorMessageToast(loaded ? error : null, () => setError(null), "computer-use");
   useEffect(() => {
     let disposed = false;
     void Promise.all([agentClient.getComputerUseConfiguration(), agentClient.getComputerUseStatus()]).then(([configuration, nextStatus]) => {
@@ -90,7 +98,7 @@ export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient 
   };
   if (!loaded && error === null) return <LoadingState label="加载电脑控制设置" />;
   return <SettingsSectionHeader title="电脑控制" eyebrow="Computer use · Windows 软件操作" bodyClassName="settings-section__body--general">
-    {error !== null ? <p role="alert" className="break-words text-[var(--app-destructive)]">{error}</p> : null}
+    {!loaded && error !== null ? <p role="alert" className="break-words text-[var(--app-destructive)]">{error}</p> : null}
     {!loaded ? null : <>
       <SettingsConfigurationGroup title="电脑控制" icon={MonitorCog} cardClassName="p-0">
         <div className="settings-general-row"><div><h4>启用电脑控制</h4><p>默认关闭；点击“启动控制”后，按软件授权规则操作。控制期间屏幕四角显示蓝色边框，正常使用鼠标和键盘不会退出，在任意软件中按 Esc 立即退出。</p></div>

@@ -2,11 +2,7 @@ import { type ConversationContextUsage } from "@agent/protocol";
 import { ArrowDown, ArrowUp, Gauge, Target, Timer } from "lucide-react";
 import { Fragment, type CSSProperties, type ReactElement } from "react";
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../components/ui/popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 import "./context-usage-indicator.css";
 
 type ContextPressure = "normal" | "warning" | "critical" | "unknown";
@@ -68,8 +64,7 @@ export function ContextUsageIndicator({
   });
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
+      <PopoverTrigger render={<button
           aria-label={buttonLabel}
           className="context-usage-indicator__trigger inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--app-radius)] text-emerald-600 outline-none transition-colors hover:bg-[var(--app-hover)] focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
           data-pressure={pressure}
@@ -81,8 +76,7 @@ export function ContextUsageIndicator({
             className="context-usage-indicator__ring"
             style={{ "--context-usage-progress": `${percentage}%` } as CSSProperties}
           />
-        </button>
-      </PopoverTrigger>
+        </button>} />
       <PopoverContent
         align="end"
         className="context-usage-indicator__content"
@@ -167,8 +161,7 @@ export function ProviderCacheStatus({
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
+      <PopoverTrigger render={<button
           aria-label={accessibleLabel}
           className="pointer-events-auto mx-auto mt-1.5 flex min-h-4 w-fit max-w-[calc(100%_-_32px)] flex-wrap items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--app-radius)] px-1 py-0.5 text-[length:var(--app-font-size-body)] font-normal tabular-nums text-[var(--app-muted-foreground)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--app-focus-ring)]"
           title={accessibleLabel}
@@ -230,8 +223,7 @@ export function ProviderCacheStatus({
               </span>
             ))}
           </span>
-        </button>
-      </PopoverTrigger>
+        </button>} />
       <PopoverContent align="center" className="context-usage-indicator__content">
         {usage === null ? (
           <p className="text-[var(--app-muted-foreground)]">尚未收到服务端计量；完成一次模型请求后显示实际值。</p>

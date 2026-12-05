@@ -1,4 +1,4 @@
-import { LoadingState } from "../../components/ui/loading.js";
+import { IconButton, LoadingState, Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 import {
   Bot,
   ChevronDown,
@@ -13,10 +13,9 @@ import type {
   ProjectSummary,
 } from "@agent/protocol";
 
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import type { AgentClient } from "../../runtime/index.js";
+import { loadCachedCapabilities } from "../../runtime/runtime-config-cache.js";
 import { SubagentAvatar } from "../team/agent-avatar.js";
 import type { ProjectSession } from "../projects/project-session-model.js";
 import { getGitReviewCache } from "../workspace/git-review-cache.js";
@@ -92,7 +91,7 @@ export function ConversationHeaderControls({
 
   useEffect(() => {
     let disposed = false;
-    void agentClient.getCapabilities().then((capabilities) => {
+    void loadCachedCapabilities(agentClient).then((capabilities) => {
       if (!disposed) setGitAvailable(capabilities.git);
     }).catch(() => {
       if (!disposed) setGitAvailable(false);
@@ -182,8 +181,7 @@ export function ConversationHeaderControls({
     <div className="conversation-header-controls">
       {conversationId === undefined ? null : <BackgroundPrograms key={conversationId} active={active} agentClient={agentClient} conversationId={conversationId} />}
       <Popover open={subagentOpen} onOpenChange={setSubagentOpen}>
-        <PopoverTrigger asChild>
-          <button
+        <PopoverTrigger render={<button
             aria-label="查看全部子代理"
             className="conversation-header-control"
             data-open={subagentOpen}
@@ -194,13 +192,16 @@ export function ConversationHeaderControls({
             <span>Agent</span>
             <span aria-label={`${activeSubagents.length} 个活跃子代理`} className="conversation-header-control__count">{activeSubagents.length}</span>
             <ChevronDown aria-hidden="true" className="conversation-header-control__chevron" size={13} />
-          </button>
-        </PopoverTrigger>
+          </button>} />
         <PopoverContent
           align="end"
-          className="conversation-header-popover conversation-header-popover--subagents"
+          className={
+            visibleSubagents.length === 0 && subagentActionError === null
+              ? "conversation-header-popover conversation-header-popover--compact"
+              : "conversation-header-popover conversation-header-popover--subagents"
+          }
           side="bottom"
-          sideOffset={5}
+          sideOffset={6}
         >
           {visibleSubagents.length === 0 ? <p className="conversation-header-popover__empty">暂无子代理</p> : null}
           <SubagentGroup
@@ -244,8 +245,7 @@ export function ConversationHeaderControls({
 
       {project === null || !gitAvailable ? null : (
         <Popover open={gitOpen} onOpenChange={setGitOpen}>
-          <PopoverTrigger asChild>
-            <button
+          <PopoverTrigger render={<button
               aria-label="查看 Git 变更"
               className="conversation-header-control conversation-header-control--git"
               data-open={gitOpen}
@@ -260,13 +260,16 @@ export function ConversationHeaderControls({
                 <GitTotals snapshot={gitSnapshot} />
               ) : null}
               <ChevronDown aria-hidden="true" className="conversation-header-control__chevron" size={13} />
-            </button>
-          </PopoverTrigger>
+            </button>} />
           <PopoverContent
             align="end"
-            className="conversation-header-popover conversation-header-popover--git"
+            className={
+              gitSnapshot !== null && (!gitSnapshot.isRepository || gitSnapshot.changes.length === 0)
+                ? "conversation-header-popover conversation-header-popover--git-empty"
+                : "conversation-header-popover conversation-header-popover--git"
+            }
             side="bottom"
-            sideOffset={5}
+            sideOffset={6}
           >
             <div className="conversation-header-popover__heading">
               <span><GitBranch aria-hidden="true" size={14} />当前分支</span>
@@ -323,14 +326,15 @@ export function ConversationHeaderControls({
               aria-label="打开完整 Git 审阅"
               className="conversation-header-popover__open"
               disabled={onOpenGitReview === undefined || gitSnapshot?.isRepository !== true}
+              title="打开完整 Git 审阅（切换分支 · 更新 · 提交 · 推送）"
               type="button"
               onClick={() => {
                 setGitOpen(false);
                 onOpenGitReview?.();
               }}
             >
-              打开完整 Git 审阅
-              <span className="block text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">切换分支 · 更新 · 提交 · 推送</span>
+              <span className="conversation-header-popover__open-label">打开完整 Git 审阅</span>
+              <span className="conversation-header-popover__open-meta">切换分支 · 更新 · 提交 · 推送</span>
             </button>
           </PopoverContent>
         </Popover>

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GitReviewSnapshot } from "@agent/protocol";
 
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { GitReviewCache } from "./git-review-cache.js";
 import { GitReviewWorkspace } from "./git-review-workspace.js";

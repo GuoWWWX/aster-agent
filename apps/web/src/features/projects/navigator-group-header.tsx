@@ -1,4 +1,4 @@
-import { ArrowDownAZ, ArrowDownUp, ArrowDownZA, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowDownAZ, ArrowDownUp, ArrowDownZA, ChevronRight } from "lucide-react";
 import type { ReactElement } from "react";
 import type { NavigatorSortOption } from "./navigator-types.js";
 
@@ -40,19 +40,11 @@ export function NavigatorGroupHeader({
       >
         {icon}
         <span>{label}</span>
-        {expanded ? (
-          <ChevronDown
-            aria-hidden="true"
-            className="project-navigator__group-chevron"
-            size={14}
-          />
-        ) : (
-          <ChevronRight
-            aria-hidden="true"
-            className="project-navigator__group-chevron"
-            size={14}
-          />
-        )}
+        <ChevronRight
+          aria-hidden="true"
+          className="project-navigator__group-chevron"
+          size={14}
+        />
       </button>
       {action === undefined ? null : (
         <div className="project-navigator__project-actions">

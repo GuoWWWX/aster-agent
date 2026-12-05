@@ -6,9 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ManagedBrowserBoundsInput, ManagedBrowserSession } from "@agent/protocol";
 
-import { emitLivePanelResize } from "../../components/layout/live-panel-resize.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import {
+  emitLivePanelResize,
+  emitSidebarTransition,
+  emitWindowResize,
+} from "../../components/layout/live-panel-resize.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient, type AgentClient } from "../../runtime/index.js";
+import {
+  hasVisibleNativeBrowserSurface,
+  resetNativeBrowserSurfacesForTest,
+} from "../../shared/ui/native-browser-surface.js";
 import { createManagedBrowserBoundsDispatcher } from "./managed-browser-bounds-dispatcher.js";
 import {
   ManagedBrowserWorkspace,
@@ -46,6 +54,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  resetNativeBrowserSurfacesForTest();
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -54,6 +63,7 @@ afterEach(() => {
 function renderBrowser(
   client: MockAgentClient,
   menuRequest: ManagedBrowserWorkspaceMenuRequest | null = null,
+  active = true,
 ): HTMLDivElement {
   vi.spyOn(client, "commandManagedBrowser").mockResolvedValue();
   const container = document.createElement("div");
@@ -63,7 +73,7 @@ function renderBrowser(
     <TooltipProvider>
       <StrictMode>
         <ManagedBrowserWorkspace
-          active
+          active={active}
           agentClient={client}
           colorScheme="light"
           initialUrl={SESSION.url}
@@ -298,5 +308,250 @@ describe("ManagedBrowserWorkspace", () => {
     });
     expect(setManagedBrowserBounds).toHaveBeenCalledWith(expect.objectContaining({ visible: true }));
     expect(setManagedBrowserBounds).not.toHaveBeenCalledWith(expect.objectContaining({ visible: false }));
+  });
+
+  it("reports native browser surface visibility across active changes and unmount", async () => {
+    const client = new MockAgentClient();
+    vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    vi.spyOn(client, "closeManagedBrowser").mockResolvedValue();
+
+    renderBrowser(client);
+    expect(hasVisibleNativeBrowserSurface()).toBe(true);
+
+    act(() => root?.render(
+      <TooltipProvider>
+        <StrictMode>
+          <ManagedBrowserWorkspace
+            active={false}
+            agentClient={client}
+            colorScheme="light"
+            initialUrl={SESSION.url}
+            menuRequest={null}
+            session={SESSION}
+            onSessionChanged={vi.fn()}
+            onWorkspaceAddMenuAction={vi.fn()}
+            onWorkspaceTabMenuAction={vi.fn()}
+          />
+        </StrictMode>
+      </TooltipProvider>,
+    ));
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
+    expect(hasVisibleNativeBrowserSurface()).toBe(false);
+
+    act(() => root?.render(
+      <TooltipProvider>
+        <StrictMode>
+          <ManagedBrowserWorkspace
+            active
+            agentClient={client}
+            colorScheme="light"
+            initialUrl={SESSION.url}
+            menuRequest={null}
+            session={SESSION}
+            onSessionChanged={vi.fn()}
+            onWorkspaceAddMenuAction={vi.fn()}
+            onWorkspaceTabMenuAction={vi.fn()}
+          />
+        </StrictMode>
+      </TooltipProvider>,
+    ));
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
+    expect(hasVisibleNativeBrowserSurface()).toBe(true);
+
+    await act(async () => { root?.unmount(); root = null; await Promise.resolve(); });
+    expect(hasVisibleNativeBrowserSurface()).toBe(false);
+  });
+
+  it("uses snapshot proxy during divider dragging with zero move-time setBounds spam and restores on release", async () => {
+    const client = new MockAgentClient();
+    const capture = vi.spyOn(client, "captureManagedBrowser").mockResolvedValue({
+      data: "AAAA",
+      height: 600,
+      mimeType: "image/jpeg",
+      width: 800,
+    });
+    const setBounds = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    const container = renderBrowser(client);
+    const surface = container.querySelector<HTMLElement>("[data-managed-browser-surface]")!;
+    let bounds = new DOMRect(600, 100, 800, 600);
+    Object.defineProperty(surface, "getBoundingClientRect", { value: () => bounds });
+    setBounds.mockClear();
+
+    await act(async () => {
+      emitLivePanelResize({ id: "right-workspace", phase: "start", size: 800 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(capture).toHaveBeenCalledOnce();
+    expect(container.querySelector('[data-managed-browser-proxy="true"]')).not.toBeNull();
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
+    const callsBeforeMoves = setBounds.mock.calls.length;
+
+    bounds = new DOMRect(740, 100, 660, 600);
+    act(() => {
+      emitLivePanelResize({ id: "right-workspace", phase: "move", size: 660 });
+      emitLivePanelResize({ id: "right-workspace", phase: "move", size: 620 });
+    });
+    expect(setBounds).toHaveBeenCalledTimes(callsBeforeMoves);
+
+    bounds = new DOMRect(780, 100, 620, 600);
+    act(() => {
+      emitLivePanelResize({ id: "right-workspace", phase: "end", size: 620 });
+    });
+    expect(setBounds).toHaveBeenLastCalledWith({
+      height: 600,
+      sessionId: SESSION.sessionId,
+      visible: true,
+      width: 620,
+      x: 780,
+      y: 100,
+    });
+
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
+    expect(container.querySelector('[data-managed-browser-proxy="true"]')).toBeNull();
+  });
+
+  it("hides the native view during sidebar opening/closing transitions and restores it once settled", async () => {
+    const client = new MockAgentClient();
+    vi.spyOn(client, "captureManagedBrowser").mockResolvedValue({
+      data: "AAAA",
+      height: 600,
+      mimeType: "image/jpeg",
+      width: 800,
+    });
+    const setBounds = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    renderBrowser(client);
+    await act(async () => { await Promise.resolve(); });
+    setBounds.mockClear();
+
+    await act(async () => {
+      emitSidebarTransition({ id: "right-workspace", phase: "opening" });
+      await Promise.resolve();
+    });
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
+    const callsDuringOpening = setBounds.mock.calls.length;
+
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(setBounds).toHaveBeenCalledTimes(callsDuringOpening);
+
+    act(() => {
+      emitSidebarTransition({ id: "right-workspace", phase: "idle" });
+    });
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+      await Promise.resolve();
+    });
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true }));
+
+    await act(async () => {
+      emitSidebarTransition({ id: "right-workspace", phase: "closing" });
+      await Promise.resolve();
+    });
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
+  });
+
+  it("activates proxy and hides native bounds when left sidebar transitions or resizes", async () => {
+    const client = new MockAgentClient();
+    vi.spyOn(client, "captureManagedBrowser").mockResolvedValue({
+      data: "AAAA",
+      height: 600,
+      mimeType: "image/jpeg",
+      width: 800,
+    });
+    const setBounds = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    const container = renderBrowser(client);
+    await act(async () => { await Promise.resolve(); });
+    setBounds.mockClear();
+
+    await act(async () => {
+      emitLivePanelResize({ id: "left-workspace", phase: "start", size: 288 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-managed-browser-proxy="true"]')).not.toBeNull();
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
+    const callsBeforeLeftMoves = setBounds.mock.calls.length;
+
+    act(() => {
+      emitLivePanelResize({ id: "left-workspace", phase: "move", size: 340 });
+    });
+    expect(setBounds).toHaveBeenCalledTimes(callsBeforeLeftMoves);
+
+    act(() => {
+      emitLivePanelResize({ id: "left-workspace", phase: "end", size: 340 });
+    });
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true }));
+
+    await act(async () => {
+      emitSidebarTransition({ id: "left-workspace", phase: "closing" });
+      await Promise.resolve();
+    });
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
+
+    act(() => {
+      emitSidebarTransition({ id: "left-workspace", phase: "idle" });
+    });
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+      await Promise.resolve();
+    });
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true }));
+  });
+
+  it("updates native bounds live via requestAnimationFrame during OS window resize without freezing behind a snapshot proxy", async () => {
+    const client = new MockAgentClient();
+    const capture = vi.spyOn(client, "captureManagedBrowser").mockResolvedValue({
+      data: "AAAA",
+      height: 600,
+      mimeType: "image/jpeg",
+      width: 800,
+    });
+    const setBounds = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    const container = renderBrowser(client);
+    const surface = container.querySelector<HTMLElement>("[data-managed-browser-surface]")!;
+    let bounds = new DOMRect(600, 100, 800, 600);
+    Object.defineProperty(surface, "getBoundingClientRect", { value: () => bounds });
+    await act(async () => { await Promise.resolve(); });
+    capture.mockClear();
+    setBounds.mockClear();
+
+    bounds = new DOMRect(500, 100, 520, 540);
+    act(() => {
+      emitWindowResize({ phase: "start" });
+      window.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(capture).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-managed-browser-proxy="true"]')).toBeNull();
+    expect(setBounds).not.toHaveBeenCalled();
+
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
+    expect(setBounds).toHaveBeenCalledOnce();
+    expect(setBounds).toHaveBeenLastCalledWith({
+      height: 540,
+      sessionId: SESSION.sessionId,
+      visible: true,
+      width: 520,
+      x: 500,
+      y: 100,
+    });
+
+    setBounds.mockClear();
+    act(() => {
+      emitWindowResize({ phase: "end" });
+    });
+    expect(setBounds).toHaveBeenCalledWith({
+      height: 540,
+      sessionId: SESSION.sessionId,
+      visible: true,
+      width: 520,
+      x: 500,
+      y: 100,
+    });
+    expect(container.querySelector('[data-managed-browser-proxy="true"]')).toBeNull();
   });
 });

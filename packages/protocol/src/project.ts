@@ -178,6 +178,94 @@ export const projectFileSchema = z
 export const projectListResponseSchema = z.array(projectSummarySchema);
 export const addProjectResponseSchema = projectSummarySchema.nullable();
 
+export const readProjectOfficePreviewInputSchema = z
+  .object({
+    path: relativeProjectPathSchema
+      .refine((value) => value.length > 0, {
+        message: "A file path is required."
+      })
+      .refine((value) => /\.(?:docx|xlsx|pptx)$/iu.test(value), {
+        message: "Office preview supports .docx, .xlsx, and .pptx files."
+      }),
+    projectId: projectIdSchema
+  })
+  .strict();
+
+export const officeDocxPreviewSchema = z
+  .object({
+    byteLength: z.number().int().nonnegative(),
+    headings: z.array(z.string()),
+    html: z.string(),
+    kind: z.literal("docx"),
+    name: z.string().trim().min(1).max(MAX_PROJECT_ENTRY_NAME_LENGTH),
+    path: relativeProjectPathSchema,
+    plainTextPreview: z.string(),
+    projectId: projectIdSchema,
+    stats: z.object({
+      paragraphs: z.number().int().nonnegative(),
+      tables: z.number().int().nonnegative(),
+      words: z.number().int().nonnegative(),
+    }).strict(),
+    warnings: z.array(z.string()),
+  })
+  .strict();
+
+export const officeXlsxCellSchema = z
+  .object({
+    formula: z.string().optional(),
+    type: z.enum(["string", "number", "boolean", "formula", "empty"]),
+    value: z.string(),
+  })
+  .strict();
+
+export const officeXlsxSheetPreviewSchema = z
+  .object({
+    colCount: z.number().int().nonnegative(),
+    name: z.string(),
+    rowCount: z.number().int().nonnegative(),
+    rows: z.array(z.array(officeXlsxCellSchema)),
+    truncated: z.boolean(),
+  })
+  .strict();
+
+export const officeXlsxPreviewSchema = z
+  .object({
+    byteLength: z.number().int().nonnegative(),
+    kind: z.literal("xlsx"),
+    name: z.string().trim().min(1).max(MAX_PROJECT_ENTRY_NAME_LENGTH),
+    path: relativeProjectPathSchema,
+    projectId: projectIdSchema,
+    sheets: z.array(officeXlsxSheetPreviewSchema),
+  })
+  .strict();
+
+export const officePptxSlidePreviewSchema = z
+  .object({
+    index: z.number().int().positive(),
+    notes: z.string(),
+    tables: z.array(z.array(z.array(z.string()))),
+    texts: z.array(z.string()),
+    title: z.string(),
+  })
+  .strict();
+
+export const officePptxPreviewSchema = z
+  .object({
+    byteLength: z.number().int().nonnegative(),
+    kind: z.literal("pptx"),
+    name: z.string().trim().min(1).max(MAX_PROJECT_ENTRY_NAME_LENGTH),
+    path: relativeProjectPathSchema,
+    projectId: projectIdSchema,
+    slides: z.array(officePptxSlidePreviewSchema),
+  })
+  .strict();
+
+export const officeDocumentPreviewSchema = z.discriminatedUnion("kind", [
+  officeDocxPreviewSchema,
+  officeXlsxPreviewSchema,
+  officePptxPreviewSchema,
+]);
+
 export type ProjectSummary = z.infer<typeof projectSummarySchema>;
 export type ProjectReferenceInput = z.infer<typeof projectReferenceInputSchema>;
 export type RenameProjectInput = z.infer<typeof renameProjectInputSchema>;
@@ -197,3 +285,11 @@ export type ReadProjectPreviewImageInput = z.infer<typeof readProjectPreviewImag
 export type ProjectPreviewImage = z.infer<typeof projectPreviewImageSchema>;
 export type CreateProjectEntryInput = z.infer<typeof createProjectEntryInputSchema>;
 export type ProjectFile = z.infer<typeof projectFileSchema>;
+export type ReadProjectOfficePreviewInput = z.infer<typeof readProjectOfficePreviewInputSchema>;
+export type OfficeDocxPreview = z.infer<typeof officeDocxPreviewSchema>;
+export type OfficeXlsxCell = z.infer<typeof officeXlsxCellSchema>;
+export type OfficeXlsxSheetPreview = z.infer<typeof officeXlsxSheetPreviewSchema>;
+export type OfficeXlsxPreview = z.infer<typeof officeXlsxPreviewSchema>;
+export type OfficePptxSlidePreview = z.infer<typeof officePptxSlidePreviewSchema>;
+export type OfficePptxPreview = z.infer<typeof officePptxPreviewSchema>;
+export type OfficeDocumentPreview = z.infer<typeof officeDocumentPreviewSchema>;

@@ -1,0 +1,31 @@
+/* Shared design tokens for @agent/ui primitives and patterns. */
+:root {
+  --app-popover: #ffffff;
+  --app-popover-border: rgba(15, 23, 42, 0.11);
+  --app-backdrop: rgba(15, 23, 42, 0.24);
+
+  --app-radius-small: 4px;
+  --app-radius: 6px;
+  --app-radius-large: 8px;
+  --app-radius-xl: 10px;
+  --app-radius-pill: 999px;
+
+  --app-shadow-control: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --app-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.03);
+  --app-shadow-popup: 0 10px 28px -6px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
+  --app-shadow-dialog: 0 18px 48px -12px rgba(15, 23, 42, 0.22), 0 6px 18px -4px rgba(15, 23, 42, 0.1);
+  --app-switch-track: #cfd8e8;
+}
+
+[data-theme="dark"],
+.dark {
+  --app-popover: #222429;
+  --app-popover-border: rgba(255, 255, 255, 0.11);
+  --app-backdrop: rgba(9, 9, 11, 0.56);
+
+  --app-shadow-control: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.22);
+  --app-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --app-shadow-popup: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 36px rgba(0, 0, 0, 0.56);
+  --app-shadow-dialog: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 22px 54px rgba(0, 0, 0, 0.65);
+  --app-switch-track: #38383f;
+}

@@ -1,5 +1,5 @@
 export const WORKSPACE_CACHE_TTL_MS = 60 * 60_000;
-export const WORKSPACE_CACHE_MAX_RETAINED = 8;
+export const WORKSPACE_CACHE_MAX_RETAINED = 12;
 export const WORKSPACE_CACHE_SWEEP_INTERVAL_MS = 60_000;
 
 export type WorkspaceCacheCandidate = {

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type AgentProfile, type TeamChatActivity } from "@agent/protocol";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { TeamChatCoordinatorControl } from "./team-chat-coordinator-control.js";
 
@@ -48,7 +48,11 @@ it("animates below the avatar only for visible work, and pauses this group once"
   await f.show({ ...idle, status: "paused" });
   expect(f.container.textContent).toContain("已暂停");
   expect(f.container.querySelector('[data-model-working]')).toBeNull();
+  expect(f.container.querySelector<HTMLElement>('[data-agent-presence]')?.dataset.presencePhase).toBe("paused");
   await f.show(working, false); expect(f.container.querySelector('[data-model-working]')).toBeNull();
+  expect(f.container.querySelector<HTMLElement>('[data-agent-presence]')?.dataset.presenceAnimated).toBe("false");
+  await f.show({ ...idle, status: "failed" });
+  expect(f.container.querySelector<HTMLElement>('[data-agent-presence]')?.dataset.presencePhase).toBe("failed");
 });
 it("retains the work state and permits another pause after a request fails", async () => {
   const f = fixture(); await f.show({ ...idle, status: "coordinating" });

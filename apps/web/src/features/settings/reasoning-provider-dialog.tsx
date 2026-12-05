@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactElement } from "react";
 import { Upload } from "lucide-react";
 import { modelReasoningProviderSchema, type ModelReasoningProvider } from "@agent/protocol";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@agent/ui";
 import { ProviderIconPicker, ProviderLogo } from "./provider-logo.js";
 import { REASONING_API_FORMATS } from "./model-reasoning-catalog-draft.js";
 
@@ -11,12 +18,24 @@ export function ReasoningProviderLogo({ provider, large = false }: { provider: M
     : <img alt="" src={provider.imageDataUrl} className={`${large ? "size-14" : "size-6"} shrink-0 rounded-[var(--app-radius-small)] object-contain`} />;
 }
 
-export function ReasoningProviderDialog({ provider, isNew, onClose, onSave }: {
+type ReasoningProviderDraftProps = {
   provider: ModelReasoningProvider;
   isNew: boolean;
   onClose: () => void;
   onSave: (provider: ModelReasoningProvider) => void;
-}): ReactElement {
+};
+
+export function ReasoningProviderDialog({ open, ...props }: ReasoningProviderDraftProps & { open: boolean }): ReactElement {
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) props.onClose(); }}>
+      <DialogContent className="max-h-[90vh] gap-4 overflow-y-auto border border-[var(--app-border)] p-4">
+        <ReasoningProviderDraft {...props} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ReasoningProviderDraft({ provider, isNew, onClose, onSave }: ReasoningProviderDraftProps): ReactElement {
   const [draft, setDraft] = useState(provider);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -59,8 +78,7 @@ export function ReasoningProviderDialog({ provider, isNew, onClose, onSave }: {
     onSave(parsed.data);
   }
 
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[90vh] gap-4 overflow-y-auto border border-[var(--app-border)] p-4">
+  return <>
       <DialogHeader>
         <DialogTitle>{isNew ? "添加供应商" : "编辑供应商"}</DialogTitle>
         <DialogDescription>维护推理程度目录中的供应商与可选协议。</DialogDescription>
@@ -108,6 +126,5 @@ export function ReasoningProviderDialog({ provider, isNew, onClose, onSave }: {
         <button type="button" className="settings-secondary-button" onClick={onClose}>取消</button>
         <button type="button" className="settings-primary-button" disabled={uploading} onClick={submit}>{uploading ? "读取图片…" : "确定"}</button>
       </DialogFooter>
-    </DialogContent>
-  </Dialog>;
+  </>;
 }

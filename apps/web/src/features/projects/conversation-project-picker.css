@@ -1,11 +1,12 @@
 /* CSS trigger #2: feature scroll containers and interaction selectors. */
 .conversation-project-picker {
   width: min(284px, calc(100vw - 16px));
-  overflow: hidden;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
-  background: var(--app-panel);
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+  overflow: auto;
+  max-height: var(--available-height);
+  border: 1px solid var(--app-popover-border);
+  border-radius: 10px;
+  background: var(--app-popover);
+  box-shadow: var(--app-shadow-popup);
   padding: 6px;
 }
 
@@ -25,7 +26,7 @@
 }
 
 .conversation-project-picker__trigger:hover:not(:disabled),
-.conversation-project-picker__trigger[data-state="open"] {
+.conversation-project-picker__trigger[data-popup-open] {
   background: var(--app-hover);
   color: var(--app-foreground);
 }
@@ -47,6 +48,14 @@
   white-space: nowrap;
 }
 
+.conversation-project-picker__trigger > svg:last-child {
+  transition: transform 150ms ease;
+}
+
+.conversation-project-picker__trigger[data-popup-open] > svg:last-child {
+  transform: rotate(180deg);
+}
+
 .conversation-project-picker__trigger > svg {
   flex: 0 0 auto;
 }
@@ -60,7 +69,7 @@
   padding: 2px 0;
 }
 
-.conversation-project-picker__projects button,
+.conversation-project-picker__option,
 .conversation-project-picker__action {
   display: flex;
   width: 100%;
@@ -78,7 +87,7 @@
   font-size: var(--app-font-size-control);
 }
 
-.conversation-project-picker__projects button > span,
+.conversation-project-picker__option > span,
 .conversation-project-picker__action > span {
   min-width: 0;
   flex: 1;
@@ -87,36 +96,36 @@
   white-space: nowrap;
 }
 
-.conversation-project-picker__projects button > svg,
+.conversation-project-picker__option > svg,
 .conversation-project-picker__action > svg {
   flex: 0 0 auto;
   color: var(--app-muted-foreground);
 }
 
-.conversation-project-picker__projects button > svg:last-child,
+.conversation-project-picker__option > svg:last-child,
 .conversation-project-picker__action > svg:last-child {
   color: var(--app-accent);
 }
 
-.conversation-project-picker__projects button:hover:not(:disabled),
+.conversation-project-picker__option[data-highlighted]:not([data-disabled]),
 .conversation-project-picker__action:hover:not(:disabled) {
   background: var(--app-hover);
   color: var(--app-foreground);
 }
 
-.conversation-project-picker__projects button:focus-visible,
+.conversation-project-picker__option:focus-visible,
 .conversation-project-picker__action:focus-visible {
   outline: 2px solid var(--app-focus-ring);
   outline-offset: -2px;
 }
 
-.conversation-project-picker__projects button:disabled,
+.conversation-project-picker__option[data-disabled],
 .conversation-project-picker__action:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
 
-.conversation-project-picker__projects p {
+.conversation-project-picker__empty:not(:empty) {
   margin: 0;
   color: var(--app-muted-foreground);
   padding: 9px 8px;

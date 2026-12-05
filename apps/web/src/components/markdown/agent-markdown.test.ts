@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
 import { MediaPreviewDialogHost } from "../media/image-viewer.js";
-import { TooltipProvider } from "../ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { AgentMarkdown, AgentMarkdownWorkspaceScope, renderAgentMarkdown } from "./agent-markdown.js";
 import agentMarkdownStyles from "./agent-markdown.css?inline";
 

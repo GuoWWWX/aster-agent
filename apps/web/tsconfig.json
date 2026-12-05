@@ -7,7 +7,10 @@
     "jsx": "react-jsx",
     "noEmit": true,
     "paths": {
-      "@agent/protocol": ["../../packages/protocol/src/index.ts"]
+      "@/*": ["./src/*"],
+      "@agent/protocol": ["../../packages/protocol/src/index.ts"],
+      "@agent/ui": ["../../packages/ui/src/index.ts"],
+      "@agent/ui/styles/*": ["../../packages/ui/src/styles/*"]
     },
     "types": ["vite/client", "node"]
   },

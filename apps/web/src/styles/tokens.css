@@ -36,9 +36,10 @@
   --app-font-size-page-title: calc(var(--app-ui-font-size) + 5px);
   --app-font-size-display: calc(var(--app-ui-font-size) + 7px);
   --app-workspace-header-height: 36px;
-  --app-radius-small: 3px;
-  --app-radius: 5px;
-  --app-radius-large: 7px;
+  --app-radius-small: 4px;
+  --app-radius: 6px;
+  --app-radius-large: 8px;
+  --app-radius-xl: 10px;
   --app-radius-pill: 999px;
   --app-selection: rgba(255, 255, 255, 0.84);
   --app-selection-border: rgba(42, 45, 53, 0.12);

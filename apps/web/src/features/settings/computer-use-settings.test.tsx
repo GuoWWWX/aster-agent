@@ -3,19 +3,20 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMPUTER_USE_CONFIGURATION } from "@agent/protocol";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { LazyMotion, domMax } from "motion/react";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { ComputerUseSettings } from "./computer-use-settings.js";
 let root: Root | undefined;
 beforeEach(() => Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }));
-afterEach(() => { act(() => root?.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); });
+afterEach(() => { clearMessages(); act(() => root?.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); });
 async function fixture() {
   const client = new MockAgentClient();
   vi.spyOn(client, "getComputerUseStatus").mockResolvedValue({ supported: true, running: false, elevated: false });
   const save = vi.spyOn(client, "saveComputerUseConfiguration");
   const start = vi.spyOn(client, "startComputerUse").mockResolvedValue({ supported: true, running: true, elevated: false });
   const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  await act(async () => { root?.render(<TooltipProvider><ComputerUseSettings agentClient={client} /></TooltipProvider>); await Promise.resolve(); });
+  await act(async () => { root?.render(<LazyMotion features={domMax}><TooltipProvider><MessageViewport /><ComputerUseSettings agentClient={client} /></TooltipProvider></LazyMotion>); await Promise.resolve(); });
   const checkbox = (label: string) => { const input = container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`); if (!input) throw new Error(label); return input; };
   const button = (label: string) => { const result = [...container.querySelectorAll("button")].find((value) => value.textContent === label || value.getAttribute("aria-label") === label); if (!result) throw new Error(label); return result; };
   return { client, container, save, start, checkbox, button };
@@ -44,7 +45,7 @@ describe("ComputerUseSettings", () => {
     expect(f.start).not.toHaveBeenCalled();
     await act(async () => { f.button("启动控制").click(); await Promise.resolve(); });
     expect(f.save).toHaveBeenCalledWith({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true, administrator: true }, expect.any(Array));
-    expect(f.container.textContent).toContain("管理员启动被取消"); expect(f.container.textContent).toContain("未启动");
+    expect(document.querySelector('[data-slot="app-message"]')?.textContent).toContain("管理员启动被取消"); expect(f.container.textContent).toContain("未启动");
   });
   it("manages a blacklist independently of administrator mode and displays the executable icon", async () => {
     const f = await fixture();

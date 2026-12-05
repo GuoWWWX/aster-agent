@@ -24,13 +24,13 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 2px;
-  width: 1px;
+  left: 1px;
+  width: 2px;
   border-radius: var(--app-radius-pill);
   pointer-events: none;
   background: var(--app-accent);
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity 150ms ease, background-color 150ms ease;
 }
 
 .resizable-divider:hover .resizable-divider__grip,
@@ -39,9 +39,22 @@
   opacity: 0.8;
 }
 
-.workbench-resizable-divider--left,
+.workbench-resizable-divider--left {
+  margin-left: 0;
+}
+
+.workbench-resizable-divider--left::before,
+.workbench-resizable-divider--right::before {
+  left: -3px;
+}
+
+.workbench-resizable-divider--left .resizable-divider__grip,
+.workbench-resizable-divider--right .resizable-divider__grip {
+  left: -1px;
+}
+
 .workbench-resizable-divider--right {
-  margin-left: -5px;
+  margin-left: 0;
 }
 
 body[data-resizing-panel="true"] {

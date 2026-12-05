@@ -1,4 +1,17 @@
-import { LoadingState, Spinner } from "../../components/ui/loading.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  LoadingState,
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+  Spinner,
+  useLastOpenValue,
+} from "@agent/ui";
 import {
   ArrowDownAZ,
   ArrowDownUp,
@@ -26,18 +39,10 @@ import {
   type FormEvent,
   type ReactElement,
 } from "react";
-import { createPortal } from "react-dom";
-import { useNativeOverlayContainer } from "../../components/ui/native-overlay-provider.js";
 
 import type { ConfigurationWorkspaceEntry } from "@agent/protocol";
 
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
-import { IconButton } from "../../components/ui/icon-button.js";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../components/ui/popover.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
 import type { ConfigurationWorkspaceTarget } from "../../stores/workbench-ui-store.js";
 import "./configuration-workspace-tree-panel.css";
@@ -109,9 +114,9 @@ export function ConfigurationWorkspaceTreePanel({
   onDeleteEntry,
   onOpenFile,
 }: ConfigurationWorkspaceTreePanelProps): ReactElement {
-  const nativeOverlayContainer = useNativeOverlayContainer();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [createKind, setCreateKind] = useState<"directory" | "file" | null>(null);
+  const lastCreateKind = useLastOpenValue(createKind);
   const [draftName, setDraftName] = useState("");
   const [entriesByDirectory, setEntriesByDirectory] = useState<
     Record<string, readonly ConfigurationWorkspaceEntry[]>
@@ -181,14 +186,6 @@ export function ConfigurationWorkspaceTreePanel({
     });
   }, [loadDirectory]);
 
-  useEffect(() => {
-    if (createKind === null) return undefined;
-    const closeOnEscape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && !isCreating) setCreateKind(null);
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [createKind, isCreating]);
 
   useEffect(() => {
     if (locateRequestId === 0 || currentFilePath === null) return undefined;
@@ -376,18 +373,16 @@ export function ConfigurationWorkspaceTreePanel({
               >
                 <FolderPlus aria-hidden="true" size={16} />
               </IconButton>
-              <Popover open={sortOpen} onOpenChange={setSortOpen}>
-                <PopoverTrigger asChild>
-                  <IconButton
+              <Menu open={sortOpen} onOpenChange={setSortOpen}>
+                <MenuTrigger render={<IconButton
                     className="project-tree-panel__tool-button"
                     label={`排序：${sortLabel}`}
                     size="compact"
                     variant="quiet"
                   >
                     <ArrowDownUp aria-hidden="true" size={16} />
-                  </IconButton>
-                </PopoverTrigger>
-                <PopoverContent
+                  </IconButton>} />
+                <MenuContent
                   align="start"
                   className="project-tree-panel__sort-menu"
                   collisionPadding={8}
@@ -395,13 +390,10 @@ export function ConfigurationWorkspaceTreePanel({
                   sideOffset={4}
                 >
                   <p>排序方式</p>
-                  <div role="menu">
+                  <MenuRadioGroup value={sortOption}>
                     {SORT_OPTIONS.map((option) => (
-                      <button
-                        aria-checked={option.value === sortOption}
+                      <MenuRadioItem value={option.value}
                         key={option.value}
-                        role="menuitemradio"
-                        type="button"
                         onClick={() => {
                           setSortOption(option.value);
                           setSortOpen(false);
@@ -416,11 +408,11 @@ export function ConfigurationWorkspaceTreePanel({
                           {option.label}
                         </span>
                         {option.value === sortOption ? <Check aria-hidden="true" size={14} /> : null}
-                      </button>
+                      </MenuRadioItem>
                     ))}
-                  </div>
-                </PopoverContent>
-              </Popover>
+                  </MenuRadioGroup>
+                </MenuContent>
+              </Menu>
               <IconButton
                 className="project-tree-panel__tool-button"
                 disabled={currentFilePath === null}
@@ -534,31 +526,23 @@ export function ConfigurationWorkspaceTreePanel({
         </footer>
       ) : null}
 
-      {createKind !== null ? createPortal(
-        <div
-          className="project-tree-panel__dialog-backdrop"
-          data-native-view-overlay=""
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !isCreating) setCreateKind(null);
-          }}
+      <Dialog open={createKind !== null} onOpenChange={(open) => { if (!open && !isCreating) setCreateKind(null); }}>
+        <DialogContent
+          className="project-tree-panel__dialog max-w-none"
+          showCloseButton={false}
+          render={<form onSubmit={(event) => void submitCreate(event)} />}
         >
-          <form
-            aria-labelledby="configuration-workspace-create-title"
-            className="project-tree-panel__dialog"
-            role="dialog"
-            onSubmit={(event) => void submitCreate(event)}
-          >
-            <h2 id="configuration-workspace-create-title">
-              {createKind === "file" ? "新建文件" : "新建文件夹"}
-            </h2>
+            <DialogTitle>
+              {lastCreateKind === "file" ? "新建文件" : "新建文件夹"}
+            </DialogTitle>
             <p title={selectedDirectoryPath || "配置目录根路径"}>
               位置：{selectedDirectoryPath || "配置目录根路径"}
             </p>
             <input
               autoFocus
-              aria-label={createKind === "file" ? "文件名" : "文件夹名"}
+              aria-label={lastCreateKind === "file" ? "文件名" : "文件夹名"}
               disabled={isCreating}
-              placeholder={createKind === "file" ? "文件名" : "文件夹名"}
+              placeholder={lastCreateKind === "file" ? "文件名" : "文件夹名"}
               value={draftName}
               onChange={(event) => setDraftName(event.target.value)}
             />
@@ -575,10 +559,8 @@ export function ConfigurationWorkspaceTreePanel({
                 {isCreating ? "正在创建…" : "创建"}
               </button>
             </div>
-          </form>
-        </div>,
-        nativeOverlayContainer ?? document.body,
-      ) : null}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

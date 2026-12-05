@@ -1,8 +1,8 @@
 import type { ConversationAttachment } from "@agent/protocol";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { FileTypeIcon } from "../../components/ui/file-type-icon.js";
-import { Spinner } from "../../components/ui/loading.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
+import { Spinner } from "@agent/ui";
 import { useMediaPreview } from "../../components/media/image-viewer.js";
 import type { AgentClient } from "../../runtime/index.js";
 import { imageDisplayName } from "./conversation-image-preview.js";

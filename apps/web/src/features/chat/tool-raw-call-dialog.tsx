@@ -1,59 +1,46 @@
 import type { ConversationToolItem } from "@agent/protocol";
 import { X } from "lucide-react";
-import { useEffect, useRef, type ReactElement } from "react";
-import { createPortal } from "react-dom";
+import { useRef, type ReactElement } from "react";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@agent/ui";
 import { createDiffPresentation, DiffView } from "../../components/diff/diff-view.js";
-import { useNativeOverlayContainer } from "../../components/ui/native-overlay-provider.js";
-import { useStreamingScroll } from "../../components/ui/use-streaming-scroll.js";
-import { useWorkbenchModalBackdrop, WORKBENCH_MODAL_BACKDROP_CLASS } from "../../components/ui/use-workbench-modal-backdrop.js";
+import { useStreamingScroll } from "@/shared/ui/use-streaming-scroll.js";
 import { formatToolPayload } from "./tool-result-payload.js";
 
 export function ToolRawCallDialog({
   item,
-  onClose,
+  open,
+  onOpenChange,
+  onOpenChangeComplete,
 }: {
   item: ConversationToolItem;
-  onClose: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onOpenChangeComplete: (open: boolean) => void;
 }): ReactElement {
-  const nativeOverlayContainer = useNativeOverlayContainer();
-  const bounds = useWorkbenchModalBackdrop();
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
+      <DialogContent aria-label={`${item.name} 原始调用`} className="tool-raw-dialog max-w-none" showCloseButton={false}>
+        <ToolRawCallBody item={item} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ToolRawCallBody({ item }: { item: ConversationToolItem }): ReactElement {
   const scrollHost = useRef<HTMLDivElement>(null);
   useStreamingScroll(scrollHost, `${item.arguments}\n${item.result ?? ""}`, item.status === "running");
-  useEffect(() => {
-    const closeOnEscape = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      ref={scrollHost}
-      className={`tool-raw-dialog-backdrop ${WORKBENCH_MODAL_BACKDROP_CLASS}`}
-      style={bounds}
-      data-native-view-overlay=""
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        aria-label={`${item.name} 原始调用`}
-        aria-modal="true"
-        className="tool-raw-dialog"
-        role="dialog"
-      >
+  return (
+    <>
         <header className="tool-raw-dialog__header">
           <div>
             <p>原始调用</p>
-            <h2>{item.name}</h2>
+            <DialogTitle>{item.name}</DialogTitle>
           </div>
-          <button aria-label="关闭原始调用" title="关闭" type="button" onClick={onClose}>
+          <DialogClose aria-label="关闭原始调用" title="关闭" type="button">
             <X aria-hidden="true" size={16} />
-          </button>
+          </DialogClose>
         </header>
-        <div className="tool-raw-dialog__content">
+        <div className="tool-raw-dialog__content" ref={scrollHost}>
           <ToolPayload label="调用参数" payload={item.arguments} />
           {item.result === null ? null : <ToolPayload label="调用结果" payload={item.result} />}
           {item.diff === null ? null : (
@@ -63,9 +50,7 @@ export function ToolRawCallDialog({
             </section>
           )}
         </div>
-      </section>
-    </div>,
-    nativeOverlayContainer ?? document.body,
+    </>
   );
 }
 

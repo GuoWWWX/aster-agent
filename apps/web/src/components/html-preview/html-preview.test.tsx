@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { HtmlPreview } from "@agent/protocol";
 import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "../ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
+import { emitWindowResize } from "../layout/live-panel-resize.js";
 import { AgentMarkdown, renderAgentMarkdown } from "../markdown/agent-markdown.js";
 import * as highlighter from "../markdown/code-highlighter.js";
 import { HtmlPreviewCard, HtmlPreviewScope } from "./html-preview-card.js";
@@ -374,5 +375,54 @@ describe("conversation HTML previews", () => {
     const settled = node.querySelector<HTMLButtonElement>('[aria-label="在侧边浏览器打开 HTML"]');
     expect(settled?.disabled).toBe(false);
     expect(settled?.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("defers iframe remeasurement while OS window resize is active and measures once settled", async () => {
+    let callback: ResizeObserverCallback = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(next: ResizeObserverCallback) { callback = next; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    await render(<HtmlPreviewCard source={{ kind: "file", path: "demo.html" }} />);
+    const frame = node.querySelector("iframe")!;
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    const observer: ResizeObserver = { observe() {}, unobserve() {}, disconnect };
+    const notify = (width: number): void => {
+      act(() => callback([{ contentRect: new DOMRect(0, 0, width, 320), target: frame, borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [] }], observer));
+    };
+
+    try {
+      document.body.dataset.resizingWindow = "true";
+      notify(640);
+      notify(760);
+      expect(post).not.toHaveBeenCalled();
+
+      delete document.body.dataset.resizingWindow;
+      act(() => {
+        emitWindowResize({ phase: "end" });
+      });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenLastCalledWith({ type: "html-preview.measure", id: result.id }, "*");
+    } finally {
+      delete document.body.dataset.resizingWindow;
+    }
+  });
+
+  it("notifies preview iframes when window resize starts and ends", async () => {
+    await render(<HtmlPreviewCard source={{ kind: "file", path: "demo.html" }} />);
+    const frame = node.querySelector("iframe")!;
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+
+    act(() => {
+      emitWindowResize({ phase: "start" });
+    });
+    expect(post).toHaveBeenCalledWith({ type: "html-preview.resizing", id: result.id, active: true }, "*");
+
+    act(() => {
+      emitWindowResize({ phase: "end" });
+    });
+    expect(post).toHaveBeenCalledWith({ type: "html-preview.resizing", id: result.id, active: false }, "*");
   });
 });

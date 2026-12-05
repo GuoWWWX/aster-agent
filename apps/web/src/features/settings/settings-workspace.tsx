@@ -1,4 +1,4 @@
-import { Archive, Boxes, CircleHelp, Globe2, MonitorCog, PlugZap, Search, ShieldCheck, Sparkles, SlidersHorizontal, Terminal, UsersRound, type LucideIcon } from "lucide-react";
+import { Archive, Boxes, CircleHelp, Globe2, MonitorCog, PlugZap, Puzzle, Search, ShieldCheck, Sparkles, SlidersHorizontal, Terminal, UsersRound, X, type LucideIcon } from "lucide-react";
 import { ModelReasoningCatalogSettings } from "./model-reasoning-catalog-settings.js";
 import { ComputerUseSettings } from "./computer-use-settings.js";
 import { useEffect, useRef, useState, type ReactElement, type CSSProperties } from "react";
@@ -11,6 +11,7 @@ import "./settings-workspace.css";
 import { GeneralSettings } from "./general/general-settings-page.js";
 import { ModelsSettings } from "./models/model-settings-page.js";
 import { McpSettings } from "./mcp/mcp-settings-page.js";
+import { PluginSettings } from "./plugins/plugin-settings-page.js";
 import { SkillsSettings } from "./skills/skill-settings-page.js";
 import { ArchivedConversationsSettings } from "./archived/archived-conversations-settings-page.js";
 import { PermissionsSettings } from "./permissions/permissions-settings-page.js";
@@ -37,6 +38,7 @@ const SETTINGS_NAVIGATION: readonly SettingsNavItem[] = [
   { id: "agents", label: "Agent 与团队", icon: UsersRound, group: "智能体" },
   { id: "mcp", label: "MCP", icon: PlugZap, group: "集成" },
   { id: "skills", label: "Skill", icon: Sparkles, group: "集成" },
+  { id: "plugins", label: "插件", icon: Puzzle, group: "集成" },
   { id: "browser", label: "浏览器", icon: Globe2, group: "工作区" },
   { id: "computer-use", label: "电脑控制", icon: MonitorCog, group: "工作区" },
   { id: "terminal", label: "终端", icon: Terminal, group: "工作区" },
@@ -60,6 +62,7 @@ export function SettingsWorkspace({ agentClient }: { agentClient: AgentClient })
   const setNavigationWidth = useWorkbenchUiStore((state) => state.setSettingsNavigationWidth);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [availableWidth, setAvailableWidth] = useState<number | null>(null);
 
   useEffect(() => {
@@ -108,21 +111,42 @@ export function SettingsWorkspace({ agentClient }: { agentClient: AgentClient })
   return (
     <section className="settings-workspace" aria-labelledby="settings-workspace-heading">
       <div ref={workspaceRef} className="settings-workspace__body" style={{ "--settings-navigation-width": `${displayedWidth}px` } as CSSProperties}>
-        <nav className="settings-navigation rounded-[var(--app-radius)]" aria-label="设置分区">
-          <h1 id="settings-workspace-heading" className="m-0 mb-4 px-2 text-[length:var(--app-font-size-display)] font-semibold text-[var(--app-foreground)]">设置</h1>
-          <label className="settings-navigation__search app-search-field mx-2 mb-4 shrink-0">
-            <Search aria-hidden="true" size={16} />
+        <nav className="settings-navigation" aria-label="设置分区">
+          <h1 id="settings-workspace-heading" className="m-0 mb-3 px-2.5 text-[length:var(--app-font-size-title)] font-semibold tracking-[-0.015em] text-[var(--app-foreground)]">设置</h1>
+          <label className="settings-navigation__search app-search-field mx-1 mb-3 shrink-0">
+            <Search aria-hidden="true" size={15} />
             <input
+              ref={searchInputRef}
               aria-label="搜索设置"
               placeholder="搜索设置"
               value={navigationQuery}
               onChange={(event) => { setNavigationQuery(event.target.value); setSearchTarget(null); }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && navigationQuery.length > 0) {
+                  event.preventDefault();
+                  setNavigationQuery("");
+                  setSearchTarget(null);
+                }
+              }}
             />
+            {navigationQuery.length > 0 ? (
+              <button
+                aria-label="清空设置搜索"
+                type="button"
+                onClick={() => {
+                  setNavigationQuery("");
+                  setSearchTarget(null);
+                  searchInputRef.current?.focus();
+                }}
+              >
+                <X aria-hidden="true" size={14} />
+              </button>
+            ) : null}
           </label>
           <div className="settings-navigation__items">
             {[...new Set(filteredNavigation.map((item) => item.group))].map((group) => (
-              <section key={group} className="mb-4 last:mb-0" aria-label={group}>
-                <h2 className="m-0 mb-1 px-2 text-[length:var(--app-font-size-auxiliary)] font-medium text-[var(--app-subtle-foreground)]">{group}</h2>
+              <section key={group} className="mb-3.5 last:mb-0" aria-label={group}>
+                <h2 className="m-0 mb-1 px-2.5 text-[11px] font-medium tracking-[0.02em] text-[var(--app-subtle-foreground)]">{group}</h2>
                 {filteredNavigation.filter((item) => item.group === group).map((item) => {
               const Icon = item.icon;
               const isActive = item.id === activeSection;
@@ -136,7 +160,7 @@ export function SettingsWorkspace({ agentClient }: { agentClient: AgentClient })
                   type="button"
                   onClick={() => { setSearchTarget(null); setActiveSection(item.id); }}
                 >
-                  <Icon aria-hidden="true" size={16} />
+                  <Icon aria-hidden="true" size={15} />
                   <span>{item.label}</span>
                 </button>
               );
@@ -144,19 +168,22 @@ export function SettingsWorkspace({ agentClient }: { agentClient: AgentClient })
               </section>
             ))}
             {searchResults.length > 0 ? (
-              <section aria-label="配置项搜索结果">
-                <h2 className="m-0 mb-1 px-2 text-[length:var(--app-font-size-auxiliary)] font-medium text-[var(--app-subtle-foreground)]">配置项 · {searchResults.length}</h2>
+              <section className="mt-2 border-t border-[var(--settings-row-divider,var(--app-border))] pt-2.5" aria-label="配置项搜索结果">
+                <h2 className="m-0 mb-1.5 px-2.5 text-[11px] font-medium tracking-[0.02em] text-[var(--app-subtle-foreground)]">配置项 · {searchResults.length}</h2>
                 {searchResults.map((item) => {
                   const section = SETTINGS_NAVIGATION.find((section) => section.id === item.section)!;
                   const Icon = section.icon;
                   return (
                     <button key={`${item.section}:${item.label}`} type="button"
                       aria-label={`${section.label}：${item.label}`}
-                      className="mb-1 flex w-full items-start gap-2 rounded-[var(--app-radius)] px-2 py-2 text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] data-[active=true]:bg-[var(--app-selection)]"
+                      className="settings-navigation__search-result mb-1 flex w-full items-center justify-between gap-2 rounded-[var(--app-radius-large)] px-2.5 py-2 text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] data-[active=true]:bg-[var(--app-selection)]"
                       data-active={searchTarget?.section === item.section && searchTarget.label === item.label}
                       onClick={() => { setSearchTarget({ ...item }); setActiveSection(item.section); }}>
-                      <Icon aria-hidden="true" size={16} className="mt-0.5 shrink-0" />
-                      <span className="min-w-0"><span className="block break-words">{item.label}</span><span className="block text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">{section.label}</span></span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Icon aria-hidden="true" size={14} className="shrink-0 text-[var(--app-muted-foreground)]" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span className="shrink-0 rounded-[var(--app-radius-small)] border border-[var(--app-border)] bg-[var(--app-panel-subtle)] px-1.5 py-0.5 text-[11px] leading-tight text-[var(--app-muted-foreground)]">{section.label}</span>
                     </button>
                   );
                 })}
@@ -200,6 +227,7 @@ export function SettingsWorkspace({ agentClient }: { agentClient: AgentClient })
           {activeSection === "skills" ? (
             <SkillsSettings agentClient={agentClient} />
           ) : null}
+          {activeSection === "plugins" ? <PluginSettings agentClient={agentClient} /> : null}
           {activeSection === "permissions" ? <PermissionsSettings /> : null}
           {activeSection === "computer-use" ? <ComputerUseSettings agentClient={agentClient} /> : null}
           {activeSection === "browser" ? (

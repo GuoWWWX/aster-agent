@@ -8,12 +8,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ChangeEvent, type ReactElement } from "react";
 
-import { IconButton } from "../../components/ui/icon-button.js";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../components/ui/popover.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 import type {
   AgentAvatar as AgentAvatarValue,
   AgentAvatarIcon,
@@ -91,8 +86,7 @@ export function AgentAvatarPicker({
 
   return (
     <Popover open={isOpen} onOpenChange={updateOpen}>
-      <PopoverTrigger asChild>
-        <button
+      <PopoverTrigger render={<button
           aria-expanded={isOpen}
           aria-haspopup="listbox"
           aria-label={`Agent 头像：${selectedLabel}，点击选择`}
@@ -111,8 +105,7 @@ export function AgentAvatarPicker({
             </small>
           </span>
           <ChevronDown aria-hidden="true" className="shrink-0 text-[var(--app-muted-foreground)]" size={14} />
-        </button>
-      </PopoverTrigger>
+        </button>} />
       <PopoverContent
         align="start"
         aria-label="选择 Agent 头像"

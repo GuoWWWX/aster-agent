@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "../../runtime/index.js";
 import { rememberModelStatus } from "../../runtime/model-status-cache.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
@@ -47,7 +47,7 @@ it("offers newly saved provider models in an already mounted conversation", asyn
   });
   const providerSelect = document.querySelector<HTMLButtonElement>('[aria-label="筛选供应商"]');
   expect(providerSelect).not.toBeNull();
-  await act(async () => { providerSelect?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await Promise.resolve(); });
+  await act(async () => { providerSelect?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); await Promise.resolve(); });
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes("New provider"));
   expect(option).toBeDefined();
   act(() => option?.click());

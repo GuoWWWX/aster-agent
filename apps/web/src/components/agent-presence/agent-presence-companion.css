@@ -1,0 +1,424 @@
+/* CSS trigger #2: 3D perspective transforms, orbital DOTS keyframes and phase-driven motion. */
+.agent-presence {
+  --presence-halo: rgba(96, 165, 250, 0.24);
+  --presence-orbit: #38bdf8;
+  --presence-rim: #93c5fd;
+  --presence-tilt-x: 0deg;
+  --presence-tilt-y: 0deg;
+  --presence-look-x: 0px;
+  --presence-look-y: 0px;
+
+  position: relative;
+  display: inline-grid;
+  width: 60px;
+  height: 60px;
+  flex: 0 0 auto;
+  place-items: center;
+  perspective: 260px;
+  transform-style: preserve-3d;
+  user-select: none;
+}
+
+.agent-presence[data-size="regular"] {
+  width: 40px;
+  height: 40px;
+}
+
+.agent-presence__halo {
+  position: absolute;
+  inset: 6px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--presence-halo) 0%, transparent 72%);
+  filter: blur(5px);
+  opacity: 0.72;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.agent-presence__stage {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  transform: rotateX(var(--presence-tilt-x)) rotateY(var(--presence-tilt-y));
+  transform-style: preserve-3d;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.agent-presence[data-size="regular"] .agent-presence__stage {
+  width: 34px;
+  height: 34px;
+}
+
+.agent-presence__figure {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  animation: agent-presence-float 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.agent-presence__mascot {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 6px 10px rgba(15, 23, 42, 0.16));
+}
+
+.agent-presence__mascot-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.agent-presence__orb-frame {
+  position: relative;
+  display: block;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border: 1.5px solid var(--presence-rim);
+  border-radius: 16px;
+  background: var(--app-panel);
+  transform: translateZ(4px);
+}
+
+.agent-presence[data-size="regular"] .agent-presence__orb-frame {
+  width: 30px;
+  height: 30px;
+  border-radius: 11px;
+}
+
+.agent-presence__orb-media,
+.agent-presence__orb-media > svg,
+.agent-presence__orb-media > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.agent-presence__orb-media > img {
+  object-fit: cover;
+}
+
+.agent-presence__orb-gloss {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.agent-presence__role-badge {
+  position: absolute;
+  right: -1px;
+  bottom: 0;
+  display: grid;
+  width: 19px;
+  height: 19px;
+  place-items: center;
+  border: 1px solid var(--presence-rim);
+  border-radius: 9999px;
+  box-shadow: 0 3px 6px rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(4px);
+}
+
+.agent-presence[data-size="regular"] .agent-presence__role-badge {
+  width: 14px;
+  height: 14px;
+}
+
+.agent-presence__role-badge > svg {
+  width: 11px;
+  height: 11px;
+}
+
+.agent-presence[data-size="regular"] .agent-presence__role-badge > svg {
+  width: 8px;
+  height: 8px;
+}
+
+.agent-presence__eyes {
+  transform: translate3d(var(--presence-look-x), var(--presence-look-y), 0);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 140ms ease-out;
+}
+
+.agent-presence__eye-pill {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: agent-presence-blink 4.8s ease-in-out infinite;
+}
+
+.agent-presence__shadow {
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  z-index: 0;
+  width: 30px;
+  height: 6px;
+  border-radius: 9999px;
+  background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.24) 0%, transparent 72%);
+  transform: translateX(-50%);
+  animation: agent-presence-shadow 3.6s ease-in-out infinite;
+}
+
+.agent-presence[data-size="regular"] .agent-presence__shadow {
+  width: 20px;
+  height: 4px;
+}
+
+.agent-presence__orbit {
+  position: absolute;
+  inset: -4px;
+  z-index: 3;
+  pointer-events: none;
+  transform: rotateX(68deg) rotateZ(-14deg);
+  transform-style: preserve-3d;
+  animation: agent-presence-orbit-spin 2.4s linear infinite;
+}
+
+.agent-presence[data-presence-phase="working"] .agent-presence__orbit {
+  animation-duration: 1.75s;
+}
+
+.agent-presence[data-presence-phase="monitoring"] .agent-presence__orbit,
+.agent-presence[data-presence-phase="scheduled"] .agent-presence__orbit {
+  animation-duration: 3.8s;
+}
+
+.agent-presence__orbit-arm {
+  position: absolute;
+  inset: 0;
+  transform: rotate(var(--orbit-angle, 0deg));
+  transform-style: preserve-3d;
+}
+
+.agent-presence__orbit-dot {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 32% 30%, #ffffff 0%, var(--presence-orbit) 62%, rgba(15, 23, 42, 0.45) 100%);
+  box-shadow: 0 0 8px var(--presence-orbit);
+  transform: translate(-50%, -50%) rotateX(-68deg);
+}
+
+.agent-presence[data-size="regular"] .agent-presence__orbit-dot {
+  width: 5px;
+  height: 5px;
+}
+
+.agent-presence__ripples,
+.agent-presence__radar {
+  position: absolute;
+  inset: 2px;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 9999px;
+}
+
+.agent-presence__ripple {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--presence-orbit);
+  border-radius: 9999px;
+  opacity: 0;
+  animation: agent-presence-ripple 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.agent-presence__ripple--2 {
+  animation-delay: 1.05s;
+}
+
+.agent-presence__radar {
+  border: 1px dashed var(--presence-orbit);
+  opacity: 0.65;
+  background: conic-gradient(from 0deg, var(--presence-halo) 0deg, transparent 78deg, transparent 360deg);
+  animation: agent-presence-radar 3.2s linear infinite;
+}
+
+.agent-presence__spark,
+.agent-presence__beacon {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 4;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--app-panel);
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, var(--presence-orbit) 75%);
+  box-shadow: 0 0 9px var(--presence-orbit);
+}
+
+.agent-presence__spark {
+  animation: agent-presence-pulse 1.5s ease-in-out infinite;
+}
+
+.agent-presence[data-presence-phase="working"] .agent-presence__figure,
+.agent-presence[data-presence-phase="coordinating"] .agent-presence__figure {
+  animation-name: agent-presence-work-bob;
+  animation-duration: 1.55s;
+}
+
+.agent-presence[data-presence-phase="coordinating"] .agent-presence__eyes,
+.agent-presence[data-presence-phase="thinking"] .agent-presence__eyes {
+  animation: agent-presence-scan-gaze 2.2s ease-in-out infinite;
+}
+
+.agent-presence__visor-scan {
+  animation: agent-presence-visor-sweep 2.6s ease-in-out infinite;
+}
+
+.agent-presence[data-presence-phase="working"] .agent-presence__antenna-glow,
+.agent-presence[data-presence-phase="coordinating"] .agent-presence__antenna-glow,
+.agent-presence[data-presence-phase="proactive"] .agent-presence__antenna-glow {
+  animation: agent-presence-pulse 1.15s ease-in-out infinite;
+}
+
+.agent-presence[data-presence-phase="paused"] .agent-presence__stage {
+  opacity: 0.7;
+  transform: translateY(2px);
+}
+
+.agent-presence[data-presence-phase="failed"] .agent-presence__stage {
+  animation: agent-presence-nudge 0.45s ease-in-out 1;
+}
+
+.agent-presence[data-presence-animated="false"] *,
+.agent-presence[data-presence-animated="false"] {
+  animation-play-state: paused !important;
+}
+
+[data-theme="dark"] .agent-presence__mascot {
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.42));
+}
+
+[data-theme="dark"] .agent-presence__shadow {
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.45) 0%, transparent 72%);
+}
+
+@keyframes agent-presence-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3.5px, 0);
+  }
+}
+
+@keyframes agent-presence-work-bob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.6deg);
+  }
+  50% {
+    transform: translate3d(0, -4.5px, 0) rotate(1.6deg);
+  }
+}
+
+@keyframes agent-presence-shadow {
+  0%, 100% {
+    transform: translateX(-50%) scaleX(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateX(-50%) scaleX(0.8);
+    opacity: 0.5;
+  }
+}
+
+@keyframes agent-presence-blink {
+  0%, 90%, 100% {
+    transform: scaleY(1);
+  }
+  94% {
+    transform: scaleY(0.14);
+  }
+}
+
+@keyframes agent-presence-scan-gaze {
+  0%, 100% {
+    transform: translate3d(-1.5px, -0.4px, 0);
+  }
+  50% {
+    transform: translate3d(1.5px, -0.4px, 0);
+  }
+}
+
+@keyframes agent-presence-orbit-spin {
+  from {
+    transform: rotateX(68deg) rotateZ(-14deg) rotate(0deg);
+  }
+  to {
+    transform: rotateX(68deg) rotateZ(-14deg) rotate(360deg);
+  }
+}
+
+@keyframes agent-presence-ripple {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.68;
+  }
+  100% {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+}
+
+@keyframes agent-presence-radar {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes agent-presence-visor-sweep {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(18px);
+  }
+}
+
+@keyframes agent-presence-pulse {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+@keyframes agent-presence-nudge {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  30% {
+    transform: translateX(-3px);
+  }
+  65% {
+    transform: translateX(3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-presence,
+  .agent-presence * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
