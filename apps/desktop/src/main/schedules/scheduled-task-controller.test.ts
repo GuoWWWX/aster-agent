@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import type { ConversationRunEvent, SaveScheduledTaskInput } from "@agent/protocol";
 import { ScheduledTaskController, type ScheduledTaskRunner } from "./scheduled-task-controller.js";
 import { ScheduledTaskStore } from "./scheduled-task-store.js";
-import { toMainAgentError } from "../errors/agent-error.js";
+import { toMainAgentError } from "@agent/core";
 
 const CONVERSATION_ID = "00000000-0000-4000-8000-000000000001";
 const RUN_ID = "00000000-0000-4000-8000-000000000002";

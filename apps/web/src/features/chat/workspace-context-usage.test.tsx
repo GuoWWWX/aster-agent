@@ -4,10 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationContextUsage, type ConversationRunEvent, type ConversationToolItem } from "@agent/protocol";
 import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
-import type { ProjectSession } from "../projects/project-session-model.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
 let root: Root | null;

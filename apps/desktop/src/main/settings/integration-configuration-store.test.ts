@@ -65,4 +65,49 @@ describe("IntegrationConfigurationStore", () => {
     expect(store.getConfiguration()).toEqual(configuration);
     expect(JSON.parse(await readFile(configurationPath, "utf8"))).toEqual(configuration);
   });
+
+  it("fills missing optional defaults for manual mcpServers entries in settings.jsonc", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    const { SettingsJsoncFile } = await import("./settings-jsonc-file.js");
+    const directory = await mkdtemp(path.join(os.tmpdir(), "agent-integrations-jsonc-"));
+    temporaryDirectories.push(directory);
+    const settingsPath = path.join(directory, "settings.jsonc");
+    await writeFile(
+      settingsPath,
+      JSON.stringify({
+        integrations: {
+          mcpServers: [
+            {
+              args: ["server.mjs"],
+              command: "node",
+              id: "manual-stdio",
+              name: "Manual Stdio",
+              transport: "stdio",
+            },
+          ],
+          skillDirectories: [],
+          skills: [],
+        },
+        version: 1,
+      }),
+      "utf8",
+    );
+
+    const store = new IntegrationConfigurationStore(new SettingsJsoncFile(settingsPath));
+    const parsed = store.getConfiguration();
+    expect(parsed.mcpServers).toEqual([
+      {
+        args: ["server.mjs"],
+        command: "node",
+        enabled: true,
+        env: {},
+        headers: {},
+        id: "manual-stdio",
+        name: "Manual Stdio",
+        scope: "user",
+        transport: "stdio",
+        url: null,
+      },
+    ]);
+  });
 });

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { conversationTimelineItemSchema } from "@agent/protocol";
-import type { ModelProviderState, ModelToolCall } from "../model/model-contracts.js";
+import type { ModelProviderState, ModelToolCall } from "@agent/core";
 import type { StoredContextMessage } from "./conversation-storage-contracts.js";
 import { type DatabaseRow, asString, asNullableString, asNumber, parseJson } from "./database-row.js";
 import { contextSearchTerms, distinctiveContextTerms, likePattern, rankStrongContextMatches } from "./context-search.js";

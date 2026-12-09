@@ -6,13 +6,14 @@ import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 import { AgentRuntime } from "./agent-runtime.js";
-import type { CompleteTurnInput, ModelConfiguration } from "../model/model-contracts.js";
+import type { CompleteTurnInput, ModelConfiguration } from "@agent/core";
+import { toLangChainMessages } from "../model/langchain-model-messages.js";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import { EventProjector } from "../storage/event-projector.js";
 import { ThreadLog } from "../storage/thread-log.js";
 import { ThreadLogLegacyImporter } from "../storage/thread-log-legacy-importer.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 
 async function fixture() {
@@ -129,6 +130,39 @@ it("keeps the main conversation prefix stable when visible Team instances are re
     expect(second.messages[0]?.content).not.toContain("Renamed catalog entry");
     expect(second.messages.findLast(message => message.runtimeContext === "directory")?.content).toContain("Renamed catalog entry");
     expect(second.messages[0]?.content).toContain("Only call submit_team_work_item when the user explicitly");
+  } finally { await f.dispose(); }
+});
+
+it("keeps system and conversation prefix immutable when switching permission modes between runs", async () => {
+  const f = await fixture();
+  try {
+    const main = f.lifecycle.createConversation(f.lead.projectId);
+    await new Promise<void>(resolve => f.runtime.sendMessage({ conversationId: main.id, content: "turn approval", permissionMode: "request_approval" }, event => {
+      if (event.type === "run.finished" && event.conversationId === main.id) resolve();
+    }));
+    await vi.waitFor(() => expect(f.db.getConversation(main.id).activeRunId).toBeNull());
+    const first = f.requests.findLast(input => input.cacheKey === `aster:${main.id}`)!;
+
+    await new Promise<void>(resolve => f.runtime.sendMessage({ conversationId: main.id, content: "turn full", permissionMode: "full_access" }, event => {
+      if (event.type === "run.finished" && event.conversationId === main.id) resolve();
+    }));
+    await vi.waitFor(() => expect(f.db.getConversation(main.id).activeRunId).toBeNull());
+    const second = f.requests.findLast(input => input.cacheKey === `aster:${main.id}`)!;
+
+    expect(second.messages[0]).toEqual(first.messages[0]);
+    expect(first.permissionMode).toBe("request_approval");
+    expect(second.permissionMode).toBe("full_access");
+    const firstStable = first.messages.filter(message => message.runtimeContext === undefined);
+    const secondStable = second.messages.filter(message => message.runtimeContext === undefined);
+    expect(secondStable.slice(0, firstStable.length)).toEqual(firstStable);
+
+    const firstWire = toLangChainMessages(first.messages, first);
+    const secondWire = toLangChainMessages(second.messages, second);
+    const textOf = (content: unknown): string =>
+      typeof content === "string" ? content : JSON.stringify(content);
+    expect(secondWire[0]).toEqual(firstWire[0]);
+    expect(firstWire.some(msg => textOf(msg.content).includes("request_approval"))).toBe(true);
+    expect(secondWire.some(msg => textOf(msg.content).includes("full_access"))).toBe(true);
   } finally { await f.dispose(); }
 });
 

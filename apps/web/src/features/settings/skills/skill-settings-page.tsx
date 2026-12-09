@@ -11,13 +11,16 @@ import {
   SelectTrigger,
   SelectValue,
   Spinner,
+  TooltipAnchor,
 } from "@agent/ui";
 import { Eye, FolderOpen, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { type SkillConfiguration, type SkillDocument, parseSkillMarkdown } from "@agent/protocol";
 import { AgentMarkdown } from "../../../components/markdown/agent-markdown.js";
-import { type AgentClient } from "../../../runtime/index.js";
+import { type AgentClient } from "@agent/client";
+import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {
   SettingsConfigurationCard,
@@ -37,11 +40,20 @@ import { autoSaveStateLabel, errorMessage } from "../configuration-state.js";
 export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): ReactElement {
   const state = useIntegrationConfiguration(agentClient);
   const { reload, setError } = state;
-  const [defaultDirectoryPath, setDefaultDirectoryPath] = useState<string | null>(null);
+  const clearError = useCallback(() => setError(null), [setError]);
+  useErrorMessageToast(state.error, clearError, "skill-settings");
+  const cachedDiscovery = getSettingsSnapshot(agentClient).skillDiscovery;
+  const [defaultDirectoryPath, setDefaultDirectoryPath] = useState<string | null>(
+    cachedDiscovery?.defaultDirectoryPath ?? null,
+  );
   const [isDiscovering, setIsDiscovering] = useState(false);
-  const [newSkillDirectoryPath, setNewSkillDirectoryPath] = useState<string | null>(null);
+  const [newSkillDirectoryPath, setNewSkillDirectoryPath] = useState<string | null>(
+    cachedDiscovery?.defaultDirectoryPath ?? null,
+  );
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [skillDocuments, setSkillDocuments] = useState<SkillDocument[]>([]);
+  const [skillDocuments, setSkillDocuments] = useState<SkillDocument[]>(
+    () => cachedDiscovery?.documents ?? [],
+  );
   const [skillToDelete, setSkillToDelete] = useState<SkillConfiguration | null>(null);
   const [isDeletingSkill, setIsDeletingSkill] = useState(false);
   const [skillDeleteError, setSkillDeleteError] = useState<string | null>(null);
@@ -66,6 +78,7 @@ export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): R
     setError(null);
     try {
       const result = await agentClient.discoverSkillDocuments();
+      patchSettingsSnapshot(agentClient, { skillDiscovery: result });
       setSkillDocuments(result.documents);
       setDefaultDirectoryPath(result.defaultDirectoryPath);
       setNewSkillDirectoryPath((current) => current ?? result.defaultDirectoryPath);
@@ -105,7 +118,15 @@ export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): R
       const document = await agentClient.createSkillDocument({
         directoryPath: creationDirectoryPath,
       });
-      setSkillDocuments((current) => [...current, document]);
+      setSkillDocuments((current) => {
+        const documents = [...current, document];
+        if (defaultDirectoryPath !== null) {
+          patchSettingsSnapshot(agentClient, {
+            skillDiscovery: { defaultDirectoryPath, documents },
+          });
+        }
+        return documents;
+      });
       const next = await state.reload();
       const created = next?.skills.find((skill) => (
         skill.entryPath.toLocaleLowerCase("en-US") === document.entryPath.toLocaleLowerCase("en-US")
@@ -127,6 +148,7 @@ export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): R
     try {
       const result = await agentClient.chooseSkillDirectory();
       if (result === null) return;
+      patchSettingsSnapshot(agentClient, { skillDiscovery: result });
       setSkillDocuments(result.documents);
       setDefaultDirectoryPath(result.defaultDirectoryPath);
       setNewSkillDirectoryPath(result.defaultDirectoryPath);
@@ -156,7 +178,15 @@ export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): R
       await agentClient.deleteSkillDocument({ entryPath: skillToDelete.entryPath });
       const next = await state.reload();
       if (next !== null) {
-        setSkillDocuments((current) => current.filter((document) => next.skills.some((skill) => skill.entryPath === document.entryPath)));
+        setSkillDocuments((current) => {
+          const documents = current.filter((document) => next.skills.some((skill) => skill.entryPath === document.entryPath));
+          if (defaultDirectoryPath !== null) {
+            patchSettingsSnapshot(agentClient, {
+              skillDiscovery: { defaultDirectoryPath, documents },
+            });
+          }
+          return documents;
+        });
         if (!next.skills.some((skill) => skill.id === selected?.id)) setSelectedId(next.skills[0]?.id ?? null);
         const target = useWorkbenchUiStore.getState().configurationWorkspaceTarget;
         if (target?.kind === "skill" && !next.skills.some((skill) => skill.id === target.configurationId)) {
@@ -190,17 +220,23 @@ export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): R
             value={creationDirectoryPath ?? ""}
             onValueChange={setNewSkillDirectoryPath}
           >
-            <SelectTrigger
-              aria-label="新建 Skill 的目录"
-              className="settings-select-trigger settings-skill-source-select"
-              title={creationDirectoryPath ?? "正在读取目录"}
+            <TooltipAnchor
+              content={creationDirectoryPath ?? "正在读取目录"}
+              delay={300}
+              disabled={creationDirectoryPath === null}
+              interactive={creationDirectoryPath !== null}
             >
-              <SelectValue placeholder="正在读取目录">
-                <span className="truncate">
-                  {creationDirectoryPath === defaultDirectoryPath ? `默认目录 · ${creationDirectoryPath ?? ""}` : creationDirectoryPath}
-                </span>
-              </SelectValue>
-            </SelectTrigger>
+              <SelectTrigger
+                aria-label="新建 Skill 的目录"
+                className="settings-select-trigger settings-skill-source-select"
+              >
+                <SelectValue placeholder="正在读取目录">
+                  <span className="truncate">
+                    {creationDirectoryPath === defaultDirectoryPath ? `默认目录 · ${creationDirectoryPath ?? ""}` : creationDirectoryPath}
+                  </span>
+                </SelectValue>
+              </SelectTrigger>
+            </TooltipAnchor>
             <SelectContent align="end">
               {defaultDirectoryPath === null ? null : (
                 <SelectItem value={defaultDirectoryPath}>默认目录 · {defaultDirectoryPath}</SelectItem>
@@ -242,9 +278,9 @@ export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): R
       title="Skill"
     >
       {configuration === null ? (
-        <ConfigurationStatus error={state.error} />
+        <ConfigurationStatus error={state.error} hasError={state.hasLoadError} />
       ) : (
-        <div className="settings-integration-manager settings-integration-manager--skill">
+        <div className="settings-integration-manager settings-integration-manager--skill settings-content-reveal">
           <ConfigurationList
             actionLabel="新建 Skill"
             addDisabled={creationDirectoryPath === null}
@@ -281,7 +317,9 @@ export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): R
               <SettingsConfigurationCard aria-label="Skill 基本配置">
                 <div className="settings-field-grid settings-skill-fields">
                   <ConfigurationField className="settings-field--wide" label="SKILL.md 路径">
-                    <input readOnly title={selected.entryPath} value={selected.entryPath} />
+                    <TooltipAnchor content={selected.entryPath} delay={300} interactive>
+                      <input readOnly value={selected.entryPath} />
+                    </TooltipAnchor>
                   </ConfigurationField>
                   {selected.origin === "system" ? (
                     <ConfigurationField label="作用域"><input readOnly value={{ user: "用户", team: "团队", project: "项目" }[selected.scope]} /></ConfigurationField>
@@ -311,9 +349,7 @@ export function SkillsSettings({ agentClient }: { agentClient: AgentClient }): R
               </SettingsConfigurationGroup>
               <footer className="settings-integration-editor__footer">
                 <div>
-                  {state.error === null
-                    ? <span>{autoSaveStateLabel(state.autoSaveState)}</span>
-                    : <p role="alert">{state.error}</p>}
+                  <span>{autoSaveStateLabel(state.autoSaveState)}</span>
                 </div>
               </footer>
             </section>

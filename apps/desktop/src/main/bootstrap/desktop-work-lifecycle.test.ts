@@ -7,8 +7,10 @@ describe("desktop work lifecycle", () => {
     let finishRuns: () => void = () => undefined;
     let finishCommands: () => void = () => undefined;
     let finishTerminals: () => void = () => undefined;
+    const memoryDispose = vi.fn(() => Promise.resolve());
     const services = {
       scheduledTasks: { dispose: vi.fn(() => { calls.push("scheduler"); }) },
+      memory: { dispose: memoryDispose },
       agentRuntime: { stopAllRuns: vi.fn(() => { calls.push("runs"); return new Promise<void>((resolve) => { finishRuns = resolve; }); }) },
       workspaceTerminalTabs: { dispose: vi.fn() },
       workspaceBrowserTabs: { dispose: vi.fn() },
@@ -29,6 +31,7 @@ describe("desktop work lifecycle", () => {
     expect(completed).toBe(false);
     finishTerminals();
     await stopping;
+    expect(memoryDispose).toHaveBeenCalledOnce();
     expect(calls.at(-1)).toBe("persistence can close");
   });
 

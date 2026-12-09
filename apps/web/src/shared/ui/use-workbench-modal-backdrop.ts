@@ -9,18 +9,28 @@ export function useWorkbenchOverlayBounds(active = true): CSSProperties {
   const [bounds, setBounds] = useState<CSSProperties>({ inset: 0 });
   useLayoutEffect(() => {
     if (!active) return;
+    const shell = document.querySelector(".app-shell");
     const workbench = document.querySelector(".workbench-grid");
-    const rail = workbench?.querySelector('[data-slot="activity-bar"]');
-    if (workbench === null) return;
+    const titlebar = document.querySelector(".app-titlebar");
+    const rail = workbench?.querySelector('[data-slot="activity-bar"]') ?? null;
+    if (shell === null && workbench === null) return;
     const update = () => {
-      const area = workbench.getBoundingClientRect();
-      setBounds({ top: Math.max(0, area.top), left: Math.max(0, rail?.getBoundingClientRect().right ?? area.left),
-        right: Math.max(0, window.innerWidth - area.right), bottom: Math.max(0, window.innerHeight - area.bottom) });
+      const containerRect = (shell ?? workbench)!.getBoundingClientRect();
+      const workbenchRect = workbench?.getBoundingClientRect() ?? null;
+      const titlebarRect = titlebar?.getBoundingClientRect() ?? null;
+      setBounds({
+        top: Math.max(0, workbenchRect?.top ?? 0, titlebarRect?.bottom ?? 0, containerRect.top),
+        left: Math.max(0, rail?.getBoundingClientRect().right ?? containerRect.left),
+        right: Math.max(0, window.innerWidth - containerRect.right),
+        bottom: Math.max(0, window.innerHeight - containerRect.bottom),
+      });
     };
     update();
     const observer = new ResizeObserver(update);
-    observer.observe(workbench);
-    if (rail != null) observer.observe(rail);
+    if (shell !== null) observer.observe(shell);
+    if (workbench !== null) observer.observe(workbench);
+    if (titlebar !== null) observer.observe(titlebar);
+    if (rail !== null) observer.observe(rail);
     window.addEventListener("resize", update);
     return () => { observer.disconnect(); window.removeEventListener("resize", update); };
   }, [active]);
@@ -33,7 +43,17 @@ export function useWorkbenchModalBackdrop(): CSSProperties {
   useLayoutEffect(() => {
     // A native overlay cannot sample the parent window with backdrop-filter.
     if (container === undefined || container.ownerDocument === document) return;
-    const surfaces = [...document.querySelectorAll<HTMLElement>(".workbench-grid > .workbench-main, .workbench-grid > .workbench-sidebar, .app-shell > .workbench-sidebar--left")];
+    const leftSidebar = document.querySelector<HTMLElement>(".app-shell > .workbench-sidebar--left");
+    const leftTargets = leftSidebar === null
+      ? []
+      : (() => {
+          const parts = [...leftSidebar.querySelectorAll<HTMLElement>(":scope > .workbench-sidebar__surface > :not(.workbench-sidebar__header)")];
+          return parts.length > 0 ? parts : [leftSidebar];
+        })();
+    const surfaces = [
+      ...document.querySelectorAll<HTMLElement>(".workbench-grid > .workbench-main, .workbench-grid > .workbench-sidebar"),
+      ...leftTargets,
+    ];
     for (const element of surfaces) {
       const owner = nativeBlurOwners.get(element);
       if (owner !== undefined) owner.count += 1;

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRuntime } from "../agent/agent-runtime.js";
 import type { ModelCredentialStore } from "../model/model-credential-store.js";
-import type { ProjectRegistry } from "../projects/project-registry.js";
+import type { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import type { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import { TeamWorkItemRuntime } from "./team-work-item-runtime.js";
@@ -803,5 +803,336 @@ describe("TeamWorkItemRuntime", () => {
     });
     expect(database.getConversation(dispatched?.executionConversationId ?? "").threadKind).toBe("team_lead");
     expect(database.getConversation(dispatched?.executionConversationId ?? "").parentConversationId).toBeNull();
+  });
+
+  it("starts a continuation or rework Run when messaging an idle Team Lead and rejects idle members cleanly", () => {
+    const database = new AgentDatabase(":memory:");
+    databases.push(database);
+    const directory = structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION);
+    database.syncTeamDirectory(directory);
+    const project = {
+      id: "00000000-0000-4000-8000-000000000041",
+      isPinned: false,
+      name: "Guidance continuation fixture",
+      rootPath: "D:\\workspace\\guidance-continuation",
+    };
+    database.saveProject(project);
+    const sourceConversation = database.createConversation(project.id);
+    const selection = {
+      modelId: "deepseek-v4-flash",
+      providerId: "00000000-0000-4000-8000-000000000042",
+      reasoning: null,
+    };
+    const sendInputs: SendConversationMessageInput[] = [];
+    const finishByConversation = new Map<string, (event: ConversationRunEvent) => void>();
+    const runtime = new TeamWorkItemRuntime(
+      database,
+      {
+        createConversation(
+          projectId: string | null,
+          options: Parameters<AgentDatabase["createConversation"]>[1],
+        ) {
+          return database.createConversation(projectId, options);
+        },
+      } as unknown as ConversationLifecycleService,
+      {
+        sendMessage(
+          input: SendConversationMessageInput,
+          emit: (event: ConversationRunEvent) => void,
+          options?: { beforeRunScheduled?: (accepted: { runId: string; userMessage: unknown }) => void },
+        ) {
+          sendInputs.push(input);
+          const conversation = database.getConversation(input.conversationId);
+          if (conversation.activeRunId !== null && input.deliveryMode === "steer") {
+            return { kind: "pending" as const, pendingMessage: {} };
+          }
+          const run = database.createRunWithUserMessage(
+            input.conversationId,
+            input.content,
+            input.modelId ?? selection.modelId,
+          );
+          options?.beforeRunScheduled?.({ runId: run.runId, userMessage: run.userMessage });
+          finishByConversation.set(input.conversationId, emit);
+          return { kind: "started" as const, runId: run.runId, userMessage: run.userMessage };
+        },
+      } as unknown as AgentRuntime,
+      {
+        getPreferredSelection: () => selection,
+        resolveSelection: (rawSelection: ConversationModelSelection) => rawSelection,
+      } as unknown as ModelCredentialStore,
+      { getProject: () => project } as unknown as ProjectRegistry,
+      { getConfiguration: () => directory },
+    );
+
+    const instance = runtime.createInstance({
+      projectId: project.id,
+      scope: "project",
+      teamId: "default-team",
+    });
+    const emitted: ConversationRunEvent[] = [];
+    const submitted = runtime.submit({
+      acceptanceCriteria: ["完成算法核验"],
+      permissionMode: "full_access",
+      priority: "normal",
+      projectId: project.id,
+      requirement: "检查快速排序实现。",
+      sourceConversationId: sourceConversation.id,
+      teamId: "default-team",
+      teamInstanceId: instance.id,
+      title: "检查快速排序",
+    }, (event) => emitted.push(event));
+
+    const first = database.getTeamWorkItem(submitted.id);
+    if (first.executionConversationId === null || first.activeRunId === null) {
+      throw new Error("Expected initial Team Lead Run to start.");
+    }
+    const leadId = first.executionConversationId;
+    const members = database.listTeamMemberConversations(leadId);
+    const idleMember = members[0];
+    if (idleMember === undefined) throw new Error("Expected at least one configured member.");
+
+    expect(() => runtime.sendExecutionGuidance({
+      content: "直接让你做",
+      conversationId: idleMember.id,
+      deliveryMode: "queue",
+      permissionMode: "ask_before_changes",
+    }, () => undefined)).toThrow("该团队成员当前未在运行");
+
+    database.appendAssistantTurn({
+      content: "首轮审查结论已完成。",
+      conversationId: leadId,
+      messageId: crypto.randomUUID(),
+      modelId: selection.modelId,
+      runId: first.activeRunId,
+      toolCalls: [],
+    });
+    database.finishRun(first.activeRunId, "completed", null);
+    finishByConversation.get(leadId)?.({
+      agentError: null,
+      conversationId: leadId,
+      error: null,
+      runId: first.activeRunId,
+      status: "completed",
+      type: "run.finished",
+    });
+    expect(database.getTeamWorkItem(submitted.id).status).toBe("waiting_user");
+
+    const reworkSubmission = runtime.sendExecutionGuidance({
+      content: "继续",
+      conversationId: leadId,
+      deliveryMode: "queue",
+      modelId: "unmanaged-model",
+      permissionMode: "read_only",
+      providerId: crypto.randomUUID(),
+    }, (event) => emitted.push(event));
+    expect(reworkSubmission.kind).toBe("started");
+    expect(sendInputs.at(-1)).toMatchObject({
+      content: "继续",
+      conversationId: leadId,
+      deliveryMode: "steer",
+      modelId: selection.modelId,
+      permissionMode: "full_access",
+      providerId: selection.providerId,
+    });
+    const afterFollowUp = database.getTeamWorkItem(submitted.id);
+    expect(afterFollowUp).toMatchObject({ revision: 2, status: "running" });
+    if (afterFollowUp.activeRunId === null) throw new Error("Expected rework runId.");
+
+    database.appendAssistantTurn({
+      content: "已继续核验补充结果。",
+      conversationId: leadId,
+      messageId: crypto.randomUUID(),
+      modelId: selection.modelId,
+      runId: afterFollowUp.activeRunId,
+      toolCalls: [],
+    });
+    database.finishRun(afterFollowUp.activeRunId, "completed", null);
+    finishByConversation.get(leadId)?.({
+      agentError: null,
+      conversationId: leadId,
+      error: null,
+      runId: afterFollowUp.activeRunId,
+      status: "completed",
+      type: "run.finished",
+    });
+    expect(database.getTeamWorkItem(submitted.id)).toMatchObject({
+      activeRunId: null,
+      resultSummary: "已继续核验补充结果。",
+      status: "waiting_user",
+    });
+
+    runtime.accept({ acceptedCriteria: ["完成算法核验"], workItemId: submitted.id });
+    const postAcceptSubmission = runtime.sendExecutionGuidance({
+      content: "再检查一遍边界条件",
+      conversationId: leadId,
+      deliveryMode: "queue",
+      permissionMode: "ask_before_changes",
+    }, (event) => emitted.push(event));
+    expect(postAcceptSubmission.kind).toBe("started");
+    const afterPostAccept = database.getTeamWorkItem(submitted.id);
+    expect(afterPostAccept).toMatchObject({ revision: 3, status: "running" });
+    if (afterPostAccept.activeRunId === null) throw new Error("Expected third runId.");
+
+    const memberRun = database.createRunWithUserMessage(idleMember.id, "运行中成员测试", selection.modelId);
+    database.finishRun(afterPostAccept.activeRunId, "completed", null);
+    finishByConversation.get(leadId)?.({
+      agentError: null,
+      conversationId: leadId,
+      error: null,
+      runId: afterPostAccept.activeRunId,
+      status: "completed",
+      type: "run.finished",
+    });
+    expect(database.getTeamWorkItem(submitted.id)).toMatchObject({
+      activeRunId: null,
+      status: "running",
+    });
+    const guidanceSubmission = runtime.sendExecutionGuidance({
+      content: "不等成员完先补充一句",
+      conversationId: leadId,
+      deliveryMode: "queue",
+      permissionMode: "ask_before_changes",
+    }, (event) => emitted.push(event));
+    expect(guidanceSubmission.kind).toBe("started");
+    const betweenTurnRunId = database.getTeamWorkItem(submitted.id).activeRunId;
+    expect(betweenTurnRunId).not.toBeNull();
+    database.finishRun(memberRun.runId, "completed", null);
+    if (betweenTurnRunId !== null) {
+      database.finishRun(betweenTurnRunId, "cancelled", "已取消");
+      finishByConversation.get(leadId)?.({
+        agentError: null,
+        conversationId: leadId,
+        error: "已取消",
+        runId: betweenTurnRunId,
+        status: "cancelled",
+        type: "run.finished",
+      });
+    }
+    expect(() => runtime.sendExecutionGuidance({
+      content: "已取消后再发",
+      conversationId: leadId,
+      deliveryMode: "queue",
+      permissionMode: "ask_before_changes",
+    }, () => undefined)).toThrow("当前团队任务已中止或阻塞");
+  });
+
+  it("delivers completion or failure receipts back to sourceConversationId only on terminal review_ready or failed transitions", () => {
+    const database = new AgentDatabase(":memory:"); databases.push(database);
+    const directory = structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION);
+    database.syncTeamDirectory(directory);
+    const project = {
+      id: crypto.randomUUID(), isPinned: false,
+      name: "Result delivery fixture", rootPath: "D:\\workspace\\result-delivery",
+    };
+    database.saveProject(project);
+    const sourceConversation = database.createConversation(project.id);
+    const selection = {
+      modelId: "deepseek-v4-flash", providerId: "00000000-0000-4000-8000-000000000042", reasoning: null,
+    };
+    const finishByConversation = new Map<string, (event: ConversationRunEvent) => void>();
+    const deliverTeamWorkItemResult = vi.fn();
+    const runtime = new TeamWorkItemRuntime(
+      database,
+      {
+        createConversation: (projectId: string | null, options: Parameters<AgentDatabase["createConversation"]>[1]) =>
+          database.createConversation(projectId, options),
+      } as unknown as ConversationLifecycleService,
+      {
+        deliverTeamWorkItemResult,
+        sendMessage(
+          input: SendConversationMessageInput,
+          emit: (event: ConversationRunEvent) => void,
+          options?: { beforeRunScheduled?: (accepted: { runId: string; userMessage: unknown }) => void },
+        ) {
+          const run = database.createRunWithUserMessage(input.conversationId, input.content, input.modelId ?? selection.modelId);
+          options?.beforeRunScheduled?.({ runId: run.runId, userMessage: run.userMessage });
+          finishByConversation.set(input.conversationId, emit);
+          return { kind: "started" as const, runId: run.runId, userMessage: run.userMessage };
+        },
+      } as unknown as AgentRuntime,
+      {
+        getPreferredSelection: () => selection,
+        resolveSelection: (rawSelection: ConversationModelSelection) => rawSelection,
+      } as unknown as ModelCredentialStore,
+      { getProject: () => project } as unknown as ProjectRegistry,
+      { getConfiguration: () => directory },
+    );
+
+    const instance = runtime.createInstance({ projectId: project.id, scope: "project", teamId: "default-team" });
+    const submitted = runtime.submit({
+      acceptanceCriteria: ["验证回传"], permissionMode: "full_access", priority: "normal",
+      projectId: project.id, requirement: "检查逻辑并交付结论。", sourceConversationId: sourceConversation.id,
+      teamId: "default-team", teamInstanceId: instance.id, title: "检查逻辑",
+    }, () => undefined);
+    const first = database.getTeamWorkItem(submitted.id);
+    const leadId = first.executionConversationId!;
+    const member = database.listTeamMemberConversations(leadId)[0]!;
+
+    // While a member run is still active, Lead pausing must NOT notify sourceConversationId.
+    const memberRun = database.createRunWithUserMessage(member.id, "成员执行中", selection.modelId);
+    database.finishRun(first.activeRunId!, "completed", null);
+    finishByConversation.get(leadId)?.({
+      agentError: null, conversationId: leadId, error: null, runId: first.activeRunId!, status: "completed", type: "run.finished",
+    });
+    expect(database.getTeamWorkItem(submitted.id).status).toBe("running");
+    expect(deliverTeamWorkItemResult).not.toHaveBeenCalled();
+
+    // Once member finishes and Lead delivers completion -> waiting_user, sourceConversationId must be notified.
+    database.finishRun(memberRun.runId, "completed", null);
+    const guidance = runtime.sendExecutionGuidance({
+      content: "继续汇总", conversationId: leadId, deliveryMode: "queue", permissionMode: "full_access",
+    }, () => undefined);
+    if (guidance.kind !== "started") throw new Error("Expected Lead summary run to start.");
+    database.appendAssistantTurn({
+      content: "所有检查完成。", conversationId: leadId, messageId: crypto.randomUUID(),
+      modelId: selection.modelId, runId: guidance.runId, toolCalls: [],
+    });
+    database.finishRun(guidance.runId, "completed", null);
+    finishByConversation.get(leadId)?.({
+      agentError: null, conversationId: leadId, error: null, runId: guidance.runId, status: "completed", type: "run.finished",
+    });
+    expect(deliverTeamWorkItemResult).toHaveBeenCalledTimes(1);
+    expect(deliverTeamWorkItemResult).toHaveBeenLastCalledWith({
+      error: null, executionConversationId: leadId, resultSummary: "所有检查完成。",
+      runId: guidance.runId, sourceConversationId: sourceConversation.id,
+      status: "completed", title: "检查逻辑", workItemId: submitted.id,
+    }, expect.any(Function));
+
+    // Rework that fails notifies sourceConversationId with status: "failed".
+    const rework = runtime.requestRework({ feedback: "补测失败", workItemId: submitted.id }, () => undefined);
+    database.finishRun(rework.activeRunId!, "failed", "模型超时");
+    finishByConversation.get(leadId)?.({
+      agentError: null, conversationId: leadId, error: "模型超时", runId: rework.activeRunId!, status: "failed", type: "run.finished",
+    });
+    expect(deliverTeamWorkItemResult).toHaveBeenCalledTimes(2);
+    expect(deliverTeamWorkItemResult).toHaveBeenLastCalledWith({
+      error: "模型超时", executionConversationId: leadId, resultSummary: null,
+      runId: rework.activeRunId!, sourceConversationId: sourceConversation.id,
+      status: "failed", title: "检查逻辑", workItemId: submitted.id,
+    }, expect.any(Function));
+
+    // Cancelled runs and items without sourceConversationId do not notify any main conversation.
+    const cancelledWork = runtime.submit({
+      acceptanceCriteria: [], permissionMode: "full_access", priority: "normal",
+      projectId: project.id, requirement: "取消的任务", sourceConversationId: sourceConversation.id,
+      teamId: "default-team", teamInstanceId: instance.id, title: "取消项",
+    }, () => undefined);
+    const cancelledRunning = database.getTeamWorkItem(cancelledWork.id);
+    database.finishRun(cancelledRunning.activeRunId!, "cancelled", "用户中止");
+    finishByConversation.get(leadId)?.({
+      agentError: null, conversationId: leadId, error: "用户中止", runId: cancelledRunning.activeRunId!, status: "cancelled", type: "run.finished",
+    });
+    expect(database.getTeamWorkItem(cancelledWork.id).status).toBe("cancelled");
+
+    const unlinked = runtime.submit({
+      acceptanceCriteria: [], permissionMode: "full_access", priority: "normal",
+      projectId: project.id, requirement: "无主对话任务", teamId: "default-team", teamInstanceId: instance.id, title: "独立项",
+    }, () => undefined);
+    const unlinkedRunning = database.getTeamWorkItem(unlinked.id);
+    database.finishRun(unlinkedRunning.activeRunId!, "completed", null);
+    finishByConversation.get(leadId)?.({
+      agentError: null, conversationId: leadId, error: null, runId: unlinkedRunning.activeRunId!, status: "completed", type: "run.finished",
+    });
+    expect(deliverTeamWorkItemResult).toHaveBeenCalledTimes(2);
   });
 });

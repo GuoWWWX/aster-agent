@@ -121,6 +121,33 @@ describe("TeamWorkItemTool", () => {
       teamInstanceId: instance.id,
     })]);
     expect(events).toHaveLength(1);
+
+    const overrideResult = await tool.execute({
+      arguments: JSON.stringify({
+        reasoning: { kind: "effort", value: "high" },
+        requirement: "用高推理执行。",
+        teamInstanceId: instance.id,
+        title: "高推理任务",
+      }),
+      conversationId: source.id,
+      emit: (event) => events.push(event),
+      modelSelection: {
+        modelId: "deepseek-v4-flash",
+        providerId: "00000000-0000-4000-8000-000000000053",
+        reasoning: null,
+      },
+      permissionMode,
+      signal: new AbortController().signal,
+      toolName: "submit_team_work_item",
+    });
+    expect(overrideResult).toMatchObject({ isError: false });
+    expect(submissions.at(-1)).toMatchObject({
+      modelSelection: {
+        modelId: "deepseek-v4-flash",
+        providerId: "00000000-0000-4000-8000-000000000053",
+        reasoning: { kind: "effort", value: "high" },
+      },
+    });
   });
 
   it("returns bounded progress only for WorkItems submitted by the current conversation", async () => {

@@ -43,6 +43,8 @@ export {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSubmenu,
+  MenuSubmenuTrigger,
   MenuTrigger,
   PointMenu,
 } from "./primitives/menu.js";
@@ -61,7 +63,7 @@ export { Separator, type SeparatorProps } from "./primitives/separator.js";
 export { Slider, SliderControl, SliderRange, SliderThumb, SliderTrack } from "./primitives/slider.js";
 export { Switch, type SwitchProps } from "./primitives/switch.js";
 export { Textarea } from "./primitives/textarea.js";
-export { TooltipAnchor, TooltipProvider, TooltipSideContext } from "./primitives/tooltip.js";
+export { TooltipAnchor, TooltipProvider, TooltipSideContext, type TooltipAnchorProps } from "./primitives/tooltip.js";
 
 export { ConfirmDialog, type ConfirmDialogProps } from "./patterns/confirm-dialog.js";
 export { EmptyState, type EmptyStateProps } from "./patterns/empty-state.js";
@@ -79,3 +81,7 @@ export {
 export { SearchField, type SearchFieldProps } from "./patterns/search-field.js";
 export { SectionCard, type SectionCardProps } from "./patterns/section-card.js";
 export { Segmented, type SegmentedOption, type SegmentedProps } from "./patterns/segmented.js";
+export {
+  SlidingActiveIndicator,
+  type SlidingActiveIndicatorProps,
+} from "./patterns/sliding-indicator.js";

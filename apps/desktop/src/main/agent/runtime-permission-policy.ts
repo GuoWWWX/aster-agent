@@ -3,9 +3,9 @@ import {
   type AgentPermissionRule,
   type AgentPermissionTool,
   type ApplicationPermissionPolicies,
-  type ConversationPermissionMode,
   type PermissionPolicy,
 } from "@agent/protocol";
+export { permissionModeLabel } from "../model/model-runtime-context.js";
 
 export type PermissionDecision = "allow" | "ask" | "deny";
 
@@ -90,7 +90,7 @@ const COMMAND_PERMISSION_TOOL_NAMES = new Set([
 ]);
 
 const BROWSER_PERMISSION_TOOL_NAMES = new Set([
-  "browser_control", "browser_open", "browser_navigate", "browser_click", "browser_fill",
+  "browser_control", "local_browser_control", "browser_open", "browser_navigate", "browser_click", "browser_fill",
   "browser_select_option", "browser_key", "browser_scroll", "browser_close",
 ]);
 
@@ -168,19 +168,4 @@ export function sessionPermissionGrantMatches(
 ): boolean {
   return grant.tool === tool
     && grant.candidate === normalizePermissionCandidate(tool, candidate);
-}
-
-export function permissionModeLabel(mode: ConversationPermissionMode): string {
-  switch (mode) {
-    case "read_only":
-      return "read_only";
-    case "ask_before_changes":
-      return "ask_before_changes";
-    case "request_approval":
-      return "request_approval (ask the user for operations requiring approval; never assume an approval)";
-    case "auto_review":
-      return "auto_review (the runtime reviews operation risk; high or uncertain risk requires user confirmation)";
-    case "full_access":
-      return "full_access";
-  }
 }

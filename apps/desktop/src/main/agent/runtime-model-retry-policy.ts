@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationModelRetryItem, ConversationRunEvent } from "@agent/protocol";
 
+import { isAbortError } from "@agent/core";
 import type { AgentGraphModelRetry } from "./langgraph-executor.js";
-import { isAbortError, isRetryableModelError, modelRetryDelay, modelRetryReason } from "./runtime-model-retry.js";
+import { isRetryableModelError, modelRetryDelay, modelRetryReason } from "./runtime-model-retry.js";
 
 type ModelRetryPolicyInput = {
   apiKey: string;

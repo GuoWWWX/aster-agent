@@ -6,12 +6,18 @@ import {
   type PostTeamChatInput, type TeamChatMessage, type TaskContext,
 } from "@agent/protocol";
 import type { AgentDatabase } from "../storage/agent-database.js";
-import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "../model/tool-arguments.js";
-import { toolErrorContent } from "../errors/tool-error.js";
-import { CollaborationError } from "../errors/collaboration-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
+import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "@agent/core";
+import { toolErrorContent } from "@agent/core";
+import { CollaborationError } from "@agent/core";
+import type { ModelToolDefinition } from "@agent/core";
 import type { ToolExecution } from "../tools/project-tool-registry.js";
 import type { ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
+import {
+  delegationModelSelectionFields,
+  extractDelegationModelOverride,
+  validateDelegationModelSelection,
+  type DelegationModelOverride,
+} from "./delegation-model-selection.js";
 
 const listSchema = listTaskContextsInputSchema.omit({ conversationId: true, projectId: true, teamInstanceId: true })
   .extend({ limit: listTaskContextsInputSchema.shape.limit.default(5) });
@@ -34,8 +40,9 @@ const postSchema = z.object(postTeamChatInputSchema.shape).omit({ teamInstanceId
   continueWork: z.boolean().optional().describe("Omit or use false for a finished public reply or delegation handoff: this ends the current group turn after the tool batch succeeds. Use true only for an interim progress update when you still need tools in this same turn. Complete intended local updates before the final publication; task completion and acceptance are separate."),
   fileReferences: postTeamChatInputSchema.shape.fileReferences.describe("Publish your own completed file with {path}, omitting sourceMessageId; forward another member's already-published file with {sourceMessageId,path}. The runtime preserves the original member's workspace, including repeated forwarding, and creates clickable file cards. The Team Lead delivers original member files after checking verification evidence, without copying, rewriting or rerunning completed checks. A legacy message containing only a Markdown link needs the original author to publish its file reference once; this requires no file edit. After a successful publication, do not publish the same result again to attach it to an older message: replyToId only identifies the discussion being answered."),
   intent: z.enum(["notify", "request"]).default("notify"),
+  ...delegationModelSelectionFields,
   content: postTeamChatInputSchema.shape.content.describe("The public message itself, in the conversation's language. Speak naturally in the first person from your configured role, with a concrete observation or question when useful. The UI shows your name and avatar: start with your answer, without a name/job-title prefix, repeated quotation or boilerplate receipt, even if older messages used those forms. Reply directly to greetings and casual conversation; do not explain routing or tell the speaker to use mentions unless they ask."),
-});
+}).superRefine(validateDelegationModelSelection);
 const readSchema = z.object(readTeamChatInputSchema.shape).omit({ teamInstanceId: true }).extend({
   limit: z.number().int().min(1).max(5).default(3),
   messageId: z.union([z.string().uuid(), z.literal("current")]).optional().describe("Use current to read the single original group message assigned to this Run without copying a UUID. If this Run has multiple assignments, use an exact messageId instead."), contentOffset: z.number().int().nonnegative().default(0),
@@ -65,7 +72,7 @@ export class CollaborationTool {
     ];
     if (team) result.push(
       { name: "read_team_messages", parameters: modelToolParameters(readSchema), description: "Read bounded shared discussion and member IDs. Defaults to the earliest unread messages, without waking anyone. Explicit keyword, sender or date filters search history, including already-read messages. Continue with afterSequence or beforeSequence; a filtered empty batch can still have a continuation cursor. Content is chunked: use messageId, contentOffset and contentLimit for a full message. Only fully provided consecutive messages advance your read marker. Do not poll or copy the whole group history." },
-      { name: "post_team_message", parameters: modelToolParameters(postSchema), description: "Explicitly publish a concise group message after thinking or checking tools in your own conversation. notify publishes without waking anyone. request plus exact recipientConversationIds delegates or asks selected members; allMembers=true explicitly requests everyone. No recipients does not broadcast a request. Use replyToId to preserve the discussion cause. Public messages and your private final answer are separate: do not expect the final answer to be auto-published. Publish real progress/conclusions, not tool logs. Task IDs and source provenance are preserved. To cite a task or older message publicly, use [Task name](task://id) or [Source message](message://id), never a bare internal ID." },
+      { name: "post_team_message", parameters: modelToolParameters(postSchema), description: "Explicitly publish a concise group message after thinking or checking tools in your own conversation. notify publishes without waking anyone. request plus exact recipientConversationIds delegates or asks selected members; allMembers=true explicitly requests everyone. When delegating as Team Lead with intent=request, you may optionally pass reasoning alone (or providerId, modelId, and optional reasoning from list_models) to configure the delegated members' model/reasoning. No recipients does not broadcast a request. Use replyToId to preserve the discussion cause. Public messages and your private final answer are separate: do not expect the final answer to be auto-published. Publish real progress/conclusions, not tool logs. Task IDs and source provenance are preserved. To cite a task or older message publicly, use [Task name](task://id) or [Source message](message://id), never a bare internal ID." },
     );
     return result;
   }
@@ -73,7 +80,8 @@ export class CollaborationTool {
     return name.startsWith("list_") || name.startsWith("get_") || name.startsWith("read_") ? { kind: "parallel", group: "read" } : { kind: "serial" };
   }
   public execute(input: { name: string; arguments: string; conversationId: string; runId: string; toolCallId: string;
-    post: (message: PostTeamChatInput) => TeamChatMessage; changed: () => void; routed?: () => void }): Promise<ToolExecution> {
+    post: (message: PostTeamChatInput) => TeamChatMessage; changed: () => void; routed?: () => void;
+    onModelOverride?: (targetConversationIds: readonly string[], override: DelegationModelOverride) => void }): Promise<ToolExecution> {
     try {
       const args = parseToolArguments(input.arguments);
       const requestId = createHash("sha256").update(`${input.runId}:${input.toolCallId}`).digest("hex");
@@ -212,7 +220,25 @@ export class CollaborationTool {
         }
         case "post_team_message": {
           if (instance === null) throw new Error("TEAM_MEMBER: Conversation is not in a team.");
-          const { continueWork, ...parsed } = postSchema.parse(args);
+          const { continueWork, modelId, providerId, reasoning, ...parsed } = postSchema.parse(args);
+          const modelOverride = extractDelegationModelOverride({ modelId, providerId, reasoning });
+          if (modelOverride !== undefined) {
+            if (parsed.intent !== "request") {
+              throw new Error("Specifying model or reasoning in post_team_message requires intent=\"request\".");
+            }
+            const targetIds = parsed.allMembers
+              ? store.members(instance.id)
+                  .filter(member => !member.isArchived && member.conversationId !== conversation.id)
+                  .map(member => member.conversationId)
+              : [...new Set(parsed.recipientConversationIds ?? [])].filter(id => id !== conversation.id);
+            if (targetIds.length === 0) {
+              throw new Error("Specifying model or reasoning in post_team_message requires at least one target member.");
+            }
+            if (input.onModelOverride === undefined) {
+              throw new Error("Model override is not available in this context.");
+            }
+            input.onModelOverride(targetIds, modelOverride);
+          }
           result = input.post({ ...parsed, taskContextId: parsed.taskContextId ?? store.runTasks(input.runId)[0]?.id ?? null,
             teamInstanceId: instance.id, requestId }); input.changed();
           return Promise.resolve({ kind: "completed", content: JSON.stringify({ ok: true, value: result, turnComplete: continueWork !== true }), isError: false });

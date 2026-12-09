@@ -1,7 +1,7 @@
 import { isImageGenerationModel, type ConversationAttachment, type ModelRuntimeStatus } from "@agent/protocol";
 import { z } from "zod";
-import type { ModelConfiguration, ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import type { ModelConfiguration, ModelToolDefinition } from "@agent/core";
+import { modelToolParameters, parseToolArguments } from "@agent/core";
 import { ImageGenerationAdapter, ImageGenerationError, type GeneratedImage } from "../model/image-generation-adapter.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";

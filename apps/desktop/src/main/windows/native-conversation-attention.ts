@@ -1,15 +1,24 @@
 import { app, nativeImage, Notification, type BrowserWindow } from "electron";
-import { IPC_CHANNELS } from "@agent/protocol";
+import { IPC_CHANNELS, type ComputerAccessRequest } from "@agent/protocol";
 import type { AgentDatabase } from "../storage/agent-database.js";
-import { reportMainError, toMainAgentError } from "../errors/agent-error.js";
+import { reportMainError, toMainAgentError } from "@agent/core";
+import { resolveExistingAppIconPath } from "./app-icon.js";
 import { ConversationAttention, subscribeConversationAttention } from "./conversation-attention.js";
 import { unreadBadgePng } from "./unread-badge.js";
 
-export function attachNativeConversationAttention(window: BrowserWindow, database: AgentDatabase): () => void {
+export function attachNativeConversationAttention(
+  window: BrowserWindow,
+  database: AgentDatabase,
+  computerAccess?: { list(): ComputerAccessRequest[] },
+): () => void {
   const notifications = new Set<Notification>();
   const onError = (error: unknown): void => reportMainError(toMainAgentError(error, { operation: "conversation.notification" }), error);
   const attention = new ConversationAttention({
-    conversations: () => database.listConversations(), questions: () => database.listUserQuestions(),
+    conversations: () => database.listConversationHierarchy(),
+    questions: () => database.listUserQuestions(),
+    computerAccessRequests: () => computerAccess?.list() ?? [],
+    awaitingApprovalConversationIds: () => database.listAwaitingApprovalConversationIds(),
+    unreadTeamInstanceIds: () => database.collaboration.listUnreadTeamInstanceIds(),
     result: (id, runId) => database.getConversationRunOutcome(id, runId)?.result ?? null,
     badge: (count) => {
       if (window.isDestroyed()) return;
@@ -18,7 +27,13 @@ export function attachNativeConversationAttention(window: BrowserWindow, databas
     },
     notify: (title, body, conversationId) => {
       if (!Notification.isSupported()) return;
-      const notification = new Notification({ title, body, silent: false });
+      const iconPath = resolveExistingAppIconPath("png");
+      const notification = new Notification({
+        title,
+        body,
+        silent: false,
+        ...(iconPath === null ? {} : { icon: iconPath }),
+      });
       notifications.add(notification);
       notification.once("click", () => {
         notifications.delete(notification);

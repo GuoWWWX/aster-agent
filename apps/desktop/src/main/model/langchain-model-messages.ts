@@ -1,8 +1,8 @@
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage, type ContentBlock } from "@langchain/core/messages";
-import type { CompleteTurnInput, ModelMessage } from "./model-contracts.js";
-import { modelImageAttachmentCaption } from "./model-contracts.js";
-import { isTextRuntimeContext, withLatestRuntimeContextAtTail } from "./model-runtime-context.js";
-import { parseToolArguments } from "./tool-arguments.js";
+import type { CompleteTurnInput, ModelMessage } from "@agent/core";
+import { modelImageAttachmentCaption } from "@agent/core";
+import { isTextRuntimeContext, permissionModeLabel, withLatestRuntimeContextAtTail } from "./model-runtime-context.js";
+import { parseToolArguments } from "@agent/core";
 import { matchingProviderState, providerReplayFields } from "./langchain-provider-replay.js";
 
 type HumanContent = string | Array<ContentBlock.Standard>;
@@ -112,35 +112,58 @@ function orderToolResultsBeforeInterleavedMessages(
   return ordered;
 }
 
+/**
+ * Batch size for retaining tool screenshots before evicting older captures from the prompt.
+ * Evicting in fixed epochs avoids rewriting earlier prompt prefix entries on every single capture.
+ */
+export const TOOL_SCREENSHOT_CACHE_EPOCH = 5;
+
 function withoutSupersededToolScreenshots(messages: readonly ModelMessage[]): ModelMessage[] {
-  const latestImageIndexes = new Map<string, number>();
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+  const indexesBySource = new Map<string, number[]>();
+  for (let index = 0; index < messages.length; index += 1) {
     for (const attachment of messages[index]?.attachments ?? []) {
-      if (attachment.kind === "image" && (attachment.source === "browser" || attachment.source === "computer") && !latestImageIndexes.has(attachment.source)) {
-        latestImageIndexes.set(attachment.source, index);
+      if (attachment.kind === "image" && (attachment.source === "browser" || attachment.source === "computer")) {
+        let list = indexesBySource.get(attachment.source);
+        if (list === undefined) {
+          list = [];
+          indexesBySource.set(attachment.source, list);
+        }
+        if (list.at(-1) !== index) list.push(index);
       }
     }
   }
-  if (latestImageIndexes.size === 0) return [...messages];
+  if (indexesBySource.size === 0) return [...messages];
+
+  const minRetainedIndexBySource = new Map<string, number>();
+  for (const [source, indexes] of indexesBySource.entries()) {
+    const epochStart = Math.floor((indexes.length - 1) / TOOL_SCREENSHOT_CACHE_EPOCH) * TOOL_SCREENSHOT_CACHE_EPOCH;
+    const minRetainedIndex = indexes[epochStart];
+    if (minRetainedIndex !== undefined) {
+      minRetainedIndexBySource.set(source, minRetainedIndex);
+    }
+  }
+
   return messages.map((message, messageIndex) => {
-    return {
-      ...message,
-      attachments: message.attachments.map((attachment) => {
-        if (attachment.kind !== "image" || messageIndex >= (latestImageIndexes.get(attachment.source) ?? -1)) return attachment;
-        return {
-          content: `[Earlier ${attachment.source} screenshot superseded by a newer capture]\n${modelImageAttachmentCaption(attachment)}`,
-          contextTokens: attachment.contextTokens,
-          id: attachment.id,
-          kind: "text" as const,
-          mimeType: attachment.mimeType,
-          name: attachment.name,
-          projectPath: attachment.projectPath,
-          readState: attachment.readState,
-          source: attachment.source,
-          truncated: attachment.truncated,
-        };
-      }),
-    };
+    let changed = false;
+    const attachments = message.attachments.map((attachment) => {
+      if (attachment.kind !== "image") return attachment;
+      const minRetainedIndex = minRetainedIndexBySource.get(attachment.source);
+      if (minRetainedIndex === undefined || messageIndex >= minRetainedIndex) return attachment;
+      changed = true;
+      return {
+        content: `[Earlier ${attachment.source} screenshot superseded by a newer capture]\n${modelImageAttachmentCaption(attachment)}`,
+        contextTokens: attachment.contextTokens,
+        id: attachment.id,
+        kind: "text" as const,
+        mimeType: attachment.mimeType,
+        name: attachment.name,
+        projectPath: attachment.projectPath,
+        readState: attachment.readState,
+        source: attachment.source,
+        truncated: attachment.truncated,
+      };
+    });
+    return changed ? { ...message, attachments } : message;
   });
 }
 
@@ -148,7 +171,20 @@ export function toLangChainMessages(
   messages: readonly ModelMessage[],
   input: CompleteTurnInput,
 ): BaseMessage[] {
-  const boundedMessages = withoutSupersededToolScreenshots(withLatestRuntimeContextAtTail(messages));
+  const withPermission = input.permissionMode === undefined
+    ? messages
+    : [
+        ...messages,
+        {
+          attachments: [],
+          content: `Permission mode selected for this task: ${permissionModeLabel(input.permissionMode)}.`,
+          role: "user" as const,
+          runtimeContext: "permission" as const,
+          toolCallId: null,
+          toolCalls: [],
+        },
+      ];
+  const boundedMessages = withoutSupersededToolScreenshots(withLatestRuntimeContextAtTail(withPermission));
   const orderedMessages = input.configuration.apiFormat === "openai-chat-completions"
     || input.configuration.apiFormat === "openai-responses"
     ? orderToolResultsBeforeInterleavedMessages(boundedMessages)

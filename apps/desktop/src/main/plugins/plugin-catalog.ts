@@ -11,172 +11,87 @@ import {
 import path from "node:path";
 
 import {
-  pluginCommandContributionSchema,
-  pluginFileViewerContributionSchema,
+  findBuiltinThemeContribution,
   pluginSourceSchema,
-  pluginTargetSurfaceSchema,
   pluginThemeContributionSchema,
-  pluginToolRendererContributionSchema,
-  pluginTrustTierSchema,
-  pluginWorkspaceTabContributionSchema,
+  type McpServerConfiguration,
+  type PluginConfigField,
+  type PluginConfigValues,
+  type PluginDetail,
+  type PluginPermission,
+  type PluginRuntimeToolSummary,
+  type PluginScreenshotContribution,
   type PluginSource,
   type PluginThemeContribution,
   type PluginTrustTier,
+  type PluginUiContributions,
+  type PluginUiEntryContent,
 } from "@agent/protocol";
 import { z } from "zod";
 
+import { isPathInsideRoot } from "@agent/core";
 import { SettingsJsoncFile } from "../settings/settings-jsonc-file.js";
+import type { EnabledCodePluginSpec } from "./code-plugin-runtime.js";
+import {
+  readPluginMcpServersFromPath,
+  type PluginMcpServerEntry,
+} from "./mcp-tool-runtime.js";
+import {
+  readPluginDetailAssets,
+  readPluginUiEntryHtml,
+  resolveMergedPluginConfig,
+  validatePluginConfigUpdate,
+} from "./plugin-detail-reader.js";
+import {
+  BUILTIN_CAPABILITY_PLUGINS,
+  MAX_PLUGIN_COUNT,
+  builtinPluginHash,
+  canonicalJson,
+  defaultGrantedPermissionsForTier,
+  normalizeManifest,
+  normalizePermissions,
+  pluginManifestSchema,
+  pluginSettingListSchema,
+  type NormalizedManifest,
+  type PluginManifest,
+} from "./plugin-manifest-parser.js";
+
+export { pluginManifestSchema, type PluginManifest };
 
 type SqliteModule = typeof import("node:sqlite");
 const requireNodeBuiltin = createRequire(__filename);
 const { DatabaseSync } = requireNodeBuiltin("node:sqlite") as SqliteModule;
 
 const PLUGIN_MANIFEST_FILE = "plugin.json";
-const MAX_PLUGIN_COUNT = 200;
-
-interface BuiltinPluginDefinition {
-  readonly author: string;
-  readonly description: string;
-  readonly id: string;
-  readonly keywords: readonly string[];
-  readonly name: string;
-  readonly version: string;
-}
-
-const BUILTIN_CAPABILITY_PLUGINS: readonly BuiltinPluginDefinition[] = [
-  {
-    author: "Aster 官方",
-    description: "支持 Word (.docx)、Excel (.xlsx)、PowerPoint (.pptx) 在右侧工作区侧边栏直接渲染查看，并为 AI 提供结构化读写与合并编辑工具。",
-    id: "builtin.office",
-    keywords: ["office", "word", "docx", "excel", "xlsx", "ppt", "pptx", "文档", "侧边预览", "读写编辑"],
-    name: "Office 文档套件（Word / Excel / PPT）",
-    version: "1.0.0",
-  },
-  {
-    author: "Aster 官方",
-    description: "内置安全浏览器引擎与网页交互工具，支持在工作区标签页打开网页、读取结构、点击填表与截图检查。",
-    id: "builtin.browser",
-    keywords: ["browser", "web", "浏览器", "网页控制"],
-    name: "托管浏览器控制",
-    version: "1.0.0",
-  },
-  {
-    author: "Aster 官方",
-    description: "受应用授权矩阵约束的本机桌面控制与屏幕感知插件，可在授权范围内查看窗口并执行键鼠操作。",
-    id: "builtin.computer-use",
-    keywords: ["computer", "desktop", "桌面控制", "电脑控制"],
-    name: "桌面控制",
-    version: "1.0.0",
-  },
-  {
-    author: "Aster 官方",
-    description: "为 AI 提供应用内置功能、设置路径、快捷键与插件索引查询工具，让产品答疑更准确。",
-    id: "builtin.app-manual",
-    keywords: ["manual", "help", "手册", "指南"],
-    name: "应用使用手册",
-    version: "1.0.0",
-  },
-];
-
-function builtinPluginHash(definition: BuiltinPluginDefinition): string {
-  return createHash("sha256")
-    .update(`${definition.id}:${definition.version}:${definition.name}`)
-    .digest("hex");
-}
 const MAX_PLUGIN_FILES = 500;
 const MAX_PLUGIN_BYTES = 50 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 128 * 1024;
-
-const pluginIdSchema = z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u);
-
-const relativeContributionPathSchema = z.string()
-  .trim()
-  .min(1)
-  .max(240)
-  .refine((value) => !path.isAbsolute(value), "Plugin contribution path must be relative.")
-  .refine(
-    (value) => value.split(/[\\/]/u).every((segment) => segment !== "" && segment !== "." && segment !== ".."),
-    "Plugin contribution path contains an unsafe segment.",
-  );
-
-const v1PluginManifestSchema = z.object({
-  description: z.string().trim().min(1).max(400).optional(),
-  id: pluginIdSchema,
-  manifestVersion: z.literal(1),
-  mcp: z.array(relativeContributionPathSchema).max(64).default([]),
-  name: z.string().trim().min(1).max(160),
-  skills: z.array(relativeContributionPathSchema).max(64).default([]),
-  templates: z.array(relativeContributionPathSchema).max(64).default([]),
-  trustTier: pluginTrustTierSchema.optional(),
-  version: z.string().trim().min(1).max(80),
-}).strict();
-
-const v2PluginContributionsSchema = z.object({
-  commands: z.array(pluginCommandContributionSchema).optional(),
-  fileViewers: z.array(pluginFileViewerContributionSchema).optional(),
-  mcp: z.array(relativeContributionPathSchema).max(64).optional(),
-  mcpServers: z.array(relativeContributionPathSchema).max(64).optional(),
-  skills: z.array(relativeContributionPathSchema).max(64).optional(),
-  templates: z.array(relativeContributionPathSchema).max(64).optional(),
-  themes: z.array(z.union([pluginThemeContributionSchema, relativeContributionPathSchema])).max(32).optional(),
-  toolRenderers: z.array(pluginToolRendererContributionSchema).optional(),
-  tools: z.array(z.string().trim().min(1).max(120)).optional(),
-  workspaceTabs: z.array(pluginWorkspaceTabContributionSchema).optional(),
-}).strict();
-
-const v2PluginManifestSchema = z.object({
-  author: z.string().trim().min(1).max(120).optional(),
-  contributions: v2PluginContributionsSchema,
-  description: z.string().trim().min(1).max(400).optional(),
-  homepage: z.string().trim().url().max(400).optional(),
-  id: pluginIdSchema,
-  keywords: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
-  manifestVersion: z.literal(2).optional(),
-  name: z.string().trim().min(1).max(160),
-  repository: z.string().trim().min(1).max(300).optional(),
-  targets: z.array(pluginTargetSurfaceSchema).min(1).optional(),
-  trustTier: pluginTrustTierSchema.optional(),
-  version: z.string().trim().min(1).max(80),
-}).strict();
-
-export const pluginManifestSchema = z.union([v1PluginManifestSchema, v2PluginManifestSchema]);
-
-export type PluginManifest = z.infer<typeof pluginManifestSchema>;
-
 const PLUGIN_SOURCE_METADATA_FILE = ".aster-plugin-source.json";
-
-type NormalizedManifest = {
-  author?: string;
-  description?: string;
-  homepage?: string;
-  id: string;
-  inlineThemes: PluginThemeContribution[];
-  keywords?: string[];
-  manifestVersion: 1 | 2;
-  mcp: string[];
-  name: string;
-  repository?: string;
-  skills: string[];
-  templates: string[];
-  themePaths: string[];
-  trustTier: PluginTrustTier;
-  version: string;
-};
 
 export type PluginCatalogRecord = {
   author?: string;
+  configSchema: PluginConfigField[];
   contentHash: string;
   description?: string;
   enabled: boolean;
+  grantedPermissions: PluginPermission[];
+  hasConfigSchema: boolean;
+  hasMainEntry: boolean;
   homepage?: string;
   id: string;
   keywords?: string[];
+  mainEntry?: string;
+  mainPath?: string;
   manifestJson: string;
   mcpCount: number;
   mcpPaths: string[];
+  mcpServers: McpServerConfiguration[];
   name: string;
+  readmeRelativePath?: string;
   repository?: string;
+  requestedPermissions: PluginPermission[];
   rootPath: string;
+  screenshots: PluginScreenshotContribution[];
   skillCount: number;
   skillDirectories: string[];
   source: PluginSource;
@@ -184,6 +99,7 @@ export type PluginCatalogRecord = {
   themeCount: number;
   themes: PluginThemeContribution[];
   trustTier: PluginTrustTier;
+  uiContributions?: PluginUiContributions;
   updatedAt: string;
   version: string;
 };
@@ -198,86 +114,7 @@ export type PluginCatalogSynchronization = {
   rejected: PluginCatalogRejection[];
 };
 
-type DiscoveredPlugin = Omit<PluginCatalogRecord, "enabled" | "updatedAt">;
-
-const pluginSettingListSchema = z.array(z.object({
-  enabled: z.boolean(),
-  id: pluginIdSchema,
-}).strict()).max(MAX_PLUGIN_COUNT).superRefine((plugins, context) => {
-  const ids = new Set<string>();
-  plugins.forEach((plugin, index) => {
-    if (ids.has(plugin.id)) {
-      context.addIssue({ code: "custom", message: "Duplicate Plugin id.", path: [index, "id"] });
-    }
-    ids.add(plugin.id);
-  });
-});
-
-function isPathInside(rootPath: string, candidatePath: string): boolean {
-  const relative = path.relative(rootPath, candidatePath);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
-function normalizeManifest(parsed: PluginManifest): NormalizedManifest {
-  if ("manifestVersion" in parsed && parsed.manifestVersion === 1) {
-    return {
-      ...(parsed.description === undefined ? {} : { description: parsed.description }),
-      id: parsed.id,
-      inlineThemes: [],
-      manifestVersion: 1,
-      mcp: [...new Set(parsed.mcp)],
-      name: parsed.name,
-      skills: [...new Set(parsed.skills)],
-      templates: [...new Set(parsed.templates)],
-      themePaths: [],
-      trustTier: parsed.trustTier ?? "local",
-      version: parsed.version,
-    };
-  }
-  const mcp = [...new Set([...(parsed.contributions.mcp ?? []), ...(parsed.contributions.mcpServers ?? [])])];
-  const inlineThemes: PluginThemeContribution[] = [];
-  const themePaths: string[] = [];
-  for (const themeEntry of parsed.contributions.themes ?? []) {
-    if (typeof themeEntry === "string") themePaths.push(themeEntry);
-    else inlineThemes.push(themeEntry);
-  }
-  return {
-    ...(parsed.author === undefined ? {} : { author: parsed.author }),
-    ...(parsed.description === undefined ? {} : { description: parsed.description }),
-    ...(parsed.homepage === undefined ? {} : { homepage: parsed.homepage }),
-    id: parsed.id,
-    inlineThemes,
-    ...(parsed.keywords === undefined ? {} : { keywords: [...new Set(parsed.keywords)] }),
-    manifestVersion: 2,
-    mcp,
-    name: parsed.name,
-    ...(parsed.repository === undefined ? {} : { repository: parsed.repository }),
-    skills: [...new Set(parsed.contributions.skills ?? [])],
-    templates: [...new Set(parsed.contributions.templates ?? [])],
-    themePaths: [...new Set(themePaths)],
-    trustTier: parsed.trustTier ?? "local",
-    version: parsed.version,
-  };
-}
-
-function canonicalJson(value: NormalizedManifest): string {
-  return JSON.stringify({
-    ...(value.author === undefined ? {} : { author: value.author }),
-    ...(value.description === undefined ? {} : { description: value.description }),
-    ...(value.homepage === undefined ? {} : { homepage: value.homepage }),
-    id: value.id,
-    ...(value.keywords === undefined ? {} : { keywords: value.keywords }),
-    manifestVersion: value.manifestVersion,
-    mcp: value.mcp,
-    name: value.name,
-    ...(value.repository === undefined ? {} : { repository: value.repository }),
-    skills: value.skills,
-    templates: value.templates,
-    themeCount: value.inlineThemes.length + value.themePaths.length,
-    trustTier: value.trustTier,
-    version: value.version,
-  });
-}
+type DiscoveredPlugin = Omit<PluginCatalogRecord, "enabled" | "grantedPermissions" | "updatedAt">;
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown Plugin validation error.";
@@ -332,16 +169,22 @@ export class PluginCatalog {
       }
     }
 
-    const enabledById = new Map(this.getPluginSettings().map((plugin) => [
-      plugin.id,
-      plugin.enabled,
-    ]));
+    const savedSettings = new Map(this.getPluginSettings().map((plugin) => [plugin.id, plugin]));
     const updatedAt = new Date().toISOString();
-    this.plugins = plugins.map((plugin) => ({
-      ...plugin,
-      enabled: enabledById.get(plugin.id) ?? true,
-      updatedAt,
-    })).sort((left, right) => left.name.localeCompare(
+    this.plugins = plugins.map((plugin) => {
+      const saved = savedSettings.get(plugin.id);
+      const requestedSet = new Set(plugin.requestedPermissions);
+      const grantedPermissions =
+        saved?.grantedPermissions !== undefined
+          ? normalizePermissions(saved.grantedPermissions.filter((perm) => requestedSet.has(perm)))
+          : defaultGrantedPermissionsForTier(plugin.trustTier, plugin.requestedPermissions);
+      return {
+        ...plugin,
+        enabled: saved?.enabled ?? true,
+        grantedPermissions,
+        updatedAt,
+      };
+    }).sort((left, right) => left.name.localeCompare(
       right.name,
       undefined,
       { sensitivity: "base" },
@@ -366,37 +209,51 @@ export class PluginCatalog {
     return entry?.enabled ?? true;
   }
 
+  public isInstalledEnabled(pluginId: string): boolean {
+    return this.plugins.some((plugin) => plugin.id === pluginId && plugin.enabled);
+  }
+
   public listBuiltinPlugins(): PluginCatalogRecord[] {
-    return BUILTIN_CAPABILITY_PLUGINS.map((definition) => ({
-      author: definition.author,
-      contentHash: builtinPluginHash(definition),
-      description: definition.description,
-      enabled: this.isBuiltinEnabled(definition.id),
-      id: definition.id,
-      keywords: [...definition.keywords],
-      manifestJson: JSON.stringify({
+    return BUILTIN_CAPABILITY_PLUGINS.map((definition) => {
+      const permissions = [...definition.requestedPermissions];
+      return {
         author: definition.author,
+        configSchema: [...(definition.configSchema ?? [])],
+        contentHash: builtinPluginHash(definition),
         description: definition.description,
+        enabled: this.isBuiltinEnabled(definition.id),
+        grantedPermissions: permissions,
+        hasConfigSchema: (definition.configSchema?.length ?? 0) > 0,
+        hasMainEntry: false,
         id: definition.id,
-        manifestVersion: 2,
+        keywords: [...definition.keywords],
+        manifestJson: JSON.stringify({
+          author: definition.author,
+          description: definition.description,
+          id: definition.id,
+          manifestVersion: 2,
+          name: definition.name,
+          trustTier: "builtin",
+          version: definition.version,
+        }),
+        mcpCount: 0,
+        mcpPaths: [],
+        mcpServers: [],
         name: definition.name,
+        requestedPermissions: [...permissions],
+        rootPath: "",
+        screenshots: [],
+        skillCount: 0,
+        skillDirectories: [],
+        source: { kind: "local" },
+        templateCount: 0,
+        themeCount: 0,
+        themes: [],
         trustTier: "builtin",
+        updatedAt: this.builtinUpdatedAt,
         version: definition.version,
-      }),
-      mcpCount: 0,
-      mcpPaths: [],
-      name: definition.name,
-      rootPath: "",
-      skillCount: 0,
-      skillDirectories: [],
-      source: { kind: "local" },
-      templateCount: 0,
-      themeCount: 0,
-      themes: [],
-      trustTier: "builtin",
-      updatedAt: this.builtinUpdatedAt,
-      version: definition.version,
-    }));
+      };
+    });
   }
 
   public listAll(): PluginCatalogRecord[] {
@@ -404,15 +261,180 @@ export class PluginCatalog {
   }
 
   public listEnabledThemes(): PluginThemeContribution[] {
-    return this.plugins.flatMap((plugin) => (plugin.enabled ? plugin.themes : []));
+    return this.plugins.flatMap((plugin) =>
+      plugin.enabled && plugin.grantedPermissions.includes("themes") ? plugin.themes : [],
+    );
+  }
+
+  public resolveEnabledTheme(themeId: string): PluginThemeContribution | null {
+    const normalized = themeId.trim();
+    if (normalized.length === 0) return null;
+    let bareMatch: PluginThemeContribution | null = null;
+    for (const plugin of this.plugins) {
+      if (!plugin.enabled || !plugin.grantedPermissions.includes("themes")) continue;
+      for (const theme of plugin.themes) {
+        if (`${plugin.id}:${theme.id}` === normalized) {
+          return theme;
+        }
+        if (bareMatch === null && theme.id === normalized) {
+          bareMatch = theme;
+        }
+      }
+    }
+    return bareMatch ?? findBuiltinThemeContribution(normalized);
   }
 
   public listEnabledSkillDirectories(): string[] {
-    return this.plugins.flatMap((plugin) => (plugin.enabled ? plugin.skillDirectories : []));
+    return this.plugins.flatMap((plugin) =>
+      plugin.enabled && plugin.grantedPermissions.includes("skills") ? plugin.skillDirectories : [],
+    );
   }
 
   public listEnabledMcpPaths(): string[] {
-    return this.plugins.flatMap((plugin) => (plugin.enabled ? plugin.mcpPaths : []));
+    return this.plugins.flatMap((plugin) =>
+      plugin.enabled
+      && (plugin.grantedPermissions.includes("mcp:stdio")
+        || plugin.grantedPermissions.includes("mcp:http"))
+        ? plugin.mcpPaths
+        : [],
+    );
+  }
+
+  public listEnabledMcpServerEntries(): readonly PluginMcpServerEntry[] {
+    const entries: PluginMcpServerEntry[] = [];
+    for (const plugin of this.plugins) {
+      if (!plugin.enabled) continue;
+      const canStdio = plugin.grantedPermissions.includes("mcp:stdio");
+      const canHttp = plugin.grantedPermissions.includes("mcp:http");
+      if (!canStdio && !canHttp) continue;
+      for (const server of plugin.mcpServers) {
+        const permitted = server.transport === "stdio" ? canStdio : canHttp;
+        if (!permitted) continue;
+        entries.push({
+          pluginId: plugin.id,
+          server: structuredClone(server),
+          trustTier: plugin.trustTier,
+        });
+      }
+    }
+    return entries;
+  }
+
+  public listEnabledCodePlugins(): readonly EnabledCodePluginSpec[] {
+    const enabledPlugins: EnabledCodePluginSpec[] = [];
+    for (const plugin of this.plugins) {
+      if (!plugin.enabled || plugin.mainPath === undefined) continue;
+      if (!plugin.grantedPermissions.includes("code:tools")) continue;
+      enabledPlugins.push({
+        config: this.getConfig(plugin.id),
+        contentHash: plugin.contentHash,
+        mainPath: plugin.mainPath,
+        name: plugin.name,
+        pluginId: plugin.id,
+        rootPath: plugin.rootPath,
+        trustTier: plugin.trustTier,
+      });
+    }
+    return enabledPlugins;
+  }
+
+  public getConfig(pluginId: string): PluginConfigValues {
+    const plugin = this.findPluginRecord(pluginId);
+    const saved = this.getPluginSettings().find((candidate) => candidate.id === pluginId)?.config;
+    return resolveMergedPluginConfig(plugin?.configSchema ?? [], saved);
+  }
+
+  public setConfig(pluginId: string, config: PluginConfigValues): PluginConfigValues {
+    const diskPlugin = this.plugins.find((candidate) => candidate.id === pluginId);
+    const pluginRecord = diskPlugin ?? this.findPluginRecord(pluginId);
+    if (pluginRecord === undefined) {
+      throw new Error("未找到可配置的扩展插件。");
+    }
+    const validated = validatePluginConfigUpdate(pluginRecord.configSchema, config);
+    const settings = this.getPluginSettings();
+    const nextSettings = settings.some((candidate) => candidate.id === pluginId)
+      ? settings.map((candidate) => (candidate.id === pluginId
+          ? { ...candidate, config: validated, enabled: pluginRecord.enabled }
+          : candidate))
+      : [...settings, { config: validated, enabled: pluginRecord.enabled, id: pluginId }];
+    this.settings.write("plugins", pluginSettingListSchema, nextSettings);
+    if (diskPlugin !== undefined) {
+      diskPlugin.updatedAt = new Date().toISOString();
+    } else {
+      this.builtinUpdatedAt = new Date().toISOString();
+    }
+    this.notifyChanged();
+    return resolveMergedPluginConfig(pluginRecord.configSchema, validated);
+  }
+
+  public async getPluginDetail(
+    pluginId: string,
+    runtimeStatus?: { error?: string; tools: readonly PluginRuntimeToolSummary[] },
+  ): Promise<PluginDetail> {
+    const plugin = this.findPluginRecord(pluginId);
+    if (plugin === undefined) {
+      throw new Error("Plugin was not found.");
+    }
+    return readPluginDetailAssets({
+      configSchema: plugin.configSchema,
+      configValues: this.getConfig(pluginId),
+      hasMainEntry: plugin.hasMainEntry,
+      ...(plugin.mainEntry === undefined ? {} : { mainEntry: plugin.mainEntry }),
+      pluginId: plugin.id,
+      ...(plugin.readmeRelativePath === undefined ? {} : { readmeRelativePath: plugin.readmeRelativePath }),
+      rootPath: plugin.rootPath,
+      ...(runtimeStatus?.error === undefined ? {} : { runtimeError: runtimeStatus.error }),
+      runtimeTools: runtimeStatus?.tools ?? [],
+      screenshots: plugin.screenshots,
+    });
+  }
+
+  public async readPluginUiEntry(pluginId: string, entryPath: string): Promise<PluginUiEntryContent> {
+    const plugin = this.plugins.find((candidate) => candidate.id === pluginId);
+    if (plugin === undefined) {
+      throw new Error("Plugin was not found.");
+    }
+    return readPluginUiEntryHtml({
+      enabled: plugin.enabled,
+      entryPath,
+      grantedPermissions: plugin.grantedPermissions,
+      rootPath: plugin.rootPath,
+      ...(plugin.uiContributions === undefined ? {} : { uiContributions: plugin.uiContributions }),
+    });
+  }
+
+  private findPluginRecord(pluginId: string): PluginCatalogRecord | undefined {
+    return this.plugins.find((candidate) => candidate.id === pluginId)
+      ?? this.listBuiltinPlugins().find((candidate) => candidate.id === pluginId);
+  }
+
+  public setPermissions(
+    pluginId: string,
+    grantedPermissions: readonly PluginPermission[],
+  ): PluginCatalogRecord {
+    const isBuiltin = BUILTIN_CAPABILITY_PLUGINS.some((candidate) => candidate.id === pluginId);
+    if (isBuiltin) {
+      throw new Error("系统内置插件权限由应用权限矩阵统一管理。");
+    }
+    const diskPlugin = this.plugins.find((candidate) => candidate.id === pluginId);
+    if (diskPlugin === undefined) {
+      throw new Error("Plugin was not found.");
+    }
+    const requestedSet = new Set(diskPlugin.requestedPermissions);
+    const nextPermissions = normalizePermissions(
+      grantedPermissions.filter((permission) => requestedSet.has(permission)),
+    );
+    const settings = this.getPluginSettings();
+    const nextSettings = settings.some((candidate) => candidate.id === pluginId)
+      ? settings.map((candidate) => (candidate.id === pluginId
+          ? { ...candidate, enabled: diskPlugin.enabled, grantedPermissions: nextPermissions }
+          : candidate))
+      : [...settings, { enabled: diskPlugin.enabled, grantedPermissions: nextPermissions, id: pluginId }];
+    this.settings.write("plugins", pluginSettingListSchema, nextSettings);
+    diskPlugin.grantedPermissions = nextPermissions;
+    diskPlugin.updatedAt = new Date().toISOString();
+    this.notifyChanged();
+    return structuredClone(diskPlugin);
   }
 
   public setEnabled(pluginId: string, enabled: boolean): PluginCatalogRecord {
@@ -466,22 +488,39 @@ export class PluginCatalog {
     const manifestContent = await readFile(manifestPath, "utf8");
     if (manifestContent.includes("\0")) throw new Error("Plugin manifest must be UTF-8 text.");
     const rawManifest = pluginManifestSchema.parse(JSON.parse(manifestContent) as unknown);
-    const manifest = normalizeManifest(rawManifest);
-    const resolved = await this.resolveContributionPaths(rootPath, manifest);
+    const parsedManifest = normalizeManifest(rawManifest);
     const source = await this.readSourceMetadata(rootPath);
+    const effectiveTrustTier: PluginTrustTier =
+      source.kind === "github" || parsedManifest.trustTier === "community"
+        ? "community"
+        : "local";
+    const manifest: NormalizedManifest = {
+      ...parsedManifest,
+      trustTier: effectiveTrustTier,
+    };
+    const resolved = await this.resolveContributionPaths(rootPath, manifest);
     return {
       ...(manifest.author === undefined ? {} : { author: manifest.author }),
+      configSchema: manifest.configSchema,
       contentHash: await this.hashDirectory(rootPath),
       ...(manifest.description === undefined ? {} : { description: manifest.description }),
+      hasConfigSchema: manifest.configSchema.length > 0,
+      hasMainEntry: resolved.mainPath !== undefined,
       ...(manifest.homepage === undefined ? {} : { homepage: manifest.homepage }),
       id: manifest.id,
       ...(manifest.keywords === undefined ? {} : { keywords: manifest.keywords }),
+      ...(manifest.main === undefined ? {} : { mainEntry: manifest.main }),
+      ...(resolved.mainPath === undefined ? {} : { mainPath: resolved.mainPath }),
       manifestJson: canonicalJson(manifest),
       mcpCount: manifest.mcp.length,
       mcpPaths: resolved.mcpPaths,
+      mcpServers: resolved.mcpServers,
       name: manifest.name,
+      ...(manifest.readme === undefined ? {} : { readmeRelativePath: manifest.readme }),
       ...(manifest.repository === undefined ? {} : { repository: manifest.repository }),
+      requestedPermissions: resolved.requestedPermissions,
       rootPath,
+      screenshots: manifest.screenshots,
       skillCount: manifest.skills.length,
       skillDirectories: resolved.skillDirectories,
       source,
@@ -489,6 +528,7 @@ export class PluginCatalog {
       themeCount: resolved.themes.length,
       themes: resolved.themes,
       trustTier: manifest.trustTier,
+      ...(resolved.uiContributions === undefined ? {} : { uiContributions: resolved.uiContributions }),
       version: manifest.version,
     };
   }
@@ -510,7 +550,38 @@ export class PluginCatalog {
   private async resolveContributionPaths(
     rootPath: string,
     manifest: NormalizedManifest,
-  ): Promise<{ mcpPaths: string[]; skillDirectories: string[]; themes: PluginThemeContribution[] }> {
+  ): Promise<{
+    mainPath?: string;
+    mcpPaths: string[];
+    mcpServers: McpServerConfiguration[];
+    requestedPermissions: PluginPermission[];
+    skillDirectories: string[];
+    themes: PluginThemeContribution[];
+    uiContributions?: PluginUiContributions;
+  }> {
+    let mainPath: string | undefined;
+    if (manifest.main !== undefined) {
+      mainPath = await this.resolveSafeContribution(rootPath, manifest.main, "code_entry", "Plugin code entry");
+    }
+    const uiFileViewers = [];
+    for (const viewer of manifest.fileViewers) {
+      if (viewer.entry === undefined) continue;
+      await this.resolveSafeContribution(rootPath, viewer.entry, "html_entry", "Plugin file viewer entry");
+      uiFileViewers.push({ ...viewer, entry: viewer.entry });
+    }
+    const uiToolRenderers = [];
+    for (const renderer of manifest.toolRenderers) {
+      if (renderer.entry === undefined) continue;
+      await this.resolveSafeContribution(rootPath, renderer.entry, "html_entry", "Plugin tool renderer entry");
+      uiToolRenderers.push({ ...renderer, entry: renderer.entry });
+    }
+    const uiWorkspaceTabs = [];
+    for (const tab of manifest.workspaceTabs) {
+      if (tab.entry === undefined) continue;
+      await this.resolveSafeContribution(rootPath, tab.entry, "html_entry", "Plugin workspace tab entry");
+      uiWorkspaceTabs.push({ ...tab, entry: tab.entry });
+    }
+    const hasUiEntries = uiFileViewers.length > 0 || uiToolRenderers.length > 0 || uiWorkspaceTabs.length > 0;
     const skillDirectories: string[] = [];
     for (const contributionPath of manifest.skills) {
       const resolved = await this.resolveSafeContribution(rootPath, contributionPath, "directory", "Plugin skill contribution");
@@ -520,9 +591,11 @@ export class PluginCatalog {
       await this.resolveSafeContribution(rootPath, contributionPath, "directory", "Plugin template contribution");
     }
     const mcpPaths: string[] = [];
+    const mcpServers: McpServerConfiguration[] = [];
     for (const contributionPath of manifest.mcp) {
       const resolved = await this.resolveSafeContribution(rootPath, contributionPath, "directory_or_json", "Plugin MCP contribution");
       mcpPaths.push(resolved);
+      mcpServers.push(...readPluginMcpServersFromPath(resolved));
     }
     const themesById = new Map<string, PluginThemeContribution>();
     for (const theme of manifest.inlineThemes) {
@@ -538,17 +611,35 @@ export class PluginCatalog {
         themesById.set(theme.id, theme);
       }
     }
-    return { mcpPaths, skillDirectories, themes: [...themesById.values()] };
+    const themes = [...themesById.values()];
+    const requested = new Set<PluginPermission>(manifest.declaredPermissions);
+    if (mainPath !== undefined) requested.add("code:tools");
+    if (themes.length > 0) requested.add("themes");
+    if (skillDirectories.length > 0) requested.add("skills");
+    if (manifest.templates.length > 0) requested.add("templates");
+    for (const server of mcpServers) {
+      if (server.transport === "stdio") requested.add("mcp:stdio");
+      else requested.add("mcp:http");
+    }
+    return {
+      ...(mainPath === undefined ? {} : { mainPath }),
+      mcpPaths,
+      mcpServers,
+      requestedPermissions: normalizePermissions(requested),
+      skillDirectories,
+      themes,
+      ...(hasUiEntries ? { uiContributions: { fileViewers: uiFileViewers, toolRenderers: uiToolRenderers, workspaceTabs: uiWorkspaceTabs } } : {}),
+    };
   }
 
   private async resolveSafeContribution(
     rootPath: string,
     relativePath: string,
-    kind: "directory" | "directory_or_json" | "json_only",
+    kind: "directory" | "directory_or_json" | "json_only" | "code_entry" | "html_entry",
     description: string,
   ): Promise<string> {
     const candidatePath = path.resolve(rootPath, relativePath);
-    if (!isPathInside(rootPath, candidatePath)) {
+    if (!isPathInsideRoot(rootPath, candidatePath)) {
       throw new Error("Plugin contribution resolves outside the package.");
     }
     const stats = await lstat(candidatePath);
@@ -556,14 +647,21 @@ export class PluginCatalog {
       throw new Error(`${description} cannot be a symbolic link.`);
     }
     const canonical = path.resolve(await realpath(candidatePath));
-    if (!isPathInside(rootPath, canonical)) {
+    if (!isPathInsideRoot(rootPath, canonical)) {
       throw new Error("Plugin contribution resolves outside the package.");
     }
-    if (kind !== "json_only" && stats.isDirectory()) return canonical;
-    if ((kind === "directory_or_json" || kind === "json_only") && stats.isFile() && relativePath.toLocaleLowerCase().endsWith(".json")) {
+    if ((kind === "directory" || kind === "directory_or_json") && stats.isDirectory()) return canonical;
+    const lower = relativePath.toLocaleLowerCase();
+    if ((kind === "directory_or_json" || kind === "json_only") && stats.isFile() && lower.endsWith(".json")) {
       return canonical;
     }
-    throw new Error(`${description} must be a regular ${kind === "directory" ? "directory" : kind === "json_only" ? "JSON file" : "directory or JSON file"}.`);
+    if (kind === "code_entry" && stats.isFile() && (lower.endsWith(".mjs") || lower.endsWith(".js") || lower.endsWith(".cjs"))) {
+      return canonical;
+    }
+    if (kind === "html_entry" && stats.isFile() && (lower.endsWith(".html") || lower.endsWith(".htm"))) {
+      return canonical;
+    }
+    throw new Error(`${description} has an unexpected file or directory type.`);
   }
 
   private async hashDirectory(rootPath: string): Promise<string> {

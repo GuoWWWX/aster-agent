@@ -16,6 +16,7 @@ vi.mock("electron", () => ({
 
 import { ChatGptPlanAuth, verifyChatGptIdentity } from "./chatgpt-plan-auth.js";
 import { ChatGptPlanStore } from "./chatgpt-plan-store.js";
+import { ModelRequestError } from "@agent/core";
 import { ModelCredentialStore } from "./model-credential-store.js";
 import { SettingsJsoncFile } from "../settings/settings-jsonc-file.js";
 
@@ -187,6 +188,205 @@ describe("ChatGPT plan authorization", () => {
     await expect(credentials.testModelConnection(connection.providerId, "gpt-image-1"))
       .rejects.toThrow(/账号授权.*不支持/u);
     expect(discover).not.toHaveBeenCalled();
+  });
+
+  it("throws a non-retryable ModelRequestError when a ChatGPT account is disconnected", async () => {
+    const { auth } = await fixture();
+    const error = await auth.getAccessToken("00000000-0000-4000-8000-000000000099")
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ModelRequestError);
+    expect(error).toMatchObject({
+      message: "ChatGPT 账号未连接，请重新授权。",
+      retryable: false,
+      status: 401,
+    });
+  });
+
+  it("aborts awaiting an in-flight token refresh without breaking other callers", async () => {
+    const { auth, request, advance } = await fixture();
+    const connection = await auth.signIn();
+    advance(3_600_000);
+    let finish!: (response: Response) => void;
+    request.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+
+    const controller = new AbortController();
+    const abortedCall = auth.getAccessToken(connection.providerId, controller.signal);
+    const healthyCall = auth.getAccessToken(connection.providerId);
+    controller.abort(new DOMException("Run cancelled", "AbortError"));
+
+    await expect(abortedCall).rejects.toMatchObject({ name: "AbortError" });
+    finish(Response.json({
+      access_token: "fresh-access-secret",
+      refresh_token: "rotated-refresh-secret",
+      token_type: "Bearer",
+      expires_in: 3600,
+    }));
+    await expect(healthyCall).resolves.toBe("fresh-access-secret");
+  });
+
+  it("supports connecting multiple distinct ChatGPT accounts with prompt=login and dynamic registration", async () => {
+    const { auth, openExternal, verifyIdentity } = await fixture();
+    const first = await auth.signIn();
+    expect(first.email).toBe("user@example.test");
+
+    openExternal.mockImplementationOnce(async (url: string) => {
+      const authorization = new URL(url);
+      expect(authorization.searchParams.get("client_id")).toBe("dynamic_agent_client");
+      expect(authorization.searchParams.get("agent_name_hint")).toBe("Aster");
+      expect(authorization.searchParams.get("prompt")).toBe("login");
+      const callback = new URL(authorization.searchParams.get("redirect_uri")!);
+      callback.searchParams.set("state", authorization.searchParams.get("state")!);
+      callback.searchParams.set("client_id", "oaiapp_issued");
+      callback.searchParams.set("code", "one-time-code");
+      expect((await fetch(callback)).ok).toBe(true);
+    });
+    verifyIdentity.mockResolvedValueOnce({ subject: "user-2", email: "second@example.test" });
+
+    const second = await auth.signIn();
+    expect(second.providerId).not.toBe(first.providerId);
+    expect(second.email).toBe("second@example.test");
+    expect(auth.listConnections()).toEqual([
+      { providerId: first.providerId, label: "ChatGPT 1", email: "user@example.test", signedIn: true, connected: true },
+      { providerId: second.providerId, label: "ChatGPT 2", email: "second@example.test", signedIn: true, connected: true },
+    ]);
+  });
+
+  it("deduplicates by subject when adding an already-connected ChatGPT account", async () => {
+    const { auth, openExternal, verifyIdentity } = await fixture();
+    const first = await auth.signIn();
+
+    openExternal.mockImplementationOnce(async (url: string) => {
+      const authorization = new URL(url);
+      expect(authorization.searchParams.get("client_id")).toBe("dynamic_agent_client");
+      expect(authorization.searchParams.get("prompt")).toBe("login");
+      const callback = new URL(authorization.searchParams.get("redirect_uri")!);
+      callback.searchParams.set("state", authorization.searchParams.get("state")!);
+      callback.searchParams.set("client_id", "oaiapp_issued");
+      callback.searchParams.set("code", "one-time-code");
+      expect((await fetch(callback)).ok).toBe(true);
+    });
+    verifyIdentity.mockResolvedValueOnce({ subject: "user-1", email: "updated@example.test" });
+
+    const repeated = await auth.signIn();
+    expect(repeated.providerId).toBe(first.providerId);
+    expect(repeated.email).toBe("updated@example.test");
+    expect(auth.listConnections()).toEqual([
+      { providerId: first.providerId, label: "ChatGPT 1", email: "updated@example.test", signedIn: true, connected: true },
+    ]);
+  });
+
+  it("removes an account registration, revokes active tokens, cleans synced models, and reuses freed labels", async () => {
+    const { auth, directory, openExternal, request, verifyIdentity } = await fixture();
+    const completeNewCallback = async (url: string): Promise<void> => {
+      const authorization = new URL(url);
+      expect(authorization.searchParams.get("client_id")).toBe("dynamic_agent_client");
+      const callback = new URL(authorization.searchParams.get("redirect_uri")!);
+      callback.searchParams.set("state", authorization.searchParams.get("state")!);
+      callback.searchParams.set("client_id", "oaiapp_issued");
+      callback.searchParams.set("code", "one-time-code");
+      expect((await fetch(callback)).ok).toBe(true);
+    };
+
+    const first = await auth.signIn();
+    openExternal.mockImplementationOnce(completeNewCallback);
+    verifyIdentity.mockResolvedValueOnce({ subject: "user-2", email: "second@example.test" });
+    const second = await auth.signIn();
+    expect(second.providerId).not.toBe(first.providerId);
+
+    const credentials = new ModelCredentialStore(new SettingsJsoncFile(path.join(directory, "settings.jsonc")), undefined, auth);
+    vi.spyOn(auth, "listModels").mockResolvedValue([{ modelId: "example-model", displayName: "Example" }]);
+    await credentials.syncChatGptModels(first.providerId);
+    expect(credentials.getStatus().models.some((model) => model.providerId === first.providerId)).toBe(true);
+
+    request.mockImplementationOnce((url, init) => {
+      const target = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      expect(target).toContain("/api/accounts/oauth/revoke");
+      expect((init?.body as URLSearchParams).get("token")).toBe("refresh-secret");
+      return Promise.resolve(new Response(null, { status: 200 }));
+    });
+    await expect(credentials.removeChatGpt(first.providerId)).resolves.toBe(true);
+    expect(credentials.getStatus().models).toEqual([]);
+    expect(auth.listConnections().map((item) => item.label)).toEqual(["ChatGPT 2"]);
+
+    openExternal.mockImplementationOnce(completeNewCallback);
+    verifyIdentity.mockResolvedValueOnce({ subject: "user-3", email: "third@example.test" });
+    const third = await auth.signIn();
+    expect(auth.listConnections().find((item) => item.providerId === third.providerId)?.label).toBe("ChatGPT 1");
+  });
+
+  it("prunes orphaned chatgpt providers while preserving active ChatGPT and API-key providers", async () => {
+    const { auth, directory } = await fixture();
+    const active = await auth.signIn();
+    const settings = new SettingsJsoncFile(path.join(directory, "settings.jsonc"));
+    const credentials = new ModelCredentialStore(settings, undefined, auth);
+    const apiKeyProviderId = "00000000-0000-4000-8000-000000000101";
+    const orphanedProviderId = "00000000-0000-4000-8000-000000000102";
+
+    credentials.saveConfiguration({
+      apiFormat: "openai-chat-completions",
+      apiKey: "sk-test",
+      baseUrl: "https://api.example.test/v1",
+      providerId: apiKeyProviderId,
+      providerName: "API Key Provider",
+      models: [{ modelId: "deepseek-chat", displayName: "DeepSeek Chat", contextWindow: 128_000, reasoningOptions: [] }],
+    });
+    vi.spyOn(auth, "listModels").mockResolvedValue([{ modelId: "gpt-6.2-sol", displayName: "GPT-6.2 Sol" }]);
+    await credentials.syncChatGptModels(active.providerId);
+    credentials.saveConfiguration({
+      apiFormat: "openai-responses",
+      apiKey: "chatgpt-plan",
+      baseUrl: "https://api.openai.com/v1",
+      providerId: orphanedProviderId,
+      providerName: "ChatGPT 1 · stale@example.test",
+      models: [{ modelId: "gpt-6.1-sol", displayName: "GPT-6.1 Sol", contextWindow: 128_000, reasoningOptions: [] }],
+    }, "chatgpt");
+    credentials.setDefaultModel({ providerId: orphanedProviderId, modelId: "gpt-6.1-sol" });
+    credentials.setRecentSelection({ providerId: orphanedProviderId, modelId: "gpt-6.1-sol", reasoning: null });
+
+    expect(credentials.pruneOrphanedChatGptProviders()).toBe(true);
+    expect(credentials.pruneOrphanedChatGptProviders()).toBe(false);
+
+    const status = credentials.getStatus();
+    expect([...new Set(status.models.map((model) => model.providerId))]).toEqual([
+      apiKeyProviderId,
+      active.providerId,
+    ]);
+    expect(status.providerId).toBe(apiKeyProviderId);
+    expect(status.recentSelection).toBeNull();
+  });
+
+  it("preserves ChatGPT providers when storage decryption fails, then prunes orphaned entries on next sync", async () => {
+    const { auth, directory, openExternal } = await fixture();
+    const first = await auth.signIn();
+    const settings = new SettingsJsoncFile(path.join(directory, "settings.jsonc"));
+    const credentials = new ModelCredentialStore(settings, undefined, auth);
+    vi.spyOn(auth, "listModels").mockResolvedValue([{ modelId: "gpt-6.2-sol", displayName: "GPT-6.2 Sol" }]);
+    await credentials.syncChatGptModels(first.providerId);
+
+    const decryptSpy = vi.spyOn(safeStorage, "decryptString").mockImplementation(() => {
+      throw new Error("locked");
+    });
+    expect(credentials.pruneOrphanedChatGptProviders()).toBe(false);
+    expect(credentials.getStatus().models.map((model) => model.providerId)).toEqual([first.providerId]);
+    decryptSpy.mockRestore();
+
+    vi.spyOn(safeStorage, "decryptString").mockImplementationOnce(() => {
+      throw new Error("ciphertext");
+    });
+    openExternal.mockImplementationOnce(async (url: string) => {
+      const authorization = new URL(url);
+      expect(authorization.searchParams.get("client_id")).toBe("dynamic_agent_client");
+      const callback = new URL(authorization.searchParams.get("redirect_uri")!);
+      callback.searchParams.set("state", authorization.searchParams.get("state")!);
+      callback.searchParams.set("client_id", "oaiapp_issued");
+      callback.searchParams.set("code", "one-time-code");
+      expect((await fetch(callback)).ok).toBe(true);
+    });
+    const second = await auth.signIn();
+    expect(second.providerId).not.toBe(first.providerId);
+
+    await credentials.syncChatGptModels(second.providerId);
+    expect(credentials.getStatus().models.map((model) => model.providerId)).toEqual([second.providerId]);
   });
 });
 

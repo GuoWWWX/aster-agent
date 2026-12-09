@@ -1,44 +1,73 @@
-.plugin-card {
+.plugin-installed-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.plugin-installed-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  border-radius: var(--app-radius-xl);
+  border: 1px solid var(--settings-card-border, var(--app-border));
+  background: var(--settings-card-bg, var(--app-panel));
+  padding: 12px 15px;
+  box-shadow: var(--settings-card-shadow, var(--app-shadow-card));
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.plugin-installed-row:hover {
+  border-color: color-mix(in srgb, var(--app-accent) 36%, var(--app-border));
+  box-shadow: var(--settings-card-shadow-hover, var(--app-shadow-card-hover));
+  transform: translateY(-1px);
+}
+
+.plugin-installed-row:focus-within {
+  border-color: color-mix(in srgb, var(--app-accent) 44%, var(--app-border));
+}
+
+.plugin-marketplace-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 12px;
+}
+
+.plugin-market-card {
   position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   min-width: 0;
+  gap: 10px;
   overflow: hidden;
+  cursor: pointer;
   border-radius: var(--app-radius-xl);
   border: 1px solid var(--settings-card-border, var(--app-border));
   background: var(--settings-card-bg, var(--app-panel));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 10%, transparent),
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 6px 16px -10px rgba(0, 0, 0, 0.14);
+  padding: 14px 16px;
+  box-shadow: var(--settings-card-shadow, var(--app-shadow-card));
   transition: border-color 150ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
 
-.plugin-card:hover {
-  border-color: color-mix(in srgb, var(--app-accent) 34%, var(--app-border));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 14%, transparent),
-    0 4px 12px -4px rgba(0, 0, 0, 0.08),
-    0 12px 24px -12px rgba(0, 0, 0, 0.18);
+.plugin-market-card:hover {
+  border-color: color-mix(in srgb, var(--app-accent) 36%, var(--app-border));
+  box-shadow: var(--settings-card-shadow-hover, var(--app-shadow-card-hover));
   transform: translateY(-1px);
 }
 
-.plugin-card__body {
-  display: grid;
-  gap: 12px;
-  padding: 16px;
+.plugin-market-card:focus-within {
+  border-color: color-mix(in srgb, var(--app-accent) 44%, var(--app-border));
 }
 
-.plugin-card__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-top: 1px solid var(--app-border);
-  background: color-mix(in srgb, var(--app-panel-subtle) 78%, transparent);
-  padding: 10px 16px;
+.plugin-detail-hero {
+  min-width: 0;
+  border-radius: var(--app-radius-xl);
+  border: 1px solid var(--settings-card-border, var(--app-border));
+  background: var(--settings-card-bg, var(--app-panel));
+  box-shadow: var(--settings-card-shadow, var(--app-shadow-card));
 }
 
 .plugin-logo-squircle {
@@ -55,6 +84,18 @@
     0 2px 6px -2px rgba(0, 0, 0, 0.14);
 }
 
+.plugin-logo-squircle--sm {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.plugin-logo-squircle--md {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+
 .plugin-format-pill {
   display: inline-flex;
   align-items: center;
@@ -69,9 +110,23 @@
   line-height: 1.3;
 }
 
+.plugin-screenshot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 12px;
+}
+
+.plugin-markdown-body {
+  min-width: 0;
+  font-size: var(--app-font-size-control);
+  line-height: 1.65;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .plugin-card,
-  .plugin-card:hover {
+  .plugin-installed-row,
+  .plugin-installed-row:hover,
+  .plugin-market-card,
+  .plugin-market-card:hover {
     transform: none;
     transition: none;
   }

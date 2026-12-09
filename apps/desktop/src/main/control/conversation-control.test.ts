@@ -87,6 +87,17 @@ describe("ConversationControl", () => {
     expect(interactions.readBackgroundCommand).toHaveBeenCalledExactlyOnceWith({ conversationId, commandId });
   });
 
+  it("waits for the shared journal before broadcasting a local rename", async () => {
+    const previous = lifecycle.createConversation(null);
+    const pending = execute({ command: "conversations.rename", input: { conversationId: previous.id, title: "changed after admission" } });
+    expect(database.getConversation(previous.id).title).toBe(previous.title);
+    expect(emit).not.toHaveBeenCalled();
+    const renamed = await pending;
+    expect(log.read(previous.id)?.events.at(-1)?.type).toBe("conversation_properties_changed");
+    expect(renamed).toMatchObject({ title: "changed after admission" });
+    expect(emit).toHaveBeenCalledExactlyOnceWith({ type: "conversation.updated", conversation: renamed });
+  });
+
   it("persists creation before broadcasting and recovers it from JSONL", async () => {
     await execute({ command: "conversations.create", input: {} });
     const conversation = database.listConversations()[0]!;

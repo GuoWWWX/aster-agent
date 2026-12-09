@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({ spawn: vi.fn<(executable: string, args: string
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
 vi.mock("./terminate-process-tree.js", () => ({ terminateProcessTree: mocks.terminate }));
 
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
+import { ToolOutputStore } from "../storage/tool-output-store.js";
 import { ProjectToolRegistry, type CommandOutputEvent, type PreparedCommand, type ProjectOperationOwner, type ToolExecution } from "./project-tool-registry.js";
 
 class Child extends EventEmitter {
@@ -30,11 +31,14 @@ const signal = () => new AbortController().signal;
 const value = (result: ToolExecution) => z.object({ value: z.record(z.string(), z.unknown()) }).parse(JSON.parse(result.content)).value;
 const idOf = (result: ToolExecution) => z.string().uuid().parse(value(result).commandId);
 
-async function fixture(configuration = () => structuredClone(DEFAULT_TERMINAL_CONFIGURATION)) {
+async function fixture(
+  configuration = () => structuredClone(DEFAULT_TERMINAL_CONFIGURATION),
+  toolOutputStore?: ToolOutputStore,
+) {
   const root = await mkdtemp(path.join(os.tmpdir(), "agent-command-lifecycle-"));
   const projects = new ProjectRegistry();
   const project = await projects.registerDirectory(root);
-  const tools = new ProjectToolRegistry(projects, { getConfiguration: configuration });
+  const tools = new ProjectToolRegistry(projects, { getConfiguration: configuration }, toolOutputStore ?? null);
   fixtures.push({ root, tools });
   return { tools, project, projects };
 }
@@ -110,19 +114,48 @@ describe("Project command lifecycle contracts", () => {
     expect(tools.readConversationCommand(idOf(result), [commandOwner.conversationId])).toMatchObject({ stdout: "你好\n", stderr: "problem", command: { status: "failed", exitCode: 3 } });
   });
 
-  it("caps each stream at its first 200000 bytes and ignores observer exceptions", async () => {
+  it("retains head 40 KB + tail 160 KB when a stream exceeds 200000 bytes and ignores observer exceptions", async () => {
     const { tools, project } = await fixture();
     const commandOwner = owner();
     const result = await start(tools, project.id, commandOwner, {}, signal(), () => { throw new Error("observer failed"); });
     for (const stream of ["stdout", "stderr"] as const) {
-      children[0]?.[stream].emit("data", Buffer.from("x".repeat(200_000) + "discard"));
-      children[0]?.[stream].emit("data", Buffer.from("also discard"));
+      children[0]?.[stream].emit("data", Buffer.from(`${"H".repeat(40_000)}MIDDLE_DROPPED\n${"T".repeat(160_000)}`));
+      children[0]?.[stream].emit("data", Buffer.from(`TAIL_${stream.toUpperCase()}_ERROR\n`));
     }
     children[0]?.close();
     const final = value(await result.commandCompletion ?? result);
-    expect(final).toMatchObject({ status: "completed", truncated: true, nextStdoutOffset: 200_000, nextStderrOffset: 200_000 });
-    expect(final.stdout).toBe("x".repeat(200_000));
-    expect(final.stderr).toBe("x".repeat(200_000));
+    expect(final).toMatchObject({ status: "completed", truncated: true });
+    expect(String(final.stdout).startsWith("H".repeat(40_000))).toBe(true);
+    expect(String(final.stdout)).toContain("TAIL_STDOUT_ERROR");
+    expect(String(final.stdout)).not.toContain("MIDDLE_DROPPED");
+    expect(String(final.stderr).startsWith("H".repeat(40_000))).toBe(true);
+    expect(String(final.stderr)).toContain("TAIL_STDERR_ERROR");
+  });
+
+  it("spills complete oversized stdout to ToolOutputStore with outputFiles and searches omitted middle lines", async () => {
+    const storeRoot = await mkdtemp(path.join(os.tmpdir(), "agent-command-spill-"));
+    const store = new ToolOutputStore(storeRoot);
+    const { tools, project } = await fixture(undefined, store);
+    try {
+      const commandOwner = owner();
+      const result = await start(tools, project.id, commandOwner);
+      const middleMarker = "MID_MARKER_LINE_999";
+      children[0]?.stdout.emit("data", Buffer.from(`HEADER_LINE\n${"x".repeat(40_000)}\n${middleMarker}\n${"y".repeat(170_000)}\nFINAL_EXIT_LINE\n`));
+      children[0]?.close();
+      const final = value(await result.commandCompletion ?? result);
+      const outputFiles = final.outputFiles as { stdout?: string } | undefined;
+      expect(outputFiles?.stdout).toBeTruthy();
+      expect(String(final.stdout)).toContain(`outputId="${outputFiles?.stdout}"`);
+      expect(String(final.stdout)).toContain("FINAL_EXIT_LINE");
+      const searched = await store.readOutput({
+        conversationId: commandOwner.conversationId,
+        outputId: outputFiles!.stdout!,
+        query: middleMarker,
+      });
+      expect(searched.content).toContain(middleMarker);
+    } finally {
+      await rm(storeRoot, { recursive: true, force: true });
+    }
   });
 
   it.each(["abort", "timeout"] as const)("terminates the owned tree once for %s and keeps the original terminal status", async cause => {

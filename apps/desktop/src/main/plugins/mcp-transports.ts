@@ -1,18 +1,42 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { McpServerConfiguration } from "@agent/protocol";
 
-const MAX_MCP_RESULT_CHARACTERS = 120_000;
+const MAX_MCP_RESULT_CHARACTERS = 500_000;
+const MAX_REDUNDANT_STRUCTURED_CHARS = 32_000;
+const MAX_MCP_RESULT_IMAGES = 4;
+const MAX_MCP_IMAGE_BASE64_CHARS = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 8_000;
 const MCP_PROTOCOL_VERSION = "2024-11-05";
+const SUPPORTED_MCP_IMAGE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+]);
+
+export type McpToolAnnotations = {
+  readonly destructiveHint?: boolean;
+  readonly idempotentHint?: boolean;
+  readonly openWorldHint?: boolean;
+  readonly readOnlyHint?: boolean;
+};
 
 export type McpRemoteTool = {
+  annotations?: McpToolAnnotations;
   description?: string;
   inputSchema?: Record<string, unknown>;
   name: string;
 };
 
+export type McpToolResultImage = {
+  readonly data: string;
+  readonly mimeType: string;
+};
+
 export type McpToolCallResult = {
   content: unknown;
+  images?: readonly McpToolResultImage[];
   isError: boolean;
   structuredContent?: unknown;
 };
@@ -27,10 +51,53 @@ export type McpTransportConnection = {
   listTools(signal: AbortSignal): Promise<readonly McpRemoteTool[]>;
 };
 
+export type McpTransportFactoryOptions = {
+  readonly restrictedEnv?: boolean;
+};
+
 export type McpTransportFactory = (
   server: McpServerConfiguration,
   signal: AbortSignal,
+  options?: McpTransportFactoryOptions,
 ) => Promise<McpTransportConnection>;
+
+const RESTRICTED_STDIO_ENV_KEYS = new Set([
+  "APPDATA",
+  "COMSPEC",
+  "HOME",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LOCALAPPDATA",
+  "NO_COLOR",
+  "NODE_ENV",
+  "PATH",
+  "PATHEXT",
+  "SYSTEMROOT",
+  "TEMP",
+  "TERM",
+  "TMP",
+  "USERPROFILE",
+]);
+
+/** Builds the child-process environment for stdio MCP servers, stripping host secrets when restricted. */
+export function buildStdioMcpEnvironment(
+  server: McpServerConfiguration,
+  options?: McpTransportFactoryOptions,
+): NodeJS.ProcessEnv {
+  if (options?.restrictedEnv !== true) {
+    return { ...process.env, ...server.env };
+  }
+  const isolated: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && RESTRICTED_STDIO_ENV_KEYS.has(key.toUpperCase())) {
+      isolated[key] = value;
+    }
+  }
+  return { ...isolated, ...server.env };
+}
 
 type JsonRpcResponse = {
   error?: { code?: number; message?: string };
@@ -66,19 +133,131 @@ function parseRpcPayload(text: string): JsonRpcResponse {
   return JSON.parse(trimmed) as JsonRpcResponse;
 }
 
+function normalizeMcpImageMimeType(rawMime: unknown): string | null {
+  if (typeof rawMime !== "string") return null;
+  const normalized = rawMime.trim().toLowerCase();
+  if (!SUPPORTED_MCP_IMAGE_MIME_TYPES.has(normalized)) return null;
+  return normalized === "image/jpg" ? "image/jpeg" : normalized;
+}
+
+function stripBase64DataUrlPrefix(rawData: string): string {
+  const trimmed = rawData.trim();
+  const match = /^data:[^;]+;base64,(.+)$/iu.exec(trimmed);
+  return match?.[1] ?? trimmed;
+}
+
+function sanitizeMcpContent(rawContent: unknown): {
+  images: McpToolResultImage[];
+  sanitized: unknown;
+} {
+  if (!Array.isArray(rawContent)) {
+    return { images: [], sanitized: rawContent };
+  }
+  const images: McpToolResultImage[] = [];
+  const sanitized = (rawContent as unknown[]).map((item): unknown => {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) return item;
+    const block = item as Record<string, unknown>;
+    if (block.type !== "image" || typeof block.data !== "string") return item;
+    const mimeType = normalizeMcpImageMimeType(block.mimeType);
+    const data = stripBase64DataUrlPrefix(block.data);
+    if (mimeType === null || data.length === 0 || data.length > MAX_MCP_IMAGE_BASE64_CHARS) {
+      return {
+        mimeType: typeof block.mimeType === "string" ? block.mimeType : "unknown",
+        omittedBase64: true,
+        reason: "unsupported_or_oversized_image",
+        type: "image",
+      };
+    }
+    if (images.length < MAX_MCP_RESULT_IMAGES) {
+      images.push({ data, mimeType });
+    }
+    return {
+      estimatedBytes: Math.ceil(data.length * 0.75),
+      mimeType,
+      omittedBase64: true,
+      type: "image",
+    };
+  });
+  return { images, sanitized };
+}
+
+function capMcpContent(sanitized: unknown, maxChars: number): unknown {
+  if (typeof sanitized === "string") {
+    return sanitized.length > maxChars
+      ? `${sanitized.slice(0, maxChars)}\n…(truncated)`
+      : sanitized;
+  }
+  const serialized = JSON.stringify(sanitized);
+  if (serialized.length <= maxChars) return sanitized;
+  if (Array.isArray(sanitized)) {
+    let remaining = Math.max(256, maxChars - 128);
+    const capped: unknown[] = [];
+    for (const item of sanitized as unknown[]) {
+      if (item !== null && typeof item === "object" && !Array.isArray(item)) {
+        const block = item as Record<string, unknown>;
+        if (block.type === "text" && typeof block.text === "string") {
+          if (remaining <= 0) break;
+          const text = block.text.length > remaining
+            ? `${block.text.slice(0, remaining)}\n…(truncated)`
+            : block.text;
+          capped.push({ ...block, text });
+          remaining -= text.length;
+          continue;
+        }
+      }
+      const itemText = JSON.stringify(item);
+      if (itemText.length <= remaining) {
+        capped.push(item);
+        remaining -= itemText.length;
+      }
+    }
+    if (capped.length > 0) return capped;
+  }
+  return `${serialized.slice(0, maxChars)}\n…(truncated)`;
+}
+
+function hasNonEmptyTextContent(sanitized: unknown): boolean {
+  if (typeof sanitized === "string") return sanitized.trim().length > 0;
+  if (!Array.isArray(sanitized)) return false;
+  return (sanitized as unknown[]).some((item) =>
+    item !== null
+    && typeof item === "object"
+    && !Array.isArray(item)
+    && typeof (item as Record<string, unknown>).text === "string"
+    && ((item as Record<string, unknown>).text as string).trim().length > 0,
+  );
+}
+
+function capStructuredContent(
+  rawStructured: unknown,
+  sanitizedContent: unknown,
+): unknown {
+  if (rawStructured === undefined) return undefined;
+  const serialized = JSON.stringify(rawStructured);
+  if (serialized.length <= MAX_REDUNDANT_STRUCTURED_CHARS) return rawStructured;
+  if (hasNonEmptyTextContent(sanitizedContent)) {
+    // MCP servers (e.g. server-filesystem) often mirror the full text inside structuredContent.
+    return undefined;
+  }
+  return serialized.length > MAX_MCP_RESULT_CHARACTERS
+    ? `${serialized.slice(0, MAX_MCP_RESULT_CHARACTERS)}\n…(truncated)`
+    : rawStructured;
+}
+
 function normalizeToolCallResult(raw: unknown): McpToolCallResult {
   const record = raw !== null && typeof raw === "object" && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
     : { content: raw };
   const isError = record.isError === true;
-  const serialized = JSON.stringify(record.content ?? raw ?? "");
-  const content = serialized.length > MAX_MCP_RESULT_CHARACTERS
-    ? `${serialized.slice(0, MAX_MCP_RESULT_CHARACTERS)}…(truncated)`
-    : (record.content ?? raw ?? "");
+  const rawContent = record.content ?? raw ?? "";
+  const { images, sanitized } = sanitizeMcpContent(rawContent);
+  const content = capMcpContent(sanitized, MAX_MCP_RESULT_CHARACTERS);
+  const structuredContent = capStructuredContent(record.structuredContent, content);
   return {
     content,
+    ...(images.length > 0 ? { images } : {}),
     isError,
-    ...(record.structuredContent === undefined ? {} : { structuredContent: record.structuredContent }),
+    ...(structuredContent === undefined ? {} : { structuredContent }),
   };
 }
 
@@ -166,12 +345,15 @@ function createHttpTransport(server: McpServerConfiguration): McpTransportConnec
   };
 }
 
-function createStdioTransport(server: McpServerConfiguration): McpTransportConnection {
+function createStdioTransport(
+  server: McpServerConfiguration,
+  options?: McpTransportFactoryOptions,
+): McpTransportConnection {
   if (server.command === null || server.command.length === 0) {
     throw new Error(`MCP server "${server.id}" is missing a command.`);
   }
   const child: ChildProcessWithoutNullStreams = spawn(server.command, server.args, {
-    env: { ...process.env, ...server.env },
+    env: buildStdioMcpEnvironment(server, options),
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -296,8 +478,9 @@ function createStdioTransport(server: McpServerConfiguration): McpTransportConne
 /** Creates the built-in stdio or streamable-http transport for a configured MCP server. */
 export function createDefaultMcpTransport(
   server: McpServerConfiguration,
+  options?: McpTransportFactoryOptions,
 ): McpTransportConnection {
   return server.transport === "streamable-http"
     ? createHttpTransport(server)
-    : createStdioTransport(server);
+    : createStdioTransport(server, options);
 }

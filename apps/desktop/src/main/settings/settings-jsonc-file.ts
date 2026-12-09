@@ -11,7 +11,7 @@ import {
   type ParseError,
 } from "jsonc-parser";
 
-import { writeTextDocument } from "./json-configuration-file.js";
+import { writeTextDocument } from "@agent/core";
 
 type ValueSchema<T> = {
   parse(value: unknown): T;

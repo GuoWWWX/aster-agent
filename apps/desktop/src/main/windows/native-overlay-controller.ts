@@ -271,6 +271,7 @@ export class NativeOverlayController {
       this.stopTooltipPointer();
       window.setIgnoreMouseEvents(true, { forward: true });
       window.hide();
+      window.webContents.setBackgroundThrottling?.(true);
       if (restoreFocus) this.parentWindow.focus();
       return;
     }
@@ -278,7 +279,10 @@ export class NativeOverlayController {
     const passThrough = !this.input.interactive && this.input.pointerPassthrough === true;
     const restoreFocus = passThrough && window.isFocused();
     window.setFocusable(this.input.interactive);
-    if (!this.visible) window.showInactive();
+    if (!this.visible) {
+      window.webContents.setBackgroundThrottling?.(false);
+      window.showInactive();
+    }
     const focus = this.input.interactive && !this.interactive;
     this.visible = true;
     this.interactive = this.input.interactive;

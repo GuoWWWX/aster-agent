@@ -131,6 +131,8 @@ describe("Team collaboration projection boundary", () => {
 
     const terminal = database.getTeamCollaborationProjection(workItem.id);
     expect(terminal.isLive).toBe(false);
+    expect(terminal.workItemStatus).toBe("failed");
+    expect(terminal.resultSummary).toBeNull();
     expect(terminal.edges).toEqual([expect.objectContaining({ state: "skipped", messageCount: 0 })]);
     expect(terminal.summary).toMatchObject({ plannedRouteCount: 1, observedRouteCount: 0 });
     expect(terminal.nodes.find(node => node.conversationId === lead.id)?.runStatus).toBe("failed");
@@ -143,5 +145,53 @@ describe("Team collaboration projection boundary", () => {
       summary: { messageCount: 0, participantCount: 0, lastActivityAt: null },
     });
     expect(() => database.getTeamCollaborationProjection(randomUUID())).toThrow("WorkItem was not found");
+  });
+
+  it("falls back Team Lead latestOutput to resultSummary when no explicit Lead output row exists", () => {
+    const { database, lead, member, run, workItem } = fixture();
+    database.setTeamCollaborationPlan({
+      createdByConversationId: lead.id,
+      reason: "验证负责人回退输出。",
+      routes: [{ fromConversationId: lead.id, toConversationId: member.id, purpose: "检查" }],
+    });
+    database.finishRun(run.runId, "completed", null);
+    database.finishTeamWorkItemRun({
+      conversationId: lead.id,
+      error: null,
+      resultSummary: "**审查结论：**所有边界输入均能正确排序。",
+      runId: run.runId,
+      status: "completed",
+      workItemId: workItem.id,
+    });
+
+    const fallbackProjection = database.getTeamCollaborationProjection(workItem.id);
+    expect(fallbackProjection.nodes.find((node) => node.conversationId === lead.id)?.latestOutput).toBe(
+      "**审查结论：**所有边界输入均能正确排序。",
+    );
+
+    database.recordTeamCollaborationOutput({
+      content: "明确的节点输出",
+      conversationId: lead.id,
+      runId: run.runId,
+      workItemId: workItem.id,
+    });
+    const explicitProjection = database.getTeamCollaborationProjection(workItem.id);
+    expect(explicitProjection.nodes.find((node) => node.conversationId === lead.id)?.latestOutput).toBe(
+      "明确的节点输出",
+    );
+
+    const unplanned = fixture();
+    unplanned.database.finishRun(unplanned.run.runId, "completed", null);
+    unplanned.database.finishTeamWorkItemRun({
+      conversationId: unplanned.lead.id,
+      error: null,
+      resultSummary: "无计划直出摘要",
+      runId: unplanned.run.runId,
+      status: "completed",
+      workItemId: unplanned.workItem.id,
+    });
+    expect(
+      unplanned.database.getTeamCollaborationProjection(unplanned.workItem.id).nodes[0]?.latestOutput,
+    ).toBe("无计划直出摘要");
   });
 });

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMPUTER_USE_CONFIGURATION } from "@agent/protocol";
 import { LazyMotion, domMax } from "motion/react";
 import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import { ComputerUseSettings } from "./computer-use-settings.js";
 let root: Root | undefined;
 beforeEach(() => Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }));
@@ -81,5 +81,81 @@ describe("ComputerUseSettings", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
     expect((await f.client.getComputerUseConfiguration()).applications).toEqual([application]);
     expect(f.container.textContent).toContain("刚批准的软件");
+  });
+  it("supports virtual display settings, AI cursor toggle, driver install prompt, and PiP preview controls", async () => {
+    const f = await fixture();
+    expect(f.checkbox("显示虚拟 AI 光标").checked).toBe(true);
+    await act(async () => { f.checkbox("显示虚拟 AI 光标").click(); await new Promise((resolve) => setTimeout(resolve, 500)); });
+    expect((await f.client.getComputerUseConfiguration()).showAiCursor).toBe(false);
+
+    const activeStatus = {
+      supported: true,
+      running: true,
+      elevated: false,
+      platform: "win32" as const,
+      virtualDisplay: {
+        active: true,
+        driverInstalled: true,
+        secondaryMonitorAvailable: false,
+        source: "virtual_driver" as const,
+        displayIndex: 1,
+        displayId: "2",
+        width: 1920,
+        height: 1080,
+        relocatedWindowCount: 2,
+        previewOpen: false,
+        backendId: "parsec_vdd",
+        backendLabel: "Parsec 虚拟副屏",
+        installActionLabel: "安装虚拟屏驱动",
+        setupSummary: "Parsec 虚拟副屏驱动已就绪。",
+        canInstallDriver: true,
+      },
+    };
+    vi.spyOn(f.client, "getComputerUseStatus").mockResolvedValue(activeStatus);
+    const openPreview = vi.spyOn(f.client, "openComputerUsePreview").mockResolvedValue({
+      ...activeStatus,
+      virtualDisplay: { ...activeStatus.virtualDisplay, previewOpen: true },
+    });
+    const returnWindows = vi.spyOn(f.client, "returnComputerUseWindows").mockResolvedValue({
+      ...activeStatus,
+      virtualDisplay: { ...activeStatus.virtualDisplay, relocatedWindowCount: 0 },
+    });
+    await act(async () => { f.button("重新检测").click(); await Promise.resolve(); });
+    expect(f.container.textContent).toContain("1920×1080 · Parsec 虚拟副屏 · 2 个窗口运行中");
+    await act(async () => { f.button("打开实时预览").click(); await Promise.resolve(); });
+    expect(openPreview).toHaveBeenCalledOnce();
+    await act(async () => { f.button("拉回主屏").click(); await Promise.resolve(); });
+    expect(returnWindows).toHaveBeenCalledOnce();
+
+    const macClient = new MockAgentClient();
+    vi.spyOn(macClient, "getComputerUseStatus").mockResolvedValue({
+      supported: false,
+      running: false,
+      elevated: false,
+      platform: "darwin",
+      virtualDisplay: {
+        active: false,
+        driverInstalled: false,
+        secondaryMonitorAvailable: false,
+        source: null,
+        displayIndex: null,
+        displayId: null,
+        width: null,
+        height: null,
+        relocatedWindowCount: 0,
+        previewOpen: false,
+        backendId: "cg_virtual_display",
+        backendLabel: "macOS 虚拟显示器",
+        installActionLabel: null,
+        setupSummary: "macOS 将调用系统 CGVirtualDisplay。",
+        canInstallDriver: false,
+      },
+    });
+    await act(async () => {
+      root?.render(<LazyMotion features={domMax}><TooltipProvider><MessageViewport /><ComputerUseSettings agentClient={macClient} /></TooltipProvider></LazyMotion>);
+      await Promise.resolve();
+    });
+    expect(f.container.textContent).toContain("macOS 将调用系统 CGVirtualDisplay。");
+    expect(f.container.textContent).not.toContain("安装虚拟屏驱动");
   });
 });

@@ -82,15 +82,35 @@ export function applyRendererSecurityPolicy(
 ): RendererTarget {
   const target = getRendererTarget();
   const nativeOverlayUrl = getNativeOverlayUrl(target);
-  const canWriteClipboard = (
-    contents: WebContents | null, permission: string,
+  const isTrustedMainFrame = (
+    contents: WebContents | null,
     details: { isMainFrame: boolean; requestingUrl?: string },
+  ): boolean => (
+    contents !== null &&
+    !contents.isDestroyed() &&
+    details.isMainFrame &&
+    details.requestingUrl === contents.getURL() &&
+    isAllowedNavigation(target, contents.getURL())
+  );
+  const canGrantPermission = (
+    contents: WebContents | null,
+    permission: string,
+    details: { isMainFrame: boolean; mediaType?: string; mediaTypes?: readonly string[]; requestingUrl?: string },
+    forRequest: boolean,
   ): boolean => {
-    if (permission !== "clipboard-sanitized-write" || contents === null || contents.isDestroyed()
-      || !details.isMainFrame || details.requestingUrl !== contents.getURL()) return false;
-    if (contents === window.webContents) return isAllowedNavigation(target, contents.getURL());
-    return contents.getURL() === nativeOverlayUrl
-      && window.getChildWindows().some((child) => child.webContents === contents);
+    if (!isTrustedMainFrame(contents, details) || contents === null) return false;
+    if (permission === "clipboard-sanitized-write") {
+      if (contents === window.webContents) return true;
+      return contents.getURL() === nativeOverlayUrl
+        && window.getChildWindows().some((child) => child.webContents === contents);
+    }
+    if (permission === "media") {
+      if (contents !== window.webContents) return false;
+      return forRequest
+        ? Array.isArray(details.mediaTypes) && details.mediaTypes.length === 1 && details.mediaTypes[0] === "audio"
+        : details.mediaType === "audio";
+    }
+    return false;
   };
   const denyUnexpectedNavigation = (event: Electron.Event, navigationUrl: string): void => {
     if (!isAllowedNavigation(target, navigationUrl)) {
@@ -113,9 +133,9 @@ export function applyRendererSecurityPolicy(
   window.webContents.on("will-navigate", denyUnexpectedNavigation);
   window.webContents.on("will-redirect", denyUnexpectedNavigation);
   window.webContents.session.setPermissionCheckHandler((contents, permission, _origin, details) =>
-    canWriteClipboard(contents, permission, details));
+    canGrantPermission(contents, permission, details, false));
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(canWriteClipboard(contents, permission, details)));
+    callback(canGrantPermission(contents, permission, details, true)));
 
   return target;
 }

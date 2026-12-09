@@ -1,7 +1,11 @@
-import type { PluginCommandSlot } from "@agent/protocol";
+import type { PluginCommandSlot, PluginConfigValues } from "@agent/protocol";
+import type { ActivityView } from "../../stores/workbench-ui-store.js";
 import { BUILTIN_WORKBENCH_EXTENSIONS } from "./builtin-extensions.js";
 import type {
+  ActivityPageExtension,
   CommandExtension,
+  ConversationWidgetExtension,
+  ConversationWidgetSlot,
   ExtensionDisposable,
   ExtensionSnapshot,
   FileViewerExtension,
@@ -12,35 +16,61 @@ import type {
 } from "./types.js";
 
 const EMPTY_SNAPSHOT: ExtensionSnapshot = Object.freeze({
+  activityPages: [],
   commands: [],
+  conversationWidgets: [],
   extensions: [],
   fileViewers: [],
+  pluginConfigs: Object.freeze({}),
+  pluginsSynced: false,
   themes: [],
   toolRenderers: [],
   workspaceTabs: [],
 });
 
-function buildSnapshot(entries: Iterable<WorkbenchExtension>): ExtensionSnapshot {
+function buildSnapshot(
+  entries: Iterable<WorkbenchExtension>,
+  configs: ReadonlyMap<string, PluginConfigValues>,
+  pluginsSynced: boolean,
+): ExtensionSnapshot {
   const extensions = [...entries];
-  if (extensions.length === 0) return EMPTY_SNAPSHOT;
+  if (extensions.length === 0 && configs.size === 0 && !pluginsSynced) return EMPTY_SNAPSHOT;
+  const activityPages: ActivityPageExtension[] = [];
   const commands: CommandExtension[] = [];
+  const conversationWidgets: ConversationWidgetExtension[] = [];
   const fileViewers: FileViewerExtension[] = [];
   const themes: ThemeExtension[] = [];
   const toolRenderers: ToolRendererExtension[] = [];
   const workspaceTabs: WorkspaceTabExtension[] = [];
 
   for (const extension of extensions) {
+    if (extension.activityPages !== undefined) activityPages.push(...extension.activityPages);
     if (extension.commands !== undefined) commands.push(...extension.commands);
+    if (extension.conversationWidgets !== undefined) {
+      conversationWidgets.push(...extension.conversationWidgets);
+    }
     if (extension.fileViewers !== undefined) fileViewers.push(...extension.fileViewers);
     if (extension.themes !== undefined) themes.push(...extension.themes);
     if (extension.toolRenderers !== undefined) toolRenderers.push(...extension.toolRenderers);
     if (extension.workspaceTabs !== undefined) workspaceTabs.push(...extension.workspaceTabs);
   }
 
+  activityPages.sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
+  conversationWidgets.sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
+
+  const pluginConfigs: Record<string, PluginConfigValues> = {};
+  for (const [pluginId, values] of configs.entries()) {
+    pluginConfigs[pluginId] = values;
+  }
+
   return Object.freeze({
+    activityPages,
     commands,
+    conversationWidgets,
     extensions,
     fileViewers,
+    pluginConfigs: Object.freeze(pluginConfigs),
+    pluginsSynced,
     themes,
     toolRenderers,
     workspaceTabs,
@@ -104,6 +134,23 @@ export function listCommandsForSnapshot(
   return snapshot.commands.filter((command) => command.slot === slot);
 }
 
+/** Lists registered conversation widgets targeting the given UI slot. */
+export function listConversationWidgetsForSnapshot(
+  snapshot: ExtensionSnapshot,
+  slot?: ConversationWidgetSlot,
+): readonly ConversationWidgetExtension[] {
+  if (slot === undefined) return snapshot.conversationWidgets;
+  return snapshot.conversationWidgets.filter((widget) => widget.slots.includes(slot));
+}
+
+/** Checks whether an optional top-level activity page is contributed by an enabled extension. */
+export function hasActivityPageForSnapshot(
+  snapshot: ExtensionSnapshot,
+  activity: ActivityView,
+): boolean {
+  return snapshot.activityPages.some((page) => page.activity === activity);
+}
+
 /** Finds a registered theme extension by its full theme id. */
 export function resolveThemeForSnapshot(
   snapshot: ExtensionSnapshot,
@@ -118,7 +165,9 @@ export function resolveThemeForSnapshot(
 /** Stores active workbench extensions and emits referentially stable snapshots for React. */
 export class WorkbenchExtensionRegistry {
   private readonly registered = new Map<string, WorkbenchExtension>();
+  private readonly pluginConfigs = new Map<string, PluginConfigValues>();
   private readonly listeners = new Set<() => void>();
+  private pluginsSynced = false;
   private snapshot: ExtensionSnapshot = EMPTY_SNAPSHOT;
 
   public register(extension: WorkbenchExtension): ExtensionDisposable {
@@ -170,6 +219,14 @@ export class WorkbenchExtensionRegistry {
     return resolveFileViewerForSnapshot(this.snapshot, filePath);
   }
 
+  public listActivityPages(): readonly ActivityPageExtension[] {
+    return this.snapshot.activityPages;
+  }
+
+  public hasActivityPage(activity: ActivityView): boolean {
+    return hasActivityPageForSnapshot(this.snapshot, activity);
+  }
+
   public listWorkspaceTabs(): readonly WorkspaceTabExtension[] {
     return this.snapshot.workspaceTabs;
   }
@@ -190,8 +247,35 @@ export class WorkbenchExtensionRegistry {
     return listCommandsForSnapshot(this.snapshot, slot);
   }
 
+  public listConversationWidgets(slot?: ConversationWidgetSlot): readonly ConversationWidgetExtension[] {
+    return listConversationWidgetsForSnapshot(this.snapshot, slot);
+  }
+
+  public setPluginConfig(pluginId: string, config: PluginConfigValues): void {
+    this.pluginConfigs.set(pluginId, { ...config });
+    this.updateSnapshot();
+  }
+
+  public getPluginConfig(pluginId: string): PluginConfigValues | undefined {
+    return this.snapshot.pluginConfigs[pluginId];
+  }
+
+  public markPluginsSynced(): void {
+    if (this.pluginsSynced) return;
+    this.pluginsSynced = true;
+    this.updateSnapshot();
+  }
+
+  public isPluginsSynced(): boolean {
+    return this.snapshot.pluginsSynced;
+  }
+
   private updateSnapshot(): void {
-    this.snapshot = buildSnapshot(this.registered.values());
+    this.snapshot = buildSnapshot(
+      this.registered.values(),
+      this.pluginConfigs,
+      this.pluginsSynced,
+    );
     for (const listener of this.listeners) {
       listener();
     }

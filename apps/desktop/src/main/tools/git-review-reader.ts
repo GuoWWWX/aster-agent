@@ -12,7 +12,7 @@ import {
   type GitWorkingTreeChange,
 } from "@agent/protocol";
 
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 
 const GIT_OUTPUT_LIMIT_BYTES = 2_000_000;
 const GIT_TIMEOUT_MS = 30_000;

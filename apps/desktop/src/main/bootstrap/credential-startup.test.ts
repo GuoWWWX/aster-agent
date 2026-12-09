@@ -14,7 +14,7 @@ vi.mock("electron", () => ({
 
 import { ModelCredentialStore } from "../model/model-credential-store.js";
 import { SettingsJsoncFile } from "../settings/settings-jsonc-file.js";
-import { initializeAgentHome } from "../storage/agent-home.js";
+import { initializeAgentHome } from "@agent/core";
 
 const temporaryDirectories: string[] = [];
 

@@ -1,4 +1,11 @@
-import type { PluginCatalogEntry, PluginMarketplaceItem, PluginThemeContribution } from "@agent/protocol";
+import {
+  isAdaptiveTheme,
+  resolveThemeTokensForAppearance,
+  type PluginCatalogEntry,
+  type PluginMarketplaceItem,
+  type PluginThemeContribution,
+} from "@agent/protocol";
+import { useResolvedThemeMode } from "../../../shared/theme/use-resolved-theme.js";
 import {
   Badge,
   Button,
@@ -58,16 +65,31 @@ export function ThemeDetailDialog({
   onUninstall?: ((pluginId: string) => void) | undefined;
   target: ThemeDetailTarget | null;
 }): ReactElement | null {
+  const resolvedMode = useResolvedThemeMode();
   if (target === null) {
     return null;
   }
 
   const theme = target.theme;
   const badge = sourceBadge(target);
-  const palette = resolveThemePalette({
+  const adaptive = isAdaptiveTheme(theme);
+  const contribution: PluginThemeContribution = {
     baseAppearance: theme.baseAppearance,
-    preview: theme.preview,
-    tokens: theme.tokens,
+    id: theme.id,
+    name: theme.name,
+    tokens: { ...theme.tokens },
+    ...(theme.description === undefined ? {} : { description: theme.description }),
+    ...(theme.preview === undefined ? {} : { preview: { ...theme.preview } }),
+    ...("lightPreview" in theme && theme.lightPreview !== undefined ? { lightPreview: { ...theme.lightPreview } } : {}),
+    ...("darkPreview" in theme && theme.darkPreview !== undefined ? { darkPreview: { ...theme.darkPreview } } : {}),
+    ...("lightTokens" in theme && theme.lightTokens !== undefined ? { lightTokens: { ...theme.lightTokens } } : {}),
+    ...("darkTokens" in theme && theme.darkTokens !== undefined ? { darkTokens: { ...theme.darkTokens } } : {}),
+  };
+  const resolved = resolveThemeTokensForAppearance(contribution, resolvedMode);
+  const palette = resolveThemePalette({
+    baseAppearance: resolved.appearance,
+    preview: resolved.preview,
+    tokens: resolved.tokens,
   });
   const canUninstall =
     target.kind === "installed"
@@ -92,7 +114,11 @@ export function ThemeDetailDialog({
             </DialogTitle>
             <Badge tone={badge.tone}>{badge.label}</Badge>
             <Badge tone="neutral">
-              {theme.baseAppearance === "dark" ? "深色主题" : "浅色主题"}
+              {adaptive
+                ? `双模式 · 当前${resolved.appearance === "dark" ? "深色" : "浅色"}`
+                : theme.baseAppearance === "dark"
+                  ? "深色主题"
+                  : "浅色主题"}
             </Badge>
           </div>
           <DialogDescription>
@@ -108,10 +134,10 @@ export function ThemeDetailDialog({
               工作台界面效果预览
             </span>
             <ThemeWorkbenchPreview
-              baseAppearance={theme.baseAppearance}
-              preview={theme.preview}
+              baseAppearance={resolved.appearance}
+              preview={resolved.preview}
               size="large"
-              tokens={theme.tokens}
+              tokens={resolved.tokens}
             />
           </div>
 
@@ -136,9 +162,10 @@ export function ThemeDetailDialog({
             <div className="flex flex-wrap items-center gap-3">
               {(
                 [
-                  ["画布", palette.canvas],
-                  ["面板", palette.panel],
-                  ["侧栏", palette.panelSubtle],
+                  ["顶部栏", palette.titlebar],
+                  ["左侧栏", palette.canvas],
+                  ["主内容", palette.panel],
+                  ["右侧栏", palette.rightPanel],
                   ["强调色", palette.accent],
                   ["正文", palette.foreground],
                 ] as const

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatGptConnection, ModelRuntimeStatus } from "@agent/protocol";
-import { MockAgentClient } from "../../../runtime/mock-agent-client.js";
+import { MockAgentClient } from "@agent/client";
 import { ProviderAccountsPanel } from "./provider-accounts-panel.js";
 
 const providerId = "00000000-0000-4000-8000-000000000001";
@@ -35,6 +35,7 @@ describe("ChatGPT provider settings", () => {
     expect(onModelsChanged).toHaveBeenCalledWith(status, providerId);
     expect(container.textContent).toContain("user@example.test");
     expect(container.textContent).toContain("已连接");
+    expect(connect?.textContent).toContain("添加其他账号");
     expect(container.querySelector('a[href="https://chatgpt.com/settings/usage"]')).not.toBeNull();
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("正在使用 ChatGPT 套餐");
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
@@ -67,9 +68,143 @@ describe("ChatGPT provider settings", () => {
     expect(container.textContent).toContain("启用套餐");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
+
+  it("renders OpenRouter alongside ChatGPT and completes OAuth connect and sync", async () => {
+    const openRouterId = "00000000-0000-4000-8000-000000000002";
+    const status: ModelRuntimeStatus = {
+      baseUrl: "https://openrouter.ai/api/v1",
+      configured: true,
+      modelId: "anthropic/claude-sonnet-4.5",
+      models: [],
+      providerId: openRouterId,
+      recentSelection: null,
+      supportsStreaming: true,
+      supportsTools: true,
+    };
+    let openRouterConnections: ChatGptConnection[] = [];
+    const syncSpy = vi.fn(() => Promise.resolve(status));
+    const client = Object.assign(new MockAgentClient(), {
+      providerAccounts: async (request: import("@agent/protocol").ProviderAccountRequest) => {
+        switch (request.action) {
+          case "providers":
+            return {
+              action: "providers" as const,
+              providers: [
+                { kind: "chatgpt", name: "ChatGPT", signInLabel: "Continue with ChatGPT", usageUrl: "https://chatgpt.com/settings/usage" },
+                { kind: "openrouter", name: "OpenRouter", signInLabel: "登录 OpenRouter", usageUrl: "https://openrouter.ai/credits" },
+              ],
+            };
+          case "list":
+            return {
+              action: "list" as const,
+              connections: request.kind === "openrouter" ? openRouterConnections : [],
+            };
+          case "connect":
+            openRouterConnections = [{
+              providerId: openRouterId,
+              label: "OpenRouter 1",
+              email: "sk-or-v1-9876",
+              signedIn: true,
+              connected: true,
+            }];
+            return { action: "connect" as const, providerId: openRouterId, email: "sk-or-v1-9876", authorized: true };
+          case "sync":
+            return { action: "sync" as const, status: await syncSpy() };
+          case "disconnect":
+            openRouterConnections = [{
+              providerId: openRouterId,
+              label: "OpenRouter 1",
+              email: "sk-or-v1-9876",
+              signedIn: false,
+              connected: false,
+            }];
+            return { action: "disconnect" as const, revoked: false };
+          case "remove":
+            openRouterConnections = openRouterConnections.filter((item) => item.providerId !== request.providerId);
+            return { action: "remove" as const, removed: true };
+        }
+      },
+    });
+
+    const onModelsChanged = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<ProviderAccountsPanel agentClient={client} onModelsChanged={onModelsChanged} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("OpenRouter");
+    expect(container.textContent).toContain("多模型聚合 OAuth");
+    expect(container.querySelector('a[href="https://openrouter.ai/credits"]')).not.toBeNull();
+
+    const signInBtn = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("登录 OpenRouter"));
+    expect(signInBtn).toBeDefined();
+    await act(async () => {
+      signInBtn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(syncSpy).toHaveBeenCalledOnce();
+    expect(onModelsChanged).toHaveBeenCalledWith(status, openRouterId);
+    expect(container.textContent).toContain("OpenRouter 1");
+    expect(container.textContent).toContain("sk-or-v1-9876");
+  });
+
+  it("removes a disconnected account row and refreshes model status", async () => {
+    let connections: ChatGptConnection[] = [
+      { providerId, label: "ChatGPT 1", email: "user@example.test", signedIn: false, connected: false },
+    ];
+    const refreshedStatus: ModelRuntimeStatus = {
+      baseUrl: null,
+      configured: false,
+      modelId: null,
+      models: [],
+      providerId: null,
+      recentSelection: null,
+      supportsStreaming: true,
+      supportsTools: true,
+    };
+    const removeChatGpt = vi.fn((id: string) => {
+      connections = connections.filter((item) => item.providerId !== id);
+      return Promise.resolve(true);
+    });
+    const client = Object.assign(new MockAgentClient(), {
+      getModelStatus: vi.fn().mockResolvedValue(refreshedStatus),
+      listChatGptConnections: vi.fn(() => Promise.resolve(connections)),
+      connectChatGpt: vi.fn(),
+      syncChatGptModels: vi.fn(),
+      disconnectChatGpt: vi.fn().mockResolvedValue(true),
+      removeChatGpt,
+    });
+    attachAccounts(client);
+    const onModelsChanged = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<ProviderAccountsPanel agentClient={client} onModelsChanged={onModelsChanged} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const removeButton = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("移除"));
+    expect(removeButton).toBeDefined();
+    await act(async () => {
+      removeButton?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(removeChatGpt).toHaveBeenCalledWith(providerId);
+    expect(onModelsChanged).toHaveBeenCalledWith(refreshedStatus, "");
+    expect(container.textContent).not.toContain("user@example.test");
+  });
 });
 
-function attachAccounts(client: { listChatGptConnections: () => Promise<ChatGptConnection[]>; connectChatGpt: (id?: string) => Promise<{ providerId: string; email: string | null; planEnabled: boolean }>; syncChatGptModels: (id: string) => Promise<ModelRuntimeStatus>; disconnectChatGpt: (id: string) => Promise<boolean> }): void {
+function attachAccounts(client: { listChatGptConnections: () => Promise<ChatGptConnection[]>; connectChatGpt: (id?: string) => Promise<{ providerId: string; email: string | null; planEnabled: boolean }>; syncChatGptModels: (id: string) => Promise<ModelRuntimeStatus>; disconnectChatGpt: (id: string) => Promise<boolean>; removeChatGpt?: (id: string) => Promise<boolean> }): void {
   Object.assign(client, { providerAccounts: async (request: import("@agent/protocol").ProviderAccountRequest) => {
     switch (request.action) {
       case "providers": return { action: "providers", providers: [{ kind: "chatgpt", name: "ChatGPT", signInLabel: "Continue with ChatGPT", usageUrl: "https://chatgpt.com/settings/usage" }] };
@@ -77,6 +212,7 @@ function attachAccounts(client: { listChatGptConnections: () => Promise<ChatGptC
       case "connect": { const result = await client.connectChatGpt(request.providerId); return { action: "connect", providerId: result.providerId, email: result.email, authorized: result.planEnabled }; }
       case "sync": return { action: "sync", status: await client.syncChatGptModels(request.providerId) };
       case "disconnect": return { action: "disconnect", revoked: await client.disconnectChatGpt(request.providerId) };
+      case "remove": return { action: "remove", removed: await (client.removeChatGpt?.(request.providerId) ?? Promise.resolve(true)) };
     }
   } });
 }

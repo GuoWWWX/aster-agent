@@ -107,3 +107,9 @@ it("直接粘贴的外链不会吞掉中文句末标点", () => {
     { type: "text", value: "。" },
   ]);
 });
+
+it("支持表格图片 Pandoc 宽高尺寸属性", () => {
+  assert.deepEqual(parseTableInlineMarkdown("![图](diagram.png){width=180px height=90px}"), [
+    { type: "image", src: "diagram.png", alt: "图", width: "180px", height: "90px" },
+  ]);
+});

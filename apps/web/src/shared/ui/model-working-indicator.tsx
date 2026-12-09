@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ComponentProps, type CSSProperties, type ReactElement } from "react";
-import { cn } from "../../lib/cn.js";
+import { cn } from "@agent/ui";
 import { subscribeModelWorking, type ModelWorkPhase } from "./model-working-motion.js";
 export type { ModelWorkPhase } from "./model-working-motion.js";
 

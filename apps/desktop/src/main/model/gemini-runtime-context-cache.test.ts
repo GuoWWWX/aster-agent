@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { CompleteTurnInput, ModelMessage } from "./model-contracts.js";
+import type { CompleteTurnInput, ModelMessage } from "@agent/core";
 import { LangChainModelAdapter } from "./langchain-model-adapter.js";
 
 const message = (role: ModelMessage["role"], content: string): ModelMessage => ({ role, content, attachments: [], toolCalls: [], toolCallId: null });

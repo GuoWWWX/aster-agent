@@ -1,16 +1,17 @@
-import { IconButton, LoadingState, Spinner } from "@agent/ui";
+import { IconButton, LoadingState, Spinner, TooltipAnchor } from "@agent/ui";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { CircleAlert, CodeXml, Copy, ExternalLink, Play } from "lucide-react";
 import { htmlPreviewResizeMessageSchema, type HtmlPreview, type CodePreviewLanguage } from "@agent/protocol";
-import type { AgentClient } from "../../runtime/agent-client.js";
+import type { AgentClient } from "@agent/client";
 import {
   isWorkbenchPanelResizing,
   subscribeWorkbenchPanelResizeEnd,
   subscribeWorkbenchPanelResizeStart,
 } from "../layout/live-panel-resize.js";
 import { CodeSourceView } from "../markdown/code-source-view.js";
-import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
+import { useResolvedThemeMode } from "../../shared/theme/use-resolved-theme.js";
 import { useViewportActivation } from "@/shared/ui/use-viewport-activation.js";
+import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import type { RefObject } from "react";
 
 const HTML_PREVIEW_BASE_HEIGHT = 520;
@@ -46,7 +47,7 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
   viewportHostRef: RefObject<HTMLElement | null>;
 }): ReactElement {
   const context = useContext(HtmlPreviewContext);
-  const themeMode = useWorkbenchUiStore(state => state.themeMode);
+  const themeMode = useResolvedThemeMode();
   const [preview, setPreview] = useState<HtmlPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openingBrowser, setOpeningBrowser] = useState(false);
@@ -56,7 +57,7 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
   const frameRef = useRef<HTMLIFrameElement>(null);
   const kind = source.kind;
   const language = source.kind !== "file" ? source.language ?? "html" : "html";
-  const languageLabel = language === "react" ? "React" : language === "vue" ? "Vue" : "HTML";
+  const languageLabel = language === "react" ? "REACT" : language === "vue" ? "VUE" : "HTML";
   const value = sourceValue(source);
   const syncAppearance = useCallback(() => {
     if (preview === null) return;
@@ -88,8 +89,13 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
     const postMeasure = (): void => {
       frame.contentWindow?.postMessage({ type: "html-preview.measure", id: preview.id }, "*");
     };
-    const postResizing = (active: boolean): void => {
-      frame.contentWindow?.postMessage({ type: "html-preview.resizing", id: preview.id, active }, "*");
+    const postResizing = (active: boolean, measure = false): void => {
+      frame.contentWindow?.postMessage(
+        measure
+          ? { type: "html-preview.resizing", id: preview.id, active, measure: true }
+          : { type: "html-preview.resizing", id: preview.id, active },
+        "*",
+      );
     };
     if (isWorkbenchPanelResizing()) {
       sentResizing = true;
@@ -121,11 +127,14 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
     });
     const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(() => {
       const wasSentResizing = sentResizing;
+      const shouldMeasure = pendingMeasure && lastWidth > 0;
       sentResizing = false;
-      if (wasSentResizing) postResizing(false);
-      if (!pendingMeasure) return;
       pendingMeasure = false;
-      if (lastWidth > 0 && !wasSentResizing) postMeasure();
+      if (wasSentResizing) {
+        postResizing(false, shouldMeasure);
+        return;
+      }
+      if (shouldMeasure) postMeasure();
     });
     const resize = (event: MessageEvent<unknown>): void => {
       if (event.source !== frame.contentWindow || event.origin !== "null" || frame.getBoundingClientRect().width === 0) return;
@@ -148,13 +157,27 @@ function HtmlPreviewContent({ source, embedded, mode, requested, onModeChange, i
     };
   }, [preview, mode, onPreviewHeight]);
   const sourceText = source.kind === "code" ? source.html : preview?.source;
-  const title = source.kind === "file" ? source.path.split(/[\\/]/u).at(-1) : language;
+  const title = source.kind === "file" ? source.path.split(/[\\/]/u).at(-1) : languageLabel;
+  const iconPath = source.kind === "file"
+    ? source.path
+    : language === "react"
+      ? "preview.tsx"
+      : language === "vue"
+        ? "preview.vue"
+        : "preview.html";
   const loading = mode === "preview" && error === null && (preview === null || loadingFrame);
   return <section ref={viewportHostRef} aria-label={`${languageLabel} 页面预览`} className={embedded
     ? "min-w-0 overflow-hidden bg-[var(--app-panel)] text-[var(--app-foreground)]"
     : "my-[5px] min-w-0 overflow-hidden rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] text-[var(--app-foreground)]"}>
     <header className="flex min-w-0 flex-wrap items-center gap-[5px] border-b border-[var(--app-border)] px-2 py-1">
-      <CodeXml size={15} className="shrink-0" /><span className="min-w-0 flex-1 truncate text-[length:var(--app-font-size-control)]" title={source.kind === "file" ? source.path : `${languageLabel} 代码块`}>{title}</span>
+      <FileTypeIcon className="shrink-0" path={iconPath} size={15} />
+      <TooltipAnchor
+        content={source.kind === "file" ? source.path : `${languageLabel} 代码块`}
+        delay={300}
+        interactive={source.kind === "file"}
+      >
+        <span className="min-w-0 flex-1 truncate text-[length:var(--app-font-size-control)]">{title}</span>
+      </TooltipAnchor>
       {error !== null ? <IconButton label={`${languageLabel} 预览错误`} tooltip={error} size="compact" className="text-[var(--app-destructive)]"><CircleAlert size={14} /></IconButton> : null}
       <IconButton iconMotion={loading ? "none" : "pulse"} label={mode === "source" ? `预览 ${languageLabel}` : "显示源码"} aria-busy={loading} size="compact" onClick={() => onModeChange(mode === "source" ? "preview" : "source")}>
         {mode === "source" ? <Play size={14} /> : loading ? <Spinner size={14} /> : <CodeXml size={14} />}

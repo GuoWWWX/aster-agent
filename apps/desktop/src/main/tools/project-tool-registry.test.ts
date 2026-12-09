@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_TERMINAL_CONFIGURATION } from "@agent/protocol";
 
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { commandEnvironmentWithBundledRipgrep, decodeTerminalOutput, ProjectToolRegistry } from "./project-tool-registry.js";
 import type { CommandOutputEvent } from "./project-tool-registry.js";
 
@@ -2097,5 +2097,169 @@ describe("ProjectToolRegistry", () => {
     await expect(readFile(path.join(project.rootPath, "following.txt"), "utf8")).resolves.toBe(
       "following\n",
     );
+  });
+
+  it("matches LF multi-line replace_in_file single and batch edits[] against CRLF files while preserving CRLF line endings", async () => {
+    const { project, tools } = await createFixture();
+    const signal = new AbortController().signal;
+    const targetPath = path.join(project.rootPath, "deployment.yml");
+    await writeFile(
+      targetPath,
+      [
+        "metadata:",
+        "  app: web-api-frontend",
+        "spec:",
+        "  env:",
+        "    - name: DB_PASSWORD",
+        '      value: "s3cret"',
+        "  port: 3000",
+        "",
+      ].join("\r\n"),
+      "utf8",
+    );
+
+    const readBack = await tools.execute(
+      "read_file",
+      JSON.stringify({ path: "deployment.yml" }),
+      project.id,
+      signal,
+    );
+    const readPayload = JSON.parse(readBack.content) as { value: { content: string } };
+    expect(readPayload.value.content).not.toContain("\r\n");
+
+    const batchProposal = await tools.execute(
+      "replace_in_file",
+      JSON.stringify({
+        path: "deployment.yml",
+        edits: [
+          {
+            oldText: "  env:\n    - name: DB_PASSWORD\n      value: \"s3cret\"",
+            newText: "  env:\n    - name: DB_PASSWORD\n      valueFrom: secret",
+          },
+          {
+            oldText: "  app: web-api-frontend",
+            newText: "  app: web-api",
+          },
+        ],
+      }),
+      project.id,
+      signal,
+    );
+    if (batchProposal.kind !== "change") throw new Error(batchProposal.content);
+    await tools.applyPreparedChange(batchProposal.change, project.id, signal);
+
+    const singleProposal = await tools.execute(
+      "replace_in_file",
+      JSON.stringify({
+        path: "deployment.yml",
+        oldText: "  app: web-api\nspec:",
+        newText: "  app: web-api-v2\nspec:",
+      }),
+      project.id,
+      signal,
+    );
+    if (singleProposal.kind !== "change") throw new Error(singleProposal.content);
+    await tools.applyPreparedChange(singleProposal.change, project.id, signal);
+
+    const updated = await readFile(targetPath, "utf8");
+    expect(updated).toContain("\r\n");
+    expect(updated).toBe(
+      [
+        "metadata:",
+        "  app: web-api-v2",
+        "spec:",
+        "  env:",
+        "    - name: DB_PASSWORD",
+        "      valueFrom: secret",
+        "  port: 3000",
+        "",
+      ].join("\r\n"),
+    );
+  });
+
+  it("returns structured recovery issues with exact edit path when replace_in_file match count fails", async () => {
+    const { project, tools } = await createFixture();
+    const signal = new AbortController().signal;
+
+    const singleFailure = await tools.execute(
+      "replace_in_file",
+      JSON.stringify({
+        path: "src/index.ts",
+        oldText: "alpha",
+        newText: "gamma",
+        expectedReplacements: 1,
+      }),
+      project.id,
+      signal,
+    );
+    expect(singleFailure.isError).toBe(true);
+    const singlePayload = JSON.parse(singleFailure.content) as {
+      agentError: { code: string; message: string };
+      recovery?: {
+        action: string;
+        issues?: Array<{ code: string; message: string; path: Array<string | number> }>;
+      };
+    };
+    expect(singlePayload.agentError.code).toBe("VALIDATION_FAILED");
+    expect(singlePayload.recovery).toMatchObject({ action: "fix_arguments" });
+    expect(singlePayload.recovery?.issues).toEqual([
+      expect.objectContaining({
+        path: ["oldText"],
+        message: expect.stringContaining("Expected 1 exact matches, found 2") as string,
+      }),
+    ]);
+
+    const batchFailure = await tools.execute(
+      "replace_in_file",
+      JSON.stringify({
+        path: "src/index.ts",
+        edits: [
+          { oldText: "beta alpha", newText: "beta updated" },
+          { oldText: "missing-snippet", newText: "replacement" },
+        ],
+      }),
+      project.id,
+      signal,
+    );
+    expect(batchFailure.isError).toBe(true);
+    const batchPayload = JSON.parse(batchFailure.content) as {
+      agentError: { code: string };
+      recovery?: {
+        issues?: Array<{ path: Array<string | number>; message: string }>;
+      };
+    };
+    expect(batchPayload.agentError.code).toBe("VALIDATION_FAILED");
+    expect(batchPayload.recovery?.issues).toEqual([
+      expect.objectContaining({
+        path: ["edits", 1, "oldText"],
+        message: expect.stringContaining("Edit #2: Expected 1 exact matches, found 0") as string,
+      }),
+    ]);
+  });
+
+  it("returns structured recovery issues when write_file targets an existing file without overwrite", async () => {
+    const { project, tools } = await createFixture();
+    const failure = await tools.execute(
+      "write_file",
+      JSON.stringify({ path: "src/index.ts", content: "replaced\n" }),
+      project.id,
+      new AbortController().signal,
+    );
+    expect(failure.isError).toBe(true);
+    const payload = JSON.parse(failure.content) as {
+      agentError: { code: string };
+      recovery?: {
+        action: string;
+        issues?: Array<{ path: Array<string | number>; message: string }>;
+      };
+    };
+    expect(payload.agentError.code).toBe("VALIDATION_FAILED");
+    expect(payload.recovery).toMatchObject({ action: "fix_arguments" });
+    expect(payload.recovery?.issues).toEqual([
+      expect.objectContaining({
+        path: ["overwrite"],
+        message: expect.stringContaining("already exists") as string,
+      }),
+    ]);
   });
 });

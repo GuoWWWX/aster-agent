@@ -1,6 +1,6 @@
 import { open } from "node:fs/promises";
 
-import { ToolArgumentsError } from "../model/tool-arguments.js";
+import { ToolArgumentsError } from "@agent/core";
 
 const CHUNK_BYTES = 64 * 1024;
 const MAX_RANGE_BYTES = 250_000;

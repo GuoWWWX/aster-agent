@@ -3,9 +3,9 @@ import { codeBlockPreviewReferenceSchema, conversationTimelineItemSchema } from 
 import { AgentRuntime } from "./agent-runtime.js";
 import { HtmlPresentationTool, resolveHtmlPresentationSource } from "../tools/html-presentation-tool.js";
 import { AgentDatabase } from "../storage/agent-database.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
-import type { CompleteTurnInput, ModelTurnResult } from "../model/model-contracts.js";
+import type { CompleteTurnInput, ModelTurnResult } from "@agent/core";
 
 it("persists assistant source before inspection and sends it only once in subsequent model context", async () => {
   const db = new AgentDatabase(":memory:");

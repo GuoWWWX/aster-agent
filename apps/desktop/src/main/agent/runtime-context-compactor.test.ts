@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ModelConfiguration, ModelProviderAdapter } from "../model/model-contracts.js";
+import type { ModelConfiguration, ModelProviderAdapter } from "@agent/core";
 import { ModelGateway } from "../model/model-gateway.js";
-import { ModelRequestError } from "../model/model-request-error.js";
+import { ModelRequestError } from "@agent/core";
 import type { ContextSummary, ManagedContextSourceMessage } from "./context-manager.js";
 import { RuntimeContextCompactor, type ContextCompactor } from "./runtime-context-compactor.js";
 

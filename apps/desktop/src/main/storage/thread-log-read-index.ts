@@ -1,7 +1,17 @@
 import { ThreadLog } from "./thread-log.js";
-import { ThreadLogTimeline, type ThreadLogTimelineIndex } from "./thread-log-timeline.js";
+import { ThreadLogTimeline, type ThreadLogTimelineIndex, type ThreadLogTimelinePageSelection } from "./thread-log-timeline.js";
 import { applyContextIndexEvent, createContextIndex, type ThreadLogContextIndex } from "./thread-log-context-index.js";
-import type { ThreadLogSourceSignature } from "./thread-log-contracts.js";
+import { sameThreadLogSource, type ThreadLogRead, type ThreadLogSourceSignature } from "./thread-log-contracts.js";
+
+import type { ConversationTimelinePage } from "@agent/protocol";
+
+import type { ThreadLogLocalHistoryRows, ThreadLogStagedReplayManifest } from "./thread-log-local-replay.js";
+
+export type ThreadLogReplaySnapshot = {
+  source: ThreadLogSourceSignature;
+  log: ThreadLogRead;
+  localHistory?: ThreadLogLocalHistoryRows;
+};
 
 export type ThreadLogReadIndexes = {
   source: ThreadLogSourceSignature | null;
@@ -11,6 +21,10 @@ export type ThreadLogReadIndexes = {
 export type ThreadLogReadPriority = "high" | "low";
 
 export interface ThreadLogReadIndexLoader {
+  readPage?(log: ThreadLog, selection: ThreadLogTimelinePageSelection): Promise<ConversationTimelinePage>;
+  readReplay?(log: ThreadLog, conversationId: string, projectLocalHistory?: boolean): Promise<ThreadLogReplaySnapshot | null>;
+  withStagedReplay?(log: ThreadLog, conversationId: string,
+    publish: (token: string, manifest: ThreadLogStagedReplayManifest) => boolean): Promise<boolean | null>;
   read(
     log: ThreadLog,
     conversationId: string,
@@ -25,17 +39,15 @@ export function buildThreadLogReadIndexes(log: ThreadLog, conversationId: string
   const reader = new ThreadLogTimeline(log, (event, record) => applyContextIndexEvent(context, event, record));
   const timeline = reader.readIndex(conversationId);
   context.cursor = timeline.cursor;
-  if (!sameSource(source, log.getSourceSignature(conversationId))) return null;
+  if (!sameThreadLogSource(source, log.getSourceSignature(conversationId))) return null;
   return { source, timeline, context };
 }
 
 export function restoreThreadLogReadIndexes(log: ThreadLog, timeline: ThreadLogTimeline, conversationId: string, snapshot: ThreadLogReadIndexes): boolean {
-  if (!sameSource(snapshot.source, log.getSourceSignature(conversationId))) return false;
+  if (!sameThreadLogSource(snapshot.source, log.getSourceSignature(conversationId))) return false;
   log.restoreContextIndex(conversationId, snapshot.context);
   timeline.restoreIndex(conversationId, snapshot.timeline);
   return true;
 }
 
-function sameSource(left: ThreadLogSourceSignature | null, right: ThreadLogSourceSignature | null): boolean {
-  return left?.sizeBytes === right?.sizeBytes && left?.modifiedAtMs === right?.modifiedAtMs;
-}
+export { sameThreadLogSource };

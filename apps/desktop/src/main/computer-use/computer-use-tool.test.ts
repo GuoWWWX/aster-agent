@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMPUTER_USE_CONFIGURATION, type ComputerUseConfiguration } from "@agent/protocol";
-import { ComputerUseTool } from "./computer-use-tool.js";
+import { ComputerUseTool, getComputerUseExecutionPolicy } from "./computer-use-tool.js";
 import type { ComputerControlPort } from "./windows-computer-controller.js";
 import { toolsForAgentRole } from "../agent/agent-tool-scope.js";
 const id = "11111111-1111-4111-8111-111111111111";
 function fixture() {
   let configuration: ComputerUseConfiguration = { ...structuredClone(DEFAULT_COMPUTER_USE_CONFIGURATION), enabled: true, applications: [{ id, name: "编辑器", executablePath: "C:\\Editor.exe", enabled: true }] };
   const execute = vi.fn<ComputerControlPort["execute"]>().mockResolvedValue({ ok: true, value: { performed: true } });
-  const controller: ComputerControlPort = { getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop: vi.fn(), releaseRun: vi.fn(), execute };
+  const releaseRun = vi.fn();
+  const controller: ComputerControlPort = { getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop: vi.fn(), releaseRun, execute };
   const tool = new ComputerUseTool(controller, { getConfiguration: () => configuration });
-  return { tool, execute, set: (next: Partial<ComputerUseConfiguration>) => { configuration = { ...configuration, ...next }; } };
+  return { tool, execute, releaseRun, set: (next: Partial<ComputerUseConfiguration>) => { configuration = { ...configuration, ...next }; } };
 }
 describe("computer use tool", () => {
   it("is absent by default and excluded from coordinator/lead roles", async () => {
@@ -20,11 +21,14 @@ describe("computer use tool", () => {
     for (const role of ["quick_coordinator", "team_coordinator", "team_lead"] as const) expect(toolsForAgentRole(role)?.has("computer_use")).toBe(false);
     expect(toolsForAgentRole("subagent")?.has("computer_use")).toBe(true);
   });
-  it.each(["click", "type", "key", "scroll", "launch", "start", "focus", "move", "drag", "paste", "sequence"])("prepares %s without any input before approval", async (action) => {
+  it.each(["click", "type", "key", "scroll", "launch", "start", "focus", "move", "drag", "paste", "wait", "act_element", "sequence"])("prepares %s without any input before approval", async (action) => {
     const f = fixture();
     const commands = { click: { windowId: "123", x: 1, y: 2 }, type: { windowId: "123", text: "a" }, key: { windowId: "123", key: "Tab" }, scroll: { windowId: "123", delta: -1 }, launch: { applicationId: id }, start: {},
       focus: { windowId: "123" }, move: { windowId: "123", x: 1, y: 2 }, drag: { windowId: "123", path: [{ x: 1, y: 2 }, { x: 3, y: 4 }] },
-      paste: { windowId: "123", text: "中文" }, sequence: { windowId: "123", steps: [{ action: "key", key: "Enter" }] } };
+      paste: { windowId: "123", text: "中文" },
+      wait: { windowId: "123", durationMs: 200 },
+      act_element: { windowId: "123", elementId: "e1", operation: "invoke" },
+      sequence: { windowId: "123", steps: [{ action: "key", key: "Enter" }] } };
     const command = { action, ...commands[action as keyof typeof commands] };
     const prepared = await f.tool.execute(JSON.stringify(command), new AbortController().signal);
     expect(f.execute).not.toHaveBeenCalled();
@@ -75,5 +79,260 @@ describe("computer use tool", () => {
     if (prepared.kind !== "approved_action") throw new Error("Expected approval");
     expect(JSON.parse((await prepared.action.execute()).content)).toMatchObject({ ok: false, code: "WINDOW_OCCLUDED", completedSteps: 1, failedStep: 2 });
     expect(f.execute).toHaveBeenCalledOnce();
+  });
+  it("routes screen capture and annotation actions through controller gating instead of bypassing start", async () => {
+    const f = fixture();
+    const signal = new AbortController().signal;
+
+    f.execute.mockResolvedValueOnce({ ok: false, code: "COMPUTER_START_REQUIRED" });
+    const blockedAnnotate = await f.tool.execute(JSON.stringify({
+      action: "annotate_screen",
+      annotations: [{ type: "step", x: 100, y: 120 }],
+    }), signal);
+    expect(blockedAnnotate).toMatchObject({ kind: "completed", isError: true });
+    expect(JSON.parse(blockedAnnotate.content)).toMatchObject({ ok: false, code: "COMPUTER_START_REQUIRED" });
+
+    f.execute.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        displays: [{ displayIndex: 0, displayId: "1", primary: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 }, scaleFactor: 1 }],
+        annotations: { visible: false, count: 0, displayIndex: null },
+      },
+    });
+    const displaysResult = await f.tool.execute('{"action":"displays"}', signal);
+    expect(displaysResult).toMatchObject({ kind: "completed", isError: false });
+
+    f.execute.mockResolvedValueOnce({
+      ok: true,
+      value: { data: "c2NyZWVu", width: 1920, height: 1080, displayIndex: 0, displayId: "1", scaleFactor: 1, includeAnnotations: false },
+    });
+    const captureResult = await f.tool.execute('{"action":"capture_screen","displayIndex":0}', signal);
+    expect(captureResult).toMatchObject({
+      kind: "completed",
+      isError: false,
+      modelAttachments: [expect.objectContaining({ source: "computer", data: "c2NyZWVu" })],
+    });
+    expect(captureResult.kind === "completed" && captureResult.content).not.toContain("c2NyZWVu");
+
+    f.execute.mockResolvedValueOnce({
+      ok: true,
+      value: { visible: true, count: 1, displayIndex: 0, width: 1920, height: 1080, nextStepNumber: 2, assignedStepNumbers: [1] },
+    });
+    const annotateResult = await f.tool.execute(JSON.stringify({
+      action: "annotate_screen",
+      annotations: [{ type: "step", x: 100, y: 120, targetX: 250, targetY: 280, color: "red" }],
+    }), signal);
+    expect(annotateResult).toMatchObject({ kind: "completed", isError: false });
+    expect(JSON.parse(annotateResult.content)).toMatchObject({
+      ok: true,
+      value: { visible: true, count: 1, nextStepNumber: 2, assignedStepNumbers: [1] },
+    });
+
+    f.tool.releaseRun(signal);
+    expect(f.releaseRun).toHaveBeenCalledOnce();
+
+    f.execute.mockResolvedValueOnce({
+      ok: true,
+      value: { supported: true, running: true, elevated: false, annotations: { visible: true, count: 1, displayIndex: 0 } },
+    });
+    const statusResult = await f.tool.execute('{"action":"status"}', signal);
+    expect(JSON.parse(statusResult.content)).toMatchObject({
+      ok: true,
+      value: { running: true, annotations: { visible: true, count: 1, displayIndex: 0 } },
+    });
+
+    f.execute.mockResolvedValueOnce({ ok: true, value: { cleared: 1, visible: false } });
+    const clearResult = await f.tool.execute('{"action":"clear_annotations"}', signal);
+    expect(clearResult).toMatchObject({ kind: "completed", isError: false });
+    expect(JSON.parse(clearResult.content)).toMatchObject({ ok: true, value: { cleared: 1, visible: false } });
+  });
+  it("forwards execution context to the controller for both direct and approved actions", async () => {
+    const f = fixture();
+    const signal = new AbortController().signal;
+    const context = { conversationId: "33333333-3333-4333-8333-333333333333", runId: "44444444-4444-4444-8444-444444444444" };
+    await f.tool.execute('{"action":"observe","windowId":"123"}', signal, context);
+    expect(f.execute).toHaveBeenLastCalledWith({ action: "observe", windowId: "123" }, signal, context);
+    const prepared = await f.tool.execute('{"action":"click","windowId":"123","x":10,"y":20}', signal, context);
+    if (prepared.kind !== "approved_action") throw new Error("Expected approval");
+    await prepared.action.execute();
+    expect(f.execute).toHaveBeenLastCalledWith({ action: "click", windowId: "123", x: 10, y: 20, button: "left", count: 1 }, signal, context);
+
+    await f.tool.execute('{"action":"observe","windowId":"123","interactiveOnly":true,"query":"保存","maxElements":80}', signal, context);
+    expect(f.execute).toHaveBeenLastCalledWith({ action: "observe", windowId: "123", interactiveOnly: true, query: "保存", maxElements: 80 }, signal, context);
+
+    for (const code of ["ELEMENT_NOT_FOUND", "ELEMENT_STALE", "ELEMENT_PATTERN_UNSUPPORTED"] as const) {
+      f.execute.mockResolvedValueOnce({ ok: false, code });
+      const actPrepared = await f.tool.execute('{"action":"act_element","windowId":"123","elementId":"e1"}', signal, context);
+      if (actPrepared.kind !== "approved_action") throw new Error("Expected approval");
+      const failed = await actPrepared.action.execute();
+      expect(failed).toMatchObject({ isError: true });
+      const parsed = JSON.parse(failed.content) as { code: string; error: string };
+      expect(parsed.code).toBe(code);
+      expect(parsed.error.length).toBeGreaterThan(5);
+    }
+  });
+
+  it("forwards optional cursorId and exposes parallel policy only for window-targeted commands", async () => {
+    const f = fixture();
+    const signal = new AbortController().signal;
+    const context = { conversationId: "33333333-3333-4333-8333-333333333333" };
+
+    await f.tool.execute('{"action":"observe","windowId":"123","cursorId":"pane-a"}', signal, context);
+    expect(f.execute).toHaveBeenLastCalledWith({ action: "observe", windowId: "123", cursorId: "pane-a" }, signal, context);
+
+    const prepared = await f.tool.execute('{"action":"click","windowId":"123","x":5,"y":6,"cursorId":"pane-b"}', signal, context);
+    if (prepared.kind !== "approved_action") throw new Error("Expected approval");
+    await prepared.action.execute();
+    expect(f.execute).toHaveBeenLastCalledWith({ action: "click", windowId: "123", x: 5, y: 6, button: "left", count: 1, cursorId: "pane-b" }, signal, context);
+
+    for (const action of ["observe", "screenshot", "act_element", "click", "wait", "sequence"]) {
+      expect(getComputerUseExecutionPolicy(JSON.stringify({ action, windowId: "123" }))).toEqual({ kind: "parallel", group: "command" });
+    }
+    for (const action of ["status", "start", "stop", "list", "launch", "displays", "capture_screen", "annotate_screen", "clear_annotations"]) {
+      expect(getComputerUseExecutionPolicy(JSON.stringify({ action }))).toEqual({ kind: "serial" });
+    }
+
+    const def = f.tool.getDefinitions()[0];
+    expect(def?.parameters).toBeDefined();
+    const toolProps = (def?.parameters as { properties?: Record<string, unknown> }).properties ?? {};
+    expect(Object.keys(toolProps)).not.toContain("animate");
+    expect(Object.keys(toolProps)).toContain("removeIds");
+
+    f.execute.mockResolvedValueOnce({
+      ok: true,
+      value: { visible: true, count: 2, displayIndex: 0, width: 1920, height: 1080, nextStepNumber: 1, assignedStepNumbers: [] },
+    });
+    const styledAnnotate = await f.tool.execute(JSON.stringify({
+      action: "annotate_screen",
+      cursorId: "pen-1",
+      animate: false,
+      annotations: [
+        { type: "arrow", fromX: 20, fromY: 30, toX: 180, toY: 120, color: "cobalt" },
+        { type: "rect", x: 180, y: 120, width: 120, height: 60, color: "rgb(16, 185, 129)", fillColor: "rgba(16, 185, 129, 0.2)" },
+      ],
+    }), signal, context);
+    expect(styledAnnotate).toMatchObject({ kind: "completed", isError: false });
+    expect(f.execute).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: "annotate_screen",
+        cursorId: "pen-1",
+        animate: true,
+      }),
+      signal,
+      context,
+    );
+
+    f.execute.mockResolvedValueOnce({
+      ok: true,
+      value: { visible: true, count: 1, displayIndex: 0, width: 1920, height: 1080, nextStepNumber: 2, assignedStepNumbers: [1], items: [{ id: "m1", type: "step", stepNumber: 1, color: "#E04E39" }], removedIds: ["m2"] },
+    });
+    const updateAnnotate = await f.tool.execute(JSON.stringify({
+      action: "annotate_screen",
+      mode: "update",
+      removeIds: ["m2"],
+      annotations: [{ id: "m1", type: "step", x: 40, y: 50 }],
+    }), signal, context);
+    expect(updateAnnotate).toMatchObject({ kind: "completed", isError: false });
+    expect(f.execute).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: "annotate_screen",
+        mode: "update",
+        removeIds: ["m2"],
+        animate: true,
+      }),
+      signal,
+      context,
+    );
+  });
+
+  it("extracts screenshotAfter attachment without leaking base64 and preserves window bounds/state", async () => {
+    const f = fixture();
+    const signal = new AbortController().signal;
+
+    f.execute.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        x: 120,
+        y: 80,
+        width: 800,
+        height: 600,
+        state: "normal",
+        data: "aGVsbG8=",
+      },
+    });
+    const standaloneShot = await f.tool.execute('{"action":"screenshot","windowId":"123"}', signal);
+    expect(standaloneShot).toMatchObject({
+      kind: "completed",
+      isError: false,
+      modelAttachments: [expect.objectContaining({ source: "computer", data: "aGVsbG8=" })],
+    });
+    expect(JSON.parse(standaloneShot.content)).toMatchObject({
+      ok: true,
+      value: {
+        windowId: "123",
+        x: 120,
+        y: 80,
+        width: 800,
+        height: 600,
+        state: "normal",
+        mimeType: "image/png",
+        coordinateSpace: "window_physical_pixels",
+      },
+    });
+
+    f.execute.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        performed: true,
+        completedSteps: 2,
+        windowBounds: { x: 120, y: 40, width: 800, height: 600 },
+        windowState: "normal",
+        screenshot: {
+          x: 120,
+          y: 40,
+          width: 800,
+          height: 600,
+          state: "normal",
+          data: "c2VxU2hvdA==",
+        },
+      },
+    });
+    const preparedSeq = await f.tool.execute(JSON.stringify({
+      action: "sequence",
+      windowId: "123",
+      screenshotAfter: true,
+      steps: [
+        { action: "drag", path: [{ x: 200, y: 18 }, { x: 200, y: -140 }], durationMs: 350 },
+        { action: "wait", durationMs: 120 },
+      ],
+    }), signal);
+    expect(preparedSeq.kind).toBe("approved_action");
+    if (preparedSeq.kind !== "approved_action") throw new Error("Expected approval");
+    const completedSeq = await preparedSeq.action.execute();
+    expect(completedSeq).toMatchObject({
+      kind: "completed",
+      isError: false,
+      modelAttachments: [expect.objectContaining({ source: "computer", data: "c2VxU2hvdA==" })],
+    });
+    expect(completedSeq.kind === "completed" && completedSeq.content).not.toContain("c2VxU2hvdA==");
+    expect(JSON.parse(completedSeq.content)).toMatchObject({
+      ok: true,
+      value: {
+        performed: true,
+        completedSteps: 2,
+        windowBounds: { x: 120, y: 40, width: 800, height: 600 },
+        windowState: "normal",
+        screenshot: {
+          windowId: "123",
+          x: 120,
+          y: 40,
+          width: 800,
+          height: 600,
+          state: "normal",
+          mimeType: "image/png",
+          coordinateSpace: "window_physical_pixels",
+        },
+      },
+    });
   });
 });

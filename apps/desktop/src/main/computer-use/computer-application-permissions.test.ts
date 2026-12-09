@@ -47,4 +47,11 @@ describe.runIf(process.platform === "win32")("Computer application permissions",
     f.permissions.clearSession(); f.prompt.mockImplementation(() => { abort.abort(); return Promise.resolve<ComputerAccessDecision>("permanent"); });
     await expect(f.permissions.authorize(f.application, abort.signal)).rejects.toThrow(); expect(f.save).not.toHaveBeenCalled();
   });
+  it("forwards conversation context to the authorization prompt", async () => {
+    const f = await fixture("session");
+    const context = { conversationId: "11111111-1111-4111-8111-111111111111", runId: "22222222-2222-4222-8222-222222222222" };
+    const signal = new AbortController().signal;
+    expect(await f.permissions.authorize(f.application, signal, context)).toBe(true);
+    expect(f.prompt).toHaveBeenCalledWith(f.application, signal, context);
+  });
 });

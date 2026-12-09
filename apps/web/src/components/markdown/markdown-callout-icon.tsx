@@ -8,15 +8,19 @@ import {
   Lightbulb,
   ListTree,
   MessageSquareQuote,
+  MessageSquareWarning,
+  OctagonAlert,
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
 import { createElement, type ReactElement } from "react";
 
-import type { MarkdownCalloutTone } from "../../lib/markdown-callout.js";
+import type { MarkdownCalloutTone } from "@agent/markdown";
 
 export function markdownCalloutIcon(type: string, tone: MarkdownCalloutTone): LucideIcon {
   if (type === "abstract" || type === "summary" || type === "tldr") return ClipboardList;
+  if (type === "important") return MessageSquareWarning;
+  if (type === "caution" || type === "danger") return OctagonAlert;
   if (type === "bug") return Bug;
   if (type === "example") return ListTree;
   if (tone === "green") return type === "success" || type === "check" ? CircleCheck : Lightbulb;

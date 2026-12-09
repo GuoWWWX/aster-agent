@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { AppUpdateState } from "@agent/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { AgentClient } from "../../runtime/index.js";
+import type { AgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { TooltipProvider } from "@agent/ui";
 import { ActivityBar } from "./activity-bar.js";

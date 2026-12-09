@@ -3,7 +3,7 @@ import { DEFAULT_APPLICATION_SETTINGS, type ScheduledTask, type ConversationSumm
 import type { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import type { AgentRuntime } from "../agent/agent-runtime.js";
 import type { AgentDatabase } from "../storage/agent-database.js";
-import type { ProjectRegistry } from "../projects/project-registry.js";
+import type { ProjectRegistry } from "@agent/core";
 import type { ApplicationSettingsStore } from "../settings/application-settings-store.js";
 import { AgentScheduledTaskRunner } from "./agent-scheduled-task-runner.js";
 const id = "00000000-0000-4000-8000-000000000001";

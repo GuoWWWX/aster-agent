@@ -1,6 +1,6 @@
 import { serializeAgentError } from "@agent/protocol";
 
-import { reportMainError, toMainAgentError } from "../errors/agent-error.js";
+import { reportMainError, toMainAgentError } from "@agent/core";
 
 export async function runIpcHandler<Result>(
   channel: string,

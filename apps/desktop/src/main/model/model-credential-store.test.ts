@@ -14,7 +14,7 @@ vi.mock("electron", () => ({
 }));
 
 import { ModelCredentialStore } from "./model-credential-store.js";
-import { ModelResponseError } from "./model-request-error.js";
+import { ModelResponseError } from "@agent/core";
 import { SettingsJsoncFile } from "../settings/settings-jsonc-file.js";
 
 const temporaryDirectories: string[] = [];
@@ -869,5 +869,127 @@ describe("ModelCredentialStore", () => {
       "https://generativelanguage.googleapis.com/v1beta/models",
       { headers: { "x-goog-api-key": "google-key" } }
     ]);
+  });
+
+  it("reads and preserves apiKeyRef and chatgpt providers without injecting empty apiKey", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-model-apikeyref-"));
+    temporaryDirectories.push(directory);
+    const settingsPath = path.join(directory, "settings.jsonc");
+    const refProviderId = "00000000-0000-4000-8000-000000000011";
+    const chatGptProviderId = "00000000-0000-4000-8000-000000000012";
+    const settings = new SettingsJsoncFile(settingsPath);
+    settings.writeValues([
+      {
+        key: "providers",
+        value: [
+          {
+            apiFormat: "openai-responses",
+            apiKeyRef: "provider-ref-1",
+            baseUrl: "https://ref.example/v1",
+            id: refProviderId,
+            models: [{ contextWindow: 128_000, displayName: "Ref Model", modelId: "ref-model", reasoningOptions: [] }],
+            name: "Ref Provider",
+          },
+          {
+            authentication: "chatgpt",
+            apiFormat: "openai-responses",
+            baseUrl: "https://api.openai.com/v1",
+            id: chatGptProviderId,
+            models: [{ contextWindow: 128_000, displayName: "ChatGPT Model", modelId: "gpt-6-luna", reasoningOptions: [] }],
+            name: "ChatGPT Provider",
+          },
+        ],
+      },
+      {
+        key: "defaultModelSelection",
+        value: { modelId: "ref-model", providerId: refProviderId, reasoning: null },
+      },
+      { key: "recentSelection", value: null },
+    ]);
+
+    const store = new ModelCredentialStore(settings);
+    const initialStatus = store.getStatus();
+    expect(initialStatus.models).toHaveLength(2);
+
+    const updatedStatus = store.saveConfiguration({
+      apiFormat: "openai-responses",
+      apiKey: "new-platform-key",
+      baseUrl: "https://api.openai.com/v1",
+      models: [{ contextWindow: 128_000, displayName: "GPT-6-Luna", modelId: "gpt-6-luna", reasoningOptions: [] }],
+      providerIcon: "openai",
+      providerName: "OpenAI API",
+    });
+
+    expect(updatedStatus.models).toHaveLength(3);
+    const savedProviders = settings.readValue("providers") as Array<Record<string, unknown>>;
+    expect(savedProviders[0]).toMatchObject({ apiKeyRef: "provider-ref-1", id: refProviderId });
+    expect("apiKey" in (savedProviders[0] ?? {})).toBe(false);
+    expect(savedProviders[1]).toMatchObject({ authentication: "chatgpt", id: chatGptProviderId });
+    expect("apiKey" in (savedProviders[1] ?? {})).toBe(false);
+    expect(savedProviders[2]).toMatchObject({ apiKey: "new-platform-key", name: "OpenAI API" });
+  });
+
+  it("persists modelType and capability tags, excludes voice models from chat selection, and checks voice connection via discovery", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-model-voice-tags-"));
+    temporaryDirectories.push(directory);
+    const settings = new SettingsJsoncFile(path.join(directory, "settings.jsonc"));
+    const store = new ModelCredentialStore(settings);
+
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        data: [
+          { id: "gpt-4o" },
+          { id: "gpt-image-1" },
+          { id: "whisper-1" },
+          { id: "FunAudioLLM/CosyVoice2-0.5B" },
+        ],
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        data: [{ id: "whisper-1" }, { id: "FunAudioLLM/CosyVoice2-0.5B" }],
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        data: [{ id: "whisper-1" }, { id: "FunAudioLLM/CosyVoice2-0.5B" }],
+      }), { status: 200 }));
+    vi.stubGlobal("fetch", request);
+
+    const discovered = await store.discoverModels({
+      apiFormat: "openai-chat-completions",
+      apiKey: "test-key",
+      baseUrl: "https://api.example.test/v1",
+    });
+    expect(discovered).toEqual([
+      { modelId: "FunAudioLLM/CosyVoice2-0.5B", modelType: "tts", ownedBy: null },
+      { modelId: "gpt-4o", ownedBy: null },
+      { modelId: "gpt-image-1", modelType: "image", ownedBy: null },
+      { modelId: "whisper-1", modelType: "stt", ownedBy: null },
+    ]);
+
+    const status = store.saveConfiguration({
+      apiFormat: "openai-chat-completions",
+      apiKey: "test-key",
+      baseUrl: "https://api.example.test/v1",
+      models: [
+        { capabilities: ["vision"], contextWindow: 128_000, displayName: "Vision Chat", modelId: "gpt-4o", modelType: "chat", reasoningOptions: [] },
+        { contextWindow: 0, displayName: "Whisper", modelId: "whisper-1", modelType: "stt", reasoningOptions: [] },
+        { contextWindow: 0, displayName: "CosyVoice", modelId: "FunAudioLLM/CosyVoice2-0.5B", modelType: "tts", reasoningOptions: [] },
+      ],
+      providerName: "Unified Provider",
+    });
+
+    const reloaded = new ModelCredentialStore(settings).getStatus();
+    expect(reloaded.models.find((m) => m.modelId === "gpt-4o")?.capabilities).toEqual(["vision"]);
+    expect(reloaded.models.find((m) => m.modelId === "whisper-1")?.modelType).toBe("stt");
+    expect(reloaded.models.find((m) => m.modelId === "FunAudioLLM/CosyVoice2-0.5B")?.modelType).toBe("tts");
+
+    const providerId = status.providerId!;
+    expect(() =>
+      store.setRecentSelection({ modelId: "whisper-1", providerId, reasoning: null }),
+    ).toThrow();
+
+    const sttCheck = await store.testModelConnection(providerId, "whisper-1");
+    expect(sttCheck.content).toContain("语音识别模型");
+    const ttsCheck = await store.testModelConnection(providerId, "FunAudioLLM/CosyVoice2-0.5B");
+    expect(ttsCheck.content).toContain("语音合成模型");
+    expect(store.getStatus().models.find((m) => m.modelId === "whisper-1")?.connectionStatus).toBe("healthy");
   });
 });

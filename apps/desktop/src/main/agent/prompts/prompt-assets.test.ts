@@ -83,6 +83,8 @@ describe("prompt assets", () => {
     expect(BASE_SYSTEM_PROMPT).toContain("Do not repeat unchanged searches or reads");
     expect(BASE_SYSTEM_PROMPT).toContain("For complex tasks, plan around the user's goal");
     expect(BASE_SYSTEM_PROMPT).toContain("verify behavior and details with relevant tests");
+    expect(BASE_SYSTEM_PROMPT).toContain("Default to concise title-only steps");
+    expect(BASE_SYSTEM_PROMPT).toContain("never use description to restate or paraphrase the title");
   });
   it("supports self-contained framework snippets and inspection before a single final delivery", () => {
     for (const text of ["html, react/jsx/tsx or vue", "HTML/SVG fragments", "no document wrappers or file",
@@ -126,5 +128,12 @@ describe("prompt assets", () => {
     expect(CONTEXT_COMPACTION_PROMPT).toContain("`artifactRefs`");
     expect(CONTEXT_COMPACTION_PROMPT).toContain("[Agent input: ...]");
     expect(CONTEXT_COMPACTION_PROMPT).not.toMatch(/\p{Script=Han}/u);
+  });
+
+  it("guides parallel batching, multi-file verification, same-file edits[], and same-turn spawn_subagent fan-out in BASE_SYSTEM_PROMPT", () => {
+    expect(BASE_SYSTEM_PROMPT).toContain("Batch independent read-only searches");
+    expect(BASE_SYSTEM_PROMPT).toContain("verify completeness, totals, and exact ordering");
+    expect(BASE_SYSTEM_PROMPT).toContain("same-file edits[]");
+    expect(BASE_SYSTEM_PROMPT).toContain("emit all spawn_subagent calls together in one single turn");
   });
 });

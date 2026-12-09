@@ -1,6 +1,6 @@
-import type { ModelMessage } from "../model/model-contracts.js";
+import type { ModelMessage } from "@agent/core";
 
-type RuntimeContextKind = NonNullable<ModelMessage["runtimeContext"]>;
+type RuntimeContextKind = "queue" | "skills" | "checklist" | "directory";
 
 /** Append only changed runtime facts; keep previous request prefixes at their original positions. */
 export function changedRuntimeContexts(

@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 export type UndoAction = { label: string; undo: () => Promise<void>; redo: () => Promise<void> };
 type UndoState = {
-  editor: { element: HTMLTextAreaElement; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void } | null;
+  editor: { element: HTMLElement; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void } | null;
   setEditor: (editor: UndoState["editor"]) => void;
   past: UndoAction[]; future: UndoAction[]; busy: boolean; error: string | null;
   push: (action: UndoAction) => void;

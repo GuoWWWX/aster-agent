@@ -25,8 +25,8 @@ import { extractText } from "unpdf";
 import {
   modelImageAttachmentCaption,
   type ModelMessageAttachment
-} from "../model/model-contracts.js";
-import type { ProjectRegistry } from "../projects/project-registry.js";
+} from "@agent/core";
+import type { ProjectRegistry } from "@agent/core";
 import {
   AgentDatabase,
   type StoredConversationAttachment

@@ -57,6 +57,86 @@ describe("NodeSqliteCheckpointSaver", () => {
     }
   });
 
+
+  it("yields between bounded durable batches and recovers each successful write after reopening", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-checkpoint-batched-recovery-"));
+    temporaryDirectories.push(directory);
+    const databasePath = path.join(directory, "checkpoints.sqlite");
+    const saver = new NodeSqliteCheckpointSaver(databasePath);
+    const raw = new DatabaseSync(databasePath);
+    const writes = Array.from({ length: 21 }, (_, index) => `batch-thread-${index}`);
+    const rejected = "batch-thread-11";
+    const countQuery = raw.prepare("SELECT count(*) AS count FROM langgraph_checkpoints");
+
+    try {
+      raw.exec("CREATE TRIGGER reject_batch_member BEFORE INSERT ON langgraph_checkpoints WHEN NEW.thread_id = 'batch-thread-11' BEGIN SELECT RAISE(ABORT, 'batch member rejected'); END;");
+      const pending = writes.map(thread_id => saver.put(
+        { configurable: { thread_id } }, checkpoint("00000000000000000000000001", thread_id), metadata, {},
+      ));
+      const settled = Promise.allSettled(pending);
+      await pending[0];
+      const firstCommitCount = Number(countQuery.get()?.count);
+      expect(firstCommitCount).toBeGreaterThan(0);
+      expect(firstCommitCount).toBeLessThanOrEqual(8);
+
+      const results = await settled;
+      expect(results.map(outcome => outcome.status)).toEqual(
+        writes.map(thread => thread === rejected ? "rejected" : "fulfilled"),
+      );
+      expect(Number(countQuery.get()?.count)).toBe(20);
+      expect(raw.prepare("SELECT count(*) AS count FROM langgraph_checkpoint_blobs WHERE thread_id = ?").get(rejected)?.count).toBe(0);
+    } finally {
+      raw.close();
+      saver.close();
+    }
+    const reopened = new NodeSqliteCheckpointSaver(databasePath);
+    try {
+      for (const thread_id of writes) {
+        const state = await reopened.getTuple({ configurable: { thread_id } });
+        if (thread_id === rejected) expect(state).toBeUndefined();
+        else expect(state?.checkpoint.channel_values).toEqual({ value: thread_id });
+      }
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it("rejects queued later batches on close without discarding already committed checkpoints", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-checkpoint-batched-close-"));
+    temporaryDirectories.push(directory);
+    const databasePath = path.join(directory, "checkpoints.sqlite");
+    const saver = new NodeSqliteCheckpointSaver(databasePath);
+    const writes = Array.from({ length: 21 }, (_, index) => `closing-thread-${index}`);
+    let results: PromiseSettledResult<RunnableConfig>[];
+    try {
+      const pending = writes.map(thread_id => saver.put(
+        { configurable: { thread_id } }, checkpoint("00000000000000000000000001", thread_id), metadata, {},
+      ));
+      const settled = Promise.allSettled(pending);
+      await pending[0];
+      saver.close();
+      results = await settled;
+      const committed = results.filter(outcome => outcome.status === "fulfilled");
+      expect(committed.length).toBeGreaterThan(0);
+      expect(committed.length).toBeLessThanOrEqual(8);
+      for (const outcome of results) {
+        if (outcome.status === "rejected") expect(outcome.reason).toHaveProperty("message", "Checkpoint saver is closed.");
+      }
+    } finally {
+      saver.close();
+    }
+    const reopened = new NodeSqliteCheckpointSaver(databasePath);
+    try {
+      for (const [index, thread_id] of writes.entries()) {
+        const state = await reopened.getTuple({ configurable: { thread_id } });
+        if (results[index]?.status === "fulfilled") expect(state?.checkpoint.channel_values).toEqual({ value: thread_id });
+        else expect(state).toBeUndefined();
+      }
+    } finally {
+      reopened.close();
+    }
+  });
+
   it("rolls back a rejected member independently of other writes in the same commit", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "aster-parallel-checkpoints-"));
     temporaryDirectories.push(directory);

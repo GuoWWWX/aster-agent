@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import { TooltipProvider } from "@agent/ui";
 import { AppTitlebar } from "./app-titlebar.js";
 
@@ -79,6 +79,7 @@ it("hides custom window buttons and renders a native spacer while WindowControls
 
     expect(container.querySelector('[data-slot="native-window-controls-spacer"]')).not.toBeNull();
     expect(container.querySelector(".app-titlebar__window-controls")).toBeNull();
+    expect(container.querySelector<HTMLImageElement>('.app-titlebar__brand-mark img[data-app-brand-logo="true"]')?.getAttribute("src")).toBe("./aster-logo.png");
 
     overlay.visible = false;
     await act(async () => {
@@ -91,4 +92,93 @@ it("hides custom window buttons and renders a native spacer while WindowControls
   } finally {
     Reflect.deleteProperty(navigator, "windowControlsOverlay");
   }
+});
+
+it("scrolls tabs by the measured tab width when available on wheel events", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const client = new MockAgentClient();
+
+  await act(async () => {
+    root?.render(
+      <TooltipProvider>
+        <AppTitlebar
+          agentClient={client}
+          activeConversationId="tab-1"
+          conversationTabs={[
+            { id: "tab-1", title: "标签一", isRunning: false },
+            { id: "tab-2", title: "标签二", isRunning: false },
+            { id: "tab-3", title: "标签三", isRunning: false },
+          ]}
+          conversationTabsLeadingWidth={0}
+          contextText=""
+          isFilePanelOpen={false}
+          isProjectNavigatorOpen={false}
+          onToggleFilePanel={() => undefined}
+          onToggleProjectNavigator={() => undefined}
+        />
+      </TooltipProvider>,
+    );
+    await Promise.resolve();
+  });
+
+  const list = container.querySelector<HTMLElement>(".app-titlebar__conversation-tabs")!;
+  const firstTab = container.querySelector<HTMLElement>(".app-titlebar__conversation-tab")!;
+  Object.defineProperties(list, {
+    clientWidth: { configurable: true, value: 140 },
+    scrollWidth: { configurable: true, value: 360 },
+  });
+  vi.spyOn(firstTab, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 30));
+
+  act(() => {
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 }));
+  });
+  expect(list.scrollLeft).toBe(120);
+
+  act(() => {
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 }));
+  });
+  expect(list.scrollLeft).toBe(220);
+
+  act(() => {
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 }));
+  });
+  expect(list.scrollLeft).toBe(120);
+});
+
+it("renders the activity/message icon before the split-layout icon and before panel controls", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const client = new MockAgentClient();
+
+  await act(async () => {
+    root?.render(
+      <TooltipProvider>
+        <AppTitlebar
+          agentClient={client}
+          activity={<span data-testid="titlebar-activity" />}
+          splitControl={<span data-testid="titlebar-split" />}
+          contextText=""
+          isFilePanelOpen={false}
+          isProjectNavigatorOpen={false}
+          onToggleFilePanel={() => undefined}
+          onToggleProjectNavigator={() => undefined}
+        />
+      </TooltipProvider>,
+    );
+    await Promise.resolve();
+  });
+
+  const activity = container.querySelector<HTMLElement>('[data-testid="titlebar-activity"]')!;
+  const split = container.querySelector<HTMLElement>('[data-testid="titlebar-split"]')!;
+  const panelControls = container.querySelector<HTMLElement>(".app-titlebar__panel-controls")!;
+  expect(activity).not.toBeNull();
+  expect(split).not.toBeNull();
+  expect(panelControls).not.toBeNull();
+  expect(activity.compareDocumentPosition(split) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  expect(split.compareDocumentPosition(panelControls) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
 });

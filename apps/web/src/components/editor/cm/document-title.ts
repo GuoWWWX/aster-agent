@@ -1,6 +1,6 @@
 import type { Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import { stripSupportedTextExtension } from "../../../lib/markdown-files.js";
+import { stripSupportedTextExtension } from "@agent/markdown";
 
 class DocumentTitleWidget extends WidgetType {
   constructor(

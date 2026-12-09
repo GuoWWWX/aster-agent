@@ -19,9 +19,14 @@ import type {
 import { estimateContextTokens, parseSkillMarkdown } from "@agent/protocol";
 import { z } from "zod";
 
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import {
+  isPathInsideRoot,
+  modelToolParameters,
+  normalizePathKey,
+  parseToolArguments,
+  toolErrorContent,
+  type ModelToolDefinition,
+} from "@agent/core";
 import type { ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
 import type { ToolExecution } from "../tools/project-tool-registry.js";
 import { IntegrationConfigurationStore } from "../settings/integration-configuration-store.js";
@@ -118,17 +123,6 @@ type SkillContextMessage = {
   toolCalls: [];
 };
 
-function pathKey(value: string): string {
-  const resolved = path.resolve(value);
-  return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-}
-
-function isPathInside(rootPath: string, candidatePath: string): boolean {
-  const root = pathKey(rootPath);
-  const candidate = pathKey(candidatePath);
-  return candidate === root || candidate.startsWith(`${root}${path.sep}`);
-}
-
 function snapshotHash(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
@@ -184,9 +178,17 @@ function jsonResult(value: unknown): string {
 export function requiredSkillForTool(toolName: string, rawArguments: string): string | null {
   if (toolName === "generate_images") return "imagegen";
   if (toolName === CREATE_SKILL_TOOL_NAME) return "skill-creator";
+  if (toolName === "local_browser_control") {
+    const { action } = parseToolArguments(rawArguments);
+    return typeof action === "string" && ["status", "stop", "close", "close_tabs", "close_group", "list"].includes(action)
+      ? null
+      : "local-browser-cdp";
+  }
   if (toolName !== "browser_control" && toolName !== "computer_use") return null;
   const { action } = parseToolArguments(rawArguments);
-  const exits = toolName === "computer_use" ? ["status", "stop", "list"] : ["stop", "close", "close_tabs", "list"];
+  const exits = toolName === "computer_use"
+    ? ["status", "stop", "list", "displays", "clear_annotations"]
+    : ["stop", "close", "close_tabs", "close_group", "list"];
   return typeof action === "string" && exits.includes(action) ? null : toolName === "computer_use" ? "computer-use" : "browser-use";
 }
 
@@ -306,7 +308,7 @@ export class SkillRuntime {
       throw new Error(`Skill ${skillId} 的 SKILL.md 超过 ${MAX_SKILL_FILE_CHARACTERS} 个字符，无法一次注入上下文。`);
     }
     const parsed = parseSkillMarkdown(document.content);
-    if (pathKey(canonicalEntryPath) !== pathKey(document.entryPath)) {
+    if (normalizePathKey(canonicalEntryPath) !== normalizePathKey(document.entryPath)) {
       throw new Error(`Skill ${skillId} 的入口文件路径发生变化，已拒绝加载。`);
     }
     return {
@@ -412,7 +414,7 @@ export class SkillRuntime {
             execute: () => {
               try {
                 const document = this.documents.createManagedDocument({ content });
-                const skill = this.integrationConfiguration.getConfiguration().skills.find(skill => pathKey(skill.entryPath) === pathKey(document.entryPath))!;
+                const skill = this.integrationConfiguration.getConfiguration().skills.find(skill => normalizePathKey(skill.entryPath) === normalizePathKey(document.entryPath))!;
                 return Promise.resolve({ kind: "completed", isError: false, content: jsonResult({ skill: { id: skill.id, name: skill.name, origin: "personal" }, saved: true }) });
               } catch (error) {
                 return Promise.resolve({ kind: "completed", isError: true, content: toolErrorContent(error, "tool:create_skill") });
@@ -521,7 +523,7 @@ export class SkillRuntime {
     if (rootName === undefined || !REFERENCE_ROOTS.includes(rootName as typeof REFERENCE_ROOTS[number])) {
       throw new Error("Skill reference 只能位于 references/ 或 templates/ 目录。");
     }
-    if (!isPathInside(path.join(skillDirectory, rootName), canonicalPath)) {
+    if (!isPathInsideRoot(path.join(skillDirectory, rootName), canonicalPath)) {
       throw new Error("Skill reference path resolved outside its allowed directory.");
     }
     const content = readBoundedUtf8Reference(canonicalPath);
@@ -589,7 +591,7 @@ export class SkillRuntime {
       throw new Error("Skill 入口文件不存在或不是普通文件。");
     }
     const canonical = realpathSync(resolved);
-    if (!isPathInside(path.dirname(canonical), canonical)) {
+    if (!isPathInsideRoot(path.dirname(canonical), canonical)) {
       throw new Error("Skill 入口文件路径无效。");
     }
     return canonical;

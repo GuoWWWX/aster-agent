@@ -11,7 +11,7 @@ import fileTypePowerpoint from "@iconify-icons/vscode-icons/file-type-powerpoint
 import fileTypeTypescriptOfficial from "@iconify-icons/vscode-icons/file-type-typescript-official";
 import fileTypeWord from "@iconify-icons/vscode-icons/file-type-word";
 import { Icon } from "@iconify/react";
-import { Monitor, Palette, Puzzle, Sparkles } from "lucide-react";
+import { Activity, Monitor, Palette, PanelsTopLeft, Puzzle, Sparkles, Terminal } from "lucide-react";
 import type { ReactElement } from "react";
 
 const OFFICE_FORMATS = [
@@ -37,6 +37,7 @@ export function PluginBrandIcon({
   category,
   mcpCount = 0,
   pluginId,
+  size = "lg",
   skillCount = 0,
   sourceKind,
   themeAccent,
@@ -45,31 +46,35 @@ export function PluginBrandIcon({
   category?: PluginMarketplaceCategory | undefined;
   mcpCount?: number | undefined;
   pluginId: string;
+  size?: "sm" | "md" | "lg" | undefined;
   skillCount?: number | undefined;
   sourceKind?: PluginSource["kind"] | undefined;
   themeAccent?: string | undefined;
   themeCanvas?: string | undefined;
 }): ReactElement {
+  const sizeModifier = size === "sm" ? " plugin-logo-squircle--sm" : size === "md" ? " plugin-logo-squircle--md" : "";
+  const squircleClass = `plugin-logo-squircle${sizeModifier}`;
+  const iconSize = size === "sm" ? 18 : size === "md" ? 20 : 22;
   if (pluginId === "builtin.office") {
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background:
             "linear-gradient(135deg, rgba(37,99,235,0.12) 0%, rgba(22,163,74,0.10) 50%, rgba(234,88,12,0.12) 100%)",
           borderColor: "rgba(59,130,246,0.28)",
         }}
       >
-        <span className="relative flex h-6 w-9 items-center justify-center">
-          <span className="absolute left-0.5 top-1 -rotate-6 drop-shadow-xs">
-            <Icon height={16} icon={fileTypeWord} width={16} />
+        <span className={`relative flex items-center justify-center ${size === "sm" ? "h-5 w-7" : "h-6 w-9"}`}>
+          <span className="absolute left-0.5 top-0.5 -rotate-6 drop-shadow-xs">
+            <Icon height={size === "sm" ? 13 : 16} icon={fileTypeWord} width={size === "sm" ? 13 : 16} />
           </span>
-          <span className="absolute right-0.5 top-1 rotate-6 drop-shadow-xs">
-            <Icon height={16} icon={fileTypePowerpoint} width={16} />
+          <span className="absolute right-0.5 top-0.5 rotate-6 drop-shadow-xs">
+            <Icon height={size === "sm" ? 13 : 16} icon={fileTypePowerpoint} width={size === "sm" ? 13 : 16} />
           </span>
           <span className="relative z-10 translate-y-1 drop-shadow-sm">
-            <Icon height={18} icon={fileTypeExcel} width={18} />
+            <Icon height={size === "sm" ? 14 : 18} icon={fileTypeExcel} width={size === "sm" ? 14 : 18} />
           </span>
         </span>
       </span>
@@ -80,14 +85,14 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(14,165,233,0.16), rgba(37,99,235,0.10))",
           borderColor: "rgba(14,165,233,0.32)",
           color: "#0284c7",
         }}
       >
-        <Icon height={22} icon={googlechrome} width={22} />
+        <Icon height={iconSize} icon={googlechrome} width={iconSize} />
       </span>
     );
   }
@@ -96,14 +101,30 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(99,102,241,0.16), rgba(139,92,246,0.10))",
           borderColor: "rgba(99,102,241,0.32)",
           color: "#6366f1",
         }}
       >
-        <Monitor className="size-5 shrink-0" />
+        <Monitor className={size === "sm" ? "size-4 shrink-0" : "size-5 shrink-0"} />
+      </span>
+    );
+  }
+
+  if (pluginId === "builtin.terminal") {
+    return (
+      <span
+        aria-hidden="true"
+        className={squircleClass}
+        style={{
+          background: "linear-gradient(135deg, rgba(16,185,129,0.16), rgba(15,23,42,0.12))",
+          borderColor: "rgba(16,185,129,0.34)",
+          color: "#10b981",
+        }}
+      >
+        <Terminal className={size === "sm" ? "size-4 shrink-0" : "size-5 shrink-0"} />
       </span>
     );
   }
@@ -112,14 +133,30 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(245,158,11,0.16), rgba(217,119,6,0.10))",
           borderColor: "rgba(245,158,11,0.34)",
           color: "#d97706",
         }}
       >
-        <Icon height={21} icon={gitbook} width={21} />
+        <Icon height={iconSize - 1} icon={gitbook} width={iconSize - 1} />
+      </span>
+    );
+  }
+
+  if (pluginId === "builtin.usage-telemetry") {
+    return (
+      <span
+        aria-hidden="true"
+        className={squircleClass}
+        style={{
+          background: "linear-gradient(135deg, rgba(16,185,129,0.16), rgba(13,148,136,0.12))",
+          borderColor: "rgba(16,185,129,0.34)",
+          color: "#059669",
+        }}
+      >
+        <Activity className={size === "sm" ? "size-4 shrink-0" : "size-5 shrink-0"} />
       </span>
     );
   }
@@ -130,14 +167,30 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           backgroundColor: canvas,
           borderColor: accent,
           color: accent,
         }}
       >
-        <Palette className="size-5 shrink-0" />
+        <Palette className={size === "sm" ? "size-4 shrink-0" : "size-5 shrink-0"} />
+      </span>
+    );
+  }
+
+  if (pluginId === "aster.workflow.task-board") {
+    return (
+      <span
+        aria-hidden="true"
+        className={squircleClass}
+        style={{
+          background: "linear-gradient(135deg, rgba(99,102,241,0.16), rgba(59,130,246,0.12))",
+          borderColor: "rgba(99,102,241,0.34)",
+          color: "#6366f1",
+        }}
+      >
+        <PanelsTopLeft className={size === "sm" ? "size-4 shrink-0" : "size-5 shrink-0"} />
       </span>
     );
   }
@@ -146,13 +199,13 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(249,115,22,0.14), rgba(234,88,12,0.08))",
           borderColor: "rgba(249,115,22,0.28)",
         }}
       >
-        <Icon height={22} icon={fileTypeGit} width={22} />
+        <Icon height={iconSize} icon={fileTypeGit} width={iconSize} />
       </span>
     );
   }
@@ -161,13 +214,13 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(59,130,246,0.14), rgba(37,99,235,0.08))",
           borderColor: "rgba(59,130,246,0.28)",
         }}
       >
-        <Icon height={22} icon={fileTypeTypescriptOfficial} width={22} />
+        <Icon height={iconSize} icon={fileTypeTypescriptOfficial} width={iconSize} />
       </span>
     );
   }
@@ -176,14 +229,14 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(16,185,129,0.16), rgba(5,150,105,0.10))",
           borderColor: "rgba(16,185,129,0.32)",
           color: "#059669",
         }}
       >
-        <Icon height={21} icon={modelcontextprotocol} width={21} />
+        <Icon height={iconSize - 1} icon={modelcontextprotocol} width={iconSize - 1} />
       </span>
     );
   }
@@ -192,13 +245,13 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(100,116,139,0.16), rgba(71,85,105,0.10))",
           borderColor: "rgba(100,116,139,0.30)",
         }}
       >
-        <Icon height={22} icon={fileTypeMarkdown} width={22} />
+        <Icon height={iconSize} icon={fileTypeMarkdown} width={iconSize} />
       </span>
     );
   }
@@ -207,14 +260,14 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(139,92,246,0.16), rgba(109,40,217,0.10))",
           borderColor: "rgba(139,92,246,0.32)",
           color: "#7c3aed",
         }}
       >
-        <Icon height={21} icon={linear} width={21} />
+        <Icon height={iconSize - 1} icon={linear} width={iconSize - 1} />
       </span>
     );
   }
@@ -223,9 +276,9 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle bg-[var(--app-panel-subtle)] text-[var(--app-foreground)]"
+        className={`${squircleClass} bg-[var(--app-panel-subtle)] text-[var(--app-foreground)]`}
       >
-        <Icon height={21} icon={github} width={21} />
+        <Icon height={iconSize - 1} icon={github} width={iconSize - 1} />
       </span>
     );
   }
@@ -234,14 +287,14 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(16,185,129,0.14), rgba(5,150,105,0.08))",
           borderColor: "rgba(16,185,129,0.28)",
           color: "#059669",
         }}
       >
-        <Icon height={21} icon={modelcontextprotocol} width={21} />
+        <Icon height={iconSize - 1} icon={modelcontextprotocol} width={iconSize - 1} />
       </span>
     );
   }
@@ -250,14 +303,14 @@ export function PluginBrandIcon({
     return (
       <span
         aria-hidden="true"
-        className="plugin-logo-squircle"
+        className={squircleClass}
         style={{
           background: "linear-gradient(135deg, rgba(59,130,246,0.14), rgba(14,165,233,0.08))",
           borderColor: "rgba(59,130,246,0.28)",
           color: "#2563eb",
         }}
       >
-        <Sparkles className="size-5 shrink-0" />
+        <Sparkles className={size === "sm" ? "size-4 shrink-0" : "size-5 shrink-0"} />
       </span>
     );
   }
@@ -265,9 +318,9 @@ export function PluginBrandIcon({
   return (
     <span
       aria-hidden="true"
-      className="plugin-logo-squircle bg-[var(--app-panel-subtle)] text-[var(--app-accent)]"
+      className={`${squircleClass} bg-[var(--app-panel-subtle)] text-[var(--app-accent)]`}
     >
-      <Puzzle className="size-5 shrink-0" />
+      <Puzzle className={size === "sm" ? "size-4 shrink-0" : "size-5 shrink-0"} />
     </span>
   );
 }

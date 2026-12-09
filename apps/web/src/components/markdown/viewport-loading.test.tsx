@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentMarkdown } from "./agent-markdown.js";
 import { HtmlPreviewCard, HtmlPreviewScope } from "../html-preview/html-preview-card.js";
 import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
+import { MockAgentClient } from "@agent/client";
 import * as highlighter from "./code-highlighter.js";
 import { MarkdownLayoutScope } from "./markdown-layout-scope.js";
 

@@ -1,5 +1,6 @@
+import { isRecord } from "@agent/protocol";
 import { z } from "zod";
-import type { ModelProviderState, ModelToolCall } from "../model/model-contracts.js";
+import type { ModelProviderState, ModelToolCall } from "@agent/core";
 import type { ThreadLogContext, ThreadLogContextCheckpoint, ThreadLogContextMessage, ThreadLogEvent } from "./thread-log-contracts.js";
 
 export function applyContextEvent(context: ThreadLogContext, event: ThreadLogEvent): void {
@@ -294,8 +295,4 @@ function readStringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((entry): entry is string => typeof entry === "string")
     : [];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

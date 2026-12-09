@@ -1,40 +1,86 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
-import { AppWindow, MonitorCog, Plus, ShieldCheck, ShieldOff, Square, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { AppWindow, MonitorCog, Plus, Shield, ShieldCheck, ShieldOff, Square, Trash2 } from "lucide-react";
 import { computerUseConfigurationSchema, DEFAULT_COMPUTER_USE_CONFIGURATION, type ComputerApplicationIcons, type ComputerUseConfiguration, type ComputerUseStatus } from "@agent/protocol";
 import {
   IconButton,
-  LoadingState,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  showMessage,
 } from "@agent/ui";
-import { getUserErrorMessage, type AgentClient } from "../../runtime/index.js";
+import { getUserErrorMessage, type AgentClient } from "@agent/client";
 import { useErrorMessageToast } from "../../shared/ui/use-error-message-toast.js";
+import { ComputerUseVirtualDisplayCard } from "./computer-use-virtual-display-card.js";
 import { SettingsConfigurationGroup } from "./components/settings-configuration-card.js";
+import { SettingsLoadingView } from "./components/settings-loading-view.js";
 import { SettingsSectionHeader } from "./components/settings-section-header.js";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "./settings-snapshot-cache.js";
 import { useQueuedAutoSave } from "./use-queued-auto-save.js";
 const errorMessage = (reason: unknown): string => getUserErrorMessage(reason, "电脑控制操作失败。");
 
-export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient }): ReactElement {
-  const [draft, setDraft] = useState<ComputerUseConfiguration>(structuredClone(DEFAULT_COMPUTER_USE_CONFIGURATION));
-  const [status, setStatus] = useState<ComputerUseStatus | null>(null);
-  const [loaded, setLoaded] = useState(false);
+export function ComputerUseSettings({
+  agentClient,
+  embedded = false,
+}: {
+  agentClient: AgentClient;
+  embedded?: boolean;
+}): ReactElement {
+  const cached = getSettingsSnapshot(agentClient).computerUse;
+  const [draft, setDraft] = useState<ComputerUseConfiguration>(
+    () => cached?.configuration ?? structuredClone(DEFAULT_COMPUTER_USE_CONFIGURATION),
+  );
+  const [status, setStatus] = useState<ComputerUseStatus | null>(() => cached?.status ?? null);
+  const [loaded, setLoaded] = useState(cached !== undefined);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [icons, setIcons] = useState<ComputerApplicationIcons>({});
-  const loadedIcons = useRef<string | null>(null);
-  const baseline = useRef<ComputerUseConfiguration>(structuredClone(DEFAULT_COMPUTER_USE_CONFIGURATION));
+  const [icons, setIcons] = useState<ComputerApplicationIcons>(() => cached?.icons ?? {});
+  const loadedIcons = useRef<string | null>(
+    cached?.icons === undefined
+      ? null
+      : [...cached.configuration.applications, ...cached.configuration.blockedApplications]
+          .map((value) => `${value.id}:${value.executablePath}`)
+          .join("|"),
+  );
+  const baseline = useRef<ComputerUseConfiguration>(
+    cached?.configuration ?? structuredClone(DEFAULT_COMPUTER_USE_CONFIGURATION),
+  );
+  const statusRef = useRef<ComputerUseStatus | null>(status);
+  const iconsRef = useRef<ComputerApplicationIcons>(icons);
+  useEffect(() => {
+    statusRef.current = status;
+    iconsRef.current = icons;
+  }, [icons, status]);
   const currentRevision = useRef(0);
-  useErrorMessageToast(loaded ? error : null, () => setError(null), "computer-use");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const clearError = useCallback((): void => setError(null), []);
+  useErrorMessageToast(error, clearError, "computer-use");
   useEffect(() => {
     let disposed = false;
     void Promise.all([agentClient.getComputerUseConfiguration(), agentClient.getComputerUseStatus()]).then(([configuration, nextStatus]) => {
       if (disposed) return;
-      baseline.current = configuration; setDraft(configuration); setStatus(nextStatus); setLoaded(true);
-    }, (reason: unknown) => { if (!disposed) setError(errorMessage(reason)); });
+      if (currentRevision.current === 0) {
+        baseline.current = configuration;
+        setDraft(configuration);
+      }
+      setStatus(nextStatus);
+      setLoaded(true);
+      setLoadFailed(false);
+      patchSettingsSnapshot(agentClient, {
+        computerUse: {
+          configuration: currentRevision.current === 0 ? configuration : baseline.current,
+          icons: iconsRef.current,
+          status: nextStatus,
+        },
+      });
+    }, (reason: unknown) => {
+      if (!disposed) {
+        setLoadFailed(true);
+        setError(errorMessage(reason));
+      }
+    });
     return () => { disposed = true; };
   }, [agentClient]);
   const save = useQueuedAutoSave({
@@ -43,7 +89,13 @@ export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient 
     save: (value) => agentClient.saveComputerUseConfiguration(value, baseline.current.applications),
     onSaved: (value, savedRevision) => {
       if (savedRevision === currentRevision.current) { baseline.current = value; setDraft(value); }
-      setStatus((value) => value === null ? value : { ...value, running: false, elevated: false });
+      const nextStatus = statusRef.current === null ? null : { ...statusRef.current, running: false, elevated: false };
+      setStatus((current) => current === null ? current : { ...current, running: false, elevated: false });
+      if (nextStatus !== null) {
+        patchSettingsSnapshot(agentClient, {
+          computerUse: { configuration: value, icons: iconsRef.current, status: nextStatus },
+        });
+      }
     },
     onError: (reason) => setError(errorMessage(reason)),
   });
@@ -52,7 +104,14 @@ export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient 
     let disposed = false;
     const timer = window.setInterval(() => {
       void Promise.all([agentClient.getComputerUseStatus(), agentClient.getComputerUseConfiguration()]).then(([value, configuration]) => {
-        if (!disposed) { baseline.current = configuration; setStatus(value); setDraft(configuration); }
+        if (!disposed) {
+          baseline.current = configuration;
+          setStatus(value);
+          setDraft(configuration);
+          patchSettingsSnapshot(agentClient, {
+            computerUse: { configuration, icons: iconsRef.current, status: value },
+          });
+        }
       }, (reason: unknown) => { if (!disposed) setError(errorMessage(reason)); });
     }, 3000);
     return () => { disposed = true; window.clearInterval(timer); };
@@ -61,7 +120,17 @@ export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient 
   useEffect(() => {
     if (!loaded || (save.state !== "idle" && save.state !== "saved") || loadedIcons.current === iconKey) return undefined;
     let disposed = false;
-    void agentClient.getComputerUseApplicationIcons().then((value) => { if (!disposed) { setIcons(value); loadedIcons.current = iconKey; } }, (reason: unknown) => { if (!disposed) setError(errorMessage(reason)); });
+    void agentClient.getComputerUseApplicationIcons().then((value) => {
+      if (!disposed) {
+        setIcons(value);
+        loadedIcons.current = iconKey;
+        if (statusRef.current !== null) {
+          patchSettingsSnapshot(agentClient, {
+            computerUse: { configuration: baseline.current, icons: value, status: statusRef.current },
+          });
+        }
+      }
+    }, (reason: unknown) => { if (!disposed) setError(errorMessage(reason)); });
     return () => { disposed = true; };
   }, [agentClient, loaded, iconKey, save.state]);
   const update = (value: ComputerUseConfiguration): void => { currentRevision.current++; setDraft(value); setRevision(currentRevision.current); setError(null); };
@@ -78,7 +147,7 @@ export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient 
   };
   const applicationList = (list: "applications" | "blockedApplications"): ReactElement => draft[list].length === 0
     ? <p className="m-0 px-[18px] pb-4 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">{list === "applications" ? "尚未授权任何软件" : "黑名单为空"}</p>
-    : <ul className="m-0 min-w-0 list-none border-t border-[var(--app-border)] p-0">{draft[list].map((application) => <li key={application.id} className="settings-general-row">
+    : <ul className="m-0 min-w-0 list-none border-t border-[var(--settings-row-divider,var(--app-border))] p-0">{draft[list].map((application) => <li key={application.id} className="settings-general-row">
       <div className="flex min-w-0 items-center gap-3">
         {icons[application.id] ? <img src={icons[application.id] ?? undefined} alt="" className="size-8 shrink-0 object-contain" /> : <AppWindow aria-hidden="true" size={32} className="shrink-0 text-[var(--app-muted-foreground)]" />}
         <div className="min-w-0"><h4 className="break-words">{application.name}</h4><p className="break-all">{application.executablePath}</p></div>
@@ -92,24 +161,71 @@ export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient 
     setBusy(true); setError(null);
     try {
       if (!(await save.flush())) return;
-      if (start) setStatus(await agentClient.startComputerUse());
-      else { await agentClient.stopComputerUse(); setStatus(await agentClient.getComputerUseStatus()); }
+      const nextStatus = start ? await agentClient.startComputerUse() : (await agentClient.stopComputerUse(), await agentClient.getComputerUseStatus());
+      setStatus(nextStatus);
+      patchSettingsSnapshot(agentClient, {
+        computerUse: { configuration: baseline.current, icons: iconsRef.current, status: nextStatus },
+      });
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   };
-  if (!loaded && error === null) return <LoadingState label="加载电脑控制设置" />;
-  return <SettingsSectionHeader title="电脑控制" eyebrow="Computer use · Windows 软件操作" bodyClassName="settings-section__body--general">
-    {!loaded && error !== null ? <p role="alert" className="break-words text-[var(--app-destructive)]">{error}</p> : null}
-    {!loaded ? null : <>
+  const syncStatus = (nextStatus: ComputerUseStatus): void => {
+    setStatus(nextStatus);
+    patchSettingsSnapshot(agentClient, {
+      computerUse: { configuration: baseline.current, icons: iconsRef.current, status: nextStatus },
+    });
+  };
+  const refreshStatus = async (): Promise<void> => {
+    setBusy(true); setError(null);
+    try {
+      syncStatus(await agentClient.getComputerUseStatus());
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
+  };
+  const openPreview = async (): Promise<void> => {
+    setBusy(true); setError(null);
+    try {
+      syncStatus(await agentClient.openComputerUsePreview());
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
+  };
+  const returnWindows = async (): Promise<void> => {
+    setBusy(true); setError(null);
+    try {
+      const nextStatus = await agentClient.returnComputerUseWindows();
+      syncStatus(nextStatus);
+      showMessage({ id: "computer-use-return-windows", title: "已将虚拟副屏窗口拉回主屏幕。", type: "success" });
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
+  };
+  const installDriver = async (): Promise<void> => {
+    setBusy(true); setError(null);
+    try {
+      const result = await agentClient.installComputerUseVirtualDisplayDriver();
+      showMessage({ id: "computer-use-vdd-install", title: result.message, type: "info" });
+    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
+  };
+  const content = !loaded && !loadFailed ? (
+    <SettingsLoadingView variant="cards" cardCount={3} label="正在加载电脑控制设置…" />
+  ) : (
+    <>
+      {!loaded ? <p className="text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">无法读取电脑控制设置，请稍后重试。</p> : <div className="settings-content-reveal grid min-w-0 content-start gap-[22px]">
       <SettingsConfigurationGroup title="电脑控制" icon={MonitorCog} cardClassName="p-0">
-        <div className="settings-general-row"><div><h4>启用电脑控制</h4><p>默认关闭；点击“启动控制”后，按软件授权规则操作。控制期间屏幕四角显示蓝色边框，正常使用鼠标和键盘不会退出，在任意软件中按 Esc 立即退出。</p></div>
+        <div className="settings-general-row"><div><h4>启用电脑控制</h4><p>默认关闭；点击“启动控制”后屏幕四角显示蓝色边框，AI 才能按软件授权规则操作桌面或绘制屏幕标记。正常使用鼠标和键盘不会退出；有屏幕标记时按 Esc 先清除标记，清除后再按 Esc 立即退出。</p></div>
           <label className="settings-switch"><input aria-label="启用电脑控制" type="checkbox" checked={draft.enabled} disabled={busy || status?.supported === false} onChange={(event) => update({ ...draft, enabled: event.target.checked })} /><span aria-hidden="true" /></label></div>
-        <div className="settings-general-row"><div><h4>控制进程</h4><p aria-live="polite">{status?.supported === false ? "当前环境不支持，请在 Windows 桌面版使用。" : status?.running ? status.elevated ? "运行中 · 管理员权限" : "运行中 · 普通权限" : "未启动"}</p></div>
+        <div className="settings-general-row"><div><h4>控制进程</h4><p aria-live="polite">{status?.supported === false ? (status.virtualDisplay?.setupSummary ?? "当前环境暂不支持桌面控制，请在受支持的桌面客户端使用。") : status?.running ? `${status.elevated ? "运行中 · 管理员权限" : "运行中 · 普通权限"}${(status.annotations?.count ?? 0) > 0 ? ` · 标记中（${String(status.annotations?.count ?? 0)} 项）` : ""}` : "未启动"}</p></div>
           <div className="flex shrink-0 gap-[5px]">
             <button className="settings-secondary-button" type="button" disabled={busy || !draft.enabled || status?.supported === false || status?.running} onClick={() => void control(true)}>{busy ? "处理中…" : "启动控制"}</button>
             <IconButton label="停止电脑控制" disabled={busy || !status?.running} onClick={() => void control(false)}><Square size={15} /></IconButton>
           </div></div>
       </SettingsConfigurationGroup>
-      <SettingsConfigurationGroup title="操作权限" icon={MonitorCog} cardClassName="p-0">
+      <ComputerUseVirtualDisplayCard
+        draft={draft}
+        status={status}
+        busy={busy}
+        onUpdate={update}
+        onRefreshStatus={() => void refreshStatus()}
+        onOpenPreview={() => void openPreview()}
+        onReturnWindows={() => void returnWindows()}
+        onInstallDriver={() => void installDriver()}
+      />
+      <SettingsConfigurationGroup title="操作权限" icon={Shield} cardClassName="p-0">
         <div className="settings-general-row"><div><h4>软件授权模式</h4><p>逐个授权时，首次访问软件会询问“仅本次允许”或“永久允许”。仅本次授权在停止控制后失效；黑名单在所有模式下均优先禁止访问。对话的操作审批仍按原设置执行。</p></div>
           <Select value={draft.accessMode} disabled={busy || status?.supported === false} onValueChange={(value) => { if (value === "ask" || value === "all") update({ ...draft, accessMode: value }); }}>
             <SelectTrigger aria-label="软件授权模式" className="settings-general-select w-[170px] max-w-full"><SelectValue /></SelectTrigger>
@@ -130,6 +246,21 @@ export function ComputerUseSettings({ agentClient }: { agentClient: AgentClient 
         <p className="px-[18px] pb-4 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">修改权限会停止控制进程。管理员模式不扩大软件授权范围，也不能操作 UAC 安全桌面。</p>
       </SettingsConfigurationGroup>
       <p aria-live="polite" className="m-0 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">{save.state === "saving" || save.state === "pending" ? "正在保存…" : save.state === "saved" ? "已保存" : save.state === "failed" ? "保存失败" : "设置自动保存"}</p>
-    </>}
-  </SettingsSectionHeader>;
+    </div>}
+    </>
+  );
+
+  if (embedded) {
+    return <div className="grid min-w-0 content-start gap-5">{content}</div>;
+  }
+
+  return (
+    <SettingsSectionHeader
+      title="电脑控制"
+      eyebrow="Computer use · 桌面软件操作"
+      bodyClassName="settings-section__body--general"
+    >
+      {content}
+    </SettingsSectionHeader>
+  );
 }

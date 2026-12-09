@@ -66,7 +66,7 @@ export function htmlPreviewDocument(source: string, id: string): string {
         if (event.data.type === 'html-preview.measure') schedule();
         if (event.data.type === 'html-preview.resizing') {
           resizing = event.data.active === true;
-          if (!resizing && pendingMeasure) {
+          if (!resizing && (pendingMeasure || event.data.measure === true)) {
             pendingMeasure = false;
             clearTimeout(timer);
             timer = 0;

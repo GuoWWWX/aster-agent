@@ -1,0 +1,630 @@
+/* Unified styling for the built-in usage & performance telemetry plugin. */
+.provider-telemetry-bar {
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.provider-telemetry-bar--composer {
+  pointer-events: auto;
+  justify-content: center;
+  margin: 6px auto 0;
+}
+
+.usage-telemetry-capsule {
+  display: inline-flex;
+  height: 26px;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius);
+  outline: none;
+  background: transparent;
+  color: var(--app-muted-foreground);
+  padding: 0 8px;
+  font-size: var(--app-font-size-control);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease,
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.usage-telemetry-capsule:hover:not([data-open="true"]) {
+  background: var(--app-hover);
+  color: var(--app-foreground);
+}
+
+.usage-telemetry-capsule:active {
+  transform: scale(0.97);
+}
+
+.usage-telemetry-capsule[data-open="true"] {
+  border-color: var(--app-selection-surface-border);
+  background: var(--app-selection-surface);
+  color: var(--app-selection-foreground);
+  box-shadow: var(--app-selection-shadow);
+}
+
+.usage-telemetry-capsule:focus-visible:where(:root:not([data-input-modality="pointer"]) *) {
+  box-shadow: 0 0 0 2px var(--app-focus-ring);
+}
+
+.usage-telemetry-capsule__seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.usage-telemetry-capsule__icon {
+  display: block;
+  flex: 0 0 auto;
+  color: var(--app-muted-foreground);
+}
+
+.usage-telemetry-capsule__value {
+  line-height: 1;
+  color: var(--app-foreground);
+}
+
+.usage-telemetry-capsule__value--muted {
+  color: var(--app-muted-foreground);
+}
+
+.usage-telemetry-capsule__sep {
+  width: 1px;
+  height: 11px;
+  flex: 0 0 auto;
+  background: var(--app-border);
+}
+
+.usage-telemetry-capsule__tokpair {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.usage-telemetry-capsule__tokitem {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--app-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-telemetry-capsule {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* Shared tone helpers matching light & dark tokens */
+.usage-telemetry-tone--success,
+.usage-telemetry-tone--good {
+  color: var(--app-status-success-fg);
+}
+
+.usage-telemetry-tone--caution,
+.usage-telemetry-tone--warning {
+  color: var(--app-status-warning-fg);
+}
+
+.usage-telemetry-tone--danger {
+  color: var(--app-status-danger-fg);
+}
+
+.usage-telemetry-tone--neutral {
+  color: var(--app-status-neutral-fg);
+}
+
+/* Unified popover surface */
+.usage-telemetry-popover {
+  width: min(356px, calc(100vw - 24px));
+  scrollbar-gutter: auto;
+  border: 1px solid var(--app-popover-border);
+  border-radius: 12px;
+  background: var(--app-popover);
+  box-shadow: var(--app-shadow-popup);
+  color: var(--app-foreground);
+  padding: 12px;
+}
+
+.usage-telemetry-popover--context {
+  width: min(344px, calc(100vw - 24px));
+}
+
+.usage-telemetry-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.usage-telemetry-popover__title-group {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+}
+
+.usage-telemetry-popover__title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--app-font-size-control);
+  font-weight: 600;
+  color: var(--app-foreground);
+}
+
+.usage-telemetry-popover__badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  border-radius: var(--app-radius-pill);
+  background: var(--app-status-neutral-bg);
+  color: var(--app-status-neutral-fg);
+  padding: 2px 7px;
+  font-size: var(--app-font-size-caption);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.usage-telemetry-popover__head-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.usage-telemetry-popover__settings-btn {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--app-radius-small);
+  background: transparent;
+  color: var(--app-muted-foreground);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.usage-telemetry-popover__settings-btn:hover {
+  background: var(--app-hover);
+  color: var(--app-foreground);
+}
+
+.usage-telemetry-popover__settings-btn:focus-visible {
+  outline: 2px solid var(--app-focus-ring);
+  outline-offset: -1px;
+}
+
+/* KPI grid cards */
+.usage-telemetry-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.usage-telemetry-kpi-grid--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.usage-telemetry-kpi-card {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-large);
+  background: var(--app-panel-subtle);
+  box-shadow: var(--app-shadow-control);
+  padding: 7px 9px;
+}
+
+.usage-telemetry-kpi-card__label {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--app-muted-foreground);
+  font-size: var(--app-font-size-caption);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.usage-telemetry-kpi-card__value {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 4px;
+  font-size: var(--app-font-size-subtitle);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  color: var(--app-foreground);
+  white-space: nowrap;
+}
+
+.usage-telemetry-kpi-card__delta {
+  border-radius: var(--app-radius-small);
+  padding: 1px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.usage-telemetry-kpi-card__delta[data-trend="positive"] {
+  background: var(--app-status-success-bg);
+  color: var(--app-status-success-fg);
+}
+
+.usage-telemetry-kpi-card__delta[data-trend="negative"] {
+  background: var(--app-status-danger-bg);
+  color: var(--app-status-danger-fg);
+}
+
+/* Segmented bars (cache breakdown & context composition) */
+.usage-telemetry-panel {
+  margin-top: 10px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-large);
+  background: var(--app-panel-subtle);
+  padding: 9px 10px;
+}
+
+.usage-telemetry-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--app-font-size-auxiliary);
+}
+
+.usage-telemetry-panel__head > span {
+  color: var(--app-muted-foreground);
+  font-weight: 500;
+}
+
+.usage-telemetry-segbar {
+  position: relative;
+  display: flex;
+  height: 7px;
+  width: 100%;
+  overflow: hidden;
+  margin-top: 7px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--app-border) 78%, var(--app-panel));
+  gap: 1px;
+}
+
+.usage-telemetry-segbar__slice {
+  height: 100%;
+  min-width: 2px;
+  transition: width 180ms ease;
+}
+
+.usage-telemetry-segbar__slice--cached,
+.usage-telemetry-segbar__slice--system {
+  background: var(--app-accent);
+}
+
+.usage-telemetry-segbar__slice--cached {
+  background: var(--app-status-success-fg);
+}
+
+.usage-telemetry-segbar__slice--write,
+.usage-telemetry-segbar__slice--reserve {
+  background: var(--app-status-warning-fg);
+}
+
+.usage-telemetry-segbar__slice--conversation {
+  background: var(--app-status-success-fg);
+}
+
+.usage-telemetry-segbar__slice--uncached {
+  background: color-mix(in srgb, var(--app-muted-foreground) 34%, transparent);
+}
+
+.usage-telemetry-segbar__threshold {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: var(--app-foreground);
+  opacity: 0.72;
+  transform: translateX(-1px);
+  pointer-events: none;
+}
+
+.usage-telemetry-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 7px;
+  font-size: var(--app-font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--app-muted-foreground);
+}
+
+.usage-telemetry-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.usage-telemetry-legend__dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.usage-telemetry-legend__dot--cached,
+.usage-telemetry-legend__dot--conversation {
+  background: var(--app-status-success-fg);
+}
+
+.usage-telemetry-legend__dot--system {
+  background: var(--app-accent);
+}
+
+.usage-telemetry-legend__dot--write,
+.usage-telemetry-legend__dot--reserve {
+  background: var(--app-status-warning-fg);
+}
+
+.usage-telemetry-legend__dot--uncached {
+  background: color-mix(in srgb, var(--app-muted-foreground) 45%, transparent);
+}
+
+/* Token flow & cumulative stats */
+.usage-telemetry-transfer {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-large);
+  background: var(--app-panel-subtle);
+  padding: 9px 10px;
+}
+
+.usage-telemetry-transfer__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--app-font-size-auxiliary);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-telemetry-transfer__label {
+  color: var(--app-muted-foreground);
+}
+
+.usage-telemetry-transfer__pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--app-foreground);
+  font-weight: 500;
+}
+
+.usage-telemetry-transfer__sub {
+  border-top: 1px solid var(--app-border);
+  padding-top: 7px;
+  color: var(--app-muted-foreground);
+  font-size: var(--app-font-size-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.usage-telemetry-empty {
+  margin-top: 10px;
+  border: 1px dashed var(--app-border);
+  border-radius: var(--app-radius-large);
+  background: var(--app-panel-subtle);
+  padding: 10px;
+  color: var(--app-muted-foreground);
+  font-size: var(--app-font-size-auxiliary);
+  line-height: 1.5;
+}
+
+.usage-telemetry-footnote {
+  margin: 9px 0 0;
+  color: var(--app-muted-foreground);
+  font-size: var(--app-font-size-caption);
+  line-height: 1.45;
+}
+
+/* Context ring trigger & breakdown */
+.context-usage-indicator__trigger:hover:not([data-open="true"]) {
+  background: var(--app-hover);
+}
+
+.context-usage-indicator__trigger[data-open="true"] {
+  background: var(--app-selection-surface);
+  box-shadow: inset 0 0 0 1px var(--app-selection-surface-border), var(--app-selection-shadow);
+}
+
+.context-usage-indicator__trigger[data-pressure="normal"] {
+  color: var(--app-status-success-fg);
+}
+
+.context-usage-indicator__trigger[data-pressure="warning"] {
+  color: var(--app-status-warning-fg);
+}
+
+.context-usage-indicator__trigger[data-pressure="critical"] {
+  color: var(--app-status-danger-fg);
+}
+
+.context-usage-indicator__trigger[data-pressure="unknown"] {
+  color: var(--app-subtle-foreground);
+}
+
+.context-usage-indicator__ring {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.context-usage-indicator__ring-track {
+  stroke: color-mix(in srgb, var(--app-foreground) 16%, transparent);
+}
+
+.context-usage-indicator__ring-progress {
+  transition: stroke-dashoffset 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .context-usage-indicator__ring-progress {
+    transition: none;
+  }
+}
+
+.usage-telemetry-context-pct {
+  font-size: var(--app-font-size-subtitle);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.usage-telemetry-context-pct[data-pressure="normal"] {
+  color: var(--app-status-success-fg);
+}
+
+.usage-telemetry-context-pct[data-pressure="warning"] {
+  color: var(--app-status-warning-fg);
+}
+
+.usage-telemetry-context-pct[data-pressure="critical"] {
+  color: var(--app-status-danger-fg);
+}
+
+.usage-telemetry-context-pct[data-pressure="unknown"] {
+  color: var(--app-muted-foreground);
+}
+
+.usage-telemetry-context-model {
+  margin: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--app-muted-foreground);
+  font-size: var(--app-font-size-caption);
+}
+
+.usage-telemetry-details {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  border-top: 1px solid var(--app-border);
+  padding-top: 8px;
+}
+
+.usage-telemetry-details > div {
+  display: flex;
+  min-height: 18px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--app-font-size-auxiliary);
+  line-height: 1.4;
+}
+
+.usage-telemetry-details > div[data-level="0"] {
+  color: var(--app-foreground);
+  font-weight: 600;
+}
+
+.usage-telemetry-details > div[data-level="0"]:not(:first-child) {
+  margin-top: 4px;
+  border-top: 1px solid var(--app-border);
+  padding-top: 6px;
+}
+
+.usage-telemetry-details > div[data-level="1"] dt {
+  padding-left: 12px;
+  color: var(--app-muted-foreground);
+}
+
+.usage-telemetry-details > div[data-level="1"] dd {
+  color: var(--app-muted-foreground);
+  font-weight: 500;
+}
+
+.usage-telemetry-details dt,
+.usage-telemetry-details dd {
+  margin: 0;
+}
+
+.usage-telemetry-details dd {
+  flex: 0 0 auto;
+  color: var(--app-foreground);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.usage-telemetry-zero-toggle {
+  display: inline-flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  background: transparent;
+  color: var(--app-muted-foreground);
+  padding: 4px 8px;
+  font-size: var(--app-font-size-caption);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.usage-telemetry-zero-toggle:hover {
+  background: var(--app-hover);
+  color: var(--app-foreground);
+}
+
+.usage-telemetry-status-pill {
+  margin-top: 9px;
+  border-radius: var(--app-radius);
+  padding: 6px 9px;
+  font-size: var(--app-font-size-caption);
+  font-weight: 600;
+  line-height: 1.45;
+  background: var(--app-status-success-bg);
+  color: var(--app-status-success-fg);
+}
+
+.usage-telemetry-status-pill[data-pressure="warning"] {
+  background: var(--app-status-warning-bg);
+  color: var(--app-status-warning-fg);
+}
+
+.usage-telemetry-status-pill[data-pressure="critical"] {
+  background: var(--app-status-danger-bg);
+  color: var(--app-status-danger-fg);
+}
+
+.usage-telemetry-status-pill[data-pressure="unknown"] {
+  background: var(--app-status-neutral-bg);
+  color: var(--app-status-neutral-fg);
+}

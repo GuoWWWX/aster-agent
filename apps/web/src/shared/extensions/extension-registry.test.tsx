@@ -2,13 +2,20 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { TASK_BOARD_PLUGIN_ID } from "@agent/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import {
   ExtensionRegistryProvider,
   WorkbenchExtensionRegistry,
   createDefaultExtensionRegistry,
+  useActivityPageExtensions,
+  useArePluginsSynced,
   useCommandExtensions,
+  useConversationWidgetExtensions,
   useFileViewerExtension,
+  useIsActivityPageEnabled,
+  usePluginConfig,
   useThemeExtensions,
   useToolRendererExtension,
   useWorkspaceTabExtensions,
@@ -204,5 +211,206 @@ describe("WorkbenchExtensionRegistry", () => {
       defaultRegistry.unregister("plugin:custom.sky");
     });
     expect(Number(container.querySelector("[data-theme-count]")?.textContent)).toBe(baseCount);
+  });
+
+  it("mounts external plugin UI contributions dynamically when enabled with matching permissions", async () => {
+    const registry = createDefaultExtensionRegistry();
+    const readPluginUiEntry = vi.fn().mockResolvedValue({ html: "<div>External UI</div>" });
+    const listPlugins = vi.fn().mockResolvedValue([
+      {
+        contentHash: "a".repeat(64),
+        enabled: true,
+        grantedPermissions: ["ui:file-viewer", "ui:tool-renderer", "ui:workspace-tab"],
+        id: "demo.ui-ext",
+        name: "外部 UI 扩展",
+        requestedPermissions: ["ui:file-viewer", "ui:tool-renderer", "ui:workspace-tab"],
+        trustTier: "local" as const,
+        uiContributions: {
+          fileViewers: [{ editable: false, entry: "views/viewer.html", extensions: [".csv"], id: "csv-viewer", title: "CSV 预览" }],
+          toolRenderers: [{ entry: "views/tool.html", id: "tool-card", title: "自定义卡片", toolNames: ["plugin__demo_ui__run"] }],
+          workspaceTabs: [{ entry: "views/tab.html", id: "side-tab", singleton: true, title: "扩展工作台" }],
+        },
+        updatedAt: "2026-04-12T00:00:00.000Z",
+        version: "1.0.0",
+      },
+    ]);
+    const mockClient = {
+      listPlugins,
+      readPluginUiEntry,
+    } as unknown as Parameters<typeof ExtensionRegistryProvider>[0]["agentClient"];
+
+    function UiInspector() {
+      const viewer = useFileViewerExtension("data.csv");
+      const renderer = useToolRendererExtension("plugin__demo_ui__run");
+      const tabs = useWorkspaceTabExtensions();
+      return (
+        <div>
+          <span data-ext-viewer>{viewer?.title ?? "none"}</span>
+          <span data-ext-renderer>{renderer?.title ?? "none"}</span>
+          <span data-ext-tabs>{tabs.map((tab) => tab.title).join(",")}</span>
+        </div>
+      );
+    }
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <ExtensionRegistryProvider agentClient={mockClient} registry={registry}>
+          <UiInspector />
+        </ExtensionRegistryProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector("[data-ext-viewer]")?.textContent).toBe("CSV 预览");
+    expect(container.querySelector("[data-ext-renderer]")?.textContent).toBe("自定义卡片");
+    expect(container.querySelector("[data-ext-tabs]")?.textContent).toBe("扩展工作台");
+  });
+
+  it("registers conversationWidgets by slot order and exposes reactive plugin configs", () => {
+    const defaultRegistry = createDefaultExtensionRegistry();
+    expect(defaultRegistry.has("builtin.usage-telemetry")).toBe(true);
+    expect(defaultRegistry.listConversationWidgets("conversation-header").map((w) => w.id)).toEqual([
+      "builtin.usage-telemetry.telemetry-capsule",
+    ]);
+    expect(defaultRegistry.listConversationWidgets("composer-toolbar").map((w) => w.id)).toEqual([
+      "builtin.usage-telemetry.context-ring",
+    ]);
+
+    const registry = new WorkbenchExtensionRegistry();
+    registry.register({
+      id: "ext.second",
+      name: "Second",
+      trustTier: "local",
+      version: "1.0.0",
+      conversationWidgets: [{
+        id: "w-2",
+        order: 20,
+        pluginId: "ext.second",
+        render: () => <span>w2</span>,
+        slots: ["conversation-header"],
+        title: "Second Widget",
+      }],
+    });
+    registry.register({
+      id: "ext.first",
+      name: "First",
+      trustTier: "local",
+      version: "1.0.0",
+      conversationWidgets: [{
+        id: "w-1",
+        order: 5,
+        pluginId: "ext.first",
+        render: () => <span>w1</span>,
+        slots: ["conversation-header"],
+        title: "First Widget",
+      }],
+    });
+
+    function WidgetInspector() {
+      const headerWidgets = useConversationWidgetExtensions("conversation-header");
+      const config = usePluginConfig("builtin.usage-telemetry");
+      return (
+        <div>
+          <span data-widget-ids>{headerWidgets.map((w) => w.id).join(",")}</span>
+          <span data-widget-cfg>{String(config?.showFirstTokenLatency ?? "unset")}</span>
+        </div>
+      );
+    }
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <ExtensionRegistryProvider registry={registry}>
+          <WidgetInspector />
+        </ExtensionRegistryProvider>,
+      );
+    });
+    expect(container.querySelector("[data-widget-ids]")?.textContent).toBe("w-1,w-2");
+    expect(container.querySelector("[data-widget-cfg]")?.textContent).toBe("unset");
+
+    act(() => {
+      registry.setPluginConfig("builtin.usage-telemetry", { showFirstTokenLatency: true });
+    });
+    expect(container.querySelector("[data-widget-cfg]")?.textContent).toBe("true");
+  });
+
+  it("mounts and unmounts the task board activity page according to plugin enabled state", async () => {
+    const registry = createDefaultExtensionRegistry();
+    expect(registry.hasActivityPage("team")).toBe(false);
+
+    let enabled = false;
+    const listPlugins = vi.fn().mockImplementation(() => Promise.resolve(
+      enabled
+        ? [{
+          contentHash: "b".repeat(64),
+          enabled: true,
+          grantedPermissions: [],
+          id: TASK_BOARD_PLUGIN_ID,
+          name: "任务看板",
+          requestedPermissions: [],
+          trustTier: "local" as const,
+          updatedAt: "2026-04-12T00:00:00.000Z",
+          version: "1.0.0",
+        }]
+        : [],
+    ));
+    const mockClient = {
+      listPlugins,
+    } as unknown as Parameters<typeof ExtensionRegistryProvider>[0]["agentClient"];
+
+    function ActivityInspector() {
+      const pages = useActivityPageExtensions();
+      const teamEnabled = useIsActivityPageEnabled("team");
+      const synced = useArePluginsSynced();
+      return (
+        <div>
+          <span data-activity-pages>{pages.map((page) => page.activity).join(",")}</span>
+          <span data-team-enabled>{String(teamEnabled)}</span>
+          <span data-plugins-synced>{String(synced)}</span>
+        </div>
+      );
+    }
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <ExtensionRegistryProvider agentClient={mockClient} registry={registry}>
+          <ActivityInspector />
+        </ExtensionRegistryProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector("[data-activity-pages]")?.textContent).toBe("");
+    expect(container.querySelector("[data-team-enabled]")?.textContent).toBe("false");
+    expect(container.querySelector("[data-plugins-synced]")?.textContent).toBe("true");
+
+    enabled = true;
+    await act(async () => {
+      useWorkbenchUiStore.getState().notifyPluginCatalogChanged();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector("[data-activity-pages]")?.textContent).toBe("team");
+    expect(container.querySelector("[data-team-enabled]")?.textContent).toBe("true");
+
+    enabled = false;
+    await act(async () => {
+      useWorkbenchUiStore.getState().notifyPluginCatalogChanged();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector("[data-activity-pages]")?.textContent).toBe("");
+    expect(container.querySelector("[data-team-enabled]")?.textContent).toBe("false");
+    expect(container.querySelector("[data-plugins-synced]")?.textContent).toBe("true");
   });
 });

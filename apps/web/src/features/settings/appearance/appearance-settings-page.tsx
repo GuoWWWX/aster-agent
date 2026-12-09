@@ -1,17 +1,26 @@
 import { Eye, PanelRight, RefreshCw, Type } from "lucide-react";
-import { SettingsSectionHeader } from "../components/settings-section-header.js";
-import { MermaidAppearanceSettings } from "./mermaid-theme-settings.js";
-import { type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { DEFAULT_APPLICATION_SETTINGS } from "@agent/protocol";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
+
+import type { AgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {
   SettingsCategoryHeading,
   SettingsConfigurationCard,
 } from "../components/settings-configuration-card.js";
+import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { AppearanceThemeSection } from "./appearance-theme-section.js";
+import { MermaidAppearanceSettings } from "./mermaid-theme-settings.js";
+import { ThemeCenterPage } from "./theme-center-page.js";
 
-export function AppearanceSettings(): ReactElement {
+export function AppearanceSettings({
+  agentClient,
+}: {
+  agentClient?: AgentClient | undefined;
+} = {}): ReactElement {
+  const themeCenterTab = useWorkbenchUiStore((state) => state.appearanceThemeCenterTab);
+  const setThemeCenterTab = useWorkbenchUiStore((state) => state.setAppearanceThemeCenterTab);
   const uiFontSize = useWorkbenchUiStore((state) => state.uiFontSize);
   const chatFontSize = useWorkbenchUiStore((state) => state.chatFontSize);
   const codeFontSize = useWorkbenchUiStore((state) => state.codeFontSize);
@@ -23,9 +32,21 @@ export function AppearanceSettings(): ReactElement {
   const setProjectWidth = useWorkbenchUiStore((state) => state.setProjectNavigatorWidth);
   const setFileWidth = useWorkbenchUiStore((state) => state.setFilePanelWidth);
 
+  if (themeCenterTab !== null) {
+    return (
+      <ThemeCenterPage
+        activeTab={themeCenterTab}
+        agentClient={agentClient}
+        initialTab={themeCenterTab}
+        onBack={() => setThemeCenterTab(null)}
+        onChangeTab={setThemeCenterTab}
+      />
+    );
+  }
+
   return (
     <SettingsSectionHeader eyebrow="应用界面" title="外观">
-      <AppearanceThemeSection />
+      <AppearanceThemeSection onOpenThemeCenter={(tab = "colors") => setThemeCenterTab(tab)} />
 
       <MermaidAppearanceSettings />
 
@@ -49,7 +70,7 @@ export function AppearanceSettings(): ReactElement {
               </Select>
             </article>
           ))}
-          <div className="border-t border-[var(--app-border)] p-4" aria-label="字体预览">
+          <div className="border-t border-[var(--settings-row-divider,var(--app-border))] p-4" aria-label="字体预览">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]"><Eye aria-hidden="true" size={15} />实时预览</span>
               <button className="settings-secondary-button" type="button" onClick={() => {

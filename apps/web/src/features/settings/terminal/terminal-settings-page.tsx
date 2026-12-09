@@ -10,7 +10,7 @@ import {
   terminalConfigurationSchema,
 } from "@agent/protocol";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
-import { type AgentClient } from "../../../runtime/index.js";
+import { type AgentClient } from "@agent/client";
 import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { SettingsCategoryHeading } from "../components/settings-configuration-card.js";
@@ -51,7 +51,13 @@ const TERMINAL_FONT_PRESETS = [
   },
 ] as const;
 
-export function TerminalSettings({ agentClient }: { agentClient: AgentClient }): ReactElement {
+export function TerminalSettings({
+  agentClient,
+  embedded = false,
+}: {
+  agentClient: AgentClient;
+  embedded?: boolean;
+}): ReactElement {
   const savedConfiguration = useWorkbenchUiStore((state) => state.terminalConfiguration);
   const setTerminalConfiguration = useWorkbenchUiStore(
     (state) => state.setTerminalConfiguration,
@@ -130,12 +136,8 @@ export function TerminalSettings({ agentClient }: { agentClient: AgentClient }):
 
   const shellOptions = terminalShellOptions(platform);
 
-  return (
-    <SettingsSectionHeader
-      eyebrow="工作区"
-      title="侧边终端"
-    >
-      <div className="grid gap-7">
+  const content = (
+    <div className="grid gap-7">
         <section className="settings-general-category" aria-labelledby="terminal-startup-heading">
         <SettingsCategoryHeading id="terminal-startup-heading" icon={Terminal}>启动与 Shell</SettingsCategoryHeading>
         <div className="settings-terminal-grid">
@@ -318,7 +320,19 @@ export function TerminalSettings({ agentClient }: { agentClient: AgentClient }):
             {autoSaveStateLabel(autoSave.state)}
           </p>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <SettingsSectionHeader
+      eyebrow="侧边终端 · 工作区"
+      title="终端"
+    >
+      {content}
     </SettingsSectionHeader>
   );
 }

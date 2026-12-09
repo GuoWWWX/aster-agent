@@ -1,0 +1,458 @@
+{
+  "benchmark": "concurrency",
+  "serverId": "concurrency-mcp",
+  "startedAt": "2026-12-08T17:05:43.251Z",
+  "requestedModel": "b9181ca7-848e-43d1-b151-ec779483c89f:gpt-6.1-sol",
+  "suiteSize": 7,
+  "results": [
+    {
+      "caseId": "builtin_read_fanout",
+      "name": "Built-in Parallel File Reads (10 files)",
+      "modelUsed": "gpt-6.1-sol",
+      "passed": true,
+      "trueParallelAchieved": true,
+      "details": {
+        "missingTokens": [],
+        "readCalls": 10,
+        "parallelReadCalls": 10,
+        "maxParallelBatchSize": 8
+      },
+      "runError": null,
+      "durationMs": 43559,
+      "conversationId": "a31358fa-675f-4714-9cfd-70faf583528d",
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\a31358fa-675f-4714-9cfd-70faf583528d",
+      "toolCallsTotal": 10,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 3,
+      "parallelBatches": 1,
+      "maxParallelBatchSize": 8,
+      "toolsUsed": [
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "c05a102a-f7ed-4175-958e-872b7030c964",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "06da0453-9d48-4d95-abfe-bfdd214509f0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "06da0453-9d48-4d95-abfe-bfdd214509f0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "06da0453-9d48-4d95-abfe-bfdd214509f0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "06da0453-9d48-4d95-abfe-bfdd214509f0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "06da0453-9d48-4d95-abfe-bfdd214509f0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "06da0453-9d48-4d95-abfe-bfdd214509f0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "06da0453-9d48-4d95-abfe-bfdd214509f0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "06da0453-9d48-4d95-abfe-bfdd214509f0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "f45bdad6-38da-44c5-b827-0d2d1aa87e51",
+          "executionMode": "parallel"
+        }
+      ]
+    },
+    {
+      "caseId": "parallel_commands",
+      "name": "Built-in Parallel Shell Commands (4 workers)",
+      "modelUsed": "gpt-6.1-sol",
+      "passed": false,
+      "trueParallelAchieved": false,
+      "details": {
+        "missingWorkers": [
+          "W1",
+          "W2",
+          "W3",
+          "W4"
+        ],
+        "cmdCalls": 4,
+        "parallelCmdCalls": 4,
+        "maxParallelBatchSize": 4,
+        "maxConcurrentOverlap": 0,
+        "bestBatchWallSpanMs": 1819,
+        "wallSpanMs": 0
+      },
+      "runError": null,
+      "durationMs": 29891,
+      "conversationId": "cb2db519-8176-4ca7-b8b2-c74bdf30a9b5",
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\cb2db519-8176-4ca7-b8b2-c74bdf30a9b5",
+      "toolCallsTotal": 4,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 1,
+      "parallelBatches": 1,
+      "maxParallelBatchSize": 4,
+      "toolsUsed": [
+        {
+          "name": "run_command",
+          "status": "completed",
+          "batchId": "4ddc45e1-955e-41ca-8f54-904e2de16378",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "run_command",
+          "status": "completed",
+          "batchId": "4ddc45e1-955e-41ca-8f54-904e2de16378",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "run_command",
+          "status": "completed",
+          "batchId": "4ddc45e1-955e-41ca-8f54-904e2de16378",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "run_command",
+          "status": "completed",
+          "batchId": "4ddc45e1-955e-41ca-8f54-904e2de16378",
+          "executionMode": "parallel"
+        }
+      ]
+    },
+    {
+      "caseId": "mixed_read_write_safety",
+      "name": "Mixed Parallel Read + Safe File Update",
+      "modelUsed": "gpt-6.1-sol",
+      "passed": true,
+      "trueParallelAchieved": true,
+      "details": {
+        "hasLine1": true,
+        "hasLine2": true,
+        "hasSum": true,
+        "parallelBatches": 1,
+        "readCalls": 4
+      },
+      "runError": null,
+      "durationMs": 33064,
+      "conversationId": "67e4342f-0feb-4622-b881-eb08ceed1be2",
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\67e4342f-0feb-4622-b881-eb08ceed1be2",
+      "toolCallsTotal": 5,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 3,
+      "parallelBatches": 1,
+      "maxParallelBatchSize": 3,
+      "toolsUsed": [
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "155c64ad-a060-469c-928c-91fa4fee047c",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "155c64ad-a060-469c-928c-91fa4fee047c",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "155c64ad-a060-469c-928c-91fa4fee047c",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "replace_in_file",
+          "status": "completed",
+          "batchId": "e7d003d4-e0e6-418a-b507-9e4e9d1aa242",
+          "executionMode": "serial"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "9f9c54a5-76d0-400b-9f4f-bcd8e6591f5d",
+          "executionMode": "parallel"
+        }
+      ]
+    },
+    {
+      "caseId": "mcp_readonly_parallel",
+      "name": "External MCP Read-Only Parallel Execution (4x 1200ms slow_read)",
+      "modelUsed": "gpt-6.1-sol",
+      "passed": true,
+      "trueParallelAchieved": true,
+      "details": {
+        "missingValues": [],
+        "slowReadCalls": 4,
+        "mcpExecutionModes": [
+          "parallel"
+        ],
+        "maxParallelBatchSize": 4,
+        "maxConcurrentOverlap": 4,
+        "wallSpanMs": 1216
+      },
+      "runError": null,
+      "durationMs": 30275,
+      "conversationId": "cfe4d581-58b3-4570-ba9b-93a5dee41ae4",
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\cfe4d581-58b3-4570-ba9b-93a5dee41ae4",
+      "toolCallsTotal": 5,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 2,
+      "parallelBatches": 1,
+      "maxParallelBatchSize": 4,
+      "toolsUsed": [
+        {
+          "name": "activate_toolkit",
+          "status": "completed",
+          "batchId": "304d9259-2d2c-4752-8512-e66588b1cd9f",
+          "executionMode": "serial"
+        },
+        {
+          "name": "mcp__concurrency-mcp__slow_read",
+          "status": "completed",
+          "batchId": "eaafc97b-3305-4f26-a91d-b9ed760910f3",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "mcp__concurrency-mcp__slow_read",
+          "status": "completed",
+          "batchId": "eaafc97b-3305-4f26-a91d-b9ed760910f3",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "mcp__concurrency-mcp__slow_read",
+          "status": "completed",
+          "batchId": "eaafc97b-3305-4f26-a91d-b9ed760910f3",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "mcp__concurrency-mcp__slow_read",
+          "status": "completed",
+          "batchId": "eaafc97b-3305-4f26-a91d-b9ed760910f3",
+          "executionMode": "parallel"
+        }
+      ]
+    },
+    {
+      "caseId": "mcp_oversized_spill_read",
+      "name": "Oversized MCP Output Spill Unwrap & read_tool_output Marker Recall",
+      "modelUsed": "gpt-6.1-sol",
+      "passed": true,
+      "trueParallelAchieved": false,
+      "details": {
+        "missingCodes": [],
+        "fetchCalls": 1,
+        "readToolOutputCalls": 3,
+        "readOutputStats": [
+          {
+            "mode": "search",
+            "totalLines": 1201,
+            "totalChars": 149943,
+            "truncated": false
+          },
+          {
+            "mode": "search",
+            "totalLines": 1201,
+            "totalChars": 149943,
+            "truncated": false
+          },
+          {
+            "mode": "search",
+            "totalLines": 1201,
+            "totalChars": 149943,
+            "truncated": false
+          }
+        ]
+      },
+      "runError": null,
+      "durationMs": 47403,
+      "conversationId": "c364356d-1981-4fab-8caf-b7f4cc6dd528",
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\c364356d-1981-4fab-8caf-b7f4cc6dd528",
+      "toolCallsTotal": 5,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 5,
+      "parallelBatches": 0,
+      "maxParallelBatchSize": 1,
+      "toolsUsed": [
+        {
+          "name": "activate_toolkit",
+          "status": "completed",
+          "batchId": "1a3821ae-f275-495f-bbd8-3444962c7db9",
+          "executionMode": "serial"
+        },
+        {
+          "name": "mcp__concurrency-mcp__fetch_large_doc",
+          "status": "completed",
+          "batchId": "a79f3b6e-a0f4-45be-a81c-f0093f26eb30",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_tool_output",
+          "status": "completed",
+          "batchId": "5a8681f7-1ad5-47b1-b690-b0b5cb9b729f",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_tool_output",
+          "status": "completed",
+          "batchId": "18309348-62ad-4cb4-b5f4-e9871ef33697",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_tool_output",
+          "status": "completed",
+          "batchId": "6aca361b-af72-4b94-a562-f3bd5d5ab3fe",
+          "executionMode": "parallel"
+        }
+      ]
+    },
+    {
+      "caseId": "multi_subagent_fanout",
+      "name": "Concurrent Subagent Fan-out (2 workers)",
+      "modelUsed": "gpt-6.1-sol",
+      "passed": true,
+      "trueParallelAchieved": false,
+      "details": {
+        "hasLeft": true,
+        "hasRight": true,
+        "spawnCount": 2,
+        "waitCount": 1,
+        "sameTurnSpawnBatch": false,
+        "subagentMaxOverlap": 1,
+        "subagentWallSpanMs": 8280
+      },
+      "runError": null,
+      "durationMs": 51218,
+      "conversationId": "a898e906-9f81-407b-ad94-35fbb9270c34",
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\a898e906-9f81-407b-ad94-35fbb9270c34",
+      "toolCallsTotal": 4,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 4,
+      "parallelBatches": 0,
+      "maxParallelBatchSize": 1,
+      "toolsUsed": [
+        {
+          "name": "activate_toolkit",
+          "status": "completed",
+          "batchId": "88908385-e836-4964-ab18-7afc5904d48b",
+          "executionMode": "serial"
+        },
+        {
+          "name": "spawn_subagent",
+          "status": "completed",
+          "batchId": "3746950b-6817-4f8b-b730-fee5fecb3238",
+          "executionMode": "serial"
+        },
+        {
+          "name": "spawn_subagent",
+          "status": "completed",
+          "batchId": "f25e33b4-0068-4272-a9b0-a4e81ed2472f",
+          "executionMode": "serial"
+        },
+        {
+          "name": "wait_for_subagents",
+          "status": "completed",
+          "batchId": "5f7acdd9-9e15-4185-aa5c-f49a00b4b814",
+          "executionMode": "serial"
+        }
+      ]
+    },
+    {
+      "caseId": "interleaved_read_command",
+      "name": "Interleaved Read + Parallel Command Coalescing",
+      "modelUsed": "gpt-6.1-sol",
+      "passed": false,
+      "trueParallelAchieved": false,
+      "details": {
+        "hasP1": true,
+        "hasP2": true,
+        "missingCmds": [],
+        "maxConcurrentOverlap": 1,
+        "wallSpanMs": 17280,
+        "parallelBatches": 0,
+        "maxParallelBatchSize": 1
+      },
+      "runError": null,
+      "durationMs": 37524,
+      "conversationId": "b7248f8e-bff0-47f9-85b2-4923d15250b7",
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\b7248f8e-bff0-47f9-85b2-4923d15250b7",
+      "toolCallsTotal": 4,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 4,
+      "parallelBatches": 0,
+      "maxParallelBatchSize": 1,
+      "toolsUsed": [
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "cceca057-7ab2-4b6d-b78e-db23a3f9b466",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "run_command",
+          "status": "completed",
+          "batchId": "53c4ba70-24a1-40f0-8db3-5558b93cb1bc",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "104fac1f-8077-4605-9b4e-f464b9d7161f",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "run_command",
+          "status": "completed",
+          "batchId": "463f22bb-79a5-4622-8c38-f37117de4a48",
+          "executionMode": "parallel"
+        }
+      ]
+    }
+  ],
+  "finishedAt": "2026-12-08T17:10:16.200Z",
+  "summary": {
+    "casesRun": 7,
+    "passedCount": 5,
+    "trueParallelCases": 3,
+    "passRate": 71.4,
+    "trueParallelRate": 42.9,
+    "totalTools": 37,
+    "totalFailedTools": 0,
+    "totalToolTurns": 22,
+    "totalParallelBatches": 4,
+    "parallelTurnRate": 18.2,
+    "totalDurationMs": 272934
+  }
+}

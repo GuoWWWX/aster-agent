@@ -10,13 +10,13 @@ export function ProviderAuthenticationSettings({ initialMode, onApiKeyMode, apiK
 }): ReactElement {
   const [mode, setMode] = useState(initialMode);
   return (
-    <div className="grid min-w-0 gap-[5px]">
-      <div aria-label="接入方式" className="settings-segmented" role="group">
-        <button aria-pressed={mode === "api-key"} className="settings-secondary-button" type="button" onClick={() => {
+    <div className="grid min-w-0 gap-3">
+      <div aria-label="接入方式" className="settings-segmented w-fit" role="group">
+        <button aria-pressed={mode === "api-key"} type="button" onClick={() => {
           setMode("api-key");
           onApiKeyMode();
         }}>API Key</button>
-        <button aria-pressed={mode === "account"} className="settings-secondary-button" type="button" onClick={() => setMode("account")}>账号登录</button>
+        <button aria-pressed={mode === "account"} type="button" onClick={() => setMode("account")}>账号登录</button>
       </div>
       <div hidden={mode !== "api-key"}>{apiKey}</div>
       <div hidden={mode !== "account"}>{account}</div>

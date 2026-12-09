@@ -41,8 +41,29 @@ export function MessageViewport(): ReactElement | null {
   const activeStackOpen = items.length > 1 && stackOpen;
   const expanded = items.length > 0 && (hasWidened || activeStackOpen || hovered || focused);
 
+  useEffect(() => subscribeMessages(() => {
+    if (getMessagesSnapshot().length > 0) return;
+    setHovered(false);
+    setFocused(false);
+    setDragging(false);
+    setStackOpen(false);
+    setWidenedState(null);
+  }), []);
+
   useEffect(() => {
-    const onVisibility = (): void => setHidden(document.hidden);
+    const onVisibility = (): void => {
+      setHidden(document.hidden);
+      if (document.hidden) {
+        setHovered(false);
+      }
+    };
+    const onWindowBlur = (): void => {
+      setHovered(false);
+      setFocused(false);
+    };
+    const onDocumentPointerLeave = (): void => {
+      setHovered(false);
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "F6" || viewportRef.current === null || viewportRef.current.childElementCount === 0) {
         return;
@@ -59,34 +80,48 @@ export function MessageViewport(): ReactElement | null {
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    document.documentElement.addEventListener("pointerleave", onDocumentPointerLeave);
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      document.documentElement.removeEventListener("pointerleave", onDocumentPointerLeave);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
 
   useEffect(() => {
-    if (!hasWidened && !activeStackOpen) return;
+    if (!hasWidened && !activeStackOpen && !hovered && !focused) return;
     const onPointerDown = (event: PointerEvent): void => {
       if (viewportRef.current !== null && !viewportRef.current.contains(event.target as Node | null)) {
         setWidenedState(null);
         setStackOpen(false);
+        setHovered(false);
+        setFocused(false);
+        if (
+          document.activeElement instanceof HTMLElement
+          && viewportRef.current.contains(document.activeElement)
+        ) {
+          document.activeElement.blur();
+        }
       }
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         setWidenedState(null);
         setStackOpen(false);
+        setHovered(false);
+        setFocused(false);
       }
     };
-    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [hasWidened, activeStackOpen]);
+  }, [hasWidened, activeStackOpen, hovered, focused]);
 
   useEffect(() => {
     if (items.length > 0) return;

@@ -108,6 +108,13 @@ describe("preview height instrumentation", () => {
       expect(postMessage).not.toHaveBeenCalled();
       events.get("message")?.({ source: parent, data: { type: "html-preview.resizing", id: "preview-id", active: false } });
       expect(postMessage).toHaveBeenCalledWith({ type: "html-preview.resize", id: "preview-id", height: expectedHeight + 40 }, "*");
+
+      // Host-requested resize-end measurement still runs even if internal pendingMeasure was false.
+      postMessage.mockClear();
+      extraHeight = 80;
+      events.get("message")?.({ source: parent, data: { type: "html-preview.resizing", id: "preview-id", active: true } });
+      events.get("message")?.({ source: parent, data: { type: "html-preview.resizing", id: "preview-id", active: false, measure: true } });
+      expect(postMessage).toHaveBeenCalledWith({ type: "html-preview.resize", id: "preview-id", height: expectedHeight + 80 }, "*");
     } finally { vi.useRealTimers(); }
   });
 });

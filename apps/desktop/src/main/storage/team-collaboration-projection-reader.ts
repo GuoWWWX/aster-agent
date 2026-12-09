@@ -9,7 +9,12 @@ import {
 } from "@agent/protocol";
 import { z } from "zod";
 
-import { collaborationRunStatus, collaborationEdgeView, isTerminalTeamWorkItemStatus } from "./collaboration-row-mappers.js";
+import {
+  collaborationEdgeView,
+  collaborationOutputExcerpt,
+  collaborationRunStatus,
+  isTerminalTeamWorkItemStatus,
+} from "./collaboration-row-mappers.js";
 import { type DatabaseRow, asString, asNullableString, asNumber, parseJson } from "./database-row.js";
 
 /** Reads the graph from persisted facts without claiming messages or mutating execution state. */
@@ -17,7 +22,7 @@ export class TeamCollaborationProjectionReader {
   public constructor(private readonly database: DatabaseSync) {}
 
   public read(
-    workItem: Pick<TeamWorkItemView, "id" | "status">,
+    workItem: Pick<TeamWorkItemView, "id" | "status"> & Partial<Pick<TeamWorkItemView, "resultSummary">>,
     execution: Pick<TeamWorkItemExecutionView, "agents">,
   ): TeamCollaborationProjection {
     const workItemId = workItem.id;
@@ -77,6 +82,10 @@ export class TeamCollaborationProjectionReader {
       actualConversationIds.add(message.conversationId);
     }
 
+    const leadSummaryFallback = typeof workItem.resultSummary === "string"
+      ? collaborationOutputExcerpt(workItem.resultSummary)
+      : null;
+
     const nodes: TeamCollaborationProjection["nodes"] = [];
     const nodeIdByConversationId = new Map<string, string>();
     for (const row of planNodeRows) {
@@ -91,15 +100,16 @@ export class TeamCollaborationProjectionReader {
         ? undefined
         : nodePresentationByConversationId.get(conversationId);
       const id = asString(row, "id");
+      const kind = z.enum(["team_lead", "standing", "ephemeral", "placeholder"])
+        .parse(asString(row, "kind"));
       if (conversationId !== null) nodeIdByConversationId.set(conversationId, id);
       nodes.push({
         agentId: asNullableString(row, "stable_agent_id"),
         avatarIcon: presentation?.avatarIcon ?? null,
         conversationId,
         id,
-        kind: z.enum(["team_lead", "standing", "ephemeral", "placeholder"])
-          .parse(asString(row, "kind")),
-        latestOutput: output?.latestOutput ?? null,
+        kind,
+        latestOutput: output?.latestOutput ?? (kind === "team_lead" ? leadSummaryFallback : null),
         latestOutputRunId: output?.latestOutputRunId ?? null,
         name: asString(row, "name_snapshot"),
         position: {
@@ -127,16 +137,17 @@ export class TeamCollaborationProjectionReader {
       ), -30);
       const id = `conversation:${participant.conversation.id}`;
       const presentation = nodePresentationByConversationId.get(participant.conversation.id);
+      const kind = participant.depth === 0
+        ? "team_lead"
+        : participant.conversation.threadKind === "subagent" ? "ephemeral" : "standing";
       nodeIdByConversationId.set(participant.conversation.id, id);
       nodes.push({
         agentId: participant.agent?.id ?? null,
         avatarIcon: presentation?.avatarIcon ?? null,
         conversationId: participant.conversation.id,
         id,
-        kind: participant.depth === 0
-          ? "team_lead"
-          : participant.conversation.threadKind === "subagent" ? "ephemeral" : "standing",
-        latestOutput: presentation?.latestOutput ?? null,
+        kind,
+        latestOutput: presentation?.latestOutput ?? (kind === "team_lead" ? leadSummaryFallback : null),
         latestOutputRunId: presentation?.latestOutputRunId ?? null,
         name: participant.agent?.name ?? participant.conversation.title,
         position: {
@@ -221,6 +232,7 @@ export class TeamCollaborationProjectionReader {
         revision: asNumber(planRow, "revision"),
         status: "active",
       },
+      ...(workItem.resultSummary === undefined ? {} : { resultSummary: workItem.resultSummary }),
       summary: {
         adHocRouteCount: edges.filter((edge) => edge.state === "ad_hoc").length,
         lastActivityAt,
@@ -230,6 +242,7 @@ export class TeamCollaborationProjectionReader {
         plannedRouteCount: edges.filter((edge) => edge.state !== "ad_hoc").length,
       },
       workItemId,
+      workItemStatus: workItem.status,
     });
   }
 }

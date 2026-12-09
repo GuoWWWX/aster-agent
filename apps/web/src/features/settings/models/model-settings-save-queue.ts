@@ -3,8 +3,8 @@ import type {
   SaveModelConfigurationInput,
   SetDefaultModelInput,
 } from "@agent/protocol";
-import type { AgentClient } from "../../../runtime/index.js";
-import { rememberModelStatus } from "../../../runtime/model-status-cache.js";
+import type { AgentClient } from "@agent/client";
+import { rememberModelStatus } from "@agent/client";
 
 const queues = new WeakMap<AgentClient, ModelSettingsSaveQueue>();
 const NEW_PROVIDER = "new-provider";
@@ -12,15 +12,30 @@ const NEW_PROVIDER = "new-provider";
 /** Writes outlive an editor mount; failed complete drafts stay in memory only. */
 class ModelSettingsSaveQueue {
   private tail: Promise<void> = Promise.resolve();
+  private pendingCount = 0;
   private readonly failedDrafts = new Map<string, SaveModelConfigurationInput>();
   private readonly createdProviders = new WeakMap<object, string>();
 
   constructor(private readonly agentClient: AgentClient) {}
 
   private enqueue(operation: () => Promise<ModelRuntimeStatus>): Promise<ModelRuntimeStatus> {
-    const pending = this.tail.then(operation).then(status => rememberModelStatus(this.agentClient, status));
+    this.pendingCount += 1;
+    const pending = this.tail
+      .then(operation)
+      .then(status => rememberModelStatus(this.agentClient, status))
+      .finally(() => {
+        this.pendingCount -= 1;
+      });
     this.tail = pending.then(() => undefined, () => undefined);
     return pending;
+  }
+
+  isIdle(): boolean {
+    return this.pendingCount === 0;
+  }
+
+  hasFailedDraft(): boolean {
+    return this.failedDrafts.size > 0;
   }
 
   saveProvider(input: SaveModelConfigurationInput, creationOwner?: object): Promise<ModelRuntimeStatus> {

@@ -1,8 +1,17 @@
-import { z } from "zod";
+import { randomUUID } from "node:crypto";
 
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { toolErrorContent } from "../errors/tool-error.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import type { AgentError } from "@agent/protocol";
+import type { z } from "zod";
+
+import {
+  createAbortError,
+  modelToolParameters,
+  parseToolArguments,
+  parseValidatedToolArguments,
+  toolErrorContent,
+  type ModelToolDefinition,
+} from "@agent/core";
+import { getToolValidationOptions } from "../tools/tool-manual-catalog.js";
 import { browserScreenshotAttachment } from "../tools/browser-screenshot-attachment.js";
 import type { ToolExecution, ToolExecutionResult } from "../tools/project-tool-registry.js";
 import type { WorkspaceBrowserTabPort } from "../tools/workspace-browser-tab-controller.js";
@@ -11,189 +20,36 @@ import type {
   ManagedBrowserInteraction,
   ManagedBrowserObservation,
 } from "../windows/managed-browser-controller.js";
+import { BrowserTabGroupStore } from "./browser-tab-group-store.js";
+import {
+  BROWSER_TOOL_NAMES,
+  browserControlArgumentsSchema,
+  browserCreateGroupArgumentsSchema,
+  browserGroupReferenceArgumentsSchema,
+  browserGroupTabsArgumentsSchema,
+  browserInteractionFor,
+  browserInteractionPermissionPattern,
+  browserNavigateArgumentsSchema,
+  browserOpenArgumentsSchema,
+  browserReferenceArgumentsSchema,
+  browserUpdateGroupArgumentsSchema,
+  browserWaitArgumentsSchema,
+  browserWaitMatches,
+  getBrowserToolExecutionPolicy,
+} from "./browser-tool-schemas.js";
 
-const browserIdSchema = z.string().uuid();
+class BrowserTabUnavailableError extends Error implements AgentError {
+  public readonly code = "ARTIFACT_NOT_FOUND";
+  public readonly id = randomUUID();
+  public readonly retryable = false;
 
-const browserOpenArgumentsSchema = z.object({
-  background: z.boolean().default(false),
-  width: z.number().int().min(320).max(2560).optional(),
-  height: z.number().int().min(240).max(2160).optional(),
-  name: z.string().trim().min(1).max(120).optional(),
-  url: z.string().trim().min(1).max(8_192),
-}).strict();
-
-const browserReferenceArgumentsSchema = z.object({ browserId: browserIdSchema }).strict();
-
-const browserNavigateArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  url: z.string().trim().min(1).max(8_192),
-}).strict();
-
-const browserElementArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  elementId: z.string().trim().min(1).max(120),
-}).strict();
-
-const browserPointFields = {
-  x: z.number().int().min(0).max(50_000),
-  y: z.number().int().min(0).max(50_000),
-} as const;
-
-const browserClickArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  button: z.enum(["left", "middle", "right"]).default("left"),
-  clickCount: z.union([z.literal(1), z.literal(2)]).default(1),
-  elementId: z.string().trim().min(1).max(120).optional(),
-  x: browserPointFields.x.optional(),
-  y: browserPointFields.y.optional(),
-}).strict().superRefine((value, context) => {
-  const hasElement = value.elementId !== undefined;
-  const hasPoint = value.x !== undefined || value.y !== undefined;
-  if (hasElement === hasPoint || (hasPoint && (value.x === undefined || value.y === undefined))) {
-    context.addIssue({
-      code: "custom",
-      message: "Provide exactly one click target: elementId, or both x and y.",
-    });
+  public constructor() {
+    super('该标签页在当前对话中已不可用。请调用 browser_control(action="list") 获取当前可用的标签页 ID。');
   }
-});
-
-const browserMoveArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  elementId: z.string().trim().min(1).max(120).optional(),
-  x: browserPointFields.x.optional(),
-  y: browserPointFields.y.optional(),
-}).strict().superRefine((value, context) => {
-  const hasElement = value.elementId !== undefined;
-  const hasPoint = value.x !== undefined || value.y !== undefined;
-  if (hasElement === hasPoint || (hasPoint && (value.x === undefined || value.y === undefined))) {
-    context.addIssue({ code: "custom", message: "Provide exactly one move target: elementId, or both x and y." });
-  }
-});
-
-const browserMouseButtonArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  button: z.enum(["left", "middle", "right"]).default("left"),
-  ...browserPointFields,
-}).strict();
-
-const browserDragArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  button: z.enum(["left", "middle", "right"]).default("left"),
-  path: z.array(z.object(browserPointFields).strict()).min(2).max(100),
-}).strict();
-
-const browserFillArgumentsSchema = browserElementArgumentsSchema.extend({
-  text: z.string().max(32_000),
-}).strict();
-
-const browserSelectArgumentsSchema = browserElementArgumentsSchema.extend({
-  value: z.string().max(4_000),
-}).strict();
-
-const browserKeyArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  key: z.string().trim().min(1).max(64),
-  modifiers: z.array(z.enum(["alt", "control", "meta", "shift"])).max(4).default([]),
-}).strict();
-
-const browserTypeArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  text: z.string().min(1).max(32_000),
-}).strict();
-
-const browserScrollArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  deltaX: z.number().int().min(-20_000).max(20_000).default(0),
-  deltaY: z.number().int().min(-20_000).max(20_000),
-  x: browserPointFields.x.optional(),
-  y: browserPointFields.y.optional(),
-}).strict();
-
-const browserWaitArgumentsSchema = browserReferenceArgumentsSchema.extend({
-  text: z.string().trim().min(1).max(1_000).optional(),
-  timeoutMs: z.number().int().min(100).max(30_000).default(1_000),
-  urlIncludes: z.string().trim().min(1).max(2_000).optional(),
-}).strict();
-
-const browserControlArgumentsSchema = z.object({
-  action: z.enum([
-    "open",
-    "list",
-    "show",
-    "observe",
-    "screenshot",
-    "navigate",
-    "back",
-    "forward",
-    "reload",
-    "stop",
-    "click",
-    "move",
-    "mouse_down",
-    "mouse_up",
-    "drag",
-    "fill",
-    "type",
-    "select",
-    "key",
-    "scroll",
-    "wait",
-    "close",
-    "close_tabs",
-  ]).describe("Browser action to perform."),
-  browserId: browserIdSchema.optional()
-    .describe("Browser ID returned by action=open/list. Required except for open, list and close_tabs."),
-  browserIds: z.array(browserIdSchema).max(100).optional()
-    .describe("For close_tabs, close exactly these IDs from list. Omit both ID lists to close all current-conversation tabs."),
-  exceptBrowserIds: z.array(browserIdSchema).max(100).optional()
-    .describe("For close_tabs, keep these IDs and close the other current-conversation tabs. Do not combine with browserIds."),
-  background: z.boolean().optional()
-    .describe("For open, true registers a sidebar tab silently without selecting it or opening the sidebar. Users can inspect the same live page. Defaults to false."),
-  width: z.number().int().min(320).max(2560).optional()
-    .describe("CSS viewport width for background open, defaults to 1280."),
-  height: z.number().int().min(240).max(2160).optional()
-    .describe("CSS viewport height for background open, defaults to 800."),
-  deltaX: z.number().int().min(-20_000).max(20_000).optional()
-    .describe("Horizontal pixel delta for action=scroll; defaults to 0."),
-  deltaY: z.number().int().min(-20_000).max(20_000).optional()
-    .describe("Vertical pixel delta required for action=scroll."),
-  button: z.enum(["left", "middle", "right"]).optional()
-    .describe("Mouse button for click, mouse_down, mouse_up or drag; defaults to left."),
-  clickCount: z.union([z.literal(1), z.literal(2)]).optional()
-    .describe("Use 2 for a double-click; defaults to 1."),
-  elementId: z.string().trim().min(1).max(120).optional()
-    .describe("Fresh element reference returned by observe. Use for click/move when available; required for fill/select."),
-  key: z.string().trim().min(1).max(64).optional()
-    .describe("Electron accelerator key code for action=key, for example Enter, Tab, A or F5."),
-  modifiers: z.array(z.enum(["alt", "control", "meta", "shift"])).max(4).optional()
-    .describe("Optional modifier keys for action=key."),
-  name: z.string().trim().min(1).max(120).optional()
-    .describe("Optional visible tab name for action=open."),
-  text: z.string().max(32_000).optional()
-    .describe("Replacement text for fill, keyboard text for type, or visible text condition for wait."),
-  timeoutMs: z.number().int().min(100).max(30_000).optional()
-    .describe("Wait duration for action=wait; defaults to 1000."),
-  url: z.string().trim().min(1).max(8_192).optional()
-    .describe("HTTP/HTTPS URL or search text required for open and navigate."),
-  value: z.string().max(4_000).optional()
-    .describe("Option value required for action=select."),
-  x: browserPointFields.x.optional()
-    .describe("Screenshot pixel X coordinate for pointer actions, or optional scroll anchor."),
-  y: browserPointFields.y.optional()
-    .describe("Screenshot pixel Y coordinate for pointer actions, or optional scroll anchor."),
-  path: z.array(z.object(browserPointFields).strict()).min(2).max(100).optional()
-    .describe("Ordered screenshot-coordinate path required for action=drag."),
-  urlIncludes: z.string().trim().min(1).max(2_000).optional()
-    .describe("Optional URL substring condition for action=wait."),
-}).strict();
+}
 
 export const BROWSER_PLUGIN_ID = "agent.browser";
-export const BROWSER_TOOL_NAMES = {
-  control: "browser_control",
-  // Legacy names remain executable for compatibility callers. New model
-  // requests receive only browser_control from getDefinitions().
-  click: "browser_click",
-  close: "browser_close",
-  fill: "browser_fill",
-  key: "browser_key",
-  navigate: "browser_navigate",
-  observe: "browser_observe",
-  open: "browser_open",
-  scroll: "browser_scroll",
-  select: "browser_select_option",
-  wait: "browser_wait",
-} as const;
+export { BROWSER_TOOL_NAMES, getBrowserToolExecutionPolicy };
 
 type OwnedBrowser = {
   background: boolean;
@@ -209,6 +65,7 @@ type OwnedBrowser = {
  */
 export class BrowserToolPlugin {
   private readonly browsers = new Map<string, OwnedBrowser>();
+  private readonly groups = new BrowserTabGroupStore(BROWSER_TOOL_NAMES.control);
 
   public constructor(
     private readonly browser: ManagedBrowserAutomationPort,
@@ -218,7 +75,7 @@ export class BrowserToolPlugin {
   public getDefinitions(): readonly ModelToolDefinition[] {
     return [
       {
-        description: "Operate this conversation's HTTP/HTTPS browser. Load browser-use for action details. For checks use open with background=true; show only when the user requests a visible tab. Reuse browserId; list only to recover unknown IDs. observe returns DOM references AND screenshot; screenshot returns pixels alone, without a preliminary observe or duplicate image. Use fresh elementId references or screenshot CSS-pixel coordinates. Close temporary tabs when done. Page JavaScript evaluation and permission prompts are blocked.",
+        description: "Operate this conversation's HTTP/HTTPS browser. Load browser-use for action details. When the user wants to open a site, inspect the page themselves, or keep the result open, open with background=false (or call show) and leave it open when done. Use open with background=true only for internal/background checks the user does not need to see, and close only those temporary background tabs when done. For multi-tab tasks, organize tabs into Chrome-style groups via create_group or open(groupTitle|groupId), and after completing the task ask or check whether to keep tabs or clean them up with close_group/close_tabs. Reuse browserId; list only to recover unknown IDs. observe returns DOM references AND screenshot; screenshot returns pixels alone, without a preliminary observe or duplicate image.",
         name: BROWSER_TOOL_NAMES.control,
         parameters: modelToolParameters(browserControlArgumentsSchema),
       },
@@ -273,15 +130,27 @@ export class BrowserToolPlugin {
     rawArguments: string;
     signal: AbortSignal;
   }): Promise<ToolExecution> {
-    const arguments_ = browserControlArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const arguments_ = parseValidatedToolArguments(
+      browserControlArgumentsSchema,
+      input.rawArguments,
+      getToolValidationOptions(BROWSER_TOOL_NAMES.control),
+    );
     const forwarded = (value: Record<string, unknown>): typeof input => ({
       ...input,
       rawArguments: JSON.stringify(value),
     });
     switch (arguments_.action) {
       case "open":
-        return this.prepareOpen(forwarded({ background: arguments_.background, width: arguments_.width,
-          height: arguments_.height, name: arguments_.name, url: arguments_.url }));
+        return this.prepareOpen(forwarded({
+          background: arguments_.background,
+          groupColor: arguments_.groupColor,
+          groupId: arguments_.groupId ?? undefined,
+          groupTitle: arguments_.groupTitle,
+          height: arguments_.height,
+          name: arguments_.name,
+          url: arguments_.url,
+          width: arguments_.width,
+        }));
       case "list":
         return this.list(input.conversationId, input.projectId);
       case "show": {
@@ -292,11 +161,38 @@ export class BrowserToolPlugin {
           const session = this.browser.getSession({ sessionId: target.browserId });
           await this.workspaceTabs.open({ conversationId: input.conversationId, projectId: input.projectId,
             requestedName: null, session, signal: input.signal });
+          const owned = this.browsers.get(target.browserId);
+          if (owned !== undefined) owned.background = false;
+          this.syncWorkspaceGroups(input.conversationId);
           return this.success({ browserId: target.browserId, shown: true });
         });
       }
       case "close_tabs":
         return this.prepareCloseTabs(input, arguments_.browserIds, arguments_.exceptBrowserIds);
+      case "create_group":
+        return this.createGroup(input.conversationId, input.projectId, {
+          browserIds: arguments_.browserIds,
+          collapsed: arguments_.collapsed,
+          color: arguments_.groupColor,
+          title: arguments_.groupTitle,
+        });
+      case "update_group":
+        return this.updateGroup(input.conversationId, input.projectId, {
+          collapsed: arguments_.collapsed,
+          color: arguments_.groupColor,
+          groupId: arguments_.groupId ?? undefined,
+          title: arguments_.groupTitle,
+        });
+      case "group_tabs":
+        return this.groupTabs(input.conversationId, input.projectId, {
+          browserIds: arguments_.browserIds,
+          groupId: arguments_.groupId ?? null,
+        });
+      case "close_group":
+        return this.prepareCloseGroup(input, {
+          groupId: arguments_.groupId ?? undefined,
+          keepTabs: arguments_.keepTabs,
+        });
       case "observe":
         return this.observe(forwarded({ browserId: arguments_.browserId }));
       case "screenshot":
@@ -346,6 +242,7 @@ export class BrowserToolPlugin {
           browserId: arguments_.browserId,
           button: arguments_.button,
           path: arguments_.path,
+          smooth: arguments_.smooth,
         }), "drag");
       case "fill":
         return this.prepareInteraction(forwarded({
@@ -396,7 +293,10 @@ export class BrowserToolPlugin {
     rawArguments: string;
     signal: AbortSignal;
   }): ToolExecution {
-    const arguments_ = browserOpenArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const arguments_ = parseValidatedToolArguments(browserOpenArgumentsSchema, input.rawArguments, getToolValidationOptions(BROWSER_TOOL_NAMES.open));
+    if (arguments_.groupId !== undefined) {
+      this.groups.getGroup(input.conversationId, input.projectId, arguments_.groupId);
+    }
     return this.approvedAction(
       `open ${arguments_.url}`,
       "The user rejected opening this browser page.",
@@ -411,6 +311,9 @@ export class BrowserToolPlugin {
     signal: AbortSignal;
   }, arguments_: z.infer<typeof browserOpenArgumentsSchema>): Promise<ToolExecutionResult> {
     input.signal.throwIfAborted();
+    if (arguments_.groupId !== undefined) {
+      this.groups.getGroup(input.conversationId, input.projectId, arguments_.groupId);
+    }
     const session = await this.browser.open({ url: arguments_.url }, arguments_.background
       ? { background: { width: arguments_.width ?? 1280, height: arguments_.height ?? 800 }, signal: input.signal }
       : undefined);
@@ -429,9 +332,19 @@ export class BrowserToolPlugin {
         conversationId: input.conversationId,
         projectId: input.projectId,
       });
+      const group = this.groups.resolveOrCreateForOpen({
+        browserId: session.sessionId,
+        conversationId: input.conversationId,
+        ...(arguments_.groupColor === undefined ? {} : { groupColor: arguments_.groupColor }),
+        ...(arguments_.groupId === undefined ? {} : { groupId: arguments_.groupId }),
+        ...(arguments_.groupTitle === undefined ? {} : { groupTitle: arguments_.groupTitle }),
+        projectId: input.projectId,
+      });
+      if (group !== null) this.syncWorkspaceGroups(input.conversationId);
       return this.success({
         browserId: session.sessionId,
         background: arguments_.background,
+        ...(group === null ? {} : { group }),
         nameAdjusted: tab.requestedName !== null && tab.requestedName !== tab.resolvedName,
         requestedName: tab.requestedName,
         resolvedName: tab.resolvedName,
@@ -445,7 +358,7 @@ export class BrowserToolPlugin {
   }
 
   private async observe(input: { conversationId: string; projectId: string; rawArguments: string }): Promise<ToolExecution> {
-    const arguments_ = browserReferenceArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const arguments_ = parseValidatedToolArguments(browserReferenceArgumentsSchema, input.rawArguments, getToolValidationOptions(BROWSER_TOOL_NAMES.observe));
     this.requireOwnedBrowser(input.conversationId, input.projectId, arguments_.browserId);
     const observation = await this.browser.observe({ sessionId: arguments_.browserId });
     return this.screenshot(input, observation);
@@ -462,7 +375,18 @@ export class BrowserToolPlugin {
         return [];
       }
     });
-    return this.success({ sessions });
+    const liveIds = new Set(sessions.map((session) => session.browserId));
+    if (this.groups.pruneDeadTabs(conversationId, projectId, liveIds)) {
+      this.syncWorkspaceGroups(conversationId);
+    }
+    const enrichedSessions = sessions.map((session) => ({
+      ...session,
+      groupId: this.groups.getGroupIdForTab(session.browserId) ?? null,
+    }));
+    return this.success({
+      groups: this.groups.listGroups(conversationId, projectId),
+      sessions: enrichedSessions,
+    });
   }
 
   private async screenshot(input: {
@@ -470,7 +394,7 @@ export class BrowserToolPlugin {
     projectId: string;
     rawArguments: string;
   }, observation?: ManagedBrowserObservation): Promise<ToolExecutionResult> {
-    const arguments_ = browserReferenceArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const arguments_ = parseValidatedToolArguments(browserReferenceArgumentsSchema, input.rawArguments, getToolValidationOptions("browser_screenshot"));
     this.requireOwnedBrowser(input.conversationId, input.projectId, arguments_.browserId);
     const snapshot = await this.browser.capture({ sessionId: arguments_.browserId });
     return {
@@ -496,7 +420,7 @@ export class BrowserToolPlugin {
     projectId: string;
     rawArguments: string;
   }): ToolExecution {
-    const arguments_ = browserNavigateArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const arguments_ = parseValidatedToolArguments(browserNavigateArgumentsSchema, input.rawArguments, getToolValidationOptions(BROWSER_TOOL_NAMES.navigate));
     this.requireOwnedBrowser(input.conversationId, input.projectId, arguments_.browserId);
     return this.approvedAction(
       `navigate ${arguments_.url}`,
@@ -509,14 +433,20 @@ export class BrowserToolPlugin {
     arguments_: z.infer<typeof browserNavigateArgumentsSchema>,
   ): Promise<ToolExecutionResult> {
     await this.browser.navigate({ sessionId: arguments_.browserId, url: arguments_.url });
-    return this.success({ browserId: arguments_.browserId, navigated: true });
+    const session = this.browser.getSession({ sessionId: arguments_.browserId });
+    return this.success({
+      browserId: arguments_.browserId,
+      navigated: true,
+      title: session.title,
+      url: session.url,
+    });
   }
 
   private prepareNavigationCommand(
     input: { conversationId: string; projectId: string; rawArguments: string },
     action: "back" | "forward" | "reload" | "stop",
   ): ToolExecution {
-    const arguments_ = browserReferenceArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const arguments_ = parseValidatedToolArguments(browserReferenceArgumentsSchema, input.rawArguments, getToolValidationOptions(action));
     this.requireOwnedBrowser(input.conversationId, input.projectId, arguments_.browserId);
     return this.approvedAction(
       action,
@@ -537,7 +467,7 @@ export class BrowserToolPlugin {
     kind: ManagedBrowserInteraction["kind"],
   ): ToolExecution {
     const rawArguments = parseToolArguments(input.rawArguments);
-    const interaction = this.interactionFor(kind, rawArguments);
+    const interaction = browserInteractionFor(kind, rawArguments);
     this.requireOwnedBrowser(input.conversationId, input.projectId, interaction.browserId);
     const { browserId, ...action } = interaction;
     return this.approvedAction(
@@ -561,7 +491,7 @@ export class BrowserToolPlugin {
     rawArguments: string;
     signal: AbortSignal;
   }): Promise<ToolExecution> {
-    const arguments_ = browserWaitArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const arguments_ = parseValidatedToolArguments(browserWaitArgumentsSchema, input.rawArguments, getToolValidationOptions(BROWSER_TOOL_NAMES.wait));
     this.requireOwnedBrowser(input.conversationId, input.projectId, arguments_.browserId);
     const hasCondition = arguments_.text !== undefined || arguments_.urlIncludes !== undefined;
     const deadline = Date.now() + arguments_.timeoutMs;
@@ -586,7 +516,7 @@ export class BrowserToolPlugin {
     projectId: string;
     rawArguments: string;
   }): ToolExecution {
-    const arguments_ = browserReferenceArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const arguments_ = parseValidatedToolArguments(browserReferenceArgumentsSchema, input.rawArguments, getToolValidationOptions(BROWSER_TOOL_NAMES.close));
     this.requireOwnedBrowser(input.conversationId, input.projectId, arguments_.browserId);
     return this.approvedAction(
       "close",
@@ -598,6 +528,7 @@ export class BrowserToolPlugin {
   private close(
     input: { conversationId: string },
     arguments_: z.infer<typeof browserReferenceArgumentsSchema>,
+    options?: { deferGroupSync?: boolean; skipGroupTabRemoval?: boolean },
   ): ToolExecutionResult {
     this.workspaceTabs.close({
       conversationId: input.conversationId,
@@ -605,105 +536,33 @@ export class BrowserToolPlugin {
     });
     this.browser.close({ sessionId: arguments_.browserId });
     this.browsers.delete(arguments_.browserId);
+    if (options?.skipGroupTabRemoval !== true) {
+      const removedFromGroup = this.groups.removeTab(arguments_.browserId, { pruneIfEmpty: true });
+      if (options?.deferGroupSync !== true && removedFromGroup !== null) {
+        this.syncWorkspaceGroups(input.conversationId);
+      }
+    }
     return this.success({ browserId: arguments_.browserId, closed: true });
   }
 
   public closeBackground(conversationId: string): void {
+    let groupChanged = false;
     for (const [browserId, owner] of this.browsers) {
       if (owner.background && owner.conversationId === conversationId) {
         this.workspaceTabs.close({ conversationId, sessionId: browserId });
         this.browser.close({ sessionId: browserId });
         this.browsers.delete(browserId);
+        groupChanged = this.groups.removeTab(browserId, { pruneIfEmpty: true }) !== null || groupChanged;
       }
     }
-  }
-
-  private interactionFor(kind: ManagedBrowserInteraction["kind"], rawArguments: unknown): (
-    ManagedBrowserInteraction & { browserId: string }
-  ) {
-    switch (kind) {
-      case "click": {
-        const value = browserClickArgumentsSchema.parse(rawArguments);
-        if (value.elementId === undefined && (value.x === undefined || value.y === undefined)) {
-          throw new Error("A coordinate click requires both x and y.");
-        }
-        return {
-          browserId: value.browserId,
-          button: value.button,
-          clickCount: value.clickCount,
-          ...(value.elementId === undefined
-            ? { x: value.x!, y: value.y! }
-            : { elementId: value.elementId }),
-          kind,
-        };
-      }
-      case "move": {
-        const value = browserMoveArgumentsSchema.parse(rawArguments);
-        if (value.elementId === undefined && (value.x === undefined || value.y === undefined)) {
-          throw new Error("A coordinate move requires both x and y.");
-        }
-        return {
-          browserId: value.browserId,
-          ...(value.elementId === undefined
-            ? { x: value.x!, y: value.y! }
-            : { elementId: value.elementId }),
-          kind,
-        };
-      }
-      case "mouseDown":
-      case "mouseUp": {
-        const value = browserMouseButtonArgumentsSchema.parse(rawArguments);
-        return {
-          browserId: value.browserId,
-          button: value.button,
-          kind,
-          x: value.x,
-          y: value.y,
-        };
-      }
-      case "drag": {
-        const value = browserDragArgumentsSchema.parse(rawArguments);
-        return {
-          browserId: value.browserId,
-          button: value.button,
-          kind,
-          path: value.path,
-        };
-      }
-      case "fill": {
-        const value = browserFillArgumentsSchema.parse(rawArguments);
-        return { browserId: value.browserId, elementId: value.elementId, kind, text: value.text };
-      }
-      case "select": {
-        const value = browserSelectArgumentsSchema.parse(rawArguments);
-        return { browserId: value.browserId, elementId: value.elementId, kind, value: value.value };
-      }
-      case "key": {
-        const value = browserKeyArgumentsSchema.parse(rawArguments);
-        return { browserId: value.browserId, key: value.key, kind, modifiers: value.modifiers };
-      }
-      case "type": {
-        const value = browserTypeArgumentsSchema.parse(rawArguments);
-        return { browserId: value.browserId, kind, text: value.text };
-      }
-      case "scroll": {
-        const value = browserScrollArgumentsSchema.parse(rawArguments);
-        return {
-          browserId: value.browserId,
-          deltaX: value.deltaX,
-          deltaY: value.deltaY,
-          kind,
-          ...(value.x === undefined || value.y === undefined ? {} : { x: value.x, y: value.y }),
-        };
-      }
-    }
+    if (groupChanged) this.syncWorkspaceGroups(conversationId);
   }
 
   private requireOwnedBrowser(conversationId: string, projectId: string, browserId: string): void {
     this.adoptConversationTabs(conversationId, projectId);
     const browser = this.browsers.get(browserId);
     if (browser === undefined || browser.conversationId !== conversationId || browser.projectId !== projectId) {
-      throw new Error("The browser tab does not belong to this conversation.");
+      throw new BrowserTabUnavailableError();
     }
   }
 
@@ -726,11 +585,90 @@ export class BrowserToolPlugin {
       for (const browserId of targets) {
         if (!this.browsers.has(browserId)) continue;
         this.requireOwnedBrowser(input.conversationId, input.projectId, browserId);
-        this.close(input, { browserId });
+        this.close(input, { browserId }, { deferGroupSync: true });
         closedBrowserIds.push(browserId);
       }
+      if (closedBrowserIds.length > 0) this.syncWorkspaceGroups(input.conversationId);
       return Promise.resolve(this.success({ closedBrowserIds }));
     });
+  }
+
+  private createGroup(conversationId: string, projectId: string, rawInput: unknown): ToolExecutionResult {
+    const parsed = browserCreateGroupArgumentsSchema.parse(rawInput);
+    for (const browserId of parsed.browserIds ?? []) this.requireOwnedBrowser(conversationId, projectId, browserId);
+    const group = this.groups.createGroup({
+      ...(parsed.browserIds === undefined ? {} : { tabIds: parsed.browserIds }),
+      ...(parsed.collapsed === undefined ? {} : { collapsed: parsed.collapsed }),
+      ...(parsed.color === undefined ? {} : { color: parsed.color }),
+      conversationId,
+      projectId,
+      ...(parsed.title === undefined ? {} : { title: parsed.title }),
+    });
+    this.syncWorkspaceGroups(conversationId);
+    return this.success({ group });
+  }
+
+  private updateGroup(conversationId: string, projectId: string, rawInput: unknown): ToolExecutionResult {
+    const parsed = browserUpdateGroupArgumentsSchema.parse(rawInput);
+    const group = this.groups.updateGroup({
+      ...(parsed.collapsed === undefined ? {} : { collapsed: parsed.collapsed }),
+      ...(parsed.color === undefined ? {} : { color: parsed.color }),
+      conversationId,
+      groupId: parsed.groupId,
+      projectId,
+      ...(parsed.title === undefined ? {} : { title: parsed.title }),
+    });
+    this.syncWorkspaceGroups(conversationId);
+    return this.success({ group });
+  }
+
+  private groupTabs(conversationId: string, projectId: string, rawInput: unknown): ToolExecutionResult {
+    const parsed = browserGroupTabsArgumentsSchema.parse(rawInput);
+    for (const browserId of parsed.browserIds) this.requireOwnedBrowser(conversationId, projectId, browserId);
+    const group = this.groups.assignTabs({
+      conversationId,
+      groupId: parsed.groupId,
+      projectId,
+      tabIds: parsed.browserIds,
+    });
+    this.syncWorkspaceGroups(conversationId);
+    return this.success(group === null ? { browserIds: parsed.browserIds, ungrouped: true } : { group });
+  }
+
+  private prepareCloseGroup(
+    input: { conversationId: string; projectId: string },
+    rawInput: unknown,
+  ): ToolExecution {
+    const { groupId, keepTabs } = browserGroupReferenceArgumentsSchema.parse(rawInput);
+    const existing = this.groups.getGroup(input.conversationId, input.projectId, groupId);
+    if (keepTabs) {
+      this.groups.removeGroup(input.conversationId, input.projectId, groupId);
+      this.syncWorkspaceGroups(input.conversationId);
+      return this.success({
+        closedBrowserIds: [],
+        closedGroup: true,
+        groupId,
+        keepTabs: true,
+        keptBrowserIds: existing.tabIds,
+      });
+    }
+    return this.approvedAction(`close_group ${groupId}`, "The user rejected closing this browser tab group.", () => {
+      this.adoptConversationTabs(input.conversationId, input.projectId);
+      const tabIds = this.groups.getTabIdsInGroup(input.conversationId, input.projectId, groupId);
+      const closedBrowserIds: string[] = [];
+      for (const browserId of tabIds) {
+        if (!this.browsers.has(browserId)) continue;
+        this.close(input, { browserId }, { deferGroupSync: true, skipGroupTabRemoval: true });
+        closedBrowserIds.push(browserId);
+      }
+      this.groups.removeGroup(input.conversationId, input.projectId, groupId);
+      this.syncWorkspaceGroups(input.conversationId);
+      return Promise.resolve(this.success({ closedBrowserIds, closedGroup: true, groupId, keepTabs: false }));
+    });
+  }
+
+  private syncWorkspaceGroups(conversationId: string): void {
+    this.workspaceTabs.syncGroups?.({ conversationId, groups: this.groups.snapshotForSync(conversationId) });
   }
 
   private approvedAction(
@@ -758,7 +696,7 @@ export class BrowserToolPlugin {
 }
 
 function waitFor(timeoutMs: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(abortError(signal));
+  if (signal.aborted) return Promise.reject(createAbortError(signal));
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       signal.removeEventListener("abort", onAbort);
@@ -766,49 +704,8 @@ function waitFor(timeoutMs: number, signal: AbortSignal): Promise<void> {
     }, timeoutMs);
     const onAbort = (): void => {
       clearTimeout(timeout);
-      reject(abortError(signal));
+      reject(createAbortError(signal));
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
-}
-
-function browserWaitMatches(
-  observation: { text: string; url: string },
-  condition: { text?: string | undefined; urlIncludes?: string | undefined },
-): boolean {
-  return (condition.text === undefined || observation.text.includes(condition.text))
-    && (condition.urlIncludes === undefined || observation.url.includes(condition.urlIncludes));
-}
-
-function browserInteractionPermissionPattern(action: ManagedBrowserInteraction): string {
-  switch (action.kind) {
-    case "click":
-      return action.elementId === undefined
-        ? `click ${action.button} ${action.clickCount} ${action.x},${action.y}`
-        : `click ${action.button} ${action.clickCount} ${action.elementId}`;
-    case "move":
-      return action.elementId === undefined
-        ? `move ${action.x},${action.y}`
-        : `move ${action.elementId}`;
-    case "mouseDown":
-    case "mouseUp":
-      return `${action.kind} ${action.button} ${action.x},${action.y}`;
-    case "drag":
-      return `drag ${action.button} ${action.path.map((point) => `${point.x},${point.y}`).join(" ")}`;
-    case "fill":
-    case "select":
-      return `${action.kind} ${action.elementId}`;
-    case "type":
-      return "type focused-element";
-    case "key":
-      return `key ${[...action.modifiers, action.key].join("+")}`;
-    case "scroll":
-      return `scroll ${action.deltaX},${action.deltaY} ${action.x ?? "center"},${action.y ?? "center"}`;
-  }
-}
-
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The operation was aborted.", "AbortError");
 }

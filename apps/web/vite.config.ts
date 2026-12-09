@@ -25,6 +25,18 @@ export default defineConfig({
         replacement: fileURLToPath(new URL("./src", import.meta.url)),
       },
       {
+        find: /^@agent\/client$/,
+        replacement: fileURLToPath(
+          new URL("../../packages/client/src/index.ts", import.meta.url),
+        ),
+      },
+      {
+        find: /^@agent\/markdown$/,
+        replacement: fileURLToPath(
+          new URL("../../packages/markdown/src/index.ts", import.meta.url),
+        ),
+      },
+      {
         find: "@agent/protocol",
         replacement: fileURLToPath(
           new URL("../../packages/protocol/src/index.ts", import.meta.url),

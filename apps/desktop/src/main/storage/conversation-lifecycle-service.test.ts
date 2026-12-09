@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentDatabase } from "./agent-database.js";
 import { ConversationLifecycleService } from "./conversation-lifecycle-service.js";
 import { EventProjector } from "./event-projector.js";
+import { ThreadLogLegacyImporter } from "./thread-log-legacy-importer.js";
 import { ThreadLog } from "./thread-log.js";
 
 const temporaryDirectories: string[] = [];
@@ -18,7 +19,176 @@ afterEach(async () => {
   );
 });
 
+describe("asynchronous first write", () => {
+
+  it("publishes final ordinary Subagent metadata as one initial event, without an empty legacy import", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "aster-ordinary-subagent-"));
+    temporaryDirectories.push(dir);
+    const log = new ThreadLog(dir);
+    const database = new AgentDatabase(":memory:");
+    const recovered = new AgentDatabase(":memory:");
+    const projector = new EventProjector(database, log);
+    const service = new ConversationLifecycleService(database, log, projector);
+    try {
+      const parent = service.createConversation(null);
+      const input = {
+        parentConversationId: parent.id,
+        title: "最终子会话名",
+        agent: null,
+        avatarIcon: null,
+        modelSelection: { modelId: "explicit", providerId: crypto.randomUUID(), reasoning: null },
+        permissionMode: "read_only",
+      } as const;
+      const brokenWrite = vi.spyOn(log.journal, "append").mockImplementationOnce(() => {
+        throw new Error("simulated journal failure");
+      });
+      expect(() => service.createOrdinarySubagent(input)).toThrow("simulated journal failure");
+      expect(database.listAllConversationIds()).toEqual([parent.id]);
+      brokenWrite.mockRestore();
+
+      const child = service.createOrdinarySubagent(input);
+      expect(child).toMatchObject({
+        parentConversationId: parent.id,
+        threadKind: "subagent",
+        title: input.title,
+        modelSelection: input.modelSelection,
+        permissionMode: input.permissionMode,
+      });
+      expect(log.read(child.id)?.events.map(event => event.type)).toEqual(["conversation_created"]);
+      const restarted = new EventProjector(recovered, new ThreadLog(dir));
+      restarted.projectAllConversationLogs();
+      expect(recovered.getConversation(child.id)).toMatchObject(child);
+      expect(restarted.verifyConversation(child.id).isConsistent).toBe(true);
+
+      service.setConversationArchived(parent.id, true);
+      expect(() => service.createOrdinarySubagent(input)).toThrow("active ordinary Conversation");
+    } finally { recovered.close(); database.close(); }
+  });
+
+
+  it("hydrates a background badge without tool payload and exposes only the visible parent's actual waiting approvals", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "aster-active-tool-view-"));
+    temporaryDirectories.push(dir);
+    const log = new ThreadLog(dir);
+    const database = new AgentDatabase(":memory:");
+    const projector = new EventProjector(database, log);
+    const lifecycle = new ConversationLifecycleService(database, log, projector);
+    const makeTool = (conversationId: string, status: "running" | "awaiting_approval") => {
+      const { runId } = database.createRunWithUserMessage(conversationId, "fixture user content", "fixture model");
+      const tool = { kind: "tool", conversationId, runId, id: crypto.randomUUID(),
+        name: "write_file", createdAt: new Date().toISOString(), status,
+        arguments: "TEST PRIVATE ARGUMENT", result: null, diff: "TEST PRIVATE PATCH", batchId: null } as const;
+      database.appendToolStarted(tool);
+      return tool;
+    };
+    try {
+      const root = lifecycle.createConversation(null);
+      const other = lifecycle.createConversation(null);
+      const child = database.forkConversation(root.id);
+      const otherChild = database.forkConversation(other.id);
+      makeTool(otherChild.id, "awaiting_approval");
+      const needed = makeTool(child.id, "awaiting_approval");
+      const own = makeTool(root.id, "running");
+      const prepare = vi.spyOn(projector, "prepareTimeline");
+      const badge = await projector.listTimelinePageAsync({ conversationId: root.id, limit: 32, view: "active_tools" });
+      expect(badge.items).toEqual([expect.objectContaining({ id: own.id, status: "running", arguments: "", diff: null, result: null })]);
+      const approval = await projector.listTimelinePageAsync({ conversationId: root.id, limit: 32, view: "child_approvals" });
+      expect(approval.items).toEqual([needed]);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(database.listTimeline(root.id)).toContainEqual(own);
+    } finally { database.close(); }
+  });
+
+  it("publishes the first record before SQLite and drains queued same-project creations on close", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "aster-async-create-"));
+    temporaryDirectories.push(dir);
+    const log = new ThreadLog(dir);
+    const database = new AgentDatabase(":memory:");
+    const projector = new EventProjector(database, log);
+    const service = new ConversationLifecycleService(database, log, projector);
+    const publish = vi.spyOn(projector, "projectNewConversation").mockImplementation((creation, event, source) => {
+      const id = creation.conversation.id;
+      expect(database.hasConversation(id)).toBe(false);
+      expect(log.read(id)?.events).toEqual([event]);
+      return EventProjector.prototype.projectNewConversation.call(projector, creation, event, source);
+    });
+    try {
+      const first = service.createConversationAsync(null);
+      const second = service.createConversationAsync(null);
+      expect(database.listAllConversationIds()).toEqual([]);
+      const drain = service.stopConversationCreations();
+      await expect(service.createConversationAsync(null)).rejects.toThrow("stopped");
+      await drain;
+      const created = await Promise.all([first, second]);
+      expect(created.map(item => item.title)).toEqual(["新会话", "新会话 2"]);
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(created.every(item => projector.isConversationProjectionCurrent(item.id))).toBe(true);
+      expect((await readdir(dir)).some(name => name.endsWith(".pending"))).toBe(false);
+    } finally { database.close(); }
+  });
+
+  it("never publishes a rejected owner and recovers a durable creation that crashed before projection", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "aster-async-create-recover-"));
+    temporaryDirectories.push(dir);
+    const log = new ThreadLog(dir);
+    const database = new AgentDatabase(":memory:");
+    const recovered = new AgentDatabase(":memory:");
+    try {
+      const refused = database.prepareConversationCreation(null);
+      const discarded = vi.fn();
+      await expect(log.publishNewConversation(refused.conversation.id, refused, () => {
+        expect(log.hasConversation(refused.conversation.id)).toBe(false);
+        throw new Error("fixture owner vanished");
+      }, discarded)).rejects.toThrow("owner vanished");
+      expect(discarded).not.toHaveBeenCalled();
+      expect(log.hasConversation(refused.conversation.id)).toBe(false);
+      expect((await readdir(dir)).some(name => name.endsWith(".pending"))).toBe(false);
+      const prepared = database.prepareConversationCreation(null);
+      await expect(log.publishNewConversation(prepared.conversation.id, prepared, () => undefined, () => {
+        throw new Error("fixture stops after durable publish");
+      })).rejects.toThrow("stops after durable publish");
+      expect(database.hasConversation(prepared.conversation.id)).toBe(false);
+      const restart = new EventProjector(recovered, new ThreadLog(dir));
+      restart.projectAllConversationLogs();
+      expect(recovered.hasConversation(prepared.conversation.id)).toBe(true);
+      expect(restart.verifyConversation(prepared.conversation.id).isConsistent).toBe(true);
+    } finally { recovered.close(); database.close(); }
+  });
+});
+
 describe("ConversationLifecycleService", () => {
+  it("shares a cold replay read without exposing partial history or replaying over a newer projection", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "conversation-shared-replay-"));
+    temporaryDirectories.push(directory);
+    const database = new AgentDatabase(":memory:");
+    const log = new ThreadLog(directory);
+    const replay = Promise.withResolvers<{ source: NonNullable<ReturnType<ThreadLog["getSourceSignature"]>>;
+      log: NonNullable<ReturnType<ThreadLog["read"]>> }>();
+    const readReplay = vi.fn(() => replay.promise);
+    const projector = new EventProjector(database, log, null, { readReplay, read: () => Promise.resolve(null) });
+    const service = new ConversationLifecycleService(database, log, projector);
+    try {
+      const conversation = service.createConversation(null), runId = crypto.randomUUID();
+      log.append(conversation.id, { type: "run_queued", payload: { runId, modelId: "test-model",
+        messageId: crypto.randomUUID(), content: "earlier" } });
+      log.append(conversation.id, { type: "run_terminal", payload: { runId, status: "completed", modelId: "test-model",
+        messageId: crypto.randomUUID(), content: "answer", result: "answer", error: null, assistantKind: "turn" } });
+      projector.projectConversation(conversation.id);
+      const snapshot = { source: log.getSourceSignature(conversation.id)!, log: log.read(conversation.id)! };
+      projector.releaseInactiveConversationHistories();
+      const first = projector.ensureConversationHistoryProjectedAsync(conversation.id);
+      expect(projector.ensureConversationHistoryProjectedAsync(conversation.id)).toBe(first);
+      expect(readReplay).toHaveBeenCalledOnce();
+      expect(database.listTimeline(conversation.id)).toEqual([]);
+      service.renameConversation(conversation.id, "newer title");
+      replay.resolve(snapshot);
+      await first;
+      expect(database.getConversation(conversation.id).title).toBe("newer title");
+      expect(database.getLatestRunAssistantMessageId(conversation.id, runId)).not.toBeNull();
+      expect(projector.verifyConversation(conversation.id).isConsistent).toBe(true);
+    } finally { database.close(); }
+  });
+
   it("acknowledges an unread result without rebuilding released history or skipping its future replay", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "conversation-viewed-cold-"));
     temporaryDirectories.push(directory);
@@ -119,7 +289,7 @@ describe("ConversationLifecycleService", () => {
     log.append(conversation.id, { type: "run_created", payload: { runId, modelId: "test-model" } });
     log.append(conversation.id, { type: "run_finished", payload: { runId, status: "completed" } });
     projector.projectConversation(conversation.id);
-    const append = vi.spyOn(log, "append").mockImplementationOnce(() => { throw new Error("disk full"); });
+    const append = vi.spyOn(log.journal, "append").mockImplementationOnce(() => { throw new Error("disk full"); });
     expect(() => service.markConversationResultViewed(conversation.id)).toThrow("disk full");
     expect(database.getConversation(conversation.id).hasUnreadResult).toBe(true);
     append.mockRestore();
@@ -269,7 +439,7 @@ describe("ConversationLifecycleService", () => {
     const projector = new EventProjector(database, threadLog);
     const service = new ConversationLifecycleService(database, threadLog, projector);
     const conversation = service.createConversation(null);
-    vi.spyOn(threadLog, "append").mockImplementationOnce(() => {
+    vi.spyOn(threadLog.journal, "append").mockImplementationOnce(() => {
       throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
     });
 
@@ -330,5 +500,97 @@ describe("ConversationLifecycleService", () => {
 
     expect(() => projector.projectConversation(conversation.id)).not.toThrow();
     expect(database.getConversation(conversation.id).projectId).toBeNull();
+  });
+});
+
+describe("awaitable ordinary journal commands", () => {
+  async function fixture() {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "aster-ordinary-command-"));
+    temporaryDirectories.push(dir);
+    const log = new ThreadLog(dir);
+    const database = new AgentDatabase(":memory:");
+    const projector = new EventProjector(database, log);
+    const service = new ConversationLifecycleService(database, log, projector);
+    return { log, database, projector, service };
+  }
+
+  it("orders overlapping metadata commands and publishes no tentative properties", async () => {
+    const { database, log, projector, service } = await fixture();
+    try {
+      const first = service.createConversation(null);
+      const other = service.createConversation(null);
+      const order: string[] = [];
+      const change = service.runAwaitableCommand([first.id], () => {
+        order.push("rename first");
+        const value = service.renameConversation(first.id, "first title");
+        expect(log.read(first.id)?.events.at(-1)?.type).toBe("conversation_properties_changed");
+        return value;
+      });
+      const both = service.runAwaitableCommand([other.id, first.id], () => {
+        order.push("batch");
+        expect(database.getConversation(first.id).title).toBe("first title");
+        return service.renameConversation(other.id, "paired title");
+      });
+      const rename = service.runAwaitableCommand([other.id], () => {
+        order.push("rename other");
+        expect(database.getConversation(other.id).title).toBe("paired title");
+        return service.renameConversation(other.id, "last title");
+      });
+      expect(database.getConversation(first.id).title).toBe(first.title);
+      expect(database.getConversation(other.id).title).toBe(other.title);
+      expect(log.read(first.id)?.events.at(-1)?.sequence).toBe(1);
+      await expect(Promise.all([change, both, rename])).resolves.toMatchObject([
+        { title: "first title" }, { title: "paired title" }, { title: "last title" },
+      ]);
+      expect(order).toEqual(["rename first", "batch", "rename other"]);
+      expect(projector.verifyConversation(first.id).isConsistent).toBe(true);
+      expect(projector.verifyConversation(other.id).isConsistent).toBe(true);
+    } finally { database.close(); }
+  });
+
+  it("continues after a failed append, rejects deletion-pending work and drains admitted work before issuing shutdown writes", async () => {
+    const { database, log, service } = await fixture();
+    try {
+      const source = service.createConversation(null);
+      const retired = service.createConversation(null);
+      vi.spyOn(log.journal, "append").mockImplementationOnce(() => { throw new Error("fixture disk write failed"); });
+      const failure = service.runAwaitableCommand([source.id], () => service.renameConversation(source.id, "should not appear"));
+      const succeeds = service.runAwaitableCommand([source.id], () => {
+        expect(database.getConversation(source.id).title).toBe(source.title);
+        return service.renameConversation(source.id, "already accepted");
+      });
+      const obsolete = vi.fn(() => service.renameConversation(retired.id, "must not resurrect"));
+      const deleted = service.runAwaitableCommand([retired.id], obsolete);
+      database.createConversationDeletionTask(retired.id);
+
+      const drain = service.stopAwaitableCommands();
+      const refused = service.runAwaitableCommand([source.id], () => service.renameConversation(source.id, "not admitted"));
+      await Promise.all([
+        expect(failure).rejects.toThrow("fixture disk write failed"),
+        expect(deleted).rejects.toThrow("no longer available"),
+        expect(refused).rejects.toThrow("commands have stopped"),
+      ]);
+      await drain;
+      await expect(succeeds).resolves.toMatchObject({ title: "already accepted" });
+      expect(obsolete).not.toHaveBeenCalled();
+      expect(log.read(retired.id)?.events).toHaveLength(1);
+      expect(log.read(source.id)?.events.map(event => event.sequence)).toEqual([1, 2]);
+      // System-owned terminal writes continue even after the UI stopped admitting commands.
+      expect(log.journal.append(source.id, { type: "conversation_result_viewed", payload: {} }).sequence).toBe(3);
+    } finally { database.close(); }
+  });
+
+  it("leaves nonordinary conversations on their synchronous path", async () => {
+    const { database, log, projector, service } = await fixture();
+    try {
+      const parent = service.createConversation(null);
+      const child = database.forkConversation(parent.id, "subagent");
+      new ThreadLogLegacyImporter(database, log, projector).importConversationIfMissing(child.id);
+      const enqueue = vi.spyOn(log.journal, "enqueueCommand");
+      const update = service.runAwaitableCommand([child.id], () => service.renameConversation(child.id, "existing child contract"));
+      expect(database.getConversation(child.id).title).toBe("existing child contract");
+      expect(enqueue).not.toHaveBeenCalled();
+      await expect(update).resolves.toMatchObject({ title: "existing child contract" });
+    } finally { database.close(); }
   });
 });

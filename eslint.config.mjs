@@ -60,6 +60,67 @@ const uiRestrictedPatterns = [
   }
 ];
 
+const clientRestrictedImports = [
+  ...webRestrictedImports,
+  {
+    name: "react",
+    message: "packages/client must stay UI-framework-agnostic."
+  },
+  {
+    name: "react-dom",
+    message: "packages/client must stay UI-framework-agnostic."
+  }
+];
+
+const clientRestrictedPatterns = [
+  {
+    group: ["node:*"],
+    message: "packages/client must work in browsers, mobile WebViews, and CLI runtimes without Node.js builtins."
+  },
+  {
+    group: ["@tauri-apps/api/*", "apps/*", "../../apps/*", "../../../apps/*"],
+    message: "packages/client cannot depend on Tauri or apps/*."
+  }
+];
+
+const markdownRestrictedImports = [
+  ...clientRestrictedImports,
+  {
+    name: "@agent/protocol",
+    message: "packages/markdown must remain a standalone Markdown/math/outline package."
+  }
+];
+
+const markdownRestrictedPatterns = [
+  {
+    group: ["node:*"],
+    message: "packages/markdown runtime source cannot import Node.js APIs."
+  },
+  {
+    group: ["@tauri-apps/api/*", "apps/*", "../../apps/*", "../../../apps/*"],
+    message: "packages/markdown cannot depend on Tauri or apps/*."
+  }
+];
+
+const coreRestrictedImports = [
+  ...webRestrictedImports,
+  {
+    name: "react",
+    message: "packages/core must remain UI-agnostic Node.js backend code."
+  },
+  {
+    name: "react-dom",
+    message: "packages/core must remain UI-agnostic Node.js backend code."
+  }
+];
+
+const coreRestrictedPatterns = [
+  {
+    group: ["@tauri-apps/api/*", "apps/*", "../../apps/*", "../../../apps/*"],
+    message: "packages/core cannot depend on Tauri or apps/*."
+  }
+];
+
 const webSharedUiRestrictedPatterns = [
   ...webRestrictedPatterns,
   {
@@ -70,14 +131,23 @@ const webSharedUiRestrictedPatterns = [
 
 const desktopModelRestrictedPatterns = [
   {
-    group: ["../storage/*", "../agent/*", "../tools/*", "../tasks/*"],
+    group: [
+      "../storage/*", "../../storage/*",
+      "../agent/*", "../../agent/*",
+      "../tools/*", "../../tools/*",
+      "../tasks/*", "../../tasks/*"
+    ],
     message: "Model adapters must depend on neutral contracts, not runtime or storage modules."
   }
 ];
 
 const desktopStorageRestrictedPatterns = [
   {
-    group: ["../agent/*", "../tools/*", "../tasks/*"],
+    group: [
+      "../agent/*", "../../agent/*",
+      "../tools/*", "../../tools/*",
+      "../tasks/*", "../../tasks/*"
+    ],
     message: "Storage must not depend on Agent Runtime or tool orchestration."
   }
 ];
@@ -125,7 +195,49 @@ export default tseslint.config(
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-misused-promises": "error",
       "@typescript-eslint/no-explicit-any": "error",
-      "import/no-cycle": "error"
+      "import/no-cycle": ["error", { ignoreExternal: true, maxDepth: 4 }]
+    }
+  },
+  {
+    files: ["apps/desktop/**/*.{ts,tsx,mts,cts}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "../packages/*",
+                "../../packages/*",
+                "../../../packages/*",
+                "../../../../packages/*",
+                "../../../../../packages/*"
+              ],
+              message: "Import workspace packages by package name or subpath (e.g. @agent/protocol/preload), never via relative paths."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: ["packages/protocol/src/preload.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "yaml",
+              message: "Sandboxed preload exports must not depend on YAML parsers."
+            },
+            {
+              name: "./settings/skill-document.js",
+              message: "Sandboxed preload exports must not pull YAML-backed skill-document schemas."
+            }
+          ]
+        }
+      ]
     }
   },
   {
@@ -148,6 +260,43 @@ export default tseslint.config(
         {
           paths: uiRestrictedImports,
           patterns: uiRestrictedPatterns
+        }
+      ]
+    }
+  },
+  {
+    files: ["packages/client/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: clientRestrictedImports,
+          patterns: clientRestrictedPatterns
+        }
+      ]
+    }
+  },
+  {
+    files: ["packages/markdown/src/**/*.ts"],
+    ignores: ["packages/markdown/src/**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: markdownRestrictedImports,
+          patterns: markdownRestrictedPatterns
+        }
+      ]
+    }
+  },
+  {
+    files: ["packages/core/**/*.{ts,mts,cts}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: coreRestrictedImports,
+          patterns: coreRestrictedPatterns
         }
       ]
     }

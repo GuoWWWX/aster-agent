@@ -1,4 +1,4 @@
-import type { ModelConfiguration } from "../model/model-contracts.js";
+import type { ModelConfiguration } from "@agent/core";
 import type { ModelGateway } from "../model/model-gateway.js";
 import {
   createContextCompactionMessages,

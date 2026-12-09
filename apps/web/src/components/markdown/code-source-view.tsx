@@ -7,7 +7,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { memo, useEffect, useMemo, useRef, type ReactElement } from "react";
 import { highlightCode, isLargeCodeSource } from "./code-highlighter.js";
 import { documentCodeHighlighting } from "../editor/document-code-editor-theme.js";
-import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
+import { useResolvedThemeMode } from "../../shared/theme/use-resolved-theme.js";
 import { mermaidLanguageDescription } from "../editor/cm/mermaid-language.js";
 
 // CodeMirror's viewport and long-line gaps bound DOM size without truncating source.
@@ -33,7 +33,7 @@ export const CodeSourceView = memo(function CodeSourceView({ source, language }:
 
 function VirtualCodeSource({ source, language }: { source: string; language: string }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
-  const isDark = useWorkbenchUiStore(state => state.themeMode === "dark");
+  const isDark = useResolvedThemeMode() === "dark";
   useEffect(() => {
     if (host.current === null) return;
     const htmlSource = /^(html|htm)$/iu.test(language);

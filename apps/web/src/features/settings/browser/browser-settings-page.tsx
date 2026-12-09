@@ -6,19 +6,22 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  TooltipAnchor,
   showMessage,
   Spinner,
 } from "@agent/ui";
 import { Eye, EyeOff, FolderOpen, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { SettingsLoadingView } from "../components/settings-loading-view.js";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
   DEFAULT_BROWSER_CONFIGURATION,
   type BrowserConfiguration,
   type BrowserSavedPassword,
   browserConfigurationSchema,
 } from "@agent/protocol";
-import { type AgentClient } from "../../../runtime/index.js";
+import { type AgentClient } from "@agent/client";
 import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useQueuedAutoSave } from "../use-queued-auto-save.js";
 import { autoSaveStateLabel, errorMessage } from "../configuration-state.js";
@@ -43,10 +46,18 @@ const BROWSER_ZOOM_OPTIONS = [
   500,
 ] as const;
 
-export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): ReactElement {
+export function BrowserSettings({
+  agentClient,
+  embedded = false,
+}: {
+  agentClient: AgentClient;
+  embedded?: boolean;
+}): ReactElement {
+  const cached = getSettingsSnapshot(agentClient);
   const [draft, setDraft] = useState<BrowserConfiguration>(
-    structuredClone(DEFAULT_BROWSER_CONFIGURATION),
+    () => cached.browserConfiguration ?? structuredClone(DEFAULT_BROWSER_CONFIGURATION),
   );
+  const [isConfigLoaded, setIsConfigLoaded] = useState(cached.browserConfiguration !== undefined);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [clearState, setClearState] = useState<"idle" | "clearing">("idle");
   const [saveRevision, setSaveRevision] = useState(0);
@@ -54,25 +65,38 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
   const latestSaveRevisionRef = useRef(0);
 
   useErrorMessageToast(operationError, () => setOperationError(null), "browser-settings");
-  const [defaultDownloadDirectory, setDefaultDownloadDirectory] = useState<string | null>(null);
-  const [savedPasswords, setSavedPasswords] = useState<BrowserSavedPassword[] | null>(null);
+  const [defaultDownloadDirectory, setDefaultDownloadDirectory] = useState<string | null>(
+    cached.browserDefaultDownloadDirectory ?? null,
+  );
+  const [savedPasswords, setSavedPasswords] = useState<BrowserSavedPassword[] | null>(
+    cached.browserSavedPasswords ?? null,
+  );
   const [passwordListError, setPasswordListError] = useState<string | null>(null);
+  const [hasPasswordListFailed, setHasPasswordListFailed] = useState(false);
+  const clearPasswordListError = useCallback(() => setPasswordListError(null), []);
+  useErrorMessageToast(passwordListError, clearPasswordListError, "browser-passwords");
   const [visiblePassword, setVisiblePassword] = useState<{ origin: string; password: string } | null>(null);
   const [revealingOrigin, setRevealingOrigin] = useState<string | null>(null);
   const passwordRequestRevisionRef = useRef(0);
 
   const loadSavedPasswords = async (): Promise<void> => {
     const revision = ++passwordRequestRevisionRef.current;
+    setHasPasswordListFailed(false);
     try {
       const passwords = await agentClient.getBrowserSavedPasswords();
       if (revision === passwordRequestRevisionRef.current) {
+        patchSettingsSnapshot(agentClient, { browserSavedPasswords: passwords });
         setSavedPasswords(passwords);
         setVisiblePassword(null);
         setRevealingOrigin(null);
         setPasswordListError(null);
+        setHasPasswordListFailed(false);
       }
     } catch (error) {
-      if (revision === passwordRequestRevisionRef.current) setPasswordListError(errorMessage(error));
+      if (revision === passwordRequestRevisionRef.current) {
+        setHasPasswordListFailed(true);
+        setPasswordListError(errorMessage(error));
+      }
     }
   };
 
@@ -81,15 +105,18 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
     void agentClient.getBrowserSavedPasswords().then(
       (passwords) => {
         if (revision !== passwordRequestRevisionRef.current) return;
+        patchSettingsSnapshot(agentClient, { browserSavedPasswords: passwords });
         setSavedPasswords(passwords);
         setVisiblePassword(null);
         setRevealingOrigin(null);
         setPasswordListError(null);
+        setHasPasswordListFailed(false);
       },
       (error: unknown) => {
         if (revision !== passwordRequestRevisionRef.current) return;
         setVisiblePassword(null);
         setRevealingOrigin(null);
+        setHasPasswordListFailed(true);
         setPasswordListError(errorMessage(error));
       },
     );
@@ -125,14 +152,24 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
     let disposed = false;
     void agentClient.getBrowserConfiguration().then(
       (configuration) => {
-        if (!disposed) setDraft(configuration);
+        if (disposed) return;
+        patchSettingsSnapshot(agentClient, { browserConfiguration: configuration });
+        if (latestSaveRevisionRef.current === 0) setDraft(configuration);
+        setIsConfigLoaded(true);
       },
       () => {
-        if (!disposed) setOperationError("无法读取浏览器配置");
+        if (!disposed) {
+          setOperationError("无法读取浏览器配置");
+          setIsConfigLoaded(true);
+        }
       },
     );
     void agentClient.getBrowserDefaultDownloadDirectory().then(
-      (directory) => { if (!disposed) setDefaultDownloadDirectory(directory); },
+      (directory) => {
+        if (disposed) return;
+        patchSettingsSnapshot(agentClient, { browserDefaultDownloadDirectory: directory });
+        setDefaultDownloadDirectory(directory);
+      },
       (error: unknown) => { if (!disposed) setOperationError(errorMessage(error)); },
     );
     return () => {
@@ -150,6 +187,7 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
     value: draft,
     onError: (reason) => setOperationError(errorMessage(reason)),
     onSaved: (configuration, revision) => {
+      patchSettingsSnapshot(agentClient, { browserConfiguration: configuration });
       if (revision !== latestSaveRevisionRef.current) return;
       draftRef.current = configuration;
       setDraft(configuration);
@@ -171,6 +209,7 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
     try {
       await agentClient.clearBrowserData();
       passwordRequestRevisionRef.current += 1;
+      patchSettingsSnapshot(agentClient, { browserSavedPasswords: [] });
       setSavedPasswords([]);
       setVisiblePassword(null);
       setRevealingOrigin(null);
@@ -183,15 +222,13 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
     }
   };
 
-  return (
-    <SettingsSectionHeader
-      bodyClassName="settings-section__body--general"
-      eyebrow="内置浏览器"
-      title="浏览器"
-    >
+  const content = !isConfigLoaded && operationError === null ? (
+    <SettingsLoadingView variant="cards" cardCount={3} label="正在读取浏览器设置…" />
+  ) : (
+    <div className="settings-content-reveal grid min-w-0 content-start gap-[22px]">
       <section className="settings-general-category" aria-labelledby="browser-startup-heading">
         <h3 id="browser-startup-heading">
-          <Search aria-hidden="true" size={16} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          <Search aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
           启动与搜索
         </h3>
         <div className="settings-general-card">
@@ -240,17 +277,23 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
 
       <section className="settings-general-category" aria-labelledby="browser-download-heading">
         <h3 id="browser-download-heading">
-          <FolderOpen aria-hidden="true" size={16} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          <FolderOpen aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
           下载
         </h3>
         <div className="settings-general-card">
           <article className="settings-general-row">
             <div className="min-w-0">
               <h4 id="browser-download-directory">下载目录</h4>
-              <p className="break-all" title={draft.downloadDirectory || defaultDownloadDirectory || undefined}>
-                {draft.downloadDirectory || defaultDownloadDirectory || "正在读取下载目录…"}
-                {draft.downloadDirectory === "" && defaultDownloadDirectory !== null ? "（默认）" : null}
-              </p>
+              <TooltipAnchor
+                content={draft.downloadDirectory || defaultDownloadDirectory || undefined}
+                delay={300}
+                interactive
+              >
+                <p className="break-all">
+                  {draft.downloadDirectory || defaultDownloadDirectory || "正在读取下载目录…"}
+                  {draft.downloadDirectory === "" && defaultDownloadDirectory !== null ? "（默认）" : null}
+                </p>
+              </TooltipAnchor>
             </div>
             <div className="flex flex-wrap gap-[5px]">
               <button className="settings-secondary-button" type="button" onClick={() => {
@@ -283,8 +326,8 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
 
       <section className="settings-general-category" aria-labelledby="browser-password-heading">
         <h3 id="browser-password-heading">
-          <EyeOff aria-hidden="true" size={16} className="shrink-0 text-[var(--app-muted-foreground)]" />
-          密码和自动填充
+          <EyeOff aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          密码与自动填充
         </h3>
         <div className="settings-general-card">
           <article className="settings-general-row">
@@ -297,7 +340,7 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
               <span aria-hidden="true" />
             </label>
           </article>
-          <div className="flex items-center justify-between gap-2 border-t border-[var(--app-border)] px-4 py-3">
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--settings-row-divider,var(--app-border))] px-4 py-3">
             <h4 id="browser-saved-passwords" className="m-0 text-[length:var(--app-font-size-body)] font-semibold">已保存的密码{savedPasswords === null ? "" : `（${savedPasswords.length}）`}</h4>
             <IconButton label="刷新已保存密码" disabled={revealingOrigin !== null} onClick={() => {
               setSavedPasswords(null);
@@ -308,9 +351,10 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
               <RefreshCw aria-hidden="true" size={14} />
             </IconButton>
           </div>
-          {passwordListError === null ? null : <p className="px-4 pb-3 text-[length:var(--app-font-size-control)] text-[var(--app-destructive)]" role="alert">{passwordListError}</p>}
           {savedPasswords === null ? (
-            passwordListError === null ? <LoadingState label="正在读取已保存密码…" compact /> : null
+            hasPasswordListFailed
+              ? <p className="px-4 pb-4 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">无法读取已保存密码，请点击刷新重试。</p>
+              : <LoadingState label="正在读取已保存密码…" compact />
           ) : savedPasswords.length === 0 ? (
             <p className="px-4 pb-4 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">还没有已保存的密码。</p>
           ) : savedPasswords.map((entry) => {
@@ -337,8 +381,8 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
 
       <section className="settings-general-category" aria-labelledby="browser-privacy-heading">
         <h3 id="browser-privacy-heading">
-          <ShieldCheck aria-hidden="true" size={16} className="shrink-0 text-[var(--app-muted-foreground)]" />
-          隐私
+          <ShieldCheck aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          隐私与数据
         </h3>
         <div className="settings-general-card">
           <article className="settings-general-row">
@@ -364,6 +408,20 @@ export function BrowserSettings({ agentClient }: { agentClient: AgentClient }): 
           {autoSaveStateLabel(autoSave.state)}
         </p>
       )}
+    </div>
+  );
+
+  if (embedded) {
+    return <div className="grid min-w-0 content-start gap-5">{content}</div>;
+  }
+
+  return (
+    <SettingsSectionHeader
+      bodyClassName="settings-section__body--general"
+      eyebrow="内置浏览器"
+      title="浏览器"
+    >
+      {content}
     </SettingsSectionHeader>
   );
 }

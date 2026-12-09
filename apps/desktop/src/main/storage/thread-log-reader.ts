@@ -1,12 +1,19 @@
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
+import type { ConversationTimelinePage } from "@agent/protocol";
+import type { ThreadLogTimelinePageSelection } from "./thread-log-timeline.js";
 import type { ThreadLog } from "./thread-log.js";
 import type {
   ThreadLogReadIndexLoader,
   ThreadLogReadIndexes,
+  ThreadLogReplaySnapshot,
   ThreadLogReadPriority,
 } from "./thread-log-read-index.js";
-import type { ThreadLogReaderResponse } from "./thread-log-reader-worker.js";
+import type { ThreadLogReaderOperation, ThreadLogReaderResponse, ThreadLogReaderResult } from "./thread-log-reader-worker.js";
+
+import { threadLogReplayStageUri, type ThreadLogStagedReplayManifest } from "./thread-log-local-replay.js";
 
 const MAX_READER_WORKERS = 2;
 const MAX_READER_QUEUE_LENGTH = 32;
@@ -16,7 +23,8 @@ type QueuedRead = {
   root: string;
   conversationId: string;
   priority: ThreadLogReadPriority;
-  resolve: (snapshot: ThreadLogReadIndexes | null) => void;
+  operation: ThreadLogReaderOperation;
+  resolve: (result: ThreadLogReaderResult) => void;
   reject: (error: Error) => void;
 };
 
@@ -37,6 +45,7 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
   private readonly pending = new Map<string, Promise<ThreadLogReadIndexes | null>>();
   private readonly queuedByKey = new Map<string, QueuedRead>();
   private sequence = 0;
+  private jobSequence = 0;
   private disposed = false;
 
   public constructor(private readonly workerPath: string) {}
@@ -67,19 +76,61 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
       }
       return existing;
     }
+    const promise = this.enqueue(key, root, conversationId, priority, { kind: "index" }, "index");
+    this.pending.set(key, promise);
+    void promise.catch(() => { if (this.pending.get(key) === promise) this.pending.delete(key); });
+    return promise;
+  }
+
+  public readPage(log: ThreadLog, selection: ThreadLogTimelinePageSelection): Promise<ConversationTimelinePage> {
+    const root = path.dirname(path.dirname(log.getPath(selection.conversationId)));
+    return this.enqueue("page:" + ++this.jobSequence, root, selection.conversationId, "high", { kind: "page", selection }, "page");
+  }
+
+  public readReplay(log: ThreadLog, conversationId: string, projectLocalHistory = false): Promise<ThreadLogReplaySnapshot | null> {
+    const root = path.dirname(path.dirname(log.getPath(conversationId)));
+    return this.enqueue("replay:" + ++this.jobSequence, root, conversationId, "high", { kind: "replay", projectLocalHistory }, "replay");
+  }
+
+  public async withStagedReplay(log: ThreadLog, conversationId: string,
+    publish: (token: string, manifest: ThreadLogStagedReplayManifest) => boolean): Promise<boolean | null> {
+    if (this.disposed) throw new Error("Conversation reader has stopped.");
+    const root = path.dirname(path.dirname(log.getPath(conversationId)));
+    const token = randomUUID();
+    // Keep the private memory stage alive until atomic publication or failure.
+    // This connection has no access to the authoritative Main database.
+    const stage = new DatabaseSync(threadLogReplayStageUri(token));
+    try {
+      if (stage.location() !== null) return null;
+      const manifest = await this.enqueue("staged:" + ++this.jobSequence, root, conversationId,
+        "high", { kind: "staged-replay", token }, "staged-replay");
+      if (this.disposed) throw new Error("Conversation reader has stopped.");
+      return manifest === null ? null : publish(token, manifest);
+    } finally { stage.close(); }
+  }
+
+  private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
+    kind: "index"): Promise<ThreadLogReadIndexes | null>;
+  private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
+    kind: "page"): Promise<ConversationTimelinePage>;
+  private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
+    kind: "replay"): Promise<ThreadLogReplaySnapshot | null>;
+  private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
+    kind: "staged-replay"): Promise<ThreadLogStagedReplayManifest | null>;
+  private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
+    kind: ThreadLogReaderResult["kind"]): Promise<ThreadLogReaderResult["value"]> {
+    if (this.disposed) return Promise.reject(new Error("Conversation reader has stopped."));
     if (this.highQueue.length + this.lowQueue.length >= MAX_READER_QUEUE_LENGTH) {
       return Promise.reject(new Error("Conversation reader queue is full."));
     }
-    const promise = new Promise<ThreadLogReadIndexes | null>((resolve, reject) => {
-      const item: QueuedRead = { key, root, conversationId, priority, resolve, reject };
+    const promise = new Promise<ThreadLogReaderResult["value"]>((resolve, reject) => {
+      const item: QueuedRead = { key, root, conversationId, priority, operation, reject, resolve(result) {
+        if (result.kind !== kind) reject(new Error("Unexpected Conversation reader response."));
+        else resolve(result.value);
+      } };
       this.queuedByKey.set(key, item);
-      if (priority === "high") {
-        this.highQueue.push(item);
-      } else {
-        this.lowQueue.push(item);
-      }
+      (priority === "high" ? this.highQueue : this.lowQueue).push(item);
     });
-    this.pending.set(key, promise);
     this.drain();
     return promise;
   }
@@ -108,10 +159,17 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
   }
 
   private dequeueNextRead(): QueuedRead | undefined {
-    const next = this.highQueue.shift() ?? this.lowQueue.shift();
-    if (next !== undefined) {
-      this.queuedByKey.delete(next.key);
-    }
+    const stagesHistory = (read?: QueuedRead): boolean =>
+      read?.operation.kind === "staged-replay" || (read?.operation.kind === "replay" && read.operation.projectLocalHistory);
+    const localReplayBusy = this.slots.some(slot => stagesHistory(slot.active));
+    const take = (queue: QueuedRead[]): QueuedRead | undefined => {
+      const index = localReplayBusy ? queue.findIndex(read => !stagesHistory(read)) : 0;
+      return index < 0 ? undefined : queue.splice(index, 1)[0];
+    };
+    // A slow cold replay must not occupy every worker and delay timeline
+    // pages for other conversations. Leave the other slot available.
+    const next = take(this.highQueue) ?? take(this.lowQueue);
+    if (next !== undefined) this.queuedByKey.delete(next.key);
     return next;
   }
 
@@ -130,6 +188,7 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
       slot.worker.ref();
       try {
         slot.worker.postMessage({
+          ...active.operation,
           requestId: active.requestId,
           root: active.root,
           conversationId: active.conversationId,
@@ -169,10 +228,19 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
       const current = slot.active;
       slot.active = undefined;
       this.pending.delete(current.key);
-      if (response.ok) current.resolve(response.snapshot);
-      else if (response.error === "THREAD_LOG_READER_INCOMPLETE") current.resolve(null);
-      else current.reject(new Error(response.error));
-      this.drain();
+      if (response.ok) current.resolve(response.result);
+      else if (response.error === "THREAD_LOG_READER_INCOMPLETE" && current.operation.kind === "index") {
+        current.resolve({ kind: "index", value: null });
+      } else if (response.error === "THREAD_LOG_READER_INCOMPLETE" && current.operation.kind === "replay") {
+        // Only the owning ThreadLog may repair an interrupted write on disk.
+        current.resolve({ kind: "replay", value: null });
+      } else if (response.error === "THREAD_LOG_READER_INCOMPLETE" && current.operation.kind === "staged-replay") {
+        current.resolve({ kind: "staged-replay", value: null });
+      } else current.reject(new Error(response.error));
+      // Wait for the completed stage's synchronous publication callback and
+      // lease cleanup before admitting a second native materialization.
+      if (current.operation.kind === "staged-replay") queueMicrotask(() => this.drain());
+      else this.drain();
     });
     worker.on("error", (error: unknown) => {
       this.handleSlotFailure(slot, error instanceof Error ? error : new Error("Conversation reader failed."));

@@ -48,7 +48,7 @@ export class ThreadLogLegacyImporter {
       try {
         this.threadLog.read(conversationId);
       } catch {
-        this.threadLog.quarantine(conversationId);
+        this.threadLog.journal.quarantine(conversationId);
         this.database.resetThreadLogProjection(conversationId);
         this.importConversationIfMissing(conversationId);
         quarantinedConversationIds.push(conversationId);
@@ -62,14 +62,14 @@ export class ThreadLogLegacyImporter {
     if (creation !== null
       && this.threadLog.readFirstEvent(conversationId, "legacy_snapshot_imported") !== null) return false;
     const snapshot = this.database.exportThreadLogLegacySnapshot(conversationId);
-    if (creation === null) this.threadLog.append(conversationId, {
+    if (creation === null) this.threadLog.journal.append(conversationId, {
       payload: {
         agent: snapshot.agent,
         conversation: snapshot.conversation,
       },
       type: "conversation_created",
     });
-    this.threadLog.append(conversationId, {
+    this.threadLog.journal.append(conversationId, {
       payload: {
         agentMessages: snapshot.agentMessages,
         attachmentRefs: snapshot.attachmentRefs,

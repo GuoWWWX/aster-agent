@@ -1,4 +1,4 @@
-import { CollaborationError } from "../errors/collaboration-error.js";
+import { CollaborationError } from "@agent/core";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { TeamChatJournal } from "./team-chat-journal.js";
@@ -667,19 +667,42 @@ export class CollaborationStore {
       });
     const messages = ascending ? selected : selected.reverse();
     const read = (reader: string) => Number(this.db.prepare("SELECT sequence FROM team_chat_reads WHERE team_instance_id = ? AND reader_id = ?").get(input.teamInstanceId, reader)?.sequence ?? 0);
-    const coordinator = this.coordinator(input.teamInstanceId);
-    const coordinatorActive = this.coordinatorConversations(input.teamInstanceId).some(conversation => conversation.activeRunId !== null);
-    const members = this.executionMembers(input.teamInstanceId);
-    const activeMemberCount = members.filter(member => member.activeRunId !== null).length;
-    const pendingDeliveryCount = Number(this.db.prepare("SELECT COUNT(*) AS count FROM team_chat_deliveries d JOIN team_chat_messages m ON m.id = d.message_id WHERE m.team_instance_id = ? AND d.status = 'pending' AND d.error IS NULL").get(input.teamInstanceId)?.count ?? 0);
-    const paused = members.length > 0 && members.every(member => this.context.isExecutionPaused(member.id));
+    const { coordinator, activity } = this.teamActivityState(input.teamInstanceId);
     const hasMore = matches.length > input.limit || rows.length > scanLimit;
     const lastScanned = matches.length > input.limit ? matches[input.limit - 1]?.sequence : rows[Math.min(rows.length, scanLimit) - 1]?.sequence;
     return { messages, nextBeforeSequence: searching ? hasMore ? Number(lastScanned) : null : rows.length > input.limit ? messages[0]?.sequence ?? null : null,
       userReadSequence: read("user"), memberReadSequence: memberId === null ? 0 : read(memberId),
-      activity: { status: paused ? "paused" : coordinatorActive || this.pendingCoordinations(input.teamInstanceId).length > 0 ? "coordinating"
-        : activeMemberCount > 0 || pendingDeliveryCount > 0 ? "working" : coordinator?.status === "failed" ? "failed" : "idle", activeMemberCount, pendingDeliveryCount },
+      activity,
       coordinator: coordinator === null ? null : { agentId: coordinator.agentId, modelSelection: coordinator.modelSelection } };
+  }
+  private teamActivityState(teamInstanceId: string) {
+    const coordinator = this.coordinator(teamInstanceId);
+    const coordinatorActive = this.coordinatorConversations(teamInstanceId).some(conversation => conversation.activeRunId !== null);
+    const members = this.executionMembers(teamInstanceId);
+    const activeMemberCount = members.filter(member => member.activeRunId !== null).length;
+    const pendingDeliveryCount = Number(this.db.prepare("SELECT COUNT(*) AS count FROM team_chat_deliveries d JOIN team_chat_messages m ON m.id = d.message_id WHERE m.team_instance_id = ? AND d.status = 'pending' AND d.error IS NULL").get(teamInstanceId)?.count ?? 0);
+    const paused = members.length > 0 && members.every(member => this.context.isExecutionPaused(member.id));
+    const status: "paused" | "coordinating" | "working" | "failed" | "idle" = paused ? "paused"
+      : coordinatorActive || this.pendingCoordinations(teamInstanceId).length > 0 ? "coordinating"
+      : activeMemberCount > 0 || pendingDeliveryCount > 0 ? "working"
+      : coordinator?.status === "failed" ? "failed" : "idle";
+    return { coordinator, activity: { status, activeMemberCount, pendingDeliveryCount } };
+  }
+  /** Lists active team chat instance IDs that still have unread member replies or unacknowledged coordination failures. */
+  public listUnreadTeamInstanceIds(): string[] {
+    const instances = this.db.prepare("SELECT id FROM team_instances WHERE archived_at IS NULL AND deleted_at IS NULL").all();
+    const unread: string[] = [];
+    for (const row of instances) {
+      const teamInstanceId = String(row.id);
+      const userReadSequence = Number(this.db.prepare("SELECT sequence FROM team_chat_reads WHERE team_instance_id = ? AND reader_id = 'user'").get(teamInstanceId)?.sequence ?? 0);
+      if (this.db.prepare("SELECT 1 FROM team_chat_messages WHERE team_instance_id = ? AND sequence > ? AND json_extract(payload_json, '$.senderConversationId') IS NOT NULL LIMIT 1").get(teamInstanceId, userReadSequence) !== undefined) {
+        unread.push(teamInstanceId);
+        continue;
+      }
+      const latest = Number(this.db.prepare("SELECT COALESCE(MAX(sequence), 0) AS last FROM team_chat_messages WHERE team_instance_id = ?").get(teamInstanceId)?.last ?? 0);
+      if (latest > userReadSequence && this.teamActivityState(teamInstanceId).activity.status === "failed") unread.push(teamInstanceId);
+    }
+    return unread;
   }
   public markRead(input: MarkTeamChatReadInput, memberId: string | null): boolean {
     this.assertMember(input.teamInstanceId, memberId, true);

@@ -1,11 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AgentPermissionTool, ConversationPermissionMode } from "@agent/protocol";
 import type { RuntimeToolContext } from "../agent/runtime-tool-context.js";
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import { parseResilientJsonObject, toolErrorContent } from "@agent/core";
+import type { ModelMessageAttachment, ModelToolDefinition } from "@agent/core";
+import { modelToolParameters, parseAndValidateJsonSchemaArguments, parseValidatedToolArguments } from "@agent/core";
+import { getToolValidationOptions } from "../tools/tool-manual-catalog.js";
 import type { ToolExecution } from "../tools/project-tool-registry.js";
-import type { McpToolRuntime } from "./mcp-tool-runtime.js";
+import type { McpToolResultImage, McpToolRuntime } from "./mcp-tool-runtime.js";
 import { BUILTIN_TOOL_PLUGIN_IDS, type AgentToolPlugin } from "./tool-plugin.js";
 
 const MCP_LIST_TOOLS_NAME = "mcp_list_tools";
@@ -51,6 +53,38 @@ function permissionToolForServer(
   return server?.transport === "stdio" ? "run_command" : "web_search";
 }
 
+function imageFileExtension(mimeType: string): string {
+  if (mimeType === "image/jpeg") return "jpg";
+  if (mimeType === "image/webp") return "webp";
+  if (mimeType === "image/gif") return "gif";
+  return "png";
+}
+
+function mcpImagesToModelAttachments(
+  serverId: string,
+  toolName: string,
+  images: readonly McpToolResultImage[] | undefined,
+): Extract<ModelMessageAttachment, { kind: "image" }>[] {
+  if (images === undefined || images.length === 0) return [];
+  const safeServer = sanitizeToolSegment(serverId);
+  const safeTool = sanitizeToolSegment(toolName);
+  return images.slice(0, 4).map((image, index) => {
+    const sizeBytes = Math.ceil(image.data.length * 0.75);
+    return {
+      contextTokens: Math.min(8192, Math.max(1024, Math.ceil(sizeBytes / 2048))),
+      data: image.data,
+      id: randomUUID(),
+      kind: "image",
+      mimeType: image.mimeType,
+      name: `${safeServer}-${safeTool}-${index + 1}.${imageFileExtension(image.mimeType)}`,
+      projectPath: null,
+      readState: "full",
+      source: "generated",
+      truncated: false,
+    };
+  });
+}
+
 async function invokeMcpTool(input: {
   args: Record<string, unknown>;
   permissionMode: ConversationPermissionMode;
@@ -61,6 +95,9 @@ async function invokeMcpTool(input: {
 }): Promise<ToolExecution> {
   const executeCall = async () => {
     const result = await input.runtime.callTool(input.serverId, input.toolName, input.args, input.signal);
+    const modelAttachments = result.isError
+      ? []
+      : mcpImagesToModelAttachments(input.serverId, input.toolName, result.images);
     return {
       content: JSON.stringify({
         ok: !result.isError,
@@ -68,11 +105,13 @@ async function invokeMcpTool(input: {
           serverId: input.serverId,
           toolName: input.toolName,
           content: result.content,
+          ...(modelAttachments.length > 0 ? { imageCount: modelAttachments.length } : {}),
           ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
         },
       }),
       isError: result.isError,
       kind: "completed" as const,
+      ...(modelAttachments.length > 0 ? { modelAttachments } : {}),
     };
   };
 
@@ -99,7 +138,35 @@ async function invokeMcpTool(input: {
 
 /** Exposes enabled MCP servers and dynamically discovered MCP tools through AgentRuntime. */
 export function createMcpToolPlugin(runtime: McpToolRuntime): AgentToolPlugin<RuntimeToolContext> {
-  const directToolTargets = new Map<string, { serverId: string; toolName: string }>();
+  const directToolTargets = new Map<
+    string,
+    { inputSchema?: Record<string, unknown>; readOnlyHint: boolean; serverId: string; toolName: string }
+  >();
+
+  function isReadOnlyMcpCall(toolName: string, rawArguments: string): boolean {
+    if (toolName === MCP_LIST_TOOLS_NAME) return true;
+    const direct = directToolTargets.get(toolName);
+    if (direct !== undefined) return direct.readOnlyHint;
+    if (toolName.startsWith(MCP_DIRECT_PREFIX)) {
+      const matched = runtime.getCachedTools().find(
+        (entry) => directToolName(entry.serverId, entry.tool.name) === toolName,
+      );
+      return matched?.tool.annotations?.readOnlyHint === true;
+    }
+    if (toolName === MCP_CALL_TOOL_NAME) {
+      try {
+        const parsed = parseResilientJsonObject(rawArguments);
+        if (typeof parsed.serverId !== "string" || typeof parsed.toolName !== "string") return false;
+        const matched = runtime.getCachedTools().find(
+          (entry) => entry.serverId === parsed.serverId && entry.tool.name === parsed.toolName,
+        );
+        return matched?.tool.annotations?.readOnlyHint === true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
 
   function rebuildDefinitions(): ModelToolDefinition[] {
     directToolTargets.clear();
@@ -120,7 +187,12 @@ export function createMcpToolPlugin(runtime: McpToolRuntime): AgentToolPlugin<Ru
       const candidate = directToolName(entry.serverId, entry.tool.name);
       if (usedNames.has(candidate)) continue;
       usedNames.add(candidate);
-      directToolTargets.set(candidate, { serverId: entry.serverId, toolName: entry.tool.name });
+      directToolTargets.set(candidate, {
+        ...(entry.tool.inputSchema === undefined ? {} : { inputSchema: entry.tool.inputSchema }),
+        readOnlyHint: entry.tool.annotations?.readOnlyHint === true,
+        serverId: entry.serverId,
+        toolName: entry.tool.name,
+      });
       definitions.push({
         description: `[MCP ${entry.serverId}] ${entry.tool.description ?? entry.tool.name}`,
         name: candidate,
@@ -133,6 +205,11 @@ export function createMcpToolPlugin(runtime: McpToolRuntime): AgentToolPlugin<Ru
   return {
     id: BUILTIN_TOOL_PLUGIN_IDS.mcp,
     allowedRoles: ["conversation", "team_member", "subagent"],
+    permissionCategory: (toolName) => {
+      const target = directToolTargets.get(toolName);
+      if (target === undefined) return null;
+      return runtime.getServer(target.serverId)?.transport === "stdio" ? "command-run" : "ask";
+    },
     matchesToolName: (name) =>
       name === MCP_LIST_TOOLS_NAME || name === MCP_CALL_TOOL_NAME || name.startsWith(MCP_DIRECT_PREFIX),
     isAvailable: () => runtime.listEnabledServers().length > 0,
@@ -155,14 +232,65 @@ export function createMcpToolPlugin(runtime: McpToolRuntime): AgentToolPlugin<Ru
         ? `${joined.slice(0, MAX_MCP_SUMMARY_CHARS)}\n... (truncated)`
         : joined;
     },
+    getDeferredToolkits: (context) => {
+      const servers = runtime.listEnabledServers({
+        ...(context.projectId === undefined ? {} : { projectId: context.projectId }),
+      });
+      if (servers.length === 0) return [];
+      const cachedByServer = new Map<string, { directName: string; rawName: string }[]>();
+      for (const entry of runtime.getCachedTools()) {
+        const list = cachedByServer.get(entry.serverId) ?? [];
+        list.push({
+          directName: directToolName(entry.serverId, entry.tool.name),
+          rawName: entry.tool.name,
+        });
+        cachedByServer.set(entry.serverId, list);
+      }
+      return servers.map((server) => {
+        const serverTools = cachedByServer.get(server.id) ?? [];
+        const previewNames = serverTools.slice(0, 4).map((item) => item.rawName).join(", ");
+        const moreCount = serverTools.length > 4 ? ` 等 ${serverTools.length} 个工具` : "";
+        const summary = serverTools.length > 0
+          ? `MCP (${server.transport}) · ${previewNames}${moreCount}`
+          : `MCP (${server.transport}) · 激活后可用 mcp_list_tools("${server.id}") 与 mcp_call_tool`;
+        return {
+          summary,
+          title: `MCP: ${server.name}`,
+          toolNames: [
+            MCP_LIST_TOOLS_NAME,
+            MCP_CALL_TOOL_NAME,
+            ...serverTools.map((item) => item.directName),
+          ],
+          toolkitId: `mcp:${server.id}`,
+        };
+      });
+    },
+    onToolkitActivated: async ({ permissionMode, signal, toolkitId }) => {
+      if (!toolkitId.startsWith("mcp:")) return;
+      const serverId = toolkitId.slice(4).trim();
+      if (serverId.length === 0) return;
+      if (runtime.getCachedTools().some((entry) => entry.serverId === serverId)) return;
+      const server = runtime.getServer(serverId);
+      if (server === undefined) return;
+      if (permissionMode === "read_only" && server.transport === "stdio") return;
+      const warmSignal = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+      await runtime.listTools(serverId, warmSignal).catch(() => undefined);
+    },
     getDefinitions: () => rebuildDefinitions(),
-    getExecutionPolicy: ({ toolName }) =>
-      toolName === MCP_LIST_TOOLS_NAME ? { group: "read", kind: "parallel" } : { kind: "serial" },
+    getExecutionPolicy: ({ context, rawArguments, toolName }) => {
+      if (toolName === MCP_LIST_TOOLS_NAME) {
+        return { group: "read", kind: "parallel" };
+      }
+      if (context.permissionMode === "full_access" && isReadOnlyMcpCall(toolName, rawArguments)) {
+        return { group: "read", kind: "parallel" };
+      }
+      return { kind: "serial" };
+    },
     execute: async ({ context, rawArguments, toolName }) => {
       try {
         context.signal.throwIfAborted();
         if (toolName === MCP_LIST_TOOLS_NAME) {
-          const parsed = mcpListToolsArgumentsSchema.parse(parseToolArguments(rawArguments));
+          const parsed = parseValidatedToolArguments(mcpListToolsArgumentsSchema, rawArguments, getToolValidationOptions(MCP_LIST_TOOLS_NAME));
           const servers = parsed.serverId !== undefined
             ? runtime.listEnabledServers({
                 ...(context.projectId === undefined ? {} : { projectId: context.projectId }),
@@ -174,12 +302,23 @@ export function createMcpToolPlugin(runtime: McpToolRuntime): AgentToolPlugin<Ru
             throw new Error(`MCP server "${parsed.serverId}" is not configured or is disabled.`);
           }
           const entries = await Promise.all(
-            servers.map(async (server) => ({
-              id: server.id,
-              name: server.name,
-              tools: await runtime.listTools(server.id, context.signal),
-              transport: server.transport,
-            })),
+            servers.map(async (server) => {
+              if (context.permissionMode === "read_only" && server.transport === "stdio") {
+                return {
+                  id: server.id,
+                  name: server.name,
+                  skippedReason: "read_only 模式不允许启动本地 stdio MCP 子进程。",
+                  tools: [],
+                  transport: server.transport,
+                };
+              }
+              return {
+                id: server.id,
+                name: server.name,
+                tools: await runtime.listTools(server.id, context.signal),
+                transport: server.transport,
+              };
+            }),
           );
           return {
             content: JSON.stringify({ ok: true, value: { servers: entries } }),
@@ -189,9 +328,22 @@ export function createMcpToolPlugin(runtime: McpToolRuntime): AgentToolPlugin<Ru
         }
 
         if (toolName === MCP_CALL_TOOL_NAME) {
-          const parsed = mcpCallToolArgumentsSchema.parse(parseToolArguments(rawArguments));
+          const parsed = parseValidatedToolArguments(mcpCallToolArgumentsSchema, rawArguments, getToolValidationOptions(MCP_CALL_TOOL_NAME));
+          const cachedTarget = runtime.getCachedTools().find(
+            (entry) => entry.serverId === parsed.serverId && entry.tool.name === parsed.toolName,
+          );
+          const validatedArgs = cachedTarget?.tool.inputSchema !== undefined
+            ? parseAndValidateJsonSchemaArguments(
+                defaultParametersSchema(cachedTarget.tool.inputSchema),
+                JSON.stringify(parsed.arguments),
+                {
+                  manualHint: `参数格式或用法不确定时，可先调用 mcp_list_tools({ serverId: "${parsed.serverId}" }) 或 get_tool_manual 查看工具结构。`,
+                  toolName: directToolName(parsed.serverId, parsed.toolName),
+                },
+              )
+            : parsed.arguments;
           return await invokeMcpTool({
-            args: parsed.arguments,
+            args: validatedArgs,
             permissionMode: context.permissionMode,
             runtime,
             serverId: parsed.serverId,
@@ -202,8 +354,16 @@ export function createMcpToolPlugin(runtime: McpToolRuntime): AgentToolPlugin<Ru
 
         const target = directToolTargets.get(toolName);
         if (target !== undefined) {
+          const validatedArgs = parseAndValidateJsonSchemaArguments(
+            defaultParametersSchema(target.inputSchema),
+            rawArguments,
+            {
+              manualHint: `参数格式或用法不确定时，可先调用 get_tool_manual({ toolName: "${toolName}" }) 查看简明手册。`,
+              toolName,
+            },
+          );
           return await invokeMcpTool({
-            args: parseToolArguments(rawArguments),
+            args: validatedArgs,
             permissionMode: context.permissionMode,
             runtime,
             serverId: target.serverId,

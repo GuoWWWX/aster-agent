@@ -1,6 +1,9 @@
+import { SettingsLoadingView } from "../components/settings-loading-view.js";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
-import { type ReactElement } from "react";
-import { type AgentClient } from "../../../runtime/index.js";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { type AgentClient } from "@agent/client";
+import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { GlobalDefaultsSettings, GlobalDefaultModelPicker } from "./context-compression-settings.js";
 import { useModelSettingsController } from "./use-model-settings-controller.js";
 import { ModelProviderDirectory } from "./model-provider-directory.js";
@@ -16,17 +19,49 @@ export function ModelsSettings({ agentClient }: { agentClient: AgentClient }): R
     globalContextCompression,
     isDefaultModelSaving,
     deletingProviderId,
+    operationError,
+    setOperationError,
     status,
     handleGlobalContextCompressionChange,
     setDefaultModel,
   } = controller;
+  const [loadFailed, setLoadFailed] = useState(false);
+  const clearOperationError = useCallback(() => {
+    if (status === null) setLoadFailed(true);
+    setOperationError(null);
+  }, [setOperationError, status]);
+  useErrorMessageToast(operationError, clearOperationError, "model-settings");
+
+  useEffect(() => {
+    if (status !== null || getSettingsSnapshot(agentClient).contextCompression !== undefined) {
+      return undefined;
+    }
+    let disposed = false;
+    void agentClient.getContextCompressionConfiguration().then(
+      (configuration) => {
+        if (disposed) return;
+        patchSettingsSnapshot(agentClient, { contextCompression: configuration });
+        handleGlobalContextCompressionChange(configuration);
+      },
+      () => undefined,
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [agentClient, handleGlobalContextCompressionChange, status]);
+
+  const isColdLoading = status === null && operationError === null && !loadFailed;
+
   return (
     <SettingsSectionHeader
       bodyClassName="settings-section__body--models"
       eyebrow="模型协议 · 供应商"
       title="模型配置"
     >
-      <div className="settings-provider-manager">
+      {isColdLoading ? (
+        <SettingsLoadingView variant="split" label="正在读取模型配置…" />
+      ) : (
+        <div className="settings-provider-manager settings-content-reveal">
         <ModelProviderDirectory controller={controller} />
 
         <div className="settings-provider-editor" inert={deletingProviderId !== null}>
@@ -60,7 +95,8 @@ export function ModelsSettings({ agentClient }: { agentClient: AgentClient }): R
             <ModelConnectionTestDialog controller={controller} />
           </div>
         </div>
-      </div>
+        </div>
+      )}
     </SettingsSectionHeader>
   );
 }

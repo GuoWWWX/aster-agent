@@ -1,7 +1,7 @@
 import { DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION, type ConversationPermissionMode } from "@agent/protocol";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ModelToolDefinition } from "../model/model-contracts.js";
+import type { ModelToolDefinition } from "@agent/core";
 import type { ToolExecutionResult } from "../tools/project-tool-registry.js";
 import { ToolHandlerRegistry } from "../tools/tool-handler-registry.js";
 import type { RuntimeToolContext } from "./runtime-tool-context.js";
@@ -119,7 +119,10 @@ describe("Runtime workspace tool adapters", () => {
     }
     expect(ports.workspaceTerminalTool.execute).toHaveBeenCalledWith({ conversationId: "conversation", projectId: "project", operationOwner: runContext.operationOwner, rawArguments: "{}", signal: runContext.signal, toolName: "terminal" });
     expect(ports.browserToolPlugin.execute).toHaveBeenCalledWith({ conversationId: "conversation", projectId: "project", rawArguments: "{}", signal: runContext.signal, toolName: "browser" });
-    expect(ports.computerUseTool.execute).toHaveBeenCalledWith("{}", runContext.signal);
+    expect(ports.computerUseTool.execute).toHaveBeenCalledWith("{}", runContext.signal, {
+      conversationId: "conversation",
+      runId: runContext.runId,
+    });
   });
 
   it("uses the same live inline-inspection scope for the HTML manifest and execution", async () => {

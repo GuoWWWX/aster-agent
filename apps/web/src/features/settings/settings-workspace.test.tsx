@@ -5,8 +5,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mcpServerConfigurationSchema, saveModelConfigurationInputSchema } from "@agent/protocol";
-import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/index.js";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
+import { LIVE_PANEL_RESIZE_EVENT, type LivePanelResizeDetail } from "../../components/layout/live-panel-resize.js";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
@@ -31,9 +32,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearMessages();
   act(() => root?.unmount());
   root = null;
   document.body.replaceChildren();
+  delete document.body.dataset.resizingPanel;
+  delete document.body.dataset.resizingAxis;
   useAgentDirectoryStore.setState(initialDirectory);
   vi.restoreAllMocks();
 });
@@ -43,7 +47,7 @@ async function renderSettings(client: MockAgentClient): Promise<HTMLDivElement> 
   document.body.append(container);
   root = createRoot(container);
   await act(async () => {
-    root?.render(<TooltipProvider><SettingsWorkspace agentClient={client} /></TooltipProvider>);
+    root?.render(<TooltipProvider><MessageViewport /><SettingsWorkspace agentClient={client} /></TooltipProvider>);
     await Promise.resolve();
   });
   return container;
@@ -228,21 +232,24 @@ describe("SettingsWorkspace", () => {
     expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toEqual(["Agent 与团队"]);
     expect(useWorkbenchUiStore.getState().settingsSection).toBe("general");
     expect(container.querySelector(".settings-section__header h2")?.textContent).toBe("常规设置");
+    expect(container.querySelector(".settings-section__header .settings-section__title-icon")).not.toBeNull();
     const clearButton = container.querySelector<HTMLButtonElement>('button[aria-label="清空设置搜索"]');
     expect(clearButton).not.toBeNull();
     act(() => {
       clearButton?.click();
     });
     expect(search?.value).toBe("");
-    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
+    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(18);
     searchFor("没有此分区");
     expect(container.querySelector('.settings-navigation [role="status"]')?.textContent).toBe("无匹配的设置");
     act(() => {
       search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(search?.value).toBe("");
-    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
+    expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(18);
     expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toContain("插件");
+    expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toContain("提示音");
+    expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toContain("语音通话");
     expect([...container.querySelectorAll(".settings-navigation__item")].map((item) => item.textContent)).toContain("关于");
     expect(useWorkbenchUiStore.getState().settingsSection).toBe("general");
   });
@@ -274,7 +281,7 @@ describe("SettingsWorkspace", () => {
       searchFor("API KEY");
       expect(container.querySelector('[aria-label="模型配置：API Key"]')).not.toBeNull();
       searchFor("");
-      expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(15);
+      expect(container.querySelectorAll(".settings-navigation__item")).toHaveLength(18);
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
     }
@@ -291,7 +298,7 @@ describe("SettingsWorkspace", () => {
     const result = container.querySelector<HTMLButtonElement>('[aria-label="Agent 与团队：Agent 角色"]');
     await act(async () => { result?.click(); await Promise.resolve(); });
     expect(container.querySelector('[data-settings-search-highlight] [aria-label="角色"]')).not.toBeNull();
-    const teamTab = container.querySelector<HTMLButtonElement>('[role="tab"]');
+    const teamTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent?.includes("团队"));
     act(() => teamTab?.click());
     expect(container.querySelector('[aria-label="角色"]')).toBeNull();
     await act(async () => { result?.click(); await Promise.resolve(); });
@@ -416,6 +423,50 @@ describe("SettingsWorkspace", () => {
     expect(useWorkbenchUiStore.getState().projectNavigatorWidth).toBe(projectWidth);
   });
 
+  it("previews settings navigation width during pointer drag and commits once on release", async () => {
+    const container = await renderSettings(new MockAgentClient());
+    const divider = container.querySelector<HTMLElement>('[aria-label="调整设置菜单宽度"]')!;
+    const workspaceBody = container.querySelector<HTMLElement>(".settings-workspace__body")!;
+    Object.assign(divider, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: vi.fn(() => true),
+      releasePointerCapture: vi.fn(),
+    });
+    const events: LivePanelResizeDetail[] = [];
+    const listener = (event: Event): void => {
+      events.push((event as CustomEvent<LivePanelResizeDetail>).detail);
+    };
+    window.addEventListener(LIVE_PANEL_RESIZE_EVENT, listener);
+    const storeChanges = vi.fn();
+    const unsubscribe = useWorkbenchUiStore.subscribe(storeChanges);
+    const pointer = (type: string, clientX: number): MouseEvent => {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      return event;
+    };
+
+    try {
+      act(() => { divider.dispatchEvent(pointer("pointerdown", 240)); });
+      expect(document.body.dataset.resizingPanel).toBe("true");
+      act(() => {
+        window.dispatchEvent(pointer("pointermove", 280));
+        window.dispatchEvent(pointer("pointermove", 310));
+      });
+      expect(workspaceBody.style.getPropertyValue("--settings-navigation-width")).toBe("310px");
+      expect(storeChanges).not.toHaveBeenCalled();
+
+      act(() => { window.dispatchEvent(pointer("pointerup", 310)); });
+      expect(useWorkbenchUiStore.getState().settingsNavigationWidth).toBe(310);
+      expect(storeChanges).toHaveBeenCalledOnce();
+      expect(document.body.hasAttribute("data-resizing-panel")).toBe(false);
+      expect(events.at(0)).toEqual({ id: "settings-navigation", phase: "start", size: 240 });
+      expect(events.at(-1)).toEqual({ id: "settings-navigation", phase: "end", size: 310 });
+    } finally {
+      window.removeEventListener(LIVE_PANEL_RESIZE_EVENT, listener);
+      unsubscribe();
+    }
+  });
+
   it("opens the selected MCP in the sidebar and refreshes its form after a file save", async () => {
     const client = new MockAgentClient();
     const server = mcpServerConfigurationSchema.parse({
@@ -526,13 +577,19 @@ describe("SettingsWorkspace", () => {
       await Promise.resolve();
     });
     expect(useWorkbenchUiStore.getState().configurationWorkspaceTarget).toBeNull();
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe("配置保存失败");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("配置保存失败");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("keeps the team directory creation action available when no teams exist", async () => {
+  it("defaults to Agent view first and keeps the team directory creation action available when no teams exist", async () => {
     useAgentDirectoryStore.setState({ teams: [] });
     useWorkbenchUiStore.setState({ settingsSection: "agents" });
     const container = await renderSettings(new MockAgentClient());
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('.team-management-tabs [role="tab"]')];
+    expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/u, "").trim())).toEqual(["Agent", "团队"]);
+    expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelector('.agent-configuration-pane')).not.toBeNull();
+    act(() => tabs[1]?.click());
     act(() => clickButton(container, "创建团队"));
     expect(useAgentDirectoryStore.getState().teams).toHaveLength(1);
     expect(container.querySelector('.team-configuration-pane')).not.toBeNull();

@@ -4,11 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationContextUsage, type ConversationRunEvent } from "@agent/protocol";
 import { TooltipProvider } from "@agent/ui";
-import type { AgentClient } from "../../runtime/agent-client.js";
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
+import type { AgentClient } from "@agent/client";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
-import type { ProjectSession } from "../projects/project-session-model.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
 let root: Root | undefined;
@@ -44,7 +44,15 @@ async function fixture() {
     await act(async () => { root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={session}
       active={active} groupChat={{ instanceId }} /></TooltipProvider>); await flush(); });
   };
-  return { client, instance, coordinator, session, usage, measured, resolve, timeline, subscribe, emit, show };
+  const openCacheDetails = async (): Promise<void> => {
+    const trigger = container.querySelector<HTMLButtonElement>('[data-cache-metric="本次命中率"]');
+    if (trigger?.getAttribute("data-open") === "true") return;
+    await act(async () => {
+      trigger?.click();
+      await flush();
+    });
+  };
+  return { client, instance, coordinator, session, usage, measured, resolve, timeline, subscribe, emit, show, openCacheDetails };
 }
 
 it("shows the owner's actual metrics and context without reading the leader's private history or subscribing to text streams", async () => {
@@ -55,7 +63,9 @@ it("shows the owner's actual metrics and context without reading the leader's pr
   expect(f.measured.mock.calls.every(([input]) => input.conversationId === f.coordinator.id)).toBe(true);
   expect(f.timeline).not.toHaveBeenCalled();
   expect(f.subscribe.mock.calls.every(([, streams]) => (streams?.length ?? 0) === 0)).toBe(true);
-  expect(container.textContent).toContain("43,210"); expect(container.textContent).toContain("62.5%");
+  expect(container.textContent).toContain("62.5%"); expect(container.textContent).toContain("44.0 tok/s");
+  await f.openCacheDetails();
+  expect(document.body.textContent).toContain("43,210");
   expect(container.querySelector('.context-usage-indicator__trigger')?.getAttribute("data-pressure")).not.toBe("unknown");
   expect(f.resolve).toHaveBeenCalledTimes(1);
 });
@@ -71,13 +81,14 @@ it("refreshes on owner execution boundaries, preserves measurements while waitin
   expect(f.measured).toHaveBeenCalledTimes(previousCalls);
   f.measured.mockResolvedValue({ ...f.usage, providerCache: { ...f.usage.providerCache!, latest: null } });
   await act(async () => { f.emit({ type: "model.request_started", conversationId: f.coordinator.id, runId }); await flush(); });
-  expect(container.textContent).toContain("43,210");
+  await f.openCacheDetails();
+  expect(document.body.textContent).toContain("43,210");
   await f.show(false); const hiddenCalls = f.measured.mock.calls.length;
   f.measured.mockResolvedValue({ ...f.usage, estimatedInputTokens: 52_000,
     providerCache: { ...f.usage.providerCache!, latest: { ...f.usage.providerCache!.latest!, inputTokens: 50_001 } } });
   await act(async () => { f.emit({ type: "run.finished", conversationId: f.coordinator.id, runId, status: "completed", error: null }); await flush(); });
   expect(f.measured).toHaveBeenCalledTimes(hiddenCalls);
-  await f.show(); expect(container.textContent).toContain("50,001"); expect(f.resolve).toHaveBeenCalledTimes(1);
+  await f.show(); await f.openCacheDetails(); expect(document.body.textContent).toContain("50,001"); expect(f.resolve).toHaveBeenCalledTimes(1);
   const caughtUp = f.measured.mock.calls.length;
   await f.show(false); await f.show(); expect(f.measured).toHaveBeenCalledTimes(caughtUp);
 });
@@ -91,16 +102,19 @@ it("does not let a late measurement from the previous group overwrite the new ow
     : Promise.resolve({ ...f.usage, providerCache: { ...f.usage.providerCache!, latest: { ...f.usage.providerCache!.latest!, inputTokens: 9_999 } } }));
   await f.show(); await f.show(true, other.id);
   expect(f.measured.mock.calls.at(-1)?.[0].conversationId).toBe(otherOwner.id);
-  expect(container.textContent).toContain("9,999");
+  await f.openCacheDetails();
+  expect(document.body.textContent).toContain("9,999");
   await act(async () => { release(f.usage); await flush(); });
-  expect(container.textContent).toContain("9,999"); expect(container.textContent).not.toContain("43,210");
+  await f.openCacheDetails();
+  expect(document.body.textContent).toContain("9,999"); expect(document.body.textContent).not.toContain("43,210");
 });
 
 it("keeps reported metrics through a transient query failure and retries on the next owner event", async () => {
   const f = await fixture(); await f.show(); const runId = crypto.randomUUID();
   f.measured.mockRejectedValueOnce(new Error("temporary"));
   await act(async () => { f.emit({ type: "run.finished", conversationId: f.coordinator.id, runId, status: "failed", error: "temporary" }); await flush(); });
-  expect(container.textContent).toContain("43,210");
+  await f.openCacheDetails();
+  expect(document.body.textContent).toContain("43,210");
   expect(container.querySelector('.context-usage-indicator__trigger')?.getAttribute("data-pressure")).toBe("unknown");
   await act(async () => { f.emit({ type: "model.request_started", conversationId: f.coordinator.id, runId }); await flush(); });
   expect(container.querySelector('.context-usage-indicator__trigger')?.getAttribute("data-pressure")).not.toBe("unknown");

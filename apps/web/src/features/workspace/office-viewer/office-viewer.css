@@ -1,0 +1,1054 @@
+.office-viewer {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--app-canvas);
+}
+
+.office-viewer__topbar {
+  display: flex;
+  min-height: 36px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  border-bottom: 1px solid var(--app-border);
+  background: var(--app-panel);
+  padding: 5px 10px;
+}
+
+.office-viewer__header-controls {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.office-viewer__header-divider {
+  width: 1px;
+  height: 14px;
+  flex-shrink: 0;
+  margin: 0 2px;
+  background: var(--app-border);
+}
+
+.office-viewer__pager-label {
+  padding: 0 3px;
+  color: var(--app-muted-foreground);
+  font-size: var(--app-font-size-auxiliary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.office-viewer__action-btn {
+  display: inline-flex;
+  height: 26px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-small);
+  background: transparent;
+  color: var(--app-foreground);
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--app-font-size-auxiliary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.office-viewer__action-btn--icon {
+  width: 26px;
+  padding: 0;
+}
+
+.office-viewer__action-btn.is-active {
+  border-color: var(--app-border-strong, var(--app-border));
+  background: var(--app-hover);
+}
+
+.office-viewer__action-btn:hover:not(:disabled) {
+  background: var(--app-hover);
+}
+
+.office-viewer__action-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.office-viewer__zoom-readout {
+  display: inline-flex;
+  height: 26px;
+  min-width: 42px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius-small);
+  background: transparent;
+  color: var(--app-muted-foreground);
+  padding: 0 5px;
+  font: inherit;
+  font-size: var(--app-font-size-auxiliary);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.office-viewer__zoom-readout:hover {
+  border-color: var(--app-border);
+  background: var(--app-hover);
+  color: var(--app-foreground);
+}
+
+/* Shared Split Workspace & Full-Height Resizable Left Navigation */
+.office-workspace {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  background: #e9edf2;
+}
+
+[data-theme="dark"] .office-workspace {
+  background: #1f232a;
+}
+
+.office-workspace__nav-reopen {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 6;
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-panel);
+  color: var(--app-muted-foreground);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  cursor: pointer;
+}
+
+.office-workspace__nav-reopen:hover {
+  background: var(--app-hover);
+  color: var(--app-foreground);
+}
+
+.office-nav-card {
+  position: relative;
+  display: flex;
+  width: 224px;
+  flex: 0 0 224px;
+  min-height: 0;
+  flex-direction: column;
+  margin: 0;
+  overflow: visible;
+  border: 0;
+  border-right: 1px solid var(--app-border);
+  border-radius: 0;
+  background: var(--app-panel);
+}
+
+.office-nav-card--pptx {
+  width: 184px;
+  flex: 0 0 184px;
+}
+
+.office-nav-card__resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  z-index: 6;
+  width: 6px;
+  cursor: col-resize;
+  outline: none;
+}
+
+.office-nav-card__resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.office-nav-card__resizer:hover::after,
+.office-nav-card__resizer:focus-visible::after,
+.office-nav-card__resizer.is-dragging::after {
+  background: var(--app-accent);
+}
+
+.office-viewer__action-btn svg,
+.office-workspace__nav-reopen svg,
+.office-nav-card svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.office-nav-card__header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px solid var(--app-border);
+  padding: 8px 8px 8px 10px;
+}
+
+.office-nav-card__title {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--app-foreground);
+  font-size: var(--app-font-size-auxiliary);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.office-nav-card__count {
+  display: inline-flex;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--app-hover);
+  padding: 0 6px;
+  color: var(--app-muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.office-nav-card__tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 7px;
+  background: var(--app-hover);
+  padding: 2px;
+}
+
+.office-nav-card__tab {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--app-muted-foreground);
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--app-font-size-auxiliary);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.office-nav-card__tab:hover {
+  color: var(--app-foreground);
+}
+
+.office-nav-card__tab.is-active {
+  background: var(--app-panel);
+  color: var(--app-foreground);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.office-nav-card__icon-btn {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--app-muted-foreground);
+  cursor: pointer;
+}
+
+.office-nav-card__icon-btn:hover {
+  background: var(--app-hover);
+  color: var(--app-foreground);
+}
+
+.office-nav-card__search-wrap {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--app-border);
+  padding: 8px;
+}
+
+.office-nav-card__search {
+  box-sizing: border-box;
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--app-border);
+  border-radius: 6px;
+  background: var(--app-canvas);
+  padding: 0 8px;
+}
+
+.office-nav-card__search:focus-within {
+  border-color: var(--app-accent);
+}
+
+.office-nav-card__search-input {
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--app-foreground);
+  font: inherit;
+  font-size: var(--app-font-size-auxiliary);
+  line-height: 1;
+  outline: none;
+}
+
+.office-nav-card__search-input::placeholder {
+  color: var(--app-muted-foreground);
+}
+
+.office-nav-card__search-clear {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-muted-foreground);
+  cursor: pointer;
+}
+
+.office-nav-card__search-clear:hover {
+  background: var(--app-hover);
+  color: var(--app-foreground);
+}
+
+.office-nav-card__body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.office-nav-card__outline-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+}
+
+.office-nav-card__outline-list > li {
+  display: flex;
+  margin: 0;
+  padding: 0;
+}
+
+.office-nav-card__outline-item {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--app-foreground);
+  padding: 0 8px;
+  text-align: left;
+  font: inherit;
+  font-size: var(--app-font-size-auxiliary);
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.office-nav-card__outline-item:hover {
+  background: var(--app-hover);
+}
+
+.office-nav-card__outline-item.is-active {
+  background: rgba(43, 87, 154, 0.14);
+  color: #2b579a;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .office-nav-card__outline-item.is-active {
+  background: rgba(96, 165, 250, 0.18);
+  color: #93c5fd;
+}
+
+.office-nav-card__heading-level {
+  display: inline-flex;
+  min-width: 24px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: var(--app-hover);
+  color: var(--app-muted-foreground);
+  padding: 0 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.office-nav-card__heading-level.is-level-1 {
+  background: rgba(43, 87, 154, 0.14);
+  color: #2b579a;
+}
+
+[data-theme="dark"] .office-nav-card__heading-level.is-level-1 {
+  background: rgba(96, 165, 250, 0.2);
+  color: #93c5fd;
+}
+
+.office-nav-card__heading-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+
+.office-nav-card__heading-page {
+  display: inline-flex;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  color: var(--app-subtle-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.office-nav-card__empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 20px 10px;
+  color: var(--app-muted-foreground);
+  font-size: var(--app-font-size-auxiliary);
+  text-align: center;
+}
+
+.office-nav-card__switch-link {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--app-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--app-foreground);
+  padding: 0 10px;
+  font: inherit;
+  font-size: var(--app-font-size-auxiliary);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.office-nav-card__switch-link:hover {
+  background: var(--app-hover);
+}
+
+.office-nav-card__pages,
+.office-nav-card__slides {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.office-nav-card__page-thumb {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 5px;
+  border: 2px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-panel-subtle, var(--app-canvas));
+  padding: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.office-nav-card__page-thumb:hover {
+  border-color: var(--app-muted-foreground);
+}
+
+.office-nav-card__page-thumb.is-active {
+  border-color: #2b579a;
+}
+
+[data-theme="dark"] .office-nav-card__page-thumb.is-active {
+  border-color: #60a5fa;
+}
+
+.office-docx-thumb__preview {
+  position: relative;
+  width: 164px;
+  height: 232px;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 4px;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.office-docx-thumb__preview--landscape {
+  height: 116px;
+}
+
+.office-docx-sheet.office-docx-thumb__sheet {
+  width: 794px;
+  min-height: 1123px;
+  transform: scale(0.20655);
+  transform-origin: top left;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.office-docx-sheet.office-docx-thumb__sheet--landscape {
+  width: 1060px;
+  min-height: 750px;
+  transform: scale(0.15472);
+}
+
+.office-nav-card__thumb-caption {
+  display: flex;
+  width: 100%;
+  min-height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 0 0;
+  line-height: 1;
+}
+
+.office-nav-card__thumb-page {
+  color: var(--app-muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.office-nav-card__page-thumb.is-active .office-nav-card__thumb-page {
+  color: #2b579a;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .office-nav-card__page-thumb.is-active .office-nav-card__thumb-page {
+  color: #93c5fd;
+}
+
+.office-pptx-thumb.is-active .office-nav-card__thumb-page {
+  color: #d24726;
+  font-weight: 600;
+}
+
+/* WPS / Office Document Desk Canvas */
+.office-desk {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  background: #e9edf2;
+  padding: 20px 18px 28px;
+}
+
+[data-theme="dark"] .office-desk {
+  background: #1f232a;
+}
+
+/* Word White A4 Sheet */
+.office-docx-sheet-wrap {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.office-docx-sheet {
+  width: 794px;
+  flex-shrink: 0;
+  min-height: 840px;
+  box-sizing: border-box;
+  border: 1px solid #d0d7de;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #1f2328;
+  padding: 44px 52px;
+  font-family: "Microsoft YaHei", "PingFang SC", "Calibri", "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.72;
+  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.08);
+  transform-origin: top center;
+}
+
+.office-docx-sheet--landscape {
+  width: 1060px;
+  flex-shrink: 0;
+  min-height: 620px;
+}
+
+.office-docx-sheet ::selection,
+.office-xlsx-cell::selection,
+.office-pptx-canvas ::selection {
+  background: #bfdbfe;
+  color: #0f172a;
+}
+
+.office-docx-page-header {
+  margin: -22px 0 18px;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 6px;
+  text-align: right;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.office-docx-page-footer {
+  margin: 28px 0 -18px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 8px;
+  text-align: center;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.office-docx-sheet blockquote.docx-callout {
+  margin: 12px 0;
+  border-radius: 0 4px 4px 0;
+  font-size: 13.5px;
+}
+
+.office-docx-sheet hr.docx-divider {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid #cbd5e1;
+}
+
+.office-docx-sheet h1,
+.office-docx-sheet h2,
+.office-docx-sheet h3,
+.office-docx-sheet h4 {
+  color: #111827;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.office-docx-sheet h1.docx-title {
+  margin: 0 0 14px;
+  border-bottom: 2px solid #2b579a;
+  padding-bottom: 8px;
+  text-align: center;
+  font-size: 22px;
+  color: #1e3a5f;
+}
+
+.office-docx-sheet p.docx-subtitle {
+  margin: -6px 0 16px;
+  text-align: center;
+  color: #4b5563;
+  font-size: 14px;
+}
+
+.office-docx-sheet h1 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+.office-docx-sheet h2 {
+  margin: 18px 0 8px;
+  font-size: 16px;
+}
+
+.office-docx-sheet h3 {
+  margin: 14px 0 6px;
+  font-size: 14.5px;
+}
+
+.office-docx-sheet p {
+  margin: 0 0 9px;
+}
+
+.office-docx-sheet ul,
+.office-docx-sheet ol {
+  margin: 6px 0 10px;
+  padding-left: 24px;
+}
+
+.office-docx-sheet ul {
+  list-style: disc;
+}
+
+.office-docx-sheet ol {
+  list-style: decimal;
+}
+
+.office-docx-sheet li {
+  margin: 3px 0;
+}
+
+.office-docx-sheet blockquote {
+  margin: 10px 0;
+  border-left: 3px solid #2b579a;
+  background: #f8fafc;
+  color: #334155;
+  padding: 6px 12px;
+}
+
+.office-docx-sheet table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.office-docx-sheet th,
+.office-docx-sheet td {
+  border: 1px solid #cbd5e1;
+  padding: 6px 9px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.office-docx-sheet th,
+.office-docx-sheet tr:first-child:has(th) th {
+  background: #eef4fb;
+  color: #1e293b;
+  font-weight: 600;
+}
+
+.office-docx-sheet img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px auto;
+  border-radius: 2px;
+}
+
+/* Excel / WPS Spreadsheets Look */
+.office-xlsx-formula-bar {
+  display: flex;
+  height: 30px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid #d1d5db;
+  background: #f8fafc;
+  color: #1f2328;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+[data-theme="dark"] .office-xlsx-formula-bar {
+  border-bottom-color: var(--app-border);
+  background: var(--app-panel-subtle);
+  color: var(--app-foreground);
+}
+
+.office-xlsx-cell-ref {
+  min-width: 48px;
+  border-right: 1px solid #d1d5db;
+  padding-right: 8px;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+
+.office-xlsx-sheet-viewport {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  background: #ffffff;
+  color: #1f2328;
+}
+
+.office-xlsx-table {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+  font-family: "Microsoft YaHei", "Calibri", "Segoe UI", sans-serif;
+}
+
+.office-xlsx-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 24px;
+  border-right: 1px solid #d1d5db;
+  border-bottom: 1px solid #cbd5e1;
+  background: #f3f4f6;
+  color: #4b5563;
+  font-weight: 600;
+  text-align: center;
+  user-select: none;
+}
+
+.office-xlsx-table thead th.office-xlsx-corner {
+  left: 0;
+  z-index: 6;
+}
+
+.office-xlsx-table thead th.is-active-col {
+  background: #dcfce7;
+  color: #107c41;
+  border-bottom: 2px solid #107c41;
+}
+
+.office-xlsx-row-header {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 42px;
+  min-width: 42px;
+  border-right: 1px solid #cbd5e1;
+  border-bottom: 1px solid #e5e7eb;
+  background: #f3f4f6;
+  color: #4b5563;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  user-select: none;
+}
+
+.office-xlsx-row-header.is-active-row {
+  background: #dcfce7;
+  color: #107c41;
+  font-weight: 700;
+}
+
+.office-xlsx-cell {
+  position: relative;
+  height: 25px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #111827;
+  padding: 2px 8px;
+  cursor: cell;
+}
+
+.office-xlsx-table tbody tr:first-child .office-xlsx-cell {
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+.office-xlsx-cell.is-numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-xlsx-cell.is-selected {
+  outline: 2px solid #107c41;
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.office-xlsx-cell.is-formula::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 6px 6px 0;
+  border-color: transparent #107c41 transparent transparent;
+}
+
+.office-xlsx-sheet-tabs {
+  display: flex;
+  height: 34px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--app-border);
+  background: #f1f5f9;
+  padding: 0 10px;
+}
+
+[data-theme="dark"] .office-xlsx-sheet-tabs {
+  background: var(--app-panel-subtle);
+}
+
+.office-xlsx-tab {
+  height: 26px;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #475569;
+  padding: 0 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+[data-theme="dark"] .office-xlsx-tab {
+  color: var(--app-muted-foreground);
+}
+
+.office-xlsx-tab.is-active {
+  border-color: #cbd5e1 #cbd5e1 transparent;
+  border-bottom: 2px solid #107c41;
+  border-radius: 4px 4px 0 0;
+  background: #ffffff;
+  color: #107c41;
+  font-weight: 600;
+}
+
+/* PPT Presentation Stage */
+.office-pptx-thumb {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border: 2px solid var(--app-border);
+  border-radius: 6px;
+  background: var(--app-panel);
+  color: var(--app-foreground);
+  padding: 4px;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.office-pptx-thumb.is-active {
+  border-color: #d24726;
+}
+
+.office-pptx-thumb__preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.office-pptx-viewport {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 20px;
+}
+
+.office-pptx-stage-wrap {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.office-pptx-zoom-box {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+}
+
+.office-pptx-notes {
+  width: 864px;
+  margin-top: 12px;
+  box-sizing: border-box;
+}
+
+.office-pptx-canvas {
+  position: relative;
+  width: 864px;
+  height: 486px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1f2328;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
+  font-family: "Microsoft YaHei", "Calibri", "Segoe UI", sans-serif;
+}
+
+.office-pptx-canvas--mini {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.office-pptx-stage {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 864px;
+  min-height: 486px;
+  flex-shrink: 0;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1f2328;
+  padding: 28px 36px 20px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
+  font-family: "Microsoft YaHei", "Calibri", "Segoe UI", sans-serif;
+}
+
+.office-pptx-stage--mini {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 6px 8px;
+  box-shadow: none;
+}
+
+.office-pptx-stage__title {
+  margin: 0 0 12px;
+  border-left: 4px solid #d24726;
+  padding-left: 12px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.office-pptx-stage__title--mini {
+  margin: 0;
+  border-left-width: 2px;
+  padding-left: 4px;
+  font-size: 8px;
+  line-height: 1.2;
+}

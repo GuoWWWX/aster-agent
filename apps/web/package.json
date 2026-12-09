@@ -12,6 +12,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@agent/client": "workspace:*",
+    "@agent/markdown": "workspace:*",
     "@agent/protocol": "workspace:*",
     "@agent/ui": "workspace:*",
     "@base-ui/react": "1.9.0",

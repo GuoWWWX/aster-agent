@@ -19,9 +19,11 @@ export type DiffPresentation = {
 };
 
 export function DiffView({
+  fillHeight = false,
   onExpandContext,
   presentation,
 }: {
+  fillHeight?: boolean;
   onExpandContext?: () => void;
   presentation: DiffPresentation;
 }): ReactElement {
@@ -34,7 +36,7 @@ export function DiffView({
   );
 
   return (
-    <pre className="tool-diff-view">
+    <pre className="tool-diff-view" data-full-height={fillHeight ? "true" : undefined}>
       <code className="hljs">
         {presentation.lines.length === 0 ? (
           <span className="tool-diff-view__empty">文件不包含可显示的文本内容。</span>

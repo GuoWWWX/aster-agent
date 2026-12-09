@@ -1,10 +1,10 @@
 import { z } from "zod";
 
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import type { ModelMessageAttachment } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import type { ModelToolDefinition } from "@agent/core";
+import type { ModelMessageAttachment } from "@agent/core";
+import { modelToolParameters, parseToolArguments } from "@agent/core";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
-import { toolErrorContent } from "../errors/tool-error.js";
+import { toolErrorContent } from "@agent/core";
 import type { ToolExecutionPolicy } from "./tool-execution-policy.js";
 
 const readAttachmentInputSchema = z

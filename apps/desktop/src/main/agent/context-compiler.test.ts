@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ThreadLog } from "../storage/thread-log.js";
 import { ContextCompiler } from "./context-compiler.js";
 

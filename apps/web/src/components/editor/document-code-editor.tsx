@@ -1,3 +1,4 @@
+import { parseLineRangeFragment } from "@agent/markdown";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { css } from "@codemirror/lang-css";
 import { html } from "@codemirror/lang-html";
@@ -20,6 +21,8 @@ import {
 } from "@codemirror/view";
 import { useEffect, useRef, type ReactElement } from "react";
 
+import type { SidebarFileRevealRequest } from "../../features/workspace/sidebar/sidebar-workspace-types.js";
+import { revealHighlightExtension, setRevealHighlightEffect } from "./cm/reveal-highlight.js";
 import { documentCodeEditorTheme } from "./document-code-editor-theme.js";
 import "./document-code-editor.css";
 
@@ -42,6 +45,7 @@ type DocumentCodeEditorProps = {
   onSave?: () => void;
   placeholder?: string;
   readOnly?: boolean;
+  revealRequest?: SidebarFileRevealRequest | null | undefined;
   value: string;
 };
 
@@ -85,10 +89,13 @@ export function DocumentCodeEditor({
   onSave,
   placeholder,
   readOnly = false,
+  revealRequest = null,
   value,
 }: DocumentCodeEditorProps): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const lastAppliedRevealIdRef = useRef<number | null>(null);
+  const revealTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
   const initialValueRef = useRef(value);
@@ -134,6 +141,7 @@ export function DocumentCodeEditor({
         },
       ]),
       EditorView.contentAttributes.of({ "aria-label": ariaLabel, "aria-readonly": String(readOnly) }),
+      revealHighlightExtension,
       languageCompartmentRef.current.of(languageExtension(initialLanguageRef.current)),
       themeCompartmentRef.current.of(documentCodeEditorTheme(initialThemeRef.current)),
       EditorView.updateListener.of((update) => {
@@ -175,6 +183,48 @@ export function DocumentCodeEditor({
       effects: themeCompartmentRef.current.reconfigure(documentCodeEditorTheme(isDark)),
     });
   }, [isDark]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (view === null || revealRequest === null || lastAppliedRevealIdRef.current === revealRequest.requestId) {
+      return;
+    }
+    const lineRange = revealRequest.reveal.startLine !== undefined
+      ? {
+          startLine: revealRequest.reveal.startLine,
+          endLine: revealRequest.reveal.endLine ?? revealRequest.reveal.startLine,
+        }
+      : revealRequest.reveal.fragment !== undefined
+        ? parseLineRangeFragment(revealRequest.reveal.fragment)
+        : null;
+    lastAppliedRevealIdRef.current = revealRequest.requestId;
+    if (lineRange === null) return;
+
+    const totalLines = view.state.doc.lines;
+    const startLine = Math.min(Math.max(1, lineRange.startLine), totalLines);
+    const endLine = Math.min(Math.max(startLine, lineRange.endLine), totalLines);
+    const from = view.state.doc.line(startLine).from;
+    const to = view.state.doc.line(endLine).to;
+    view.dispatch({
+      selection: { anchor: from },
+      effects: [
+        EditorView.scrollIntoView(from, { y: "center" }),
+        ...(to > from ? [setRevealHighlightEffect.of({ from, to })] : []),
+      ],
+    });
+    if (revealTimerRef.current !== null) globalThis.clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = globalThis.setTimeout(() => {
+      revealTimerRef.current = null;
+      viewRef.current?.dispatch({ effects: setRevealHighlightEffect.of(null) });
+    }, 2400);
+  }, [revealRequest, value]);
+
+  useEffect(() => () => {
+    if (revealTimerRef.current !== null) {
+      globalThis.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+  }, []);
 
   return <div className={`document-code-editor ${className}`.trim()} ref={hostRef} />;
 }

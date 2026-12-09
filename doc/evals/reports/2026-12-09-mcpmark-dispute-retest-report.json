@@ -1,0 +1,49 @@
+{
+  "benchmark": "mcpmark",
+  "serverId": "mcpmark-fs",
+  "sandbox": "C:\\Users\\gyx\\.gemini\\antigravity\\brain\\b97d0b6a-801d-4749-a7af-92c3b91933fa\\scratch\\benchmarks\\mcpmark-sandbox",
+  "startedAt": "2026-12-08T16:50:44.931Z",
+  "requestedModel": "(aster-default)",
+  "suiteSize": 1,
+  "results": [
+    {
+      "taskId": "standard/legal_document/dispute_review",
+      "tier": "standard",
+      "category": "legal_document",
+      "modelUsed": "gpt-6-luna",
+      "passed": true,
+      "strictMcpPassed": true,
+      "verifyExitCode": 0,
+      "verifierOutput": "🔍 Verifying Legal Document Dispute Review Task...\r\n\r\n--- Output File Exists ---\r\n✅ Output file found\r\n\r\n--- Output Format ---\r\n✅ Output format is correct\r\n\r\n--- Expected Entries ---\r\n✅ All expected entries with correct counts\r\n\r\n--- Comment Count Accuracy ---\r\n✅ Comment count accuracy check skipped - relying on expected entries verification\r\n\r\n==================================================\r\n✅ Legal document dispute review completed correctly!\r\n🎉 Task verification: PASS\r\n",
+      "runError": null,
+      "durationMs": 125532,
+      "conversationId": "f90193c9-e91a-4bdf-9155-a3eb9b9cf00b",
+      "toolCallsTotal": 9,
+      "mcpToolCalls": 4,
+      "mcpFailures": 0,
+      "validationFailedCount": 0,
+      "bypassBuiltinCount": 0,
+      "bypassToolNames": [],
+      "mcpOnly": true,
+      "totalToolTurns": 9,
+      "parallelBatches": 0
+    }
+  ],
+  "finishedAt": "2026-12-08T16:52:50.467Z",
+  "summary": {
+    "tasksRun": 1,
+    "passedCount": 1,
+    "strictMcpPassedCount": 1,
+    "passRate": 100,
+    "strictMcpPassRate": 100,
+    "totalTools": 9,
+    "totalMcpCalls": 4,
+    "totalMcpFailures": 0,
+    "mcpCallSuccessRate": 100,
+    "totalBypassBuiltinCalls": 0,
+    "totalToolTurns": 9,
+    "totalParallelBatches": 0,
+    "parallelTurnRate": 0,
+    "totalDurationMs": 125532
+  }
+}

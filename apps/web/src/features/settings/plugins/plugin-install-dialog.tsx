@@ -11,7 +11,7 @@ import {
   Segmented,
 } from "@agent/ui";
 import { useState, type FormEvent, type ReactElement } from "react";
-import { getUserErrorMessage, type AgentClient } from "../../../runtime/index.js";
+import { getUserErrorMessage, type AgentClient } from "@agent/client";
 
 type ManualInstallMode = "github" | "template";
 
@@ -23,6 +23,7 @@ const MODE_OPTIONS: readonly { label: string; value: ManualInstallMode }[] = [
 const TEMPLATE_OPTIONS: readonly { label: string; value: PluginTemplateKind }[] = [
   { label: "主题包", value: "theme" },
   { label: "技能 + MCP", value: "skill-mcp" },
+  { label: "代码工具", value: "code-tool" },
   { label: "全栈模板", value: "fullstack" },
 ];
 
@@ -178,6 +179,9 @@ export function PluginInstallDialog({
                 />
               </label>
             </div>
+            <div className="rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel-subtle)] px-3 py-2 text-[length:var(--app-font-size-caption)] leading-relaxed text-[var(--app-muted-foreground)]">
+              GitHub 插件自动归为社区信任等级：主题与技能默认生效，本地子进程（mcp:stdio）和远端联网（mcp:http）需安装后在详情页手动授权。
+            </div>
             <DialogFooter className="mt-1">
               <Button
                 disabled={submitting}
@@ -223,6 +227,9 @@ export function PluginInstallDialog({
                 value={templateKind}
                 onChange={setTemplateKind}
               />
+            </div>
+            <div className="rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel-subtle)] px-3 py-2 text-[length:var(--app-font-size-caption)] leading-relaxed text-[var(--app-muted-foreground)]">
+              GitHub 插件自动归为社区信任等级：主题与技能默认生效，本地子进程（mcp:stdio）和远端联网（mcp:http）需安装后在详情页手动授权。
             </div>
             <DialogFooter className="mt-1">
               <Button

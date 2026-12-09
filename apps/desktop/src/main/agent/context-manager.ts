@@ -10,12 +10,19 @@ import {
 import type {
   ModelMessage,
   ModelMessageAttachment
-} from "../model/model-contracts.js";
+} from "@agent/core";
 import type {
   ConversationContextCheckpoint,
   StoredContextMessage
 } from "../storage/agent-database.js";
 import { CONTEXT_COMPACTION_PROMPT } from "./prompts/prompt-assets.js";
+import {
+  applyKnownToolOffloads,
+  batchOffloadOlderToolOutputs,
+  extractImportantErrorLines,
+  formatSpilledPrunedToolOutput,
+  type ToolOutputSpillContext,
+} from "./tool-output-offload.js";
 
 const PROTECTED_USER_TURNS = 2;
 const TOOL_OUTPUT_PRUNE_THRESHOLD_CHARACTERS = 16_000;
@@ -81,6 +88,8 @@ type BuildManagedContextInput = {
   sourceMessages: readonly ManagedContextSourceMessage[];
   /** Request-only tail messages that are not persisted as conversation history. */
   transientMessages?: readonly ModelMessage[];
+  /** Conversation-scoped store for spilling oversized/offloaded tool outputs. */
+  toolOutputSpill?: ToolOutputSpillContext;
 };
 
 function estimateMessageTokens(
@@ -156,39 +165,27 @@ function protectedTailStart(messages: readonly ManagedContextSourceMessage[]): n
     : 0;
 }
 
-function importantToolOutput(content: string): string {
-  const important = content
-    .split(/\r?\n/u)
-    .filter((line) =>
-      /error|failed|failure|exception|warning|stderr|exit\s*code|错误|失败|异常|警告/iu.test(line)
-    )
-    .join("\n");
-  return important.slice(0, TOOL_OUTPUT_IMPORTANT_CHARACTERS);
-}
-
-function boundedToolOutput(content: string): string {
+function boundedToolOutput(
+  content: string,
+  toolCallId?: string | null,
+  spill?: ToolOutputSpillContext,
+): string {
   if (content.length <= TOOL_OUTPUT_PRUNE_THRESHOLD_CHARACTERS) return content;
-  const head = content.slice(0, TOOL_OUTPUT_HEAD_CHARACTERS);
-  const tail = content.slice(-TOOL_OUTPUT_TAIL_CHARACTERS);
-  const important = importantToolOutput(
-    content.slice(
-      TOOL_OUTPUT_HEAD_CHARACTERS,
-      -TOOL_OUTPUT_TAIL_CHARACTERS
-    )
-  );
-  const retainedCharacters = head.length + important.length + tail.length;
-  const marker = [
-    "",
-    `[Tool output pruned: approximately ${Math.max(0, content.length - retainedCharacters)} characters omitted. The complete result remains in the local conversation log.]`,
-    important.length > 0 ? `[Important errors/warnings]\n${important}` : "",
-    "[Output tail]"
-  ].filter((part) => part.length > 0).join("\n");
-  return `${head}\n${marker}\n${tail}`;
+  return formatSpilledPrunedToolOutput(content, {
+    headChars: TOOL_OUTPUT_HEAD_CHARACTERS,
+    importantChars: TOOL_OUTPUT_IMPORTANT_CHARACTERS,
+    spill,
+    tailChars: TOOL_OUTPUT_TAIL_CHARACTERS,
+    ...(toolCallId === undefined ? {} : { toolCallId }),
+  });
 }
 
-function pruneToolOutput(message: ManagedContextSourceMessage): ManagedContextSourceMessage {
+function pruneToolOutput(
+  message: ManagedContextSourceMessage,
+  spill?: ToolOutputSpillContext,
+): ManagedContextSourceMessage {
   if (message.role !== "tool") return message;
-  const content = modelFacingToolOutput(message.content);
+  const content = modelFacingToolOutput(message.content, message.toolCallId, spill);
   if (content === message.content) return message;
   return {
     ...message,
@@ -198,15 +195,22 @@ function pruneToolOutput(message: ManagedContextSourceMessage): ManagedContextSo
 
 export function normalizeModelFacingToolOutputs(
   messages: readonly ModelMessage[],
+  toolOutputSpill?: ToolOutputSpillContext,
 ): ModelMessage[] {
-  return withoutCommandWaitMessages(messages).map((message) => {
+  const withoutWaits = withoutCommandWaitMessages(messages);
+  const withKnownOffloads = applyKnownToolOffloads(withoutWaits, toolOutputSpill);
+  return withKnownOffloads.map((message) => {
     if (message.role !== "tool") return message;
-    const content = modelFacingToolOutput(message.content);
+    const content = modelFacingToolOutput(message.content, message.toolCallId, toolOutputSpill);
     return content === message.content ? message : { ...message, content };
   });
 }
 
-function modelFacingToolOutput(content: string): string {
+function modelFacingToolOutput(
+  content: string,
+  toolCallId?: string | null,
+  spill?: ToolOutputSpillContext,
+): string {
   if (content.includes('"presentation"')) {
     try {
       const result = htmlPresentationResultSchema.safeParse(JSON.parse(content));
@@ -219,7 +223,7 @@ function modelFacingToolOutput(content: string): string {
       }
     } catch { /* Malformed results retain the existing bounded-output handling. */ }
   }
-  return boundedToolOutput(content);
+  return boundedToolOutput(content, toolCallId, spill);
 }
 
 function withoutCommandWaitMessages<T extends Pick<ModelMessage, "role" | "content" | "toolCallId" | "toolCalls"> & {
@@ -247,13 +251,7 @@ function compactionToolOutput(content: string): string {
   if (content.length <= COMPACTION_TOOL_OUTPUT_CHARACTERS) return content;
   const head = content.slice(0, COMPACTION_TOOL_OUTPUT_HEAD_CHARACTERS);
   const tail = content.slice(-COMPACTION_TOOL_OUTPUT_TAIL_CHARACTERS);
-  const important = content
-    .split(/\r?\n/u)
-    .filter((line) =>
-      /error|failed|failure|exception|warning|stderr|exit\s*code|错误|失败|异常|警告/iu.test(line)
-    )
-    .join("\n")
-    .slice(0, COMPACTION_TOOL_OUTPUT_IMPORTANT_CHARACTERS);
+  const important = extractImportantErrorLines(content, COMPACTION_TOOL_OUTPUT_IMPORTANT_CHARACTERS);
   return [
     head,
     `[Tool output shortened for context compaction: ${content.length - head.length - tail.length} characters omitted. The complete result remains in the local conversation log.]`,
@@ -279,7 +277,7 @@ function checkpointMessage(checkpoint: ConversationContextCheckpoint | null): Mo
   return {
     attachments: [],
     content: [
-      "The following content is a structured compression checkpoint from earlier conversation history. Use it only to restore context; the current user message takes precedence on conflict.",
+      "The following content is a structured compression checkpoint from earlier conversation history. Use it only to restore context; the current user message takes precedence on conflict. If exact earlier details are missing, call read_agent_conversation without conversationId (historyScope=compressed) with query or beforeSequence.",
       checkpoint.summary
     ].join("\n"),
     role: "system",
@@ -510,8 +508,22 @@ export function buildManagedContext(input: BuildManagedContextInput): ManagedCon
     reservedTaskListTokens +
     totalMessageTokens(transientMessages) +
     (summaryMessage === null ? 0 : totalMessageTokens([summaryMessage]));
-  const workingMessages = uncoveredMessages.map(pruneToolOutput);
-  const rawTokens = fixedTokens + totalMessageTokens(workingMessages);
+  const withKnownOffloads = applyKnownToolOffloads(uncoveredMessages, input.toolOutputSpill);
+  let workingMessages = withKnownOffloads.map((message) => pruneToolOutput(message, input.toolOutputSpill));
+  let rawTokens = fixedTokens + totalMessageTokens(workingMessages);
+  if (
+    input.toolOutputSpill !== undefined
+    && input.forceCompaction !== true
+    && rawTokens > input.compressionThresholdTokens
+  ) {
+    const offloaded = batchOffloadOlderToolOutputs(workingMessages, input.toolOutputSpill, {
+      rawMessages: uncoveredMessages,
+    });
+    if (offloaded.offloadedCount > 0) {
+      workingMessages = offloaded.messages;
+      rawTokens = fixedTokens + totalMessageTokens(workingMessages);
+    }
+  }
   let compactionCandidates: ManagedContextSourceMessage[] = [];
   if (rawTokens > input.compressionThresholdTokens || input.forceCompaction === true) {
     const protectedStart = protectedTailStart(workingMessages);
@@ -550,7 +562,7 @@ export function buildManagedContext(input: BuildManagedContextInput): ManagedCon
       input.checkpoint !== null,
     );
     if (totalMessageTokens(retained) > availableMessageTokens) {
-      retained = retained.map(pruneToolOutput);
+      retained = retained.map((message) => pruneToolOutput(message, input.toolOutputSpill));
     }
   }
   const retainedSequences = new Set(retained.map((message) => message.sequence));

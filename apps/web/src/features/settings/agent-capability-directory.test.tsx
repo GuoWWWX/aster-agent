@@ -4,8 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type IntegrationConfiguration } from "@agent/protocol";
-import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { SettingsWorkspace } from "./settings-workspace.js";
@@ -29,6 +29,7 @@ beforeEach(() => {
   useWorkbenchUiStore.setState({ activeActivity: "settings", settingsSection: "agents", configurationWorkspaceRevision: 0 });
 });
 afterEach(() => {
+  clearMessages();
   act(() => root?.unmount()); root = null;
   document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   useAgentDirectoryStore.getState().hydrate(structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION));
@@ -36,7 +37,7 @@ afterEach(() => {
 
 async function render(client: MockAgentClient) {
   const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  await act(async () => { root?.render(<TooltipProvider><SettingsWorkspace agentClient={client} /></TooltipProvider>); await Promise.resolve(); });
+  await act(async () => { root?.render(<TooltipProvider><MessageViewport /><SettingsWorkspace agentClient={client} /></TooltipProvider>); await Promise.resolve(); });
   await act(async () => {
     [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent?.includes("Agent"))!.click();
     for (let count = 0; count < 20; count++) await Promise.resolve();
@@ -104,11 +105,11 @@ it("shows a directory error without replacing saved selections and retries metad
   useAgentDirectoryStore.getState().updateAgent(agent.id, { skillIds: ["real-skill"] });
   const read = vi.spyOn(client, "getIntegrationConfiguration").mockRejectedValueOnce(new Error("Directory unavailable"));
   const container = await render(client);
-  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Directory unavailable");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(useAgentDirectoryStore.getState().agents[0]?.skillIds).toEqual(["real-skill"]);
   await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="重新读取能力目录"]')!.click(); await settle(); });
   expect(read).toHaveBeenCalledTimes(2);
-  expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(checkbox(container, "Actual skill")?.checked).toBe(true);
 });
 

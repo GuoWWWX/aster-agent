@@ -1,4 +1,4 @@
-import type { ModelMessageAttachment } from "../model/model-contracts.js";
+import type { ModelMessageAttachment } from "@agent/core";
 
 export type ToolExecutionResult = {
   kind: "completed";

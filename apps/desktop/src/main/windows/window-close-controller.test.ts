@@ -39,8 +39,9 @@ function fixture(behavior: "hide" | "ask" | "quit") {
 }
 
 describe("window close behavior", () => {
-  it("hides by default and restores or exits through the tray menu", () => {
+  it("creates the status bar tray icon on startup, hides on close, and restores or exits through the tray menu", () => {
     const item = fixture("hide");
+    expect(native.trays).toHaveLength(1);
     expect(item.close().preventDefault).toHaveBeenCalledOnce();
     expect(item.window.hide).toHaveBeenCalledOnce();
     expect(native.trays).toHaveLength(1);

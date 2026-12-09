@@ -22,14 +22,26 @@ Aster 将工具能力按定位拆分为 **Skill**、**MCP** 与 **Plugin（全�
 - 外部插件存放在应用数据目录下的 `plugins/<plugin-id>/` 目录中。
 - 每个插件目录必须包含正则校验通过的 `plugin.json`（禁止符号链接与目录越界 `..` 路径）。
 - `manifestVersion: 2` 支持的核心结构：
-  - 基本元数据：`id`、`name`、`version`、`description`、`author`、`repository`、`keywords`、`trustTier`（`"builtin" | "local" | "community"`）
+  - 基本元数据：`id`、`name`、`version`、`description`、`author`、`repository`、`keywords`、`trustTier`（`"builtin" | "local" | "community"`，磁盘外部插件不可自称 `"builtin"`，来自 GitHub 的插件强制归为 `"community"`）
+  - `permissions`：声明所需能力权限（`themes`、`skills`、`templates`、`mcp:http`、`mcp:stdio`、`ui:file-viewer`、`ui:workspace-tab`、`ui:tool-renderer`、`ui:command`）；宿主同时会自动扫描扩展点与 MCP 配置推导 `requestedPermissions`。
   - `contributions`：
     - `skills`：相对目录数组（目录内含 `<skill-id>/SKILL.md`）
     - `mcp` / `mcpServers`：相对 JSON 配置文件或目录数组
     - `themes`：内联主题对象或相对 `.json` 主题文件路径数组
     - `templates`、`fileViewers`、`workspaceTabs`、`toolRenderers`、`commands`、`tools`
 
-## 3. 自建模板与 GitHub 社区安装
+## 3. 插件分级授权与运行时隔离
+
+- **分级默认授权**：
+  - `builtin`：官方内置插件，由「设置 → 权限」中的应用权限矩阵与对话审批模式统一管控。
+  - `local`：本地与官方市场安装的声明式插件，默认授予清单已声明权限，并支持在插件详情页随时单独关闭其中任意单项权限。
+  - `community`：从 GitHub 等第三方安装，默认仅启用低风险权限（`themes`、`skills`、`templates`）；涉及联网或本机子进程的 `mcp:http` / `mcp:stdio` 默认拦截，必须用户在「设置 → 插件 → 插件详情」手动开启后才会挂载。
+- **插件子进程与工具执行隔离**：
+  - 外部插件永远只解析声明清单，不向 Electron 主进程或渲染进程加载任意 JS/Node 代码。
+  - 插件声明的 `stdio` MCP 子进程运行在受限环境变量下（剥离宿主 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等敏感凭据），受应用权限策略约束，且在 `read_only` 只读对话模式下禁止拉起 `stdio` 进程。
+  - 插件声明新版本若新增高危权限，不会静默继承，仍需用户重新授权。
+
+## 4. 自建模板与 GitHub 社区安装
 
 1. **快速打开插件中心**：点击左侧栏导航底部的 **「插件」** 按钮（或进入「设置 → 插件」）。
 2. **开发自建插件**：在插件中心「开发者工具与社区安装」卡片中：

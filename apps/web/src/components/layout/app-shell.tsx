@@ -3,8 +3,9 @@ import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 import type { ProjectSummary } from "@agent/protocol";
-import type { AgentClient } from "../../runtime/index.js";
-import { useActiveThemeExtension } from "../../shared/extensions/index.js";
+import type { AgentClient } from "@agent/client";
+import { nativeThemeToken } from "../../shared/theme/native-theme-token.js";
+import { useActiveThemeResolution } from "../../shared/theme/use-resolved-theme.js";
 import {
   FILE_PANEL_WIDTH_RANGE,
   PROJECT_NAVIGATOR_WIDTH_RANGE,
@@ -13,7 +14,10 @@ import {
 } from "../../stores/workbench-ui-store.js";
 import { ActivityBar } from "./activity-bar.js";
 import { AppTitlebar, type AppTitlebarConversationTab } from "./app-titlebar.js";
+import { WorkbenchWallpaperLayer } from "./workbench-wallpaper-layer.js";
 import { projectAccent } from "./project-accent.js";
+import { AppLogo } from "../../shared/ui/app-logo.js";
+import { useProjectAccentStore } from "./project-accent-store.js";
 import {
   emitSidebarTransition,
   installWorkbenchWindowResizeTracker,
@@ -39,9 +43,13 @@ const TITLEBAR_CONTEXT = {
 type AppShellProps = {
   activeProject?: ProjectSummary | null;
   projects?: readonly ProjectSummary[];
-  onOpenGlobalSearch?: () => void;
   activeTabId?: string | null;
   titlebarActivity?: ReactNode;
+  titlebarSplitControl?: ReactNode;
+  titlebarSplitTabs?: ReactNode;
+  canSplitRight?: boolean;
+  canSplitDown?: boolean;
+  onSplitConversationTab?: (conversationId: string, direction: "right" | "bottom") => void;
   onKeepConversationTab?: (id: string) => void;
   navigation?: WorkbenchNavigationControls;
   activeConversationId?: string | null;
@@ -60,9 +68,13 @@ type AppShellProps = {
 export function AppShell({
   activeProject = null,
   projects = [],
-  onOpenGlobalSearch,
   activeTabId,
   titlebarActivity,
+  titlebarSplitControl,
+  titlebarSplitTabs,
+  canSplitRight,
+  canSplitDown,
+  onSplitConversationTab,
   onKeepConversationTab,
   navigation,
   activeConversationId = null,
@@ -80,9 +92,8 @@ export function AppShell({
   const [isFilePanelResizing, setFilePanelResizing] = useState(false);
   useWorkbenchHistoryShortcuts(navigation);
   useEffect(() => installWorkbenchWindowResizeTracker(), []);
+  const leftSidebarRef = useRef<HTMLElement>(null);
   const filePanelRef = useRef<HTMLDivElement>(null);
-  const filePanelDraggingRef = useRef(false);
-  const liveFilePanelWidthRef = useRef(0);
   const [isProjectNavigatorResizing, setProjectNavigatorResizing] = useState(false);
   const isFilePanelOpen = useWorkbenchUiStore(
     (state) => state.isFilePanelOpen,
@@ -151,11 +162,17 @@ export function AppShell({
   const setProjectNavigatorWidth = useWorkbenchUiStore(
     (state) => state.setProjectNavigatorWidth,
   );
-  const themeId = useWorkbenchUiStore((state) => state.themeId);
-  const themeMode = useWorkbenchUiStore((state) => state.themeMode);
-  const activeTheme = useActiveThemeExtension(themeId);
-  const effectiveThemeMode = activeTheme?.baseAppearance ?? themeMode;
-  const appliedThemeKeysRef = useRef<string[]>([]);
+  const isRightSidebarMaximized = useWorkbenchUiStore(
+    (state) => state.isRightSidebarMaximized,
+  );
+  const iconThemeId = useWorkbenchUiStore((state) => state.iconThemeId);
+  const wallpaper = useWorkbenchUiStore((state) => state.wallpaper);
+  const {
+    activeTheme,
+    effectiveAppearance: effectiveThemeMode,
+    resolvedTokens,
+  } = useActiveThemeResolution();
+  const hasWallpaper = wallpaper.kind !== "none";
   const uiFontSize = useWorkbenchUiStore((state) => state.uiFontSize);
   const chatFontSize = useWorkbenchUiStore((state) => state.chatFontSize);
   const codeFontSize = useWorkbenchUiStore((state) => state.codeFontSize);
@@ -170,16 +187,13 @@ export function AppShell({
   );
   const settingsSection = useWorkbenchUiStore((state) => state.settingsSection);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const rootElement = document.documentElement;
     rootElement.dataset.theme = effectiveThemeMode;
-    for (const key of appliedThemeKeysRef.current) {
-      rootElement.style.removeProperty(key);
-    }
     const nextKeys: string[] = [];
-    if (activeTheme !== null) {
+    if (activeTheme !== null && resolvedTokens !== null) {
       rootElement.dataset.pluginTheme = activeTheme.id;
-      for (const [tokenName, tokenValue] of Object.entries(activeTheme.tokens)) {
+      for (const [tokenName, tokenValue] of Object.entries(resolvedTokens)) {
         if (/^--app-[a-z0-9-]+$/u.test(tokenName)) {
           rootElement.style.setProperty(tokenName, tokenValue);
           nextKeys.push(tokenName);
@@ -188,7 +202,6 @@ export function AppShell({
     } else {
       delete rootElement.dataset.pluginTheme;
     }
-    appliedThemeKeysRef.current = nextKeys;
     return () => {
       for (const key of nextKeys) {
         rootElement.style.removeProperty(key);
@@ -196,7 +209,58 @@ export function AppShell({
       delete rootElement.dataset.pluginTheme;
       rootElement.removeAttribute("data-theme");
     };
-  }, [activeTheme, effectiveThemeMode]);
+  }, [activeTheme, effectiveThemeMode, resolvedTokens]);
+
+  useLayoutEffect(() => {
+    const backgroundColor = nativeThemeToken(resolvedTokens, "--app-panel");
+    const symbolColor = nativeThemeToken(resolvedTokens, hasWallpaper ? "--app-foreground" : "--app-muted-foreground");
+    void agentClient.syncWindowThemeAppearance?.({
+      ...(backgroundColor && { backgroundColor }),
+      hasWallpaper,
+      isDark: effectiveThemeMode === "dark",
+      ...(symbolColor && { symbolColor }),
+    }).catch(() => undefined);
+  }, [agentClient, effectiveThemeMode, hasWallpaper, resolvedTokens]);
+
+  useEffect(() => {
+    const rootElement = document.documentElement;
+    rootElement.dataset.iconTheme = iconThemeId;
+    return () => {
+      delete rootElement.dataset.iconTheme;
+    };
+  }, [iconThemeId]);
+
+  useEffect(() => {
+    const rootElement = document.documentElement;
+    if (hasWallpaper) {
+      const surfacePercent = Math.round(wallpaper.surfaceOpacity * 100);
+      const chromePercent = Math.round(wallpaper.surfaceOpacity * 92);
+      const cardPercent = Math.round(Math.min(88, wallpaper.surfaceOpacity * 120));
+      const glassBlurPx =
+        wallpaper.surfaceOpacity <= 0.02 && wallpaper.blur === 0
+          ? 0
+          : Math.round(wallpaper.blur > 0 ? Math.max(8, wallpaper.blur + 4) : 10);
+
+      rootElement.dataset.hasWallpaper = "true";
+      rootElement.style.setProperty("--app-wallpaper-surface-mix", `${surfacePercent}%`);
+      rootElement.style.setProperty("--app-wallpaper-chrome-mix", `${chromePercent}%`);
+      rootElement.style.setProperty("--app-wallpaper-card-mix", `${cardPercent}%`);
+      rootElement.style.setProperty("--app-wallpaper-glass-blur", `${glassBlurPx}px`);
+    } else {
+      delete rootElement.dataset.hasWallpaper;
+      rootElement.style.removeProperty("--app-wallpaper-surface-mix");
+      rootElement.style.removeProperty("--app-wallpaper-chrome-mix");
+      rootElement.style.removeProperty("--app-wallpaper-card-mix");
+      rootElement.style.removeProperty("--app-wallpaper-glass-blur");
+    }
+    return () => {
+      delete rootElement.dataset.hasWallpaper;
+      rootElement.style.removeProperty("--app-wallpaper-surface-mix");
+      rootElement.style.removeProperty("--app-wallpaper-chrome-mix");
+      rootElement.style.removeProperty("--app-wallpaper-card-mix");
+      rootElement.style.removeProperty("--app-wallpaper-glass-blur");
+    };
+  }, [hasWallpaper, wallpaper.blur, wallpaper.surfaceOpacity]);
 
   useEffect(() => {
     const style = document.documentElement.style;
@@ -254,17 +318,33 @@ export function AppShell({
       setFilePanelWidth(width);
     }
   };
+  const resolvedProjectNavigatorWidth = isProjectNavigatorResizing
+    ? `var(--app-live-project-navigator-width, ${projectNavigatorWidth}px)`
+    : `${projectNavigatorWidth}px`;
   const projectNavigatorStyle = {
-    width: `${projectNavigatorWidth}px`,
-    "--app-sidebar-content-width": `${projectNavigatorWidth}px`,
+    width: resolvedProjectNavigatorWidth,
+    "--app-sidebar-content-width": resolvedProjectNavigatorWidth,
   } as CSSProperties;
 
   const isPeekActive = !isProjectNavigatorOpen && navigatorPeek;
   const isLeftVisible = isProjectNavigatorOpen || navigatorPeek;
   const isRightVisible = canShowFileWorkspace && activeFilePanelOpen;
+  const effectiveRightMaximized = isRightVisible && isRightSidebarMaximized;
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const frameId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [effectiveRightMaximized]);
   const leftTransition = useSidebarTransition(isProjectNavigatorOpen, openingFromPeek);
   const peekTransition = useSidebarTransition(isPeekActive);
   const rightTransition = useSidebarTransition(isRightVisible);
+  useEffect(() => {
+    if (!isProjectNavigatorResizing && !leftTransition.isClosing) {
+      leftSidebarRef.current?.style.removeProperty("--app-live-project-navigator-width");
+    }
+  }, [isProjectNavigatorResizing, leftTransition.isClosing]);
   useEffect(() => {
     if (!isFilePanelResizing && !rightTransition.isClosing) {
       filePanelRef.current?.style.removeProperty("--app-live-file-panel-width");
@@ -283,7 +363,10 @@ export function AppShell({
   const isLeftInteractiveChromeMounted = isLeftVisible || leftTransition.isClosing || peekTransition.isClosing;
   const isPeekSurface = !isProjectNavigatorOpen && (navigatorPeek || peekTransition.isClosing);
 
-  const accent = projectAccent(activeProject, projects);
+  const activeProjectAccentOverride = useProjectAccentStore((state) => (
+    activeProject === null ? undefined : state.overrides[activeProject.id]
+  ));
+  const accent = projectAccent(activeProject, projects, activeProjectAccentOverride);
   const accentStyle = accent === null ? undefined : {
     "--app-project-accent-start": accent[0],
     "--app-project-accent-end": accent[1],
@@ -305,6 +388,7 @@ export function AppShell({
         aria-label="左侧工作区"
         className="workbench-sidebar workbench-sidebar--left"
         hidden={!isLeftVisible}
+        ref={leftSidebarRef}
         data-navigator-peek={isPeekActive || undefined}
         data-peek-surface={isPeekSurface || undefined}
         data-resizing={isProjectNavigatorResizing ? "true" : undefined}
@@ -324,7 +408,9 @@ export function AppShell({
               }}
             >
               <div className="workbench-sidebar__brand-group">
-                {accent === null ? null : <span aria-hidden="true" className="workbench-sidebar__brand-dot" />}
+                <span aria-hidden="true" className="workbench-sidebar__brand-mark">
+                  <AppLogo className="workbench-sidebar__brand-logo" size={18} />
+                </span>
                 <span className="workbench-sidebar__brand">Aster</span>
               </div>
               <TooltipSideContext.Provider value="bottom">
@@ -362,8 +448,6 @@ export function AppShell({
           {isLeftInteractiveChromeMounted ? (
             <ActivityBar
               agentClient={agentClient}
-              layout="footer"
-              {...(onOpenGlobalSearch === undefined ? {} : { onOpenGlobalSearch })}
               onConversationHoverChange={scheduleNavigatorPeek}
             />
           ) : null}
@@ -385,10 +469,11 @@ export function AppShell({
       onCollapsedChange={(isCollapsed) =>
         setProjectNavigatorOpen(!isCollapsed)
       }
-      onResize={(width) => {
+      onPreviewResize={(width) => {
         if (width >= PROJECT_NAVIGATOR_WIDTH_RANGE.min + 36) leftTransition.cancelSnap();
-        setProjectNavigatorWidth(width);
+        leftSidebarRef.current?.style.setProperty("--app-live-project-navigator-width", `${width}px`);
       }}
+      onCommitResize={(width) => setProjectNavigatorWidth(width)}
       onDraggingChange={setProjectNavigatorResizing}
     />
   ) : null;
@@ -397,26 +482,34 @@ export function AppShell({
     <WorkbenchLayout
       activeActivity={activeActivity}
       hasProjectAccent={accent !== null}
+      hasWallpaper={hasWallpaper}
       isConversationWorkspace={isConversationWorkspace}
+      isRightSidebarMaximized={effectiveRightMaximized}
       leftDivider={leftDivider}
       leftSidebar={leftSidebar}
       projectAccentStyle={accentStyle}
       themeMode={effectiveThemeMode}
+      wallpaperLayer={
+        hasWallpaper ? (
+          <WorkbenchWallpaperLayer
+            agentClient={agentClient}
+            resolvedThemeMode={effectiveThemeMode}
+            wallpaper={wallpaper}
+          />
+        ) : undefined
+      }
       titlebar={<AppTitlebar
         activeConversationId={activeTabId === undefined ? activeConversationId : activeTabId}
         activity={titlebarActivity}
+        {...(titlebarSplitControl === undefined ? {} : { splitControl: titlebarSplitControl })}
+        {...(titlebarSplitTabs === undefined ? {} : { splitTabs: titlebarSplitTabs })}
+        {...(canSplitRight === undefined ? {} : { canSplitRight })}
+        {...(canSplitDown === undefined ? {} : { canSplitDown })}
+        {...(onSplitConversationTab === undefined ? {} : { onSplitConversationTab })}
         collapsedHistoryControls={!isProjectNavigatorOpen ? (
           <WorkbenchHistoryControls
             layout="titlebar"
             {...(navigation === undefined ? {} : { navigation })}
-          />
-        ) : undefined}
-        collapsedUtilities={!isProjectNavigatorOpen ? (
-          <ActivityBar
-            agentClient={agentClient}
-            layout="titlebar"
-            {...(onOpenGlobalSearch === undefined ? {} : { onOpenGlobalSearch })}
-            onConversationHoverChange={scheduleNavigatorPeek}
           />
         ) : undefined}
         {...(onKeepConversationTab === undefined ? {} : { onKeepConversationTab })}
@@ -449,7 +542,7 @@ export function AppShell({
       <main className="workbench-main" aria-label="主要工作区">
         {mainContent}
       </main>
-      {canShowFileWorkspace && (activeFilePanelOpen || isFilePanelResizing) ? <ResizableDivider
+      {canShowFileWorkspace && !effectiveRightMaximized && (activeFilePanelOpen || isFilePanelResizing) ? <ResizableDivider
         ariaLabel="调整右侧工作区宽度"
         className="workbench-resizable-divider--right"
         collapsed={!activeFilePanelOpen}
@@ -459,24 +552,16 @@ export function AppShell({
         min={FILE_PANEL_WIDTH_RANGE.min}
         size={activeFilePanelWidth}
         onCollapsedChange={(isCollapsed) => setActiveFilePanelOpen(!isCollapsed)}
-        onDraggingChange={(dragging) => {
-          filePanelDraggingRef.current = dragging;
-          if (dragging) liveFilePanelWidthRef.current = activeFilePanelWidth;
-          else saveFilePanelWidth(liveFilePanelWidthRef.current);
-          setFilePanelResizing(dragging);
-        }}
-        onResize={(width) => {
+        onDraggingChange={setFilePanelResizing}
+        onPreviewResize={(width) => {
           if (width >= FILE_PANEL_WIDTH_RANGE.min + 36) rightTransition.cancelSnap();
-          if (filePanelDraggingRef.current) {
-            liveFilePanelWidthRef.current = width;
-            filePanelRef.current?.style.setProperty("--app-live-file-panel-width", `${width}px`);
-            return;
-          }
-          saveFilePanelWidth(width);
+          filePanelRef.current?.style.setProperty("--app-live-file-panel-width", `${width}px`);
         }}
+        onCommitResize={saveFilePanelWidth}
       /> : null}
       <div
         className="workbench-sidebar workbench-sidebar--right"
+        data-maximized={effectiveRightMaximized ? "true" : undefined}
         data-resizing={isFilePanelResizing ? "true" : undefined}
         data-snap-animating={rightTransition.isSnapping ? "true" : undefined}
         data-transition-phase={rightTransition.phase}

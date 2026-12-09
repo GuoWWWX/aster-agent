@@ -27,7 +27,7 @@ import {
   type RunAccepted,
   type SendConversationMessageInput,
 } from "@agent/protocol";
-import type { ModelProviderState, ModelToolCall } from "../model/model-contracts.js";
+import type { ModelProviderState, ModelToolCall } from "@agent/core";
 
 export type StoredModelMessage = {
   attachmentIds: string[];
@@ -105,11 +105,17 @@ export type ThreadLogProjectionEvent = {
   type: string;
 };
 
+export type ThreadLogProjectionDigestEvent = Omit<ThreadLogProjectionEvent, "payload"> & {
+  payloadDigest: string;
+};
+export type ThreadLogIndexedEvent = ThreadLogProjectionEvent | ThreadLogProjectionDigestEvent;
+
 export type ThreadLogProjectionCursor = {
   conversationId: string;
   lastEventId: string;
   lastSequence: number;
   sourceModifiedAtMs: number | null;
+  sourceRevision?: string;
   sourceSizeBytes: number | null;
   updatedAt: string;
 };
@@ -365,6 +371,7 @@ export type CompletedRun = {
 };
 
 export const runExecutionSnapshotSchema = z.object({
+  inputSource: z.literal("voice").optional(),
   apiFormat: modelApiFormatSchema,
   baseUrl: z.string().url(),
   contextCompressionConfiguration: contextCompressionThresholdSchema,

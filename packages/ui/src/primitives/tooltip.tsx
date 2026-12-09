@@ -24,7 +24,7 @@ export function TooltipProvider({
 
 export const TooltipSideContext = createContext<ComponentProps<typeof TooltipPrimitive.Positioner>["side"]>("top");
 
-type TooltipAnchorProps = {
+export type TooltipAnchorProps = {
   children: ReactElement;
   content: ReactNode;
   contentClassName?: string | undefined;
@@ -45,7 +45,7 @@ export function TooltipAnchor({
   delay = 0,
   disabled = false,
   hideArrow = false,
-  interactive = true,
+  interactive = false,
   open,
   onOpenChange,
   side,
@@ -60,9 +60,15 @@ export function TooltipAnchor({
   const pointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const dismissedByTrigger = useRef(false);
+  const draggingSelectionRef = useRef(false);
   const [visible, setVisible] = useState(false);
   const [selecting, setSelecting] = useState(false);
-  const isOpen = open ?? visible;
+  const hasContent = content !== null
+    && content !== undefined
+    && content !== false
+    && (typeof content !== "string" || content.trim().length > 0);
+  const canOpen = hasContent || (onOpenChange !== undefined && content !== false && (typeof content !== "string" || content.trim().length > 0));
+  const isOpen = hasContent && (open ?? visible);
   const [portalMounted, setPortalMounted] = useState(isOpen);
   if (isOpen && !portalMounted) {
     setPortalMounted(true);
@@ -75,15 +81,16 @@ export function TooltipAnchor({
   }, []);
   useEffect(() => clearHoverTimer, [clearHoverTimer]);
   const changeOpen = useCallback((value: boolean): void => {
-    if (value && dismissedByTrigger.current) return;
+    if (value && (!canOpen || dismissedByTrigger.current)) return;
     if (!value) {
       clearHoverTimer();
+      draggingSelectionRef.current = false;
       setSelecting(false);
       pointerRef.current = null;
     }
     setVisible(value);
     onOpenChange?.(value);
-  }, [clearHoverTimer, onOpenChange]);
+  }, [canOpen, clearHoverTimer, onOpenChange]);
   useEffect(() => {
     if (!isOpen) return;
     const documents = new Set([triggerRef.current?.ownerDocument, container?.ownerDocument, contentRef.current?.ownerDocument]);
@@ -99,11 +106,19 @@ export function TooltipAnchor({
       }
       close();
     };
+    const pointerUp = (): void => {
+      draggingSelectionRef.current = false;
+    };
     const move = (event: PointerEvent): void => {
       pointerRef.current = { clientX: event.clientX, clientY: event.clientY };
+      if (interactive && draggingSelectionRef.current) {
+        if (event.buttons !== 0) return;
+        draggingSelectionRef.current = false;
+      }
       if (!stayOpen(event)) close();
     };
     const nativeMove = (event: Event): void => {
+      if (interactive && draggingSelectionRef.current) return;
       const detail = (event as CustomEvent<{ x?: unknown; y?: unknown }>).detail;
       if (typeof detail?.x !== "number" || typeof detail.y !== "number") return;
       const point = { clientX: detail.x, clientY: detail.y };
@@ -120,6 +135,7 @@ export function TooltipAnchor({
     }
     for (const doc of documents) {
       doc?.addEventListener("pointermove", move, true);
+      if (interactive) doc?.addEventListener("pointerup", pointerUp, true);
       doc?.defaultView?.addEventListener("blur", blur);
     }
     return () => {
@@ -128,6 +144,7 @@ export function TooltipAnchor({
       }
       for (const doc of documents) {
         doc?.removeEventListener("pointermove", move, true);
+        if (interactive) doc?.removeEventListener("pointerup", pointerUp, true);
         doc?.defaultView?.removeEventListener("blur", blur);
       }
     };
@@ -147,6 +164,7 @@ export function TooltipAnchor({
         render={trigger}
         aria-describedby={isOpen ? tooltipId : undefined}
         onFocus={() => {
+          if (!canOpen) return;
           clearHoverTimer();
           changeOpen(true);
         }}
@@ -159,7 +177,7 @@ export function TooltipAnchor({
           if (event.pointerType === "touch") return;
           event.preventDefault();
           pointerRef.current = { clientX: event.clientX, clientY: event.clientY };
-          if (isOpen || dismissedByTrigger.current) return;
+          if (!canOpen || isOpen || dismissedByTrigger.current) return;
           if (delay <= 0) {
             changeOpen(true);
             return;
@@ -198,8 +216,25 @@ export function TooltipAnchor({
               ref={contentRef}
               id={tooltipId}
               role="tooltip"
-              onPointerDown={interactive ? () => setSelecting(true) : undefined}
+              onPointerDown={interactive ? (event) => {
+                event.stopPropagation();
+                setSelecting(true);
+                if (event.button === 0) draggingSelectionRef.current = true;
+              } : undefined}
+              onMouseDown={interactive ? (event) => {
+                event.stopPropagation();
+              } : undefined}
+              onClick={interactive ? (event) => {
+                event.stopPropagation();
+              } : undefined}
+              onDoubleClick={interactive ? (event) => {
+                event.stopPropagation();
+              } : undefined}
+              onContextMenu={interactive ? (event) => {
+                event.stopPropagation();
+              } : undefined}
               onPointerLeave={interactive ? (event) => {
+                if (draggingSelectionRef.current && event.buttons !== 0) return;
                 if (!withinTooltip(triggerRef.current, contentRef.current, { target: event.relatedTarget, clientX: event.clientX, clientY: event.clientY })) changeOpen(false);
               } : undefined}
               data-native-view-overlay=""
@@ -207,8 +242,10 @@ export function TooltipAnchor({
               data-ui-tooltip=""
               data-native-overlay-interactive={interactive && selecting ? "true" : "false"}
               className={cn(
-                "max-w-64 rounded-[var(--app-radius)] border border-[var(--app-tooltip-background)] bg-[var(--app-tooltip-background)] px-2 py-1 text-[length:var(--app-font-size-caption)] font-medium leading-4 text-[var(--app-tooltip-foreground)] shadow-md",
-                interactive ? "select-text" : "pointer-events-none select-none",
+                "rounded-[var(--app-radius)] border border-[var(--app-tooltip-background)] bg-[var(--app-tooltip-background)] px-2 py-1 text-[length:var(--app-font-size-caption)] font-medium leading-4 text-[var(--app-tooltip-foreground)] shadow-md break-words",
+                interactive
+                  ? "max-w-[min(420px,calc(100vw-24px))] cursor-text select-text [overflow-wrap:anywhere]"
+                  : "pointer-events-none max-w-64 select-none",
                 contentClassName,
               )}
             >
@@ -228,28 +265,29 @@ export function TooltipAnchor({
 
 // Keep the narrow space between the trigger and popup traversable without a hide delay.
 function withinTooltip(trigger: HTMLElement | null, content: HTMLElement | null, event: Pick<PointerEvent, "target" | "clientX" | "clientY">): boolean {
-  if (pointerWithin(trigger, event) || pointerWithin(content, event)) return true;
+  if (pointerWithin(trigger, event) || pointerWithin(content, event, 1)) return true;
   if (trigger === null || content === null) return false;
   const a = trigger.getBoundingClientRect();
   const b = content.getBoundingClientRect();
   if (a.width <= 0 || b.width <= 0) return false;
   const { clientX: x, clientY: y } = event;
-  if (b.bottom <= a.top || a.bottom <= b.top) {
-    return y >= Math.min(a.bottom, b.bottom) && y <= Math.max(a.top, b.top)
-      && x >= Math.min(a.left, b.left) && x <= Math.max(a.right, b.right);
+  if (b.bottom <= a.top + 1 || a.bottom <= b.top + 1) {
+    return y >= Math.min(a.bottom, b.bottom) - 1 && y <= Math.max(a.top, b.top) + 1
+      && x >= Math.min(a.left, b.left) - 1 && x <= Math.max(a.right, b.right) + 1;
   }
-  if (b.right <= a.left || a.right <= b.left) {
-    return x >= Math.min(a.right, b.right) && x <= Math.max(a.left, b.left)
-      && y >= Math.min(a.top, b.top) && y <= Math.max(a.bottom, b.bottom);
+  if (b.right <= a.left + 1 || a.right <= b.left + 1) {
+    return x >= Math.min(a.right, b.right) - 1 && x <= Math.max(a.left, b.left) + 1
+      && y >= Math.min(a.top, b.top) - 1 && y <= Math.max(a.bottom, b.bottom) + 1;
   }
   return false;
 }
 
 // Native portals share window coordinates, but their DOM targets belong to another document.
-function pointerWithin(element: HTMLElement | null, event: Pick<PointerEvent, "target" | "clientX" | "clientY">): boolean {
+function pointerWithin(element: HTMLElement | null, event: Pick<PointerEvent, "target" | "clientX" | "clientY">, tolerance = 0): boolean {
   if (element === null) return false;
   if (event.target !== null && "nodeType" in event.target && element.contains(event.target as Node)) return true;
   const rect = element.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0 && event.clientX >= rect.left && event.clientX <= rect.right
-    && event.clientY >= rect.top && event.clientY <= rect.bottom;
+  return rect.width > 0 && rect.height > 0
+    && event.clientX >= rect.left - tolerance && event.clientX <= rect.right + tolerance
+    && event.clientY >= rect.top - tolerance && event.clientY <= rect.bottom + tolerance;
 }

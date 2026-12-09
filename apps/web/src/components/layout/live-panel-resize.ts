@@ -26,6 +26,71 @@ export function emitLivePanelResize(detail: LivePanelResizeDetail): void {
   }));
 }
 
+export type LivePanelResizeAxis = "x" | "y";
+
+export type LivePanelResizeSessionOptions = {
+  axis: LivePanelResizeAxis;
+  divider: HTMLElement;
+  initialSize: number;
+  liveResizeId?: string | undefined;
+  pointerId: number;
+  onMove: (event: PointerEvent) => number | null | undefined;
+  onEnd?: ((finalSize: number) => void) | undefined;
+};
+
+/**
+ * Runs a single pointer-capture panel/split resize session without forcing callers
+ * to duplicate global window listeners, body cursor/pointer locks, or resize lifecycle events.
+ */
+export function beginLivePanelResizeSession(options: LivePanelResizeSessionOptions): () => void {
+  let active = true;
+  let latestSize = options.initialSize;
+
+  options.divider.setPointerCapture?.(options.pointerId);
+  options.divider.dataset.resizing = "true";
+  document.body.dataset.resizingPanel = "true";
+  document.body.dataset.resizingAxis = options.axis;
+
+  if (options.liveResizeId !== undefined) {
+    emitLivePanelResize({ id: options.liveResizeId, phase: "start", size: latestSize });
+  }
+
+  const move = (moveEvent: PointerEvent): void => {
+    if (!active) return;
+    const nextSize = options.onMove(moveEvent);
+    if (typeof nextSize === "number" && Number.isFinite(nextSize)) {
+      latestSize = nextSize;
+      if (options.liveResizeId !== undefined) {
+        emitLivePanelResize({ id: options.liveResizeId, phase: "move", size: latestSize });
+      }
+    }
+  };
+
+  const stop = (): void => {
+    if (!active) return;
+    active = false;
+    delete options.divider.dataset.resizing;
+    delete document.body.dataset.resizingPanel;
+    delete document.body.dataset.resizingAxis;
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", stop);
+    window.removeEventListener("pointercancel", stop);
+    if (options.divider.hasPointerCapture?.(options.pointerId)) {
+      options.divider.releasePointerCapture?.(options.pointerId);
+    }
+    options.onEnd?.(latestSize);
+    if (options.liveResizeId !== undefined) {
+      emitLivePanelResize({ id: options.liveResizeId, phase: "end", size: latestSize });
+    }
+  };
+
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", stop);
+  window.addEventListener("pointercancel", stop);
+
+  return stop;
+}
+
 export function emitSidebarTransition(detail: SidebarTransitionDetail): void {
   if (detail.phase === "idle") activeSidebarTransitions.delete(detail.id);
   else activeSidebarTransitions.add(detail.id);

@@ -159,4 +159,115 @@ describe("TaskListTool", () => {
     expect(database.getTaskList(conversation.id)?.tasks.map((task) => task.status))
       .toEqual(["running", "running", "pending"]);
   });
+
+  it("supports mixing concise tasks and detailed description notes, detecting description changes", () => {
+    const database = new AgentDatabase(":memory:");
+    databases.push(database);
+    const conversation = database.createConversation(null);
+    const tool = new TaskListTool(database);
+
+    const initial = tool.execute(UPDATE_TASK_LIST_TOOL_NAME, JSON.stringify({
+      tasks: [
+        { status: "running", title: "轻量步骤" },
+        {
+          description: "验收条件：\n1. 返回 200\n2. 写入数据库",
+          status: "pending",
+          title: "核心接口实现",
+        },
+      ],
+    }), conversation.id);
+
+    expect(initial.isError).toBe(false);
+    expect(initial.changed).toBe(true);
+    expect(database.getTaskList(conversation.id)?.tasks.map((task) => ({
+      description: task.description,
+      title: task.title,
+    }))).toEqual([
+      { description: null, title: "轻量步骤" },
+      { description: "验收条件：\n1. 返回 200\n2. 写入数据库", title: "核心接口实现" },
+    ]);
+
+    const same = tool.execute(UPDATE_TASK_LIST_TOOL_NAME, JSON.stringify({
+      tasks: [
+        { status: "running", title: "轻量步骤" },
+        {
+          description: "验收条件：\n1. 返回 200\n2. 写入数据库",
+          status: "pending",
+          title: "核心接口实现",
+        },
+      ],
+    }), conversation.id);
+    expect(same.changed).toBe(false);
+
+    const updatedDescription = tool.execute(UPDATE_TASK_LIST_TOOL_NAME, JSON.stringify({
+      tasks: [
+        { status: "completed", title: "轻量步骤" },
+        {
+          description: "验收条件：补充单元测试",
+          status: "running",
+          title: "核心接口实现",
+        },
+      ],
+    }), conversation.id);
+    expect(updatedDescription.changed).toBe(true);
+    expect(database.getTaskList(conversation.id)?.tasks[1]?.description).toBe("验收条件：补充单元测试");
+  });
+
+  it("places title and status before description in JSON schema and strips blank, placeholder, or title-echo notes", () => {
+    const database = new AgentDatabase(":memory:");
+    databases.push(database);
+    const conversation = database.createConversation(null);
+    const tool = new TaskListTool(database);
+
+    const updateDef = tool.getDefinitions().find((definition) => definition.name === UPDATE_TASK_LIST_TOOL_NAME)!;
+    const tasksProp = (updateDef.parameters.properties as Record<string, unknown>).tasks as {
+      items: { properties: Record<string, unknown> };
+    };
+    const itemProps = tasksProp.items.properties;
+    const propKeys = Object.keys(itemProps);
+    expect(propKeys.indexOf("title")).toBeGreaterThanOrEqual(0);
+    expect(propKeys.indexOf("status")).toBeGreaterThanOrEqual(0);
+    expect(propKeys.indexOf("description")).toBeGreaterThan(propKeys.indexOf("title"));
+    expect(propKeys.indexOf("description")).toBeGreaterThan(propKeys.indexOf("status"));
+    expect(JSON.stringify(itemProps.description)).not.toContain("minLength");
+
+    const normalizedRun = tool.execute(UPDATE_TASK_LIST_TOOL_NAME, JSON.stringify({
+      tasks: [
+        { title: "读取配置", status: "completed", description: "" },
+        { title: "检查状态", status: "running", description: "   " },
+        { title: "清理缓存", status: "pending", description: "无" },
+        { title: "核对参数", status: "pending", description: "none" },
+        { title: "记录日志", status: "pending", description: "-" },
+        { title: "检查配置", status: "pending", description: "检查配置。" },
+        { title: "按方案重构模块", status: "pending", description: "验收条件：\n1. 兼容旧数据" },
+      ],
+    }), conversation.id);
+
+    expect(normalizedRun.isError).toBe(false);
+    expect(normalizedRun.changed).toBe(true);
+    expect(database.getTaskList(conversation.id)?.tasks.map((task) => task.description)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "验收条件：\n1. 兼容旧数据",
+    ]);
+
+    const omittedEquivalence = tool.execute(UPDATE_TASK_LIST_TOOL_NAME, JSON.stringify({
+      tasks: [
+        { title: "读取配置", status: "completed" },
+        { title: "检查状态", status: "running" },
+        { title: "清理缓存", status: "pending" },
+        { title: "核对参数", status: "pending" },
+        { title: "记录日志", status: "pending" },
+        { title: "检查配置", status: "pending" },
+        { title: "按方案重构模块", status: "pending", description: "验收条件：\n1. 兼容旧数据" },
+      ],
+    }), conversation.id);
+
+    expect(omittedEquivalence.isError).toBe(false);
+    expect(omittedEquivalence.changed).toBe(false);
+  });
 });

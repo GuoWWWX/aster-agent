@@ -1,9 +1,10 @@
 import { Database, Globe2, PlugZap, Terminal } from "lucide-react";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { type McpServerConfiguration, mcpServerConfigurationListSchema } from "@agent/protocol";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
-import { type AgentClient } from "../../../runtime/index.js";
+import { type AgentClient } from "@agent/client";
+import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {
   SettingsConfigurationCard,
@@ -41,6 +42,8 @@ export function McpSettings({ agentClient }: { agentClient: AgentClient }): Reac
   const reload = state.reload;
   const updateConfiguration = state.update;
   const setConfigurationError = state.setError;
+  const clearConfigurationError = useCallback(() => setConfigurationError(null), [setConfigurationError]);
+  useErrorMessageToast(state.error, clearConfigurationError, "mcp-settings");
   const servers = configuration?.mcpServers ?? [];
   const selected = servers.find((server) => server.id === selectedId) ?? servers[0] ?? null;
 
@@ -176,9 +179,9 @@ export function McpSettings({ agentClient }: { agentClient: AgentClient }): Reac
           onCommit={applyJson}
         />
       ) : configuration === null ? (
-        <ConfigurationStatus error={state.error} />
+        <ConfigurationStatus error={state.error} hasError={state.hasLoadError} />
       ) : (
-        <div className="settings-integration-manager settings-integration-manager--mcp">
+        <div className="settings-integration-manager settings-integration-manager--mcp settings-content-reveal">
           <ConfigurationList
             actionLabel="添加 MCP Server"
             emptyLabel="暂无 MCP Server"

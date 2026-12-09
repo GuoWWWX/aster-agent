@@ -528,6 +528,26 @@ describe("protocol bootstrap contract", () => {
       sessionId,
       type: "workspaceAddMenu",
     })).toEqual({ action: "openFiles", sessionId, type: "workspaceAddMenu" });
+    expect(managedBrowserEventSchema.parse({
+      pageTitle: "Docs",
+      pageUrl: "https://example.com/docs",
+      sessionId,
+      text: "Selected paragraph",
+      type: "quoteSelection",
+    })).toEqual({
+      pageTitle: "Docs",
+      pageUrl: "https://example.com/docs",
+      sessionId,
+      text: "Selected paragraph",
+      type: "quoteSelection",
+    });
+    expect(() => managedBrowserEventSchema.parse({
+      pageTitle: "Docs",
+      pageUrl: "https://example.com/docs",
+      sessionId,
+      text: "",
+      type: "quoteSelection",
+    })).toThrow();
     expect(managedBrowserSnapshotSchema.parse({
       data: "c25hcHNob3Q=",
       height: 600,

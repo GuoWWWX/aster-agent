@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ModelConfiguration, ModelProviderAdapter, ModelTurnResult } from "../model/model-contracts.js";
+import type { ModelConfiguration, ModelProviderAdapter, ModelTurnResult } from "@agent/core";
 import { ConversationTitleGenerator } from "./conversation-title-generator.js";
 
 const configuration: ModelConfiguration = { apiKey: "fixture", apiFormat: "openai-chat-completions", baseUrl: "https://fixture.invalid",

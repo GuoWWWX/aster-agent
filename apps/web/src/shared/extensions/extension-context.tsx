@@ -1,6 +1,7 @@
-import type { PluginCatalogEntry, PluginCommandSlot } from "@agent/protocol";
+import type { PluginCatalogEntry, PluginCommandSlot, PluginConfigValues } from "@agent/protocol";
 import {
   createContext,
+  Fragment,
   useContext,
   useEffect,
   useMemo,
@@ -10,19 +11,28 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import { TASK_BOARD_WORKBENCH_EXTENSION } from "../../features/plugins/task-board/task-board-extension.js";
+import { BUILTIN_USAGE_TELEMETRY_EXTENSION } from "../../features/plugins/usage-telemetry/usage-telemetry-extension.js";
 import { BUILTIN_OFFICE_EXTENSION } from "../../features/workspace/office-viewer/office-extension.js";
-import type { AgentClient } from "../../runtime/index.js";
-import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
+import type { AgentClient } from "@agent/client";
+import { useWorkbenchUiStore, type ActivityView } from "../../stores/workbench-ui-store.js";
+import { PluginExtensionFrame } from "./plugin-extension-frame.js";
 import {
   WorkbenchExtensionRegistry,
   createDefaultExtensionRegistry,
+  hasActivityPageForSnapshot,
   listCommandsForSnapshot,
+  listConversationWidgetsForSnapshot,
   resolveFileViewerForSnapshot,
   resolveThemeForSnapshot,
   resolveToolRendererForSnapshot,
 } from "./extension-registry.js";
 import type {
+  ActivityPageExtension,
   CommandExtension,
+  ConversationWidgetContext,
+  ConversationWidgetExtension,
+  ConversationWidgetSlot,
   ExtensionSnapshot,
   FileViewerExtension,
   ThemeExtension,
@@ -34,23 +44,113 @@ import type {
 const FALLBACK_REGISTRY = createDefaultExtensionRegistry();
 const ExtensionRegistryContext = createContext<WorkbenchExtensionRegistry>(FALLBACK_REGISTRY);
 
-function toPluginWorkbenchExtension(plugin: PluginCatalogEntry): WorkbenchExtension | null {
+function toPluginWorkbenchExtension(
+  plugin: PluginCatalogEntry,
+  agentClient: AgentClient,
+): WorkbenchExtension | null {
   if (!plugin.enabled) return null;
-  const themes = plugin.themes ?? [];
-  if (themes.length === 0) return null;
   const trustTier = plugin.trustTier ?? "local";
+  const granted = new Set(plugin.grantedPermissions ?? []);
+  const themes: ThemeExtension[] = granted.has("themes") || plugin.grantedPermissions === undefined
+    ? (plugin.themes ?? []).map((theme) => ({
+        ...theme,
+        id: `${plugin.id}:${theme.id}`,
+        pluginId: plugin.id,
+        pluginName: plugin.name,
+        trustTier,
+      }))
+    : [];
+
+  const ui = plugin.uiContributions;
+  const fileViewers: FileViewerExtension[] = ui !== undefined && granted.has("ui:file-viewer")
+    ? ui.fileViewers.map((viewer) => ({
+        editable: viewer.editable ?? false,
+        extensions: viewer.extensions,
+        id: `${plugin.id}:${viewer.id}`,
+        ...(viewer.priority === undefined ? {} : { priority: viewer.priority }),
+        title: viewer.title,
+        render: (props) => (
+          <PluginExtensionFrame
+            agentClient={agentClient}
+            entryPath={viewer.entry}
+            kind="file-viewer"
+            payload={{
+              content: props.content,
+              filePath: props.filePath,
+              isDark: props.isDark ?? false,
+              projectId: props.projectId ?? null,
+              readOnly: props.readOnly,
+            }}
+            pluginId={plugin.id}
+            title={viewer.title}
+          />
+        ),
+      }))
+    : [];
+
+  const toolRenderers: ToolRendererExtension[] = ui !== undefined && granted.has("ui:tool-renderer")
+    ? ui.toolRenderers.map((renderer) => ({
+        id: `${plugin.id}:${renderer.id}`,
+        ...(renderer.title === undefined ? {} : { title: renderer.title }),
+        toolNames: renderer.toolNames,
+        render: (props) => (
+          <PluginExtensionFrame
+            agentClient={agentClient}
+            className="h-[220px] w-full border-0 bg-transparent"
+            entryPath={renderer.entry}
+            kind="tool-renderer"
+            payload={{
+              rawArguments: props.rawArguments,
+              rawResult: props.rawResult,
+              status: props.status,
+              toolName: props.toolName,
+            }}
+            pluginId={plugin.id}
+            title={renderer.title ?? `${plugin.name} 工具渲染`}
+          />
+        ),
+      }))
+    : [];
+
+  const workspaceTabs: WorkspaceTabExtension[] = ui !== undefined && granted.has("ui:workspace-tab")
+    ? ui.workspaceTabs.map((tab) => ({
+        id: `${plugin.id}:${tab.id}`,
+        ...(tab.singleton === undefined ? {} : { singleton: tab.singleton }),
+        title: tab.title,
+        render: (props) => (
+          <PluginExtensionFrame
+            agentClient={agentClient}
+            entryPath={tab.entry}
+            kind="workspace-tab"
+            payload={{
+              conversationId: props.conversationId,
+              projectId: props.projectId,
+            }}
+            pluginId={plugin.id}
+            title={tab.title}
+          />
+        ),
+      }))
+    : [];
+
+  if (
+    themes.length === 0
+    && fileViewers.length === 0
+    && toolRenderers.length === 0
+    && workspaceTabs.length === 0
+  ) {
+    return null;
+  }
+
   return {
+    ...(fileViewers.length === 0 ? {} : { fileViewers }),
     id: `plugin:${plugin.id}`,
     name: plugin.name,
-    themes: themes.map((theme) => ({
-      ...theme,
-      id: `${plugin.id}:${theme.id}`,
-      pluginId: plugin.id,
-      pluginName: plugin.name,
-      trustTier,
-    })),
+    ...(themes.length === 0 ? {} : { themes }),
+    ...(toolRenderers.length === 0 ? {} : { toolRenderers }),
     trustTier,
     version: plugin.version,
+    ...(workspaceTabs.length === 0 ? {} : { workspaceTabs }),
   };
 }
 
@@ -69,14 +169,17 @@ export function ExtensionRegistryProvider({
   const syncedExtensionIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (agentClient === undefined) return;
+    if (agentClient === undefined) {
+      activeRegistry.markPluginsSynced();
+      return;
+    }
     let cancelled = false;
 
     void agentClient.listPlugins().then((entries) => {
       if (cancelled) return;
       const nextExtensions = new Map<string, WorkbenchExtension>();
       for (const entry of entries) {
-        const mapped = toPluginWorkbenchExtension(entry);
+        const mapped = toPluginWorkbenchExtension(entry, agentClient);
         if (mapped !== null) nextExtensions.set(mapped.id, mapped);
       }
       for (const existingId of syncedExtensionIdsRef.current) {
@@ -89,15 +192,43 @@ export function ExtensionRegistryProvider({
       }
       syncedExtensionIdsRef.current = new Set(nextExtensions.keys());
 
-      const officePlugin = entries.find((entry) => entry.id === BUILTIN_OFFICE_EXTENSION.id);
-      if (officePlugin !== undefined) {
-        if (officePlugin.enabled) {
-          activeRegistry.upsert(BUILTIN_OFFICE_EXTENSION);
+      for (const builtinExtension of [
+        BUILTIN_OFFICE_EXTENSION,
+        BUILTIN_USAGE_TELEMETRY_EXTENSION,
+      ]) {
+        const builtinEntry = entries.find((entry) => entry.id === builtinExtension.id);
+        if (builtinEntry === undefined) continue;
+        if (builtinEntry.enabled) {
+          activeRegistry.upsert(builtinExtension);
         } else {
-          activeRegistry.unregister(BUILTIN_OFFICE_EXTENSION.id);
+          activeRegistry.unregister(builtinExtension.id);
         }
       }
-    }).catch(() => undefined);
+
+      const taskBoardEntry = entries.find((entry) => entry.id === TASK_BOARD_WORKBENCH_EXTENSION.id);
+      if (taskBoardEntry?.enabled === true) {
+        activeRegistry.upsert(TASK_BOARD_WORKBENCH_EXTENSION);
+      } else {
+        activeRegistry.unregister(TASK_BOARD_WORKBENCH_EXTENSION.id);
+      }
+      activeRegistry.markPluginsSynced();
+
+      if (typeof agentClient.getPluginDetail === "function") {
+        for (const entry of entries) {
+          if (!entry.enabled || !entry.hasConfigSchema) continue;
+          void agentClient
+            .getPluginDetail({ pluginId: entry.id })
+            .then((detail) => {
+              if (!cancelled) {
+                activeRegistry.setPluginConfig(entry.id, detail.configValues);
+              }
+            })
+            .catch(() => undefined);
+        }
+      }
+    }).catch(() => {
+      if (!cancelled) activeRegistry.markPluginsSynced();
+    });
 
     return () => {
       cancelled = true;
@@ -132,6 +263,19 @@ export function useFileViewerExtension(filePath: string | null): FileViewerExten
   );
 }
 
+export function useActivityPageExtensions(): readonly ActivityPageExtension[] {
+  return useExtensionSnapshot().activityPages;
+}
+
+export function useIsActivityPageEnabled(activity: ActivityView): boolean {
+  const snapshot = useExtensionSnapshot();
+  return hasActivityPageForSnapshot(snapshot, activity);
+}
+
+export function useArePluginsSynced(): boolean {
+  return useExtensionSnapshot().pluginsSynced;
+}
+
 export function useWorkspaceTabExtensions(): readonly WorkspaceTabExtension[] {
   return useExtensionSnapshot().workspaceTabs;
 }
@@ -162,4 +306,54 @@ export function useCommandExtensions(slot?: PluginCommandSlot): readonly Command
     () => listCommandsForSnapshot(snapshot, slot),
     [slot, snapshot],
   );
+}
+
+export function useConversationWidgetExtensions(
+  slot?: ConversationWidgetSlot,
+): readonly ConversationWidgetExtension[] {
+  const snapshot = useExtensionSnapshot();
+  return useMemo(
+    () => listConversationWidgetsForSnapshot(snapshot, slot),
+    [slot, snapshot],
+  );
+}
+
+export function useHasConversationWidgetExtensions(): boolean {
+  return useExtensionSnapshot().conversationWidgets.length > 0;
+}
+
+export function usePluginConfig(pluginId: string): PluginConfigValues | undefined {
+  return useExtensionSnapshot().pluginConfigs[pluginId];
+}
+
+export function ConversationWidgetSlotRenderer({
+  context,
+  renderWrapper,
+  slot,
+}: {
+  context: Omit<ConversationWidgetContext, "config" | "slot">;
+  renderWrapper?: ((nodes: readonly ReactElement[]) => ReactElement | null) | undefined;
+  slot: ConversationWidgetSlot;
+}): ReactElement | null {
+  const snapshot = useExtensionSnapshot();
+  const widgets = useMemo(
+    () => listConversationWidgetsForSnapshot(snapshot, slot),
+    [slot, snapshot],
+  );
+  const rendered: ReactElement[] = [];
+  for (const widget of widgets) {
+    const node = widget.render({
+      ...context,
+      config: snapshot.pluginConfigs[widget.pluginId],
+      slot,
+    });
+    if (node !== null) {
+      rendered.push(<Fragment key={widget.id}>{node}</Fragment>);
+    }
+  }
+  if (rendered.length === 0) return null;
+  if (renderWrapper !== undefined) {
+    return renderWrapper(rendered);
+  }
+  return <>{rendered}</>;
 }

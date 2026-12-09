@@ -9,7 +9,7 @@ import type {
   CompleteTurnInput,
   ModelProviderAdapter,
   ModelTurnResult,
-} from "./model-contracts.js";
+} from "@agent/core";
 
 const formats: ModelApiFormat[] = [
   "openai-chat-completions",

@@ -1,6 +1,6 @@
-import type { CompleteTurnInput, ModelProviderAdapter } from "./model-contracts.js";
+import type { CompleteTurnInput, ModelProviderAdapter } from "@agent/core";
 import { lowestConfiguredReasoning, resolveConfiguredReasoning } from "./model-reasoning.js";
-import { ModelResponseError } from "./model-request-error.js";
+import { ModelResponseError } from "@agent/core";
 
 export type ModelGatewayRequest = Parameters<ModelProviderAdapter["completeTurn"]>[0];
 export type ModelGatewayResponse = ReturnType<ModelProviderAdapter["completeTurn"]>;

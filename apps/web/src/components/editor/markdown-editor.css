@@ -262,7 +262,7 @@
     align-items: center;
     justify-content: center;
     color: #2563eb;
-    vertical-align: -2px;
+    vertical-align: middle;
     cursor: pointer;
   }
 
@@ -271,8 +271,10 @@
   }
 
 .mk-cm-link-icon svg {
-    width: 13px;
-    height: 13px;
+    display: block;
+    width: 14px;
+    height: 14px;
+    flex: 0 0 14px;
   }
 
 /* 引用的左边框走 box-shadow 而不是 border-left：border 会挤压行内容的可用宽度，
@@ -386,22 +388,32 @@
     gap: 5px;
     margin-right: 6px;
     color: var(--mk-callout-accent);
-    vertical-align: -2px;
+    line-height: 1;
+    vertical-align: middle;
   }
 
 .mk-cm-callout-heading-prefix svg {
-    width: 15px;
-    height: 15px;
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
   }
 
 .mk-cm-callout-fold-icon {
     display: inline-flex;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    align-items: center;
+    justify-content: center;
     color: currentColor;
   }
 
 .mk-cm-callout-fold-icon svg {
-    width: 14px;
-    height: 14px;
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
   }
 
 .mk-cm-callout-toggle {
@@ -627,7 +639,7 @@
     width: 0.95em;
     height: 0.95em;
     margin: 0;
-    vertical-align: -0.1em;
+    vertical-align: middle;
     border: 1.5px solid #94a3b8;
     border-radius: 3px;
     background: #ffffff;

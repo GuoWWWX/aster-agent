@@ -6,45 +6,60 @@ export interface ThemePalette {
   readonly accentForeground: string;
   readonly border: string;
   readonly canvas: string;
+  readonly card: string;
   readonly foreground: string;
   readonly mutedForeground: string;
   readonly panel: string;
   readonly panelSubtle: string;
+  readonly rightPanel: string;
   readonly titlebar: string;
 }
 
 export function resolveThemePalette(input: {
   readonly baseAppearance: "light" | "dark";
   readonly preview?: PluginThemePreview | undefined;
-  readonly tokens: Record<string, string>;
+  readonly tokens: Readonly<Record<string, string>>;
 }): ThemePalette {
   const isDark = input.baseAppearance === "dark";
   const accent =
     input.tokens["--app-accent"]
     ?? input.preview?.accent
-    ?? (isDark ? "#38bdf8" : "#2563eb");
+    ?? (isDark ? "#a3b8ff" : "#2956d4");
   const canvas =
     input.tokens["--app-canvas"]
     ?? input.preview?.canvas
-    ?? (isDark ? "#1a1d24" : "#f5f5f7");
+    ?? (isDark ? "#121214" : "#ffffff");
   const panel =
     input.tokens["--app-panel"]
     ?? input.preview?.panel
-    ?? (isDark ? "#232730" : "#ffffff");
+    ?? (isDark ? "#161618" : "#f3f5f9");
   const foreground =
     input.tokens["--app-foreground"]
     ?? input.preview?.foreground
-    ?? (isDark ? "#e5e7eb" : "#1f2937");
+    ?? (isDark ? "#f4f4f5" : "#141d2e");
+  const rightPanel =
+    input.tokens["--app-right-panel"]
+    ?? input.preview?.rightPanel
+    ?? (isDark ? "#161618" : "#ffffff");
+  const titlebar =
+    input.tokens["--app-titlebar"]
+    ?? input.preview?.titlebar
+    ?? canvas;
+  const card =
+    input.tokens["--app-card"]
+    ?? panel;
   return {
     accent,
-    accentForeground: input.tokens["--app-accent-foreground"] ?? (isDark ? "#0f172a" : "#ffffff"),
-    border: input.tokens["--app-border"] ?? (isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.09)"),
+    accentForeground: input.tokens["--app-accent-foreground"] ?? (isDark ? "#141824" : "#ffffff"),
+    border: input.tokens["--app-border"] ?? (isDark ? "#2c2c31" : "#e1e7f0"),
     canvas,
+    card,
     foreground,
-    mutedForeground: input.tokens["--app-muted-foreground"] ?? (isDark ? "#9ca3af" : "#6b7280"),
+    mutedForeground: input.tokens["--app-muted-foreground"] ?? (isDark ? "#a1a1aa" : "#5a6b85"),
     panel,
     panelSubtle: input.tokens["--app-panel-subtle"] ?? canvas,
-    titlebar: input.tokens["--app-titlebar"] ?? panel,
+    rightPanel,
+    titlebar,
   };
 }
 
@@ -57,7 +72,7 @@ export function ThemeWorkbenchPreview({
   baseAppearance: "light" | "dark";
   preview?: PluginThemePreview | undefined;
   size?: "compact" | "large";
-  tokens: Record<string, string>;
+  tokens: Readonly<Record<string, string>>;
 }): ReactElement {
   const palette = resolveThemePalette({ baseAppearance, preview, tokens });
   const large = size === "large";
@@ -69,7 +84,7 @@ export function ThemeWorkbenchPreview({
         large ? "h-48" : "h-28"
       }`}
       style={{
-        backgroundColor: palette.canvas,
+        backgroundColor: palette.panel,
         borderColor: palette.border,
       }}
     >
@@ -86,7 +101,7 @@ export function ThemeWorkbenchPreview({
           <span className={`${large ? "size-2" : "size-1.5"} rounded-full bg-[#10b981]/80`} />
         </div>
         <span
-          className={`${large ? "h-2 w-24" : "h-1.5 w-14"} rounded-full opacity-35`}
+          className={`${large ? "h-2 w-24" : "h-1.5 w-14"} rounded-full opacity-40`}
           style={{ backgroundColor: palette.mutedForeground }}
         />
         <span className={`${large ? "w-6" : "w-4"}`} />
@@ -94,16 +109,16 @@ export function ThemeWorkbenchPreview({
 
       <div className={`flex ${large ? "h-[calc(100%-1.75rem)]" : "h-[calc(100%-1.25rem)]"}`}>
         <div
-          className={`flex flex-col border-r ${large ? "w-1/4 gap-2 p-2.5" : "w-[28%] gap-1.5 p-2"}`}
+          className={`flex flex-col border-r ${large ? "w-[22%] gap-2 p-2.5" : "w-[24%] gap-1.5 p-2"}`}
           style={{
-            backgroundColor: palette.panelSubtle,
+            backgroundColor: palette.canvas,
             borderColor: palette.border,
           }}
         >
           <div
             className={`flex items-center gap-1.5 rounded px-1.5 ${large ? "h-6" : "h-4"}`}
             style={{
-              backgroundColor: palette.panel,
+              backgroundColor: palette.card,
               border: `1px solid ${palette.accent}`,
             }}
           >
@@ -126,7 +141,10 @@ export function ThemeWorkbenchPreview({
           />
         </div>
 
-        <div className={`flex flex-1 flex-col justify-between ${large ? "p-3" : "p-2"}`}>
+        <div
+          className={`flex flex-1 flex-col justify-between ${large ? "p-3" : "p-2"}`}
+          style={{ backgroundColor: palette.panel }}
+        >
           <div className={`grid ${large ? "gap-2.5" : "gap-1.5"}`}>
             <div className="flex justify-end">
               <div
@@ -146,7 +164,7 @@ export function ThemeWorkbenchPreview({
             <div
               className={`grid rounded-md border ${large ? "gap-1.5 p-2.5" : "gap-1 p-1.5"}`}
               style={{
-                backgroundColor: palette.panel,
+                backgroundColor: palette.card,
                 borderColor: palette.border,
               }}
             >
@@ -177,7 +195,7 @@ export function ThemeWorkbenchPreview({
           <div
             className={`flex items-center justify-between rounded-md border px-2 ${large ? "h-7" : "h-5"}`}
             style={{
-              backgroundColor: palette.panel,
+              backgroundColor: palette.card,
               borderColor: palette.border,
             }}
           >
@@ -195,6 +213,27 @@ export function ThemeWorkbenchPreview({
               />
             </span>
           </div>
+        </div>
+
+        <div
+          className={`flex flex-col border-l ${large ? "w-[22%] gap-2 p-2.5" : "w-[22%] gap-1.5 p-1.5"}`}
+          style={{
+            backgroundColor: palette.rightPanel,
+            borderColor: palette.border,
+          }}
+        >
+          <span
+            className={`${large ? "h-3" : "h-2"} w-4/5 rounded opacity-65`}
+            style={{ backgroundColor: palette.panelSubtle }}
+          />
+          <span
+            className="h-1.5 w-full rounded-full opacity-40"
+            style={{ backgroundColor: palette.mutedForeground }}
+          />
+          <span
+            className="h-1.5 w-2/3 rounded-full opacity-30"
+            style={{ backgroundColor: palette.mutedForeground }}
+          />
         </div>
       </div>
     </div>

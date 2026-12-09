@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "../model/model-contracts.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "@agent/core";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { AgentRuntime } from "./agent-runtime.js";
@@ -122,7 +122,7 @@ it("does not start a summary when shutdown begins inside the run.finished notifi
 it.each(["conversation", "run"] as const)("cancels a completed Run's pending summary through the %s entry", async entry => {
   const f = fixture();
   const { conversationId, runId, summary } = await f.run();
-  if (entry === "conversation") f.runtime.cancelConversation(conversationId);
+  if (entry === "conversation") await f.runtime.cancelConversation(conversationId);
   else f.runtime.cancelRun(runId);
   expect.soft(summary.input.signal.aborted).toBe(true);
   summary.result.resolve(summaryResult);
@@ -166,7 +166,7 @@ it("cancels only the targeted conversation's summary", async () => {
   const f = fixture();
   const first = await f.run();
   const second = await f.run();
-  f.runtime.cancelConversation(first.conversationId);
+  await f.runtime.cancelConversation(first.conversationId);
   expect.soft(first.summary.input.signal.aborted).toBe(true);
   expect(second.summary.input.signal.aborted).toBe(false);
   first.summary.result.resolve(summaryResult);

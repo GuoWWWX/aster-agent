@@ -1,23 +1,23 @@
-export { htmlPreviewRequestSchema, htmlPreviewSchema, htmlPreviewResponseSchema, htmlPreviewResizeMessageSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, htmlPresentationResultSchema, htmlPresentationPageSchema, codePreviewLanguageSchema, HTML_PREVIEW_MAX_HEIGHT, type CodePreviewLanguage, type HtmlPreviewRequest, type HtmlPreview, type HtmlPresentationPage } from "./html-preview.js";
-export { appUpdateProgressSchema, appUpdateStateSchema, type AppUpdateProgress, type AppUpdateState } from "./app-update.js";
-export { accountConnectionSchema, type AccountConnection, accountProviderSchema, providerAccountRequestSchema, providerAccountResponseSchema, type AccountProvider, type ProviderAccountRequest, type ProviderAccountResponse } from "./provider-accounts.js";
-export { chatGptConnectionSchema, chatGptConnectionListSchema, chatGptConnectResultSchema, chatGptProviderInputSchema, chatGptConnectInputSchema, type ChatGptConnection, type ChatGptConnectResult } from "./chatgpt-plan.js";
-export { capabilitySetSchema } from "./capability.js";
-export { MERMAID_THEME_IDS, MERMAID_DIAGRAM_IDS, DEFAULT_MERMAID_THEMES, mermaidThemeIdSchema, mermaidThemeSettingsSchema, type MermaidThemeId, type MermaidDiagramType, type MermaidThemeSettings, type MermaidThemePreset } from "./mermaid-theme-settings.js";
-export type { CapabilitySet } from "./capability.js";
+export { htmlPreviewRequestSchema, htmlPreviewSchema, htmlPreviewResponseSchema, htmlPreviewResizeMessageSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, htmlPresentationResultSchema, htmlPresentationPageSchema, codePreviewLanguageSchema, HTML_PREVIEW_MAX_HEIGHT, type CodePreviewLanguage, type HtmlPreviewRequest, type HtmlPreview, type HtmlPresentationPage } from "./conversation/html-preview.js";
+export { appUpdateProgressSchema, appUpdateStateSchema, type AppUpdateProgress, type AppUpdateState } from "./core/app-update.js";
+export { accountConnectionSchema, type AccountConnection, accountProviderSchema, providerAccountRequestSchema, providerAccountResponseSchema, type AccountProvider, type ProviderAccountRequest, type ProviderAccountResponse } from "./models/provider-accounts.js";
+export { chatGptConnectionSchema, chatGptConnectionListSchema, chatGptConnectResultSchema, chatGptProviderInputSchema, chatGptConnectInputSchema, type ChatGptConnection, type ChatGptConnectResult } from "./models/chatgpt-plan.js";
+export { capabilitySetSchema } from "./core/capability.js";
+export { MERMAID_THEME_IDS, MERMAID_DIAGRAM_IDS, DEFAULT_MERMAID_THEMES, mermaidThemeIdSchema, mermaidThemeSettingsSchema, type MermaidThemeId, type MermaidDiagramType, type MermaidThemeSettings, type MermaidThemePreset } from "./settings/mermaid-theme-settings.js";
+export type { CapabilitySet } from "./core/capability.js";
 export {
   APPLICATION_DATA_DIRECTORY_NAME,
   APPLICATION_DISPLAY_NAME,
   APPLICATION_HOME_ENVIRONMENT_VARIABLE,
   APPLICATION_STORAGE_ID,
   LEGACY_APPLICATION_HOME_ENVIRONMENT_VARIABLE,
-} from "./application-metadata.js";
+} from "./core/application-metadata.js";
 export {
   applicationStorageLocationSchema,
   applicationStorageLocationSourceSchema,
   type ApplicationStorageLocation,
   type ApplicationStorageLocationSource,
-} from "./application-storage.js";
+} from "./core/application-storage.js";
 export {
   AgentClientError,
   agentErrorCodeSchema,
@@ -26,16 +26,16 @@ export {
   parseSerializedAgentError,
   redactErrorIdentifiers,
   serializeAgentError,
-} from "./agent-error.js";
-export type { AgentError, AgentErrorCode } from "./agent-error.js";
+} from "./core/agent-error.js";
+export type { AgentError, AgentErrorCode } from "./core/agent-error.js";
 export {
   AGENT_AVATAR_ICONS,
   AGENT_AVATAR_PRESETS,
   agentAvatarIconSchema,
   agentAvatarPresetSchema,
   agentAvatarSchema,
-} from "./agent-avatar.js";
-export type { AgentAvatar, AgentAvatarIcon, AgentAvatarPreset } from "./agent-avatar.js";
+} from "./core/agent-avatar.js";
+export type { AgentAvatar, AgentAvatarIcon, AgentAvatarPreset } from "./core/agent-avatar.js";
 export {
   ARCHIVED_CONVERSATION_RETENTION_DAYS,
   approveToolChangeInputSchema,
@@ -127,7 +127,7 @@ export {
   setTeamCoordinatorInputSchema,
   teamMemberConversationViewSchema,
   updatePendingConversationMessageInputSchema
-} from "./conversation.js";
+} from "./conversation/index.js";
 export type {
   ApproveToolChangeInput,
   CancelRunInput,
@@ -201,12 +201,12 @@ export type {
   SetTeamCoordinatorInput,
   TeamMemberConversationView,
   UpdatePendingConversationMessageInput
-} from "./conversation.js";
+} from "./conversation/index.js";
 export {
   CONTEXT_MESSAGE_OVERHEAD_TOKENS,
   estimateContextTokens,
-} from "./context-token-estimator.js";
-export type { DesktopBridge } from "./desktop-bridge.js";
+} from "./conversation/context-token-estimator.js";
+export type { DesktopBridge } from "./ipc/desktop-bridge.js";
 export {
   browserConfigurationSchema,
   BROWSER_PASSWORD_CHANNELS,
@@ -219,9 +219,11 @@ export {
   browserPasswordConfigurationSchema,
   type BrowserCredential,
   DEFAULT_BROWSER_CONFIGURATION,
-} from "./browser.js";
-export type { BrowserConfiguration } from "./browser.js";
+} from "./workspace/browser.js";
+export type { BrowserConfiguration } from "./workspace/browser.js";
 export {
+  browserTabGroupColorSchema,
+  browserTabGroupSchema,
   gitBranchSchema,
   gitFileDiffInputSchema,
   gitFileDiffSchema,
@@ -253,8 +255,11 @@ export {
   workspaceBrowserTabOpenedInputSchema,
   workspaceBrowserTabOpenRequestSchema,
   workspaceBrowserTabCloseRequestSchema,
-} from "./developer-tools.js";
+  workspaceBrowserTabGroupsSyncEventSchema,
+} from "./workspace/developer-tools.js";
 export type {
+  BrowserTabGroup,
+  BrowserTabGroupColor,
   GitBranch,
   GitFileDiff,
   GitFileDiffInput,
@@ -286,16 +291,25 @@ export type {
   WorkspaceBrowserTabOpenRequest,
   WorkspaceBrowserTabOpenedInput,
   WorkspaceBrowserTabCloseRequest,
-} from "./developer-tools.js";
+  WorkspaceBrowserTabGroupsSyncEvent,
+} from "./workspace/developer-tools.js";
 export {
   createPluginTemplateInputSchema,
+  getPluginDetailInputSchema,
   installMarketplacePluginInputSchema,
   installPluginFromGithubInputSchema,
+  PLUGIN_HIGH_RISK_PERMISSIONS,
+  PLUGIN_PERMISSION_RISK_LEVEL,
+  PLUGIN_SAFE_DEFAULT_PERMISSIONS,
   pluginCatalogEntrySchema,
   pluginCatalogListSchema,
   pluginCommandContributionSchema,
   pluginCommandSlotSchema,
+  pluginConfigFieldSchema,
+  pluginConfigOptionSchema,
+  pluginConfigValuesSchema,
   pluginContributionsSchema,
+  pluginDetailSchema,
   pluginFileExtensionSchema,
   pluginFileViewerContributionSchema,
   pluginIdSchema,
@@ -303,6 +317,10 @@ export {
   pluginMarketplaceCategorySchema,
   pluginMarketplaceItemSchema,
   pluginMarketplaceListSchema,
+  pluginPermissionSchema,
+  pluginRuntimeToolSummarySchema,
+  pluginScreenshotAssetSchema,
+  pluginScreenshotContributionSchema,
   pluginSourceSchema,
   pluginTargetSurfaceSchema,
   pluginTemplateKindSchema,
@@ -313,22 +331,39 @@ export {
   pluginThemeTokenValueSchema,
   pluginToolRendererContributionSchema,
   pluginTrustTierSchema,
+  pluginUiContributionsSchema,
+  pluginUiEntryContentSchema,
+  pluginUiFileViewerEntrySchema,
+  pluginUiToolRendererEntrySchema,
+  pluginUiWorkspaceTabEntrySchema,
   pluginWorkspaceTabContributionSchema,
+  readPluginUiEntryInputSchema,
+  setPluginConfigInputSchema,
   setPluginEnabledInputSchema,
+  setPluginPermissionsInputSchema,
   uninstallPluginInputSchema,
-} from "./plugin.js";
+} from "./settings/plugin.js";
 export type {
   CreatePluginTemplateInput,
+  GetPluginDetailInput,
   InstallMarketplacePluginInput,
   InstallPluginFromGithubInput,
   PluginCatalogEntry,
   PluginCommandContribution,
   PluginCommandSlot,
+  PluginConfigField,
+  PluginConfigOption,
+  PluginConfigValues,
   PluginContributions,
+  PluginDetail,
   PluginFileViewerContribution,
   PluginManifest,
   PluginMarketplaceCategory,
   PluginMarketplaceItem,
+  PluginPermission,
+  PluginRuntimeToolSummary,
+  PluginScreenshotAsset,
+  PluginScreenshotContribution,
   PluginSource,
   PluginTargetSurface,
   PluginTemplateKind,
@@ -336,11 +371,52 @@ export type {
   PluginThemePreview,
   PluginToolRendererContribution,
   PluginTrustTier,
+  PluginUiContributions,
+  PluginUiEntryContent,
+  PluginUiFileViewerEntry,
+  PluginUiToolRendererEntry,
+  PluginUiWorkspaceTabEntry,
   PluginWorkspaceTabContribution,
+  ReadPluginUiEntryInput,
+  SetPluginConfigInput,
   SetPluginEnabledInput,
+  SetPluginPermissionsInput,
   UninstallPluginInput,
-} from "./plugin.js";
+} from "./settings/plugin.js";
 export {
+  AIR_DEFAULT_DARK_TOKENS,
+  AIR_DEFAULT_LIGHT_TOKENS,
+  BUILTIN_THEMES_PLUGIN_ID,
+  BUILTIN_THEME_CONTRIBUTIONS,
+  findBuiltinThemeContribution,
+  isAdaptiveTheme,
+  resolveThemeTokensForAppearance,
+} from "./settings/builtin-themes.js";
+export {
+  appearanceWallpaperConfigurationSchema,
+  buildWallpaperMediaUrl,
+  BUILTIN_ICON_THEMES,
+  BUILTIN_WALLPAPER_PRESETS,
+  customWallpaperAssetListSchema,
+  customWallpaperAssetSchema,
+  customWallpaperImportResultSchema,
+  DEFAULT_APPEARANCE_WALLPAPER,
+  DEFAULT_ICON_THEME_ID,
+  deleteCustomWallpaperInputSchema,
+  iconThemeIdSchema,
+  WALLPAPER_MEDIA_HOST,
+  WALLPAPER_SCHEME,
+} from "./settings/wallpaper.js";
+export type {
+  AppearanceWallpaperConfiguration,
+  BuiltinWallpaperPreset,
+  CustomWallpaperAsset,
+  DeleteCustomWallpaperInput,
+  IconThemeDefinition,
+  IconThemeId,
+} from "./settings/wallpaper.js";
+export {
+  CURRENT_MODEL_CATALOG_REVISION,
   DEFAULT_MODEL_CATALOG,
   modelCatalogPatternMatches,
   modelCatalogRuleSchema,
@@ -348,24 +424,33 @@ export {
   resolveModelCatalogRule,
   resolveModelContextWindow,
   upgradeModelReasoningCatalog,
-} from "./model-catalog.js";
-export type { ModelCatalog, ModelCatalogRule } from "./model-catalog.js";
-export { resolveModelReasoningOptions } from "./model-catalog.js";
-export { DEFAULT_MODEL_REASONING_RULES, DEFAULT_MODEL_REASONING_PROVIDERS, LEGACY_EXACT_MODEL_REASONING_RULES, modelReasoningRuleSchema, modelReasoningProviderSchema } from "./model-reasoning-catalog.js";
-export type { ModelReasoningRule, ModelReasoningProvider } from "./model-reasoning-catalog.js";
-export { modelReasoningPatternMatches, isValidModelReasoningRegex, type ModelReasoningMatchMode } from "./model-reasoning-matcher.js";
+} from "./models/model-catalog.js";
+export type {
+  ModelCatalog,
+  ModelCatalogClassification,
+  ModelCatalogRule,
+  ResolvedModelCatalogClassification,
+} from "./models/model-catalog.js";
+export {
+  resolveCatalogRuleClassification,
+  resolveModelCatalogClassification,
+  resolveModelReasoningOptions,
+} from "./models/model-catalog.js";
+export { DEFAULT_MODEL_REASONING_RULES, DEFAULT_MODEL_REASONING_PROVIDERS, LEGACY_EXACT_MODEL_REASONING_RULES, modelReasoningRuleSchema, modelReasoningProviderSchema } from "./models/model-reasoning-catalog.js";
+export type { ModelReasoningRule, ModelReasoningProvider } from "./models/model-reasoning-catalog.js";
+export { modelReasoningPatternMatches, isValidModelReasoningRegex, type ModelReasoningMatchMode } from "./models/model-reasoning-matcher.js";
 export {
   contextCompressionConfigurationSchema,
   contextCompressionModeSchema,
   contextCompressionThresholdSchema,
   DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION,
   resolveContextCompressionThresholdTokens,
-} from "./context-compression.js";
+} from "./conversation/context-compression.js";
 export type {
   ContextCompressionConfiguration,
   ContextCompressionMode,
   ContextCompressionThreshold,
-} from "./context-compression.js";
+} from "./conversation/context-compression.js";
 export {
   agentCapabilityScopeSchema,
   agentDirectoryConfigurationSchema,
@@ -381,12 +466,21 @@ export {
   applicationGeneralConfigurationSchema,
   applicationPermissionPoliciesSchema,
   applicationSettingsSchema,
+  applicationSoundEffectsConfigurationSchema,
   approvalReviewerSchema,
   conversationSendShortcutSchema,
   DEFAULT_AGENT_DIRECTORY_CONFIGURATION,
   DEFAULT_APPLICATION_SETTINGS,
+  DEFAULT_APPLICATION_SOUND_EFFECTS,
   permissionPolicySchema,
-} from "./application-settings.js";
+  soundEffectThemeSchema,
+  themeModeSchema,
+} from "./settings/application-settings.js";
+export type {
+  ApplicationSoundEffectsConfiguration,
+  SoundEffectTheme,
+  ThemeMode,
+} from "./settings/application-settings.js";
 export {
   addTeamWorkItemCommentInputSchema,
   acceptTeamWorkItemInputSchema,
@@ -398,6 +492,8 @@ export {
   submitTeamWorkItemInputSchema,
   updateTeamWorkItemInputSchema,
   updateTeamWorkItemPermissionInputSchema,
+  teamNavigationSnapshotSchema,
+  teamNavigationWorkItemSchema,
   teamWorkItemExecutionAgentSchema,
   teamWorkItemExecutionViewSchema,
   teamWorkItemEventSchema,
@@ -407,7 +503,7 @@ export {
   teamWorkItemReferenceInputSchema,
   teamWorkItemStatusSchema,
   teamWorkItemViewSchema,
-} from "./team-work-item.js";
+} from "./team/team-work-item.js";
 export type {
   AddTeamWorkItemCommentInput,
   AcceptTeamWorkItemInput,
@@ -419,6 +515,8 @@ export type {
   SubmitTeamWorkItemInput,
   UpdateTeamWorkItemInput,
   UpdateTeamWorkItemPermissionInput,
+  TeamNavigationSnapshot,
+  TeamNavigationWorkItem,
   TeamWorkItemEvent,
   TeamWorkItemExecutionScope,
   TeamWorkItemExecutionAgent,
@@ -427,7 +525,7 @@ export type {
   TeamWorkItemReferenceInput,
   TeamWorkItemStatus,
   TeamWorkItemView,
-} from "./team-work-item.js";
+} from "./team/team-work-item.js";
 export {
   MAX_TEAM_COLLABORATION_OUTPUT_LENGTH,
   getTeamCollaborationProjectionInputSchema,
@@ -441,7 +539,7 @@ export {
   teamCollaborationPlanStatusSchema,
   teamCollaborationPlanViewSchema,
   teamCollaborationProjectionSchema,
-} from "./team-collaboration.js";
+} from "./team/team-collaboration.js";
 export type {
   GetTeamCollaborationProjectionInput,
   SetTeamCollaborationPlanInput,
@@ -454,7 +552,7 @@ export type {
   TeamCollaborationPlanStatus,
   TeamCollaborationPlanView,
   TeamCollaborationProjection,
-} from "./team-collaboration.js";
+} from "./team/team-collaboration.js";
 export {
   createTeamInstanceInputSchema,
   ensureTeamInstanceMemberConversationInputSchema,
@@ -468,7 +566,7 @@ export {
   teamInstanceReferenceInputSchema,
   teamInstanceScopeSchema,
   teamInstanceViewSchema,
-} from "./team-instance.js";
+} from "./team/team-instance.js";
 export type {
   CreateTeamInstanceInput,
   EnsureTeamInstanceMemberConversationInput,
@@ -479,7 +577,7 @@ export type {
   TeamInstanceReferenceInput,
   TeamInstanceScope,
   TeamInstanceView,
-} from "./team-instance.js";
+} from "./team/team-instance.js";
 export type {
   AgentCapabilityScope,
   AgentDirectoryConfiguration,
@@ -498,7 +596,7 @@ export type {
   ApprovalReviewer,
   ConversationSendShortcut,
   PermissionPolicy,
-} from "./application-settings.js";
+} from "./settings/application-settings.js";
 export {
   configurationScopeSchema,
   integrationConfigurationSchema,
@@ -507,7 +605,7 @@ export {
   mcpTransportSchema,
   skillConfigurationListSchema,
   skillConfigurationSchema,
-} from "./integration.js";
+} from "./settings/integration.js";
 export {
   createSkillDocumentInputSchema,
   createSkillMarkdown,
@@ -519,7 +617,7 @@ export {
   skillDocumentSchema,
   skillMetadataSchema,
   updateSkillMarkdownMetadata,
-} from "./skill-document.js";
+} from "./settings/skill-document.js";
 export type {
   CreateSkillDocumentInput,
   SkillDocument,
@@ -527,14 +625,14 @@ export type {
   SkillDocumentReferenceInput,
   SkillDocumentSaveInput,
   SkillMetadata,
-} from "./skill-document.js";
+} from "./settings/skill-document.js";
 export type {
   ConfigurationScope,
   IntegrationConfiguration,
   McpServerConfiguration,
   McpTransport,
   SkillConfiguration,
-} from "./integration.js";
+} from "./settings/integration.js";
 export {
   configurationWorkspaceDirectoryListingSchema,
   configurationWorkspaceEntryKindSchema,
@@ -548,7 +646,7 @@ export {
   readConfigurationWorkspaceFileInputSchema,
   relativeConfigurationWorkspacePathSchema,
   writeConfigurationWorkspaceFileInputSchema,
-} from "./configuration-workspace.js";
+} from "./workspace/configuration-workspace.js";
 export type {
   ConfigurationWorkspaceDirectoryListing,
   ConfigurationWorkspaceEntry,
@@ -560,18 +658,18 @@ export type {
   ListConfigurationWorkspaceEntriesInput,
   ReadConfigurationWorkspaceFileInput,
   WriteConfigurationWorkspaceFileInput,
-} from "./configuration-workspace.js";
+} from "./workspace/configuration-workspace.js";
 export {
   DEFAULT_TERMINAL_CONFIGURATION,
   terminalConfigurationSchema,
   terminalOutputEncodingSchema,
   terminalShellSchema,
-} from "./terminal.js";
+} from "./workspace/terminal.js";
 export type {
   TerminalConfiguration,
   TerminalOutputEncoding,
   TerminalShell,
-} from "./terminal.js";
+} from "./workspace/terminal.js";
 export {
   addTeamWorkItemCommentIpcArgumentsSchema,
   acceptTeamWorkItemIpcArgumentsSchema,
@@ -585,6 +683,7 @@ export {
   createConfigurationWorkspaceEntryIpcArgumentsSchema,
   contextCompressionConfigurationIpcArgumentsSchema,
   deleteConfigurationWorkspaceEntryIpcArgumentsSchema,
+  deleteCustomWallpaperIpcArgumentsSchema,
   conversationReferenceIpcArgumentsSchema,
   conversationTimelinePageIpcArgumentsSchema,
   conversationSearchIpcArgumentsSchema,
@@ -619,10 +718,13 @@ export {
   listConfigurationWorkspaceEntriesIpcArgumentsSchema,
   listTeamWorkItemsIpcArgumentsSchema,
   listTeamInstancesIpcArgumentsSchema,
+  openProjectFileExternalIpcArgumentsSchema,
+  openProjectFileWithEditorIpcArgumentsSchema,
   projectReferenceIpcArgumentsSchema,
   readProjectFileIpcArgumentsSchema,
   readProjectOfficePreviewIpcArgumentsSchema,
   readProjectPreviewImageIpcArgumentsSchema,
+  revealProjectFileInFolderIpcArgumentsSchema,
   readConfigurationWorkspaceFileIpcArgumentsSchema,
   reorderConversationsIpcArgumentsSchema,
   reorderProjectsIpcArgumentsSchema,
@@ -637,7 +739,11 @@ export {
   setTeamCoordinatorIpcArgumentsSchema,
   installMarketplacePluginIpcArgumentsSchema,
   installPluginFromGithubIpcArgumentsSchema,
+  getPluginDetailIpcArgumentsSchema,
+  readPluginUiEntryIpcArgumentsSchema,
+  setPluginConfigIpcArgumentsSchema,
   setPluginEnabledIpcArgumentsSchema,
+  setPluginPermissionsIpcArgumentsSchema,
   uninstallPluginIpcArgumentsSchema,
   testModelConnectionIpcArgumentsSchema,
   setDefaultModelIpcArgumentsSchema,
@@ -673,24 +779,69 @@ export {
   writeProjectFileIpcArgumentsSchema,
   sendConversationMessageIpcArgumentsSchema,
   updatePendingConversationMessageIpcArgumentsSchema,
-  voidIpcResponseSchema
-} from "./ipc.js";
-export type { IpcChannel } from "./ipc.js";
+  voidIpcResponseSchema,
+  windowSyncThemeAppearanceIpcArgumentsSchema,
+} from "./ipc/ipc.js";
+export type { IpcChannel } from "./ipc/ipc.js";
+export {
+  companionIdSchema,
+  companionProfileSchema,
+  companionProjectScopeSchema,
+  companionReferenceIpcArgumentsSchema,
+  companionReferenceSchema,
+  companionStateSnapshotSchema,
+  companionWatcherReferenceIpcArgumentsSchema,
+  companionWatcherReferenceSchema,
+  companionWatcherSchema,
+  companionWatcherStatusSchema,
+  companionWatcherTriggerSchema,
+  saveCompanionInputSchema,
+  saveCompanionIpcArgumentsSchema,
+  saveCompanionWatcherInputSchema,
+  saveCompanionWatcherIpcArgumentsSchema,
+  triggerCompanionWatcherInputSchema,
+  triggerCompanionWatcherIpcArgumentsSchema,
+} from "./team/companion.js";
+export type {
+  CompanionProfile,
+  CompanionProjectScope,
+  CompanionReference,
+  CompanionStateSnapshot,
+  CompanionWatcher,
+  CompanionWatcherReference,
+  CompanionWatcherStatus,
+  CompanionWatcherTrigger,
+  SaveCompanionInput,
+  SaveCompanionWatcherInput,
+  TriggerCompanionWatcherInput,
+} from "./team/companion.js";
 export {
   addProjectResponseSchema,
+  columnLetters,
   createProjectEntryInputSchema,
   listProjectEntriesInputSchema,
   javaDeclarationKindSchema,
   officeDocumentPreviewSchema,
   officeDocxPreviewSchema,
+  officePptxImageElementSchema,
   officePptxPreviewSchema,
+  officePptxShapeElementSchema,
   officePptxSlidePreviewSchema,
+  officePptxTableCellSchema,
+  officePptxTableElementSchema,
+  officePptxTextParagraphSchema,
+  officePptxTextRunSchema,
+  officePptxVisualElementSchema,
   officeXlsxCellSchema,
+  officeXlsxCellStyleSchema,
+  officeXlsxMergeRangeSchema,
   officeXlsxPreviewSchema,
   officeXlsxSheetPreviewSchema,
+  openProjectFileWithEditorInputSchema,
   projectDirectoryListingSchema,
   projectEntryKindSchema,
   projectEntrySchema,
+  projectFileActionInputSchema,
   projectIdSchema,
   projectListResponseSchema,
   projectPreviewImageSchema,
@@ -705,16 +856,28 @@ export {
   setProjectTeamsInNavigatorInputSchema,
   projectSummarySchema,
   relativeProjectPathSchema,
+  systemEditorListResponseSchema,
+  systemEditorSchema,
   writeProjectFileInputSchema
-} from "./project.js";
+} from "./workspace/project.js";
 export type {
   CreateProjectEntryInput,
   ListProjectEntriesInput,
   OfficeDocumentPreview,
+  OpenProjectFileWithEditorInput,
   OfficeDocxPreview,
+  OfficePptxImageElement,
   OfficePptxPreview,
+  OfficePptxShapeElement,
   OfficePptxSlidePreview,
+  OfficePptxTableCell,
+  OfficePptxTableElement,
+  OfficePptxTextParagraph,
+  OfficePptxTextRun,
+  OfficePptxVisualElement,
   OfficeXlsxCell,
+  OfficeXlsxCellStyle,
+  OfficeXlsxMergeRange,
   OfficeXlsxPreview,
   OfficeXlsxSheetPreview,
   ProjectDirectoryListing,
@@ -722,6 +885,7 @@ export type {
   ProjectEntryKind,
   JavaDeclarationKind,
   ProjectFile,
+  ProjectFileActionInput,
   ProjectPreviewImage,
   ProjectReferenceInput,
   ReadProjectFileInput,
@@ -732,12 +896,13 @@ export type {
   RenameProjectInput,
   SetProjectPinnedInput,
   SetProjectTeamsInNavigatorInput,
-  ProjectSummary
-} from "./project.js";
-export { runtimeInfoSchema, runtimePlatformSchema } from "./runtime.js";
-export type { RuntimeInfo, RuntimePlatform } from "./runtime.js";
-export { windowStateSchema } from "./window.js";
-export type { WindowState } from "./window.js";
+  ProjectSummary,
+  SystemEditor
+} from "./workspace/project.js";
+export { runtimeInfoSchema, runtimePlatformSchema } from "./core/runtime.js";
+export type { RuntimeInfo, RuntimePlatform } from "./core/runtime.js";
+export { windowStateSchema, windowThemeAppearanceInputSchema } from "./core/window.js";
+export type { WindowState, WindowThemeAppearanceInput } from "./core/window.js";
 export {
   NATIVE_OVERLAY_FRAME_NAME,
   NATIVE_OVERLAY_CHANNEL,
@@ -747,20 +912,78 @@ export {
   nativeOverlayRegionsInputSchema,
   nativeOverlayResizePointerSchema,
   nativeOverlayTooltipPointerSchema,
-} from "./native-overlay.js";
-export type { NativeOverlayRegionsInput, NativeOverlayResizePointer, NativeOverlayTooltipPointer } from "./native-overlay.js";
+} from "./workspace/native-overlay.js";
+export type { NativeOverlayRegionsInput, NativeOverlayResizePointer, NativeOverlayTooltipPointer } from "./workspace/native-overlay.js";
 
-export * from "./scheduled-task.js";
-export { localControlCommandSchema, localControlStatusSchema, type LocalControlCommand, type LocalControlStatus } from "./local-control.js";
-export * from "./user-question.js";
-export * from "./background-command.js";
-export * from "./task-context.js";
-export * from "./team-chat.js";
-export * from "./computer-use.js";
-export { isImageGenerationModel } from "./model-purpose.js";
+export * from "./team/scheduled-task.js";
+export * from "./conversation/annotations.js";
+export { localControlCommandSchema, localControlStatusSchema, type LocalControlCommand, type LocalControlStatus } from "./workspace/local-control.js";
+export * from "./conversation/user-question.js";
+export * from "./conversation/background-command.js";
+export * from "./team/task-context.js";
+export * from "./team/team-chat.js";
+export * from "./workspace/computer-use.js";
+export * from "./settings/voice.js";
+export * from "./settings/memory.js";
+export {
+  inferDefaultChatCapabilities,
+  isChatModel,
+  isImageGenerationModel,
+  isSpeechToTextModel,
+  isTextToSpeechModel,
+  isVoiceModel,
+  modelCapabilitiesSchema,
+  modelCapabilityTagSchema,
+  modelSupportsTools,
+  modelSupportsVision,
+  modelTypeSchema,
+  resolveModelCapabilities,
+  resolveModelType,
+  type ModelCapabilities,
+  type ModelCapabilityTag,
+  type ModelType,
+} from "./models/model-purpose.js";
 
-export { imageGenerationResultSchema } from "./image-generation.js";
-export { artifactDisplayRefSchema } from "./artifact-reference.js";
-export { codeBlockReferenceSchema, previewCodeBlocks, resolveMessageCodeBlock } from "./code-block-reference.js";
-export { codeBlockPreviewReferenceSchema } from "./html-preview.js";
-export type { PreviewCodeBlock, MessageCodeBlock } from "./code-block-reference.js";
+export { imageGenerationResultSchema } from "./conversation/image-generation.js";
+export { artifactDisplayRefSchema } from "./conversation/artifact-reference.js";
+export { codeBlockReferenceSchema, previewCodeBlocks, resolveMessageCodeBlock } from "./conversation/code-block-reference.js";
+export { codeBlockPreviewReferenceSchema } from "./conversation/html-preview.js";
+export type { PreviewCodeBlock, MessageCodeBlock } from "./conversation/code-block-reference.js";
+export {
+  TASK_BOARD_PLUGIN_ID,
+} from "./settings/plugin.js";
+export {
+  DEFAULT_USAGE_TELEMETRY_CONFIG,
+  parseUsageTelemetryConfig,
+  USAGE_TELEMETRY_CONFIG_SCHEMA,
+  USAGE_TELEMETRY_PLUGIN_ID,
+} from "./settings/usage-telemetry-plugin.js";
+export type {
+  UsageTelemetryPlacement,
+  UsageTelemetryPluginConfig,
+} from "./settings/usage-telemetry-plugin.js";
+export {
+  DEFAULT_LOCAL_BROWSER_CDP_CONFIG,
+  LOCAL_BROWSER_CDP_CONFIG_SCHEMA,
+  LOCAL_BROWSER_CDP_PLUGIN_ID,
+  LOCAL_BROWSER_CDP_SKILL_ID,
+  parseLocalBrowserCdpConfig,
+} from "./settings/local-browser-cdp-plugin.js";
+export type {
+  LocalBrowserCdpPluginConfig,
+  LocalBrowserConnectionMode,
+  LocalBrowserTarget,
+} from "./settings/local-browser-cdp-plugin.js";
+export { isRecord } from "./core/is-record.js";
+export {
+  DEFAULT_UI_LANGUAGE,
+  TOOL_DISPLAY_CATALOG,
+  getToolDisplayMetadata,
+  getToolDisplayName,
+  listToolDisplayMetadata,
+  normalizeUiLanguage,
+  uiLanguageSchema,
+  type ToolCategory,
+  type ToolDisplayMetadata,
+  type UiLanguage,
+} from "./tools/tool-catalog.js";

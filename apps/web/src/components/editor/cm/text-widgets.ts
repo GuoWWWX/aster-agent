@@ -2,7 +2,7 @@ import { COPY_ICON, CHECK_ICON } from "./widget-dom.js";
 import { EditorView, WidgetType } from "@codemirror/view";
 import katex from "katex";
 import { orderedListMarker } from "./source-indent.js";
-import { normalizeMathSource } from "../../../lib/markdown-math.js";
+import { normalizeMathSource } from "@agent/markdown";
 import { copyTextToClipboard } from "./widget-dom.js";
 
 

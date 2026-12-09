@@ -1,10 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { userQuestionSchema } from "@agent/protocol";
+import { computerAccessRequestSchema, userQuestionSchema, type ConversationToolItem } from "@agent/protocol";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationAttention, notificationPreview } from "./conversation-attention.js";
 import { unreadBadgePng } from "./unread-badge.js";
+
+const mockTool = (conversationId: string, status: ConversationToolItem["status"]): ConversationToolItem => ({
+  id: randomUUID(),
+  conversationId,
+  runId: randomUUID(),
+  status,
+  arguments: "{}",
+  batchId: null,
+  createdAt: new Date().toISOString(),
+  diff: null,
+  kind: "tool",
+  name: "run_command",
+  result: null,
+});
 
 afterEach(() => vi.useRealTimers());
 describe("ConversationAttention", () => {
@@ -30,6 +44,107 @@ describe("ConversationAttention", () => {
     vi.advanceTimersByTime(350); expect(notify).toHaveBeenLastCalledWith(`${root.title} · 测试代理`, "需要覆盖哪些页面？", root.id);
     attention.dispose(); database.close();
   });
+
+  it("ignores hidden backend coordinators for badge counts and desktop notifications", () => {
+    vi.useFakeTimers();
+    const database = new AgentDatabase(":memory:");
+    const coordinator = {
+      ...database.createConversation(null),
+      title: "默认 Agent · 后台协调",
+      coordinationTeamInstanceId: randomUUID(),
+      hasUnreadResult: true,
+    };
+    const question = userQuestionSchema.parse({
+      id: randomUUID(),
+      conversationId: coordinator.id,
+      displayConversationId: coordinator.id,
+      runId: randomUUID(),
+      toolCallId: "ask",
+      sourceTitle: "后台协调",
+      questions: [{ id: "q", title: "确认", question: "是否继续？" }],
+      status: "pending",
+      answers: null,
+      createdAt: new Date().toISOString(),
+      answeredAt: null,
+      viewed: false,
+    });
+    const badge = vi.fn();
+    const notify = vi.fn();
+    const attention = new ConversationAttention({
+      conversations: () => [coordinator],
+      questions: () => [question],
+      awaitingApprovalConversationIds: () => [coordinator.id],
+      result: () => "已协调",
+      badge,
+      notify,
+      onError: vi.fn(),
+    });
+    expect(badge).toHaveBeenLastCalledWith(0);
+    attention.handle({ type: "run.finished", conversationId: coordinator.id, runId: randomUUID(), status: "completed", error: null });
+    attention.handle({ type: "user_question.updated", conversationId: coordinator.id, question, reason: "created" });
+    vi.advanceTimersByTime(350);
+    expect(notify).not.toHaveBeenCalled();
+    expect(badge).toHaveBeenLastCalledWith(0);
+    attention.dispose();
+    database.close();
+  });
+
+  it("rolls side unreads and approvals up to roots, ignores subagent unreads, and tracks team chats", () => {
+    const database = new AgentDatabase(":memory:");
+    const root = database.createConversation(null);
+    const side = { ...database.forkConversation(root.id, "side"), hasUnreadResult: true };
+    const subagent = { ...database.forkConversation(root.id, "subagent"), hasUnreadResult: true };
+    const isolatedSubagent = { ...database.createConversation(null), threadKind: "subagent" as const, hasUnreadResult: true };
+    const secondRoot = database.createConversation(null);
+    let approvals: string[] = [];
+    let unreadTeams: string[] = [];
+    const badge = vi.fn();
+    const attention = new ConversationAttention({
+      conversations: () => [root, side, subagent, isolatedSubagent, secondRoot],
+      questions: () => [],
+      awaitingApprovalConversationIds: () => approvals,
+      unreadTeamInstanceIds: () => unreadTeams,
+      result: () => null,
+      badge,
+      notify: vi.fn(),
+      onError: vi.fn(),
+    });
+    // Only side rolls up to root; subagent and isolatedSubagent unreads are excluded.
+    expect(badge).toHaveBeenLastCalledWith(1);
+
+    // Deduplicate pending approval on subagent against unread side on same root; add team chat.
+    const teamId = randomUUID();
+    approvals = [subagent.id];
+    unreadTeams = [teamId];
+    attention.handle({ type: "tool.approval_requested", conversationId: subagent.id, runId: randomUUID(), tool: mockTool(subagent.id, "awaiting_approval") });
+    expect(badge).toHaveBeenLastCalledWith(2);
+
+    // run.started clearing side unread leaves approval + team chat (2); clearing approval drops to 1.
+    side.hasUnreadResult = false;
+    attention.handle({ type: "run.started", conversationId: side.id, modelId: "gpt-6-luna", runId: randomUUID() });
+    expect(badge).toHaveBeenLastCalledWith(2);
+
+    approvals = [];
+    attention.handle({ type: "tool.started", conversationId: subagent.id, runId: randomUUID(), tool: mockTool(subagent.id, "running") });
+    expect(badge).toHaveBeenLastCalledWith(1);
+
+    // Clearing unread team chat via collaboration.changed drops badge to 0.
+    unreadTeams = [];
+    attention.handle({ type: "collaboration.changed", conversationId: secondRoot.id, teamInstanceId: teamId });
+    expect(badge).toHaveBeenLastCalledWith(0);
+
+    // Approval on secondRoot clears cleanly on tool.completed / run.finished.
+    approvals = [secondRoot.id];
+    attention.handle({ type: "tool.approval_requested", conversationId: secondRoot.id, runId: randomUUID(), tool: mockTool(secondRoot.id, "awaiting_approval") });
+    expect(badge).toHaveBeenLastCalledWith(1);
+    approvals = [];
+    attention.handle({ type: "tool.completed", conversationId: secondRoot.id, runId: randomUUID(), tool: mockTool(secondRoot.id, "completed") });
+    expect(badge).toHaveBeenLastCalledWith(0);
+
+    attention.dispose();
+    database.close();
+  });
+
   it("contains OS failures and disposes pending notifications", () => {
     vi.useFakeTimers(); const database = new AgentDatabase(":memory:"); const conversation = { ...database.createConversation(null), hasUnreadResult: true };
     const error = vi.fn(); const notify = vi.fn();
@@ -50,5 +165,57 @@ describe("ConversationAttention", () => {
       expect(pixels.includes(255)).toBe(true);
     }
     expect(unreadBadgePng(1)).not.toEqual(unreadBadgePng(12));
+  });
+
+  it("tracks pending computer access requests in badges and notifications until resolved or cancelled", () => {
+    vi.useFakeTimers();
+    const database = new AgentDatabase(":memory:");
+    const root = database.createConversation(null);
+    const badge = vi.fn();
+    const notify = vi.fn();
+    const request = computerAccessRequestSchema.parse({
+      id: randomUUID(),
+      conversationId: root.id,
+      displayConversationId: root.id,
+      sourceTitle: "主对话",
+      runId: null,
+      application: { id: randomUUID(), name: "画图", executablePath: "C:\\Windows\\System32\\mspaint.exe", enabled: true },
+      iconDataUrl: null,
+      status: "pending",
+      decision: null,
+      createdAt: new Date().toISOString(),
+    });
+    let accessRequests = [request];
+
+    const attention = new ConversationAttention({
+      conversations: () => [root],
+      questions: () => [],
+      computerAccessRequests: () => accessRequests,
+      result: () => null,
+      badge,
+      notify,
+      onError: vi.fn(),
+    });
+    expect(badge).toHaveBeenLastCalledWith(1);
+
+    attention.handle({
+      type: "computer_access.updated",
+      conversationId: root.id,
+      request,
+      reason: "created",
+    });
+    vi.advanceTimersByTime(350);
+    expect(notify).toHaveBeenCalledWith(root.title, "电脑控制请求访问「画图」，点击前往授权", root.id);
+
+    accessRequests = [];
+    attention.handle({
+      type: "computer_access.updated",
+      conversationId: root.id,
+      request: { ...request, status: "resolved", decision: "session" },
+      reason: "resolved",
+    });
+    expect(badge).toHaveBeenLastCalledWith(0);
+    attention.dispose();
+    database.close();
   });
 });

@@ -1,12 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
-import { DEFAULT_BROWSER_CONFIGURATION, DEFAULT_COMPUTER_USE_CONFIGURATION, DEFAULT_MODEL_CATALOG, IPC_CHANNELS, type ConversationSummary } from "@agent/protocol";
+import {
+  DEFAULT_BROWSER_CONFIGURATION,
+  DEFAULT_COMPUTER_USE_CONFIGURATION,
+  DEFAULT_MODEL_CATALOG,
+  DEFAULT_VOICE_CONFIGURATION,
+  IPC_CHANNELS,
+  type ConversationSummary,
+  type VoiceConfiguration,
+} from "@agent/protocol";
 import { WorkspaceBrowserTabController } from "../tools/workspace-browser-tab-controller.js";
 import { registerMainIpcHandlers } from "./register-main-ipc.js";
 
 const electron = vi.hoisted(() => ({
   handle: vi.fn<(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknown>) => void>(),
-  removeHandler: vi.fn<(channel: string) => void>(), on: vi.fn(), removeListener: vi.fn(),
+  removeHandler: vi.fn<(channel: string) => void>(),
+  on: vi.fn<(channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => void) => void>(),
+  removeListener: vi.fn(),
   fromWebContents: vi.fn(),
   showOpenDialog: vi.fn(() => Promise.resolve({ canceled: false, filePaths: ["D:\\Downloads"] })),
   getFileIcon: vi.fn(() => Promise.resolve({ isEmpty: () => false, resize: () => ({ toDataURL: () => "data:image/png;base64,aGVsbG8=" }) })),
@@ -19,8 +29,31 @@ vi.mock("electron", () => ({
 describe("result viewed IPC notification", () => {
   it("validates and revokes computer grants through trusted settings IPC, with symmetric disposal", async () => {
     const save = vi.fn((input: unknown) => input);
-    const controller = { getStatus: vi.fn(() => ({ supported: true, running: false, elevated: false })), start: vi.fn(() => ({ supported: true, running: true, elevated: true })), stop: vi.fn() };
-    Object.assign(dependencies, { computerUseConfiguration: { getConfiguration: () => DEFAULT_COMPUTER_USE_CONFIGURATION, saveConfiguration: save }, computerUse: controller });
+    const controller = {
+      getStatus: vi.fn(() => ({ supported: true, running: false, elevated: false })),
+      start: vi.fn(() => ({ supported: true, running: true, elevated: true })),
+      stop: vi.fn(),
+      openPreview: vi.fn(() => ({ supported: true, running: true, elevated: false })),
+      returnWindows: vi.fn(() => ({ supported: true, running: true, elevated: false })),
+      installVirtualDisplayDriver: vi.fn(() => ({ launched: true, method: "package_manager" as const, message: "已启动安装。" })),
+    };
+    const sampleRequest = {
+      id: "11111111-1111-4111-8111-111111111111",
+      conversationId: conversation.id,
+      displayConversationId: conversation.id,
+      sourceTitle: "主对话",
+      runId: null,
+      application: { id: "22222222-2222-4222-8222-222222222222", name: "mspaint", executablePath: "C:\\Windows\\System32\\mspaint.exe", enabled: true },
+      iconDataUrl: "data:image/png;base64,aGVsbG8=",
+      status: "pending" as const,
+      decision: null,
+      createdAt: "2026-12-07T03:00:00.000Z",
+    };
+    const computerAccess = {
+      list: vi.fn(() => [sampleRequest]),
+      respond: vi.fn(() => ({ ...sampleRequest, status: "resolved" as const, decision: "permanent" as const })),
+    };
+    Object.assign(dependencies, { computerUseConfiguration: { getConfiguration: () => DEFAULT_COMPUTER_USE_CONFIGURATION, saveConfiguration: save }, computerAccess, computerUse: controller });
     dispose?.();
     const window = { isDestroyed: () => false, on: vi.fn(), webContents: { send, isDestroyed: () => false } } as unknown as BrowserWindow;
     electron.fromWebContents.mockReturnValue(window);
@@ -29,6 +62,20 @@ describe("result viewed IPC notification", () => {
     expect(await handler(IPC_CHANNELS.computerUseGetConfiguration)(event)).toEqual(DEFAULT_COMPUTER_USE_CONFIGURATION);
     expect(await handler(IPC_CHANNELS.computerUseGetApplicationIcons)(event)).toEqual({});
     await expect(handler(IPC_CHANNELS.computerUseGetApplicationIcons)(event, { executablePath: "C:\\other.exe" })).rejects.toThrow();
+    expect(await handler(IPC_CHANNELS.computerUseListAccessRequests)(event, { conversationId: conversation.id })).toEqual([sampleRequest]);
+    expect(computerAccess.list).toHaveBeenCalledExactlyOnceWith(conversation.id);
+    await expect(handler(IPC_CHANNELS.computerUseListAccessRequests)(event, { conversationId: "invalid" })).rejects.toThrow();
+    expect(await handler(IPC_CHANNELS.computerUseRespondAccessRequest)(event, { requestId: sampleRequest.id, decision: "permanent" })).toMatchObject({ status: "resolved", decision: "permanent" });
+    await expect(handler(IPC_CHANNELS.computerUseRespondAccessRequest)(event, { requestId: sampleRequest.id, decision: "always" })).rejects.toThrow();
+    expect(await handler(IPC_CHANNELS.computerUseOpenPreview)(event)).toMatchObject({ running: true });
+    expect(controller.openPreview).toHaveBeenCalledOnce();
+    expect(await handler(IPC_CHANNELS.computerUseReturnWindows)(event)).toMatchObject({ running: true });
+    expect(controller.returnWindows).toHaveBeenCalledOnce();
+    expect(await handler(IPC_CHANNELS.computerUseInstallVirtualDisplayDriver)(event)).toEqual({ launched: true, method: "package_manager", message: "已启动安装。" });
+    expect(controller.installVirtualDisplayDriver).toHaveBeenCalledOnce();
+    await expect(handler(IPC_CHANNELS.computerUseOpenPreview)(event, { extra: true })).rejects.toThrow();
+    await expect(handler(IPC_CHANNELS.computerUseReturnWindows)(event, { extra: true })).rejects.toThrow();
+    await expect(handler(IPC_CHANNELS.computerUseInstallVirtualDisplayDriver)(event, { extra: true })).rejects.toThrow();
     expect(await handler(IPC_CHANNELS.computerUseSaveConfiguration)(event, { ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true })).toMatchObject({ enabled: true });
     expect(save).toHaveBeenCalledOnce(); expect(controller.stop).toHaveBeenCalledOnce();
     await handler(IPC_CHANNELS.computerUseSaveConfiguration)(event, { configuration: DEFAULT_COMPUTER_USE_CONFIGURATION, baselineApplications: [] });
@@ -38,8 +85,22 @@ describe("result viewed IPC notification", () => {
     expect(controller.start).not.toHaveBeenCalled();
     electron.fromWebContents.mockReturnValue(null);
     await expect(handler(IPC_CHANNELS.computerUseStart)(event)).rejects.toThrow(); expect(controller.start).not.toHaveBeenCalled();
+    await expect(handler(IPC_CHANNELS.computerUseRespondAccessRequest)(event, { requestId: sampleRequest.id, decision: "deny" })).rejects.toThrow();
     dispose?.(); dispose = undefined;
-    for (const channel of [IPC_CHANNELS.computerUseGetConfiguration, IPC_CHANNELS.computerUseSaveConfiguration, IPC_CHANNELS.computerUseChooseApplication, IPC_CHANNELS.computerUseGetApplicationIcons, IPC_CHANNELS.computerUseGetStatus, IPC_CHANNELS.computerUseStart, IPC_CHANNELS.computerUseStop]) expect(electron.removeHandler).toHaveBeenCalledWith(channel);
+    for (const channel of [
+      IPC_CHANNELS.computerUseGetConfiguration,
+      IPC_CHANNELS.computerUseSaveConfiguration,
+      IPC_CHANNELS.computerUseChooseApplication,
+      IPC_CHANNELS.computerUseGetApplicationIcons,
+      IPC_CHANNELS.computerUseGetStatus,
+      IPC_CHANNELS.computerUseStart,
+      IPC_CHANNELS.computerUseStop,
+      IPC_CHANNELS.computerUseListAccessRequests,
+      IPC_CHANNELS.computerUseRespondAccessRequest,
+      IPC_CHANNELS.computerUseOpenPreview,
+      IPC_CHANNELS.computerUseReturnWindows,
+      IPC_CHANNELS.computerUseInstallVirtualDisplayDriver,
+    ]) expect(electron.removeHandler).toHaveBeenCalledWith(channel);
   });
   it("loads executable icons only for configured permanent grants and blacklisted software", async () => {
     const application = { id: "11111111-1111-4111-8111-111111111111", name: "Editor", executablePath: "C:\\Editor.exe", enabled: true };
@@ -54,6 +115,7 @@ describe("result viewed IPC notification", () => {
   });
   let dispose: (() => void) | undefined;
   const send = vi.fn();
+  const runJournalCommand = vi.fn((_: readonly string[], execute: () => unknown) => Promise.resolve().then(execute));
   const markViewed = vi.fn();
   const listPasswords = vi.fn(() => [{ origin: "https://example.test", username: "sample-user" }]);
   const revealPassword = vi.fn((): string | null => "sample-secret");
@@ -102,10 +164,45 @@ describe("result viewed IPC notification", () => {
       applicationSettings: { onChanged: () => unsubscribe },
       terminalSessions: { onEvent: () => unsubscribe },
       workspaceTerminalTabs: { onOpenRequested: () => unsubscribe, onCloseRequested: () => unsubscribe, dispose: unsubscribe },
-      workspaceBrowserTabs: { onOpenRequested: () => unsubscribe, onCloseRequested: () => unsubscribe, dispose: unsubscribe },
+      workspaceBrowserTabs: {
+        onOpenRequested: () => unsubscribe,
+        onCloseRequested: () => unsubscribe,
+        onGroupsUpdated: () => unsubscribe,
+        dispose: unsubscribe,
+      },
       managedBrowser: { onEvent: () => unsubscribe, getSavedPasswords: listPasswords, revealPassword },
       browserConfiguration: { getConfiguration: () => DEFAULT_BROWSER_CONFIGURATION },
-      conversationLifecycle: { markConversationResultViewed: markViewed, createConversation: () => conversation },
+      conversationLifecycle: {
+        runAwaitableCommand: runJournalCommand,
+        markConversationResultViewed: markViewed,
+        createConversationAsync: () => Promise.resolve(conversation),
+      },
+      voice: {
+        onEvent: () => unsubscribe,
+        getConfiguration: () => DEFAULT_VOICE_CONFIGURATION,
+        saveConfiguration: vi.fn((input: VoiceConfiguration) => Promise.resolve(input)),
+        getStatus: () => ({
+          engineAvailable: true,
+          engineError: null,
+          models: [],
+          sessionActive: false,
+          sttLoadedModelId: null,
+          supported: true,
+          ttsLoadedModelId: null,
+          vadLoaded: false,
+        }),
+        downloadModel: vi.fn(),
+        cancelDownload: vi.fn(),
+        deleteModel: vi.fn(),
+        importLocalModel: vi.fn(),
+        importCustomLocalModel: vi.fn(),
+        startSession: vi.fn(),
+        stopSession: vi.fn(),
+        pushAudio: vi.fn(),
+        flushUtterance: vi.fn(),
+        speak: vi.fn(),
+        cancelTts: vi.fn(),
+      },
     } as unknown as Parameters<typeof registerMainIpcHandlers>[1];
     dispose = registerMainIpcHandlers(() => window, dependencies, { resumePendingMessages: false });
     invoke = electron.handle.mock.calls.find(([channel]) => channel === IPC_CHANNELS.conversationMarkResultViewed)![1];
@@ -365,6 +462,63 @@ describe("result viewed IPC notification", () => {
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps other trusted conversation IPCs responsive while a cold send is waiting for history", async () => {
+    dispose?.();
+    const trustedWindow = { isDestroyed: () => false, on: vi.fn(), webContents: { send } } as unknown as BrowserWindow;
+    electron.fromWebContents.mockReturnValue(trustedWindow);
+    const replay = Promise.withResolvers<void>();
+    const projector = {
+      ensureConversationHistoryProjectedAsync: vi.fn(() => replay.promise),
+      listTimelinePageAsync: vi.fn(() => Promise.resolve({ hasMore: false, items: [], nextBeforeSequence: null })),
+    };
+    const runId = crypto.randomUUID();
+    const sendMessage = vi.fn(() => ({
+      kind: "started",
+      runId,
+      userMessage: {
+        content: "fixture only",
+        conversationId: conversation.id,
+        createdAt: conversation.createdAt,
+        id: crypto.randomUUID(),
+        kind: "message",
+        modelId: null,
+        role: "user",
+        runId,
+        status: "completed",
+      },
+    }));
+    const cancelRun = vi.fn();
+    Object.assign(dependencies, {
+      agentRuntime: { sendMessage, cancelRun },
+      database: { isTeamWorkItemExecutionTreeConversation: () => false },
+      eventProjector: projector,
+    });
+    dispose = registerMainIpcHandlers(() => trustedWindow, dependencies, {
+      emitConversationRunEvent: vi.fn(),
+      resumePendingMessages: false,
+    });
+    const trusted = { sender: trustedWindow.webContents } as IpcMainInvokeEvent;
+    const handler = (name: string) => electron.handle.mock.calls.filter(([channel]) => channel === name).at(-1)![1];
+    const pending = handler(IPC_CHANNELS.conversationSendMessage)(trusted, {
+      content: "fixture only",
+      conversationId: conversation.id,
+    });
+    try {
+      expect(projector.ensureConversationHistoryProjectedAsync).toHaveBeenCalledExactlyOnceWith(conversation.id);
+      await expect(handler(IPC_CHANNELS.conversationCreate)(trusted, {})).resolves.toEqual(conversation);
+      await expect(handler(IPC_CHANNELS.conversationListTimelinePage)(trusted, { conversationId: conversation.id, limit: 40 }))
+        .resolves.toMatchObject({ hasMore: false });
+      await expect(handler(IPC_CHANNELS.conversationCancelRun)(trusted, { runId })).resolves.toBeUndefined();
+      expect(cancelRun).toHaveBeenCalledExactlyOnceWith(runId, expect.any(Function));
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally {
+      replay.resolve();
+    }
+    await expect(pending).resolves.toMatchObject({ kind: "started", runId });
+    expect(runJournalCommand).toHaveBeenCalledExactlyOnceWith([conversation.id], expect.any(Function));
+    expect(sendMessage).toHaveBeenCalledOnce();
+  });
+
   it("validates scheduled task commands before calling their owner and rejects untrusted senders", async () => {
     const frame = {};
     const trusted = { sender: { mainFrame: frame }, senderFrame: frame } as IpcMainInvokeEvent;
@@ -495,6 +649,19 @@ describe("result viewed IPC notification", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("keeps the result notification pending until the awaited command commits", async () => {
+    const gate = Promise.withResolvers<void>();
+    runJournalCommand.mockImplementationOnce((_, execute) => gate.promise.then(execute));
+    const result = invoke(event, { conversationId: conversation.id });
+    expect(runJournalCommand).toHaveBeenCalledExactlyOnceWith([conversation.id], expect.any(Function));
+    expect(markViewed).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    gate.resolve();
+    await expect(result).resolves.toEqual(conversation);
+    expect(markViewed).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it.each([{ conversationId: "invalid" }, { conversationId: conversation.id, extra: true }])(
     "rejects invalid input before updating or notifying", async (input) => {
       await expect(invoke(event, input)).rejects.toThrow();
@@ -554,5 +721,139 @@ describe("result viewed IPC notification", () => {
     dispose?.(); dispose = undefined;
     expect(electron.removeHandler.mock.calls.map(([channel]) => channel)).toEqual(registered);
     expect(electron.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.managedBrowserSetBounds, expect.any(Function));
+    expect(electron.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.voicePushAudio, expect.any(Function));
+  });
+
+  it("validates local voice IPC payloads, forwards trusted audio chunks, and emits voice events", async () => {
+    let emitVoiceEvent: ((payload: unknown) => void) | undefined;
+    const pushAudio = vi.fn();
+    const saveConfiguration = vi.fn((input: VoiceConfiguration) => Promise.resolve(input));
+    const speak = vi.fn(() => Promise.resolve());
+    const cancelTts = vi.fn();
+    const importLocalModel = vi.fn(() => Promise.resolve(status));
+    const importCustomLocalModel = vi.fn(() => Promise.resolve(status));
+    const status = {
+      engineAvailable: true,
+      engineError: null,
+      models: [],
+      sessionActive: false,
+      sttLoadedModelId: null,
+      supported: true,
+      ttsLoadedModelId: null,
+      vadLoaded: false,
+    };
+    Object.assign(dependencies, {
+      voice: {
+        onEvent: (listener: (payload: unknown) => void) => {
+          emitVoiceEvent = listener;
+          return () => undefined;
+        },
+        getConfiguration: () => DEFAULT_VOICE_CONFIGURATION,
+        saveConfiguration,
+        getStatus: () => status,
+        downloadModel: vi.fn(() => Promise.resolve(status)),
+        cancelDownload: vi.fn(() => Promise.resolve(status)),
+        deleteModel: vi.fn(() => Promise.resolve(status)),
+        importLocalModel,
+        importCustomLocalModel,
+        startSession: vi.fn(() => Promise.resolve(status)),
+        stopSession: vi.fn(() => Promise.resolve(status)),
+        pushAudio,
+        flushUtterance: vi.fn(),
+        speak,
+        cancelTts,
+      },
+    });
+    dispose?.();
+    const window = { isDestroyed: () => false, on: vi.fn(), webContents: { send, isDestroyed: () => false } } as unknown as BrowserWindow;
+    electron.fromWebContents.mockReturnValue(window);
+    dispose = registerMainIpcHandlers(() => window, dependencies, { resumePendingMessages: false });
+
+    const handler = (channel: string) => electron.handle.mock.calls.filter(([name]) => name === channel).at(-1)![1];
+    expect(await handler(IPC_CHANNELS.voiceGetConfiguration)(event)).toEqual(DEFAULT_VOICE_CONFIGURATION);
+    await handler(IPC_CHANNELS.voiceSpeak)(event, { epoch: 2, sequence: 0, text: "你好" });
+    expect(speak).toHaveBeenCalledWith({ epoch: 2, sequence: 0, text: "你好" });
+    await handler(IPC_CHANNELS.voiceCancelTts)(event, { epoch: 3 });
+    expect(cancelTts).toHaveBeenCalledWith({ epoch: 3 });
+    await expect(handler(IPC_CHANNELS.voiceSpeak)(event, { epoch: 2, sequence: 0, text: "   " })).rejects.toThrow();
+    await expect(handler(IPC_CHANNELS.voiceSaveConfiguration)(event, { ...DEFAULT_VOICE_CONFIGURATION, extra: true })).rejects.toThrow();
+
+    await handler(IPC_CHANNELS.voiceImportModel)(event, { modelId: "vits-melo-tts-zh-en", sourceMode: "directory" });
+    expect(importLocalModel).toHaveBeenCalledWith("vits-melo-tts-zh-en", "D:\\Downloads");
+
+    await handler(IPC_CHANNELS.voiceImportCustomModel)(event, { engine: "auto", kind: "tts", name: "My Pack", sourceMode: "directory" });
+    expect(importCustomLocalModel).toHaveBeenCalledWith(
+      { engine: "auto", kind: "tts", name: "My Pack", sourceMode: "directory" },
+      "D:\\Downloads",
+    );
+
+    const pushAudioListener = electron.on.mock.calls.filter(([name]) => name === IPC_CHANNELS.voicePushAudio).at(-1)![1];
+    pushAudioListener(event, { pcm16Base64: "AAAA", sampleRate: 16_000 });
+    expect(pushAudio).toHaveBeenCalledWith({ pcm16Base64: "AAAA", sampleRate: 16_000 });
+
+    emitVoiceEvent?.({ timestampMs: 100, type: "vad.speech_started" });
+    expect(send).toHaveBeenCalledWith(IPC_CHANNELS.voiceEvent, { timestampMs: 100, type: "vad.speech_started" });
+  });
+
+  it("validates and dispatches immediate window theme appearance sync", async () => {
+    dispose?.();
+    const setBackgroundColor = vi.fn();
+    const setTitleBarOverlay = vi.fn();
+    const trustedWindow = {
+      isDestroyed: () => false, on: vi.fn(), setBackgroundColor, setTitleBarOverlay,
+      webContents: { send, isDestroyed: () => false },
+    } as unknown as BrowserWindow;
+    electron.fromWebContents.mockReturnValue(trustedWindow);
+    dispose = registerMainIpcHandlers(() => trustedWindow, dependencies, { resumePendingMessages: false });
+
+    const handler = (channel: string) =>
+      electron.handle.mock.calls.filter(([name]) => name === channel).at(-1)![1];
+    await handler(IPC_CHANNELS.windowSyncThemeAppearance)(event, {
+      backgroundColor: "#161618",
+      hasWallpaper: false,
+      isDark: true,
+      symbolColor: "#a1a1aa",
+      titlebarColor: "#121214",
+    });
+
+    expect(setBackgroundColor).toHaveBeenCalledWith("#161618");
+    if (process.platform === "win32") {
+      expect(setTitleBarOverlay).toHaveBeenCalledExactlyOnceWith({ color: "#00000000", symbolColor: "#a1a1aa", height: 35 });
+    }
+    await expect(
+      handler(IPC_CHANNELS.windowSyncThemeAppearance)(event, {
+        hasWallpaper: false,
+        isDark: true,
+        unexpected: 1,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("forwards conversation run event emitter to agentRuntime cancellation handlers", async () => {
+    const cancelConversation = vi.fn();
+    const cancelRun = vi.fn();
+    Object.assign(dependencies, { agentRuntime: { cancelConversation, cancelRun } });
+    dispose?.();
+    const trustedWindow = {
+      isDestroyed: () => false,
+      on: vi.fn(),
+      webContents: { send, isDestroyed: () => false },
+    } as unknown as BrowserWindow;
+    electron.fromWebContents.mockReturnValue(trustedWindow);
+    dispose = registerMainIpcHandlers(() => trustedWindow, dependencies, {
+      resumePendingMessages: false,
+    });
+
+    const cancelHandler = electron.handle.mock.calls
+      .filter(([channel]) => channel === IPC_CHANNELS.conversationCancelRun)
+      .at(-1)![1];
+    const trusted = { sender: trustedWindow.webContents } as IpcMainInvokeEvent;
+
+    await expect(cancelHandler(trusted, { conversationId: conversation.id })).resolves.toBeUndefined();
+    expect(cancelConversation).toHaveBeenCalledExactlyOnceWith(conversation.id, expect.any(Function));
+
+    const runId = "00000000-0000-4000-8000-000000000099";
+    await expect(cancelHandler(trusted, { runId })).resolves.toBeUndefined();
+    expect(cancelRun).toHaveBeenCalledExactlyOnceWith(runId, expect.any(Function));
   });
 });

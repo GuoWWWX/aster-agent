@@ -8,6 +8,8 @@ export type ToolExecutionPolicy =
   | {
       kind: "parallel";
       group: "command" | "read";
+      /** Calls with the same key cannot share a parallel window. */
+      resourceKey?: string;
     }
   | {
       kind: "serial";

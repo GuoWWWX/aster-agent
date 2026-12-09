@@ -1,11 +1,18 @@
 export { BUILTIN_WORKBENCH_EXTENSIONS } from "./builtin-extensions.js";
 export { BUILTIN_THEMES_EXTENSION } from "./builtin-themes-extension.js";
 export {
+  ConversationWidgetSlotRenderer,
   ExtensionRegistryProvider,
   useActiveThemeExtension,
+  useActivityPageExtensions,
+  useArePluginsSynced,
   useCommandExtensions,
+  useConversationWidgetExtensions,
   useExtensionRegistry,
   useFileViewerExtension,
+  useHasConversationWidgetExtensions,
+  useIsActivityPageEnabled,
+  usePluginConfig,
   useThemeExtensions,
   useToolRendererExtension,
   useWorkspaceTabExtensions,
@@ -13,13 +20,19 @@ export {
 export {
   WorkbenchExtensionRegistry,
   createDefaultExtensionRegistry,
+  hasActivityPageForSnapshot,
   listCommandsForSnapshot,
+  listConversationWidgetsForSnapshot,
   resolveFileViewerForSnapshot,
   resolveThemeForSnapshot,
   resolveToolRendererForSnapshot,
 } from "./extension-registry.js";
 export type {
+  ActivityPageExtension,
   CommandExtension,
+  ConversationWidgetContext,
+  ConversationWidgetExtension,
+  ConversationWidgetSlot,
   ExtensionDisposable,
   ExtensionSnapshot,
   FileViewerExtension,

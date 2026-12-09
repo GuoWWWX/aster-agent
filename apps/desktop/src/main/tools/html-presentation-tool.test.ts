@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { HtmlPresentationTool, resolveHtmlPresentationSource } from "./html-presentation-tool.js";
-import { ToolArgumentsError } from "../model/tool-arguments.js";
+import { ToolArgumentsError } from "@agent/core";
 import { htmlPresentationResultSchema } from "@agent/protocol";
 
 function deliveryValue(content: string) {

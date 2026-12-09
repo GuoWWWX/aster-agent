@@ -1,8 +1,8 @@
-import { safeStorage } from "electron";
 import { copyFileSync, constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { readJsonConfiguration, writeJsonDocument } from "../settings/json-configuration-file.js";
+import { readJsonConfiguration, writeJsonDocument, type SecretCipher } from "@agent/core";
+import { createElectronSafeStorageCipher } from "../security/electron-secret-cipher.js";
 
 const connectionSchema = z.object({
   providerId: z.string().uuid(),
@@ -30,7 +30,10 @@ class AuthorizationStorageError extends Error {
 }
 
 export class ChatGptPlanStore {
-  public constructor(private readonly filePath: string) {}
+  public constructor(
+    private readonly filePath: string,
+    private readonly cipher: SecretCipher = createElectronSafeStorageCipher({ rejectBasicTextOnLinux: true }),
+  ) {}
 
   public prepareSignIn(): void {
     try { this.read(); } catch (error) {
@@ -59,15 +62,22 @@ export class ChatGptPlanStore {
     this.write({ ...state, connections: [...state.connections.filter((item) => item.providerId !== record.providerId), record] });
   }
 
+  public remove(providerId: string): boolean {
+    const state = this.read();
+    const next = state.connections.filter((item) => item.providerId !== providerId);
+    if (next.length === state.connections.length) return false;
+    this.write({ ...state, connections: next });
+    return true;
+  }
+
   private read(): z.infer<typeof dataSchema> {
-    if (!safeStorage.isEncryptionAvailable()
-      || (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")) {
+    if (!this.cipher.isAvailable()) {
       throw new Error("系统安全存储不可用，无法保存 ChatGPT 授权。");
     }
     const file = readJsonConfiguration(this.filePath, fileSchema, { version: 1, encryptedData: "" });
     if (file.encryptedData !== "") {
       let plaintext: string;
-      try { plaintext = safeStorage.decryptString(Buffer.from(file.encryptedData, "base64")); }
+      try { plaintext = this.cipher.decrypt(file.encryptedData); }
       catch (error) { throw new AuthorizationStorageError(error); }
       return dataSchema.parse(JSON.parse(plaintext));
     }
@@ -80,7 +90,7 @@ export class ChatGptPlanStore {
     const value = dataSchema.parse(state);
     writeJsonDocument(this.filePath, {
       version: 1,
-      encryptedData: safeStorage.encryptString(JSON.stringify(value)).toString("base64"),
+      encryptedData: this.cipher.encrypt(JSON.stringify(value)),
     });
   }
 }

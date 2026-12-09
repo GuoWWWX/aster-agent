@@ -1,52 +1,59 @@
-import { useMemo, useState, type ReactElement } from "react";
+import { SlidingActiveIndicator } from "@agent/ui";
+import { useMemo, useRef, useState, type ReactElement } from "react";
 import type {
   AgentProfile,
   AgentTeam,
+  ConversationSummary,
   CreateTeamInstanceInput,
   TeamInstanceView,
-  TeamWorkItemView,
+  TeamNavigationWorkItem,
 } from "@agent/protocol";
-import type { AgentClient } from "../../runtime/index.js";
+import type { AgentClient } from "@agent/client";
 import { WorkbenchPanel } from "../../components/layout/panel.js";
 import { useErrorMessageToast } from "../../shared/ui/use-error-message-toast.js";
-import { isRootUserConversation } from "./conversation-mode.js";
+import { isRootUserConversation } from "./sessions/conversation-mode.js";
 import {
   getTeamInstanceNavigatorGroups,
   groupSideConversationsByParent,
   type ProjectSession,
   type TeamInstanceNavigatorGroup,
-} from "./project-session-model.js";
-import type { ProjectTreeController } from "./use-project-tree.js";
-import { useNavigatorExpansion } from "./use-navigator-expansion.js";
-import { useProjectNavigatorDnd } from "./use-project-navigator-dnd.js";
-import { useProjectNavigatorActions } from "./use-project-navigator-actions.js";
-import { NavigatorEmpty } from "./navigator-empty.js";
+} from "./sessions/project-session-model.js";
+import type { ProjectTreeController } from "./tree/use-project-tree.js";
+import { useNavigatorExpansion } from "./navigator/use-navigator-expansion.js";
+import { useProjectNavigatorDnd } from "./navigator/use-project-navigator-dnd.js";
+import { useProjectNavigatorActions } from "./navigator/use-project-navigator-actions.js";
+import { NavigatorEmpty } from "./navigator/navigator-empty.js";
 import {
+  filterVisibleAllConversations,
   filterVisiblePinnedSessions,
   filterVisibleProjects,
   filterVisibleTeamGroups,
-  filterVisibleTemporarySessions,
   teamGroupMatchesQuery,
-} from "./navigator-model.js";
+} from "./navigator/navigator-model.js";
 import type {
   NavigatorSortOption,
   ProjectNavigatorLocateRequest,
-} from "./navigator-types.js";
-import { ProjectNavigatorDialogs } from "./project-navigator-dialogs.js";
+} from "./navigator/navigator-types.js";
+import { ProjectNavigatorAllConversationsSection } from "./navigator/project-navigator-all-conversations.js";
+import { ProjectNavigatorDialogs } from "./navigator/project-navigator-dialogs.js";
 import {
   ProjectNavigatorPinnedSection,
   ProjectNavigatorProjectsSection,
   ProjectNavigatorTeamsSection,
-  ProjectNavigatorTemporarySection,
-} from "./project-navigator-section.js";
-import { ProjectNavigatorToolbar } from "./project-navigator-toolbar.js";
+} from "./navigator/project-navigator-section.js";
+import { ProjectNavigatorToolbar } from "./navigator/project-navigator-toolbar.js";
+import { ProjectNavigatorCompanionsSection } from "../companions/project-navigator-companions-section.js";
+import { useCompanionsStore } from "../companions/use-companions-store.js";
 import "./project-navigator.css";
 
-export type { ProjectNavigatorLocateRequest } from "./navigator-types.js";
+export type { ProjectNavigatorLocateRequest } from "./navigator/navigator-types.js";
 
 type ProjectNavigatorProps = {
   agentClient?: AgentClient | undefined;
   onOpenGlobalSearch?: () => void;
+  canSplitDown?: boolean;
+  canSplitRight?: boolean;
+  onOpenSessionInSplit?: (sessionId: string, direction: "right" | "bottom") => void;
   activeSessionId: string | null;
   activeSideSessionId?: string | null;
   agents: AgentProfile[];
@@ -57,12 +64,13 @@ type ProjectNavigatorProps = {
   sessions: ProjectSession[];
   teamInstances: TeamInstanceView[];
   teams: AgentTeam[];
-  teamWorkItems: TeamWorkItemView[];
+  teamWorkItems: TeamNavigationWorkItem[];
   tree: ProjectTreeController;
   onClearOperationError: () => void;
   onCopyText: (text: string) => Promise<void>;
   onOpenProjectDirectory?: (projectId: string) => Promise<void>;
   onCreateProjectSession: (projectId: string) => void;
+  onCreateSideSession?: ((parentSessionId: string) => Promise<void> | void) | undefined;
   onCreateTemporarySession: () => void;
   onDeleteSession: (sessionId: string) => Promise<boolean>;
   onCreateTeamInstance: (input: CreateTeamInstanceInput) => Promise<boolean>;
@@ -84,6 +92,7 @@ type ProjectNavigatorProps = {
   onSetSessionProject: (sessionId: string, projectId: string | null) => Promise<boolean>;
   onReorderTeamInstances: (teamInstanceIds: string[]) => Promise<boolean>;
   onSelectSession: (sessionId: string) => void;
+  onUpsertSession?: ((conversation: ConversationSummary) => void) | undefined;
   onSelectSideSession?: (session: ProjectSession) => void;
   onKeepSession?: (sessionId: string) => void;
   onSetSessionArchived: (sessionId: string, archived: boolean) => Promise<boolean>;
@@ -97,6 +106,9 @@ type ProjectNavigatorProps = {
 export function ProjectNavigator({
   agentClient,
   onOpenGlobalSearch,
+  canSplitDown,
+  canSplitRight,
+  onOpenSessionInSplit,
   activeSessionId,
   activeSideSessionId = null,
   agents,
@@ -113,6 +125,7 @@ export function ProjectNavigator({
   onCopyText,
   onOpenProjectDirectory,
   onCreateProjectSession,
+  onCreateSideSession,
   onCreateTeamInstance,
   onCreateTemporarySession,
   onDeleteTeamInstance,
@@ -126,6 +139,7 @@ export function ProjectNavigator({
   onSetSessionProject,
   onReorderTeamInstances,
   onSelectSession,
+  onUpsertSession,
   onSelectSideSession,
   onKeepSession,
   onSetSessionArchived,
@@ -141,7 +155,7 @@ export function ProjectNavigator({
     isProjectsGroupExpanded,
     isTeamsGroupExpanded,
     isPinnedGroupExpanded,
-    isTemporaryGroupExpanded,
+    isAllConversationsGroupExpanded,
     isProjectExpanded,
     toggleProjectExpansion,
     toggleSessionExpansion,
@@ -154,6 +168,7 @@ export function ProjectNavigator({
   const [query, setQuery] = useState("");
   const [sortOption, setSortOption] = useState<NavigatorSortOption>("custom");
   const normalizedQuery = query.trim().toLocaleLowerCase();
+  const bodyContentRef = useRef<HTMLDivElement>(null);
 
   const dnd = useProjectNavigatorDnd({
     normalizedQuery,
@@ -248,9 +263,19 @@ export function ProjectNavigator({
     () => filterVisiblePinnedSessions(sessions, normalizedQuery, sortOption, sideConversationsByParent),
     [normalizedQuery, sessions, sideConversationsByParent, sortOption],
   );
-  const visibleTemporarySessions = useMemo(
-    () => filterVisibleTemporarySessions(sessions, normalizedQuery, sortOption, sideConversationsByParent),
-    [normalizedQuery, sessions, sideConversationsByParent, sortOption],
+  const companions = useCompanionsStore((state) => state.companions);
+  const companionConversationIds = useMemo(
+    () => new Set(companions.map((c) => c.conversationId).filter((id): id is string => id !== null)),
+    [companions],
+  );
+  const sessionsById = useMemo(
+    () => new Map(sessions.map((session) => [session.id, session])),
+    [sessions],
+  );
+  const visibleAllConversations = useMemo(
+    () => filterVisibleAllConversations(sessions, normalizedQuery, sideConversationsByParent)
+      .filter((session) => !companionConversationIds.has(session.id)),
+    [companionConversationIds, normalizedQuery, sessions, sideConversationsByParent],
   );
   const visibleProjects = useMemo(
     () => filterVisibleProjects(
@@ -276,14 +301,38 @@ export function ProjectNavigator({
   const hasPinnedGroup = visiblePinnedSessions.length > 0;
   const hasProjectsGroup = visibleProjects.length > 0;
   const hasTeamsGroup = visibleTeamGroups.length > 0 || normalizedQuery.length === 0;
-  const hasTemporaryGroup = visibleTemporarySessions.length > 0;
+  const hasAllConversationsGroup = visibleAllConversations.length > 0;
   const allNavigatorGroupsCollapsed =
     (!hasProjectsGroup || !isProjectsGroupExpanded)
     && (!hasTeamsGroup || !isTeamsGroupExpanded)
     && (!hasPinnedGroup || !isPinnedGroupExpanded)
-    && (!hasTemporaryGroup || !isTemporaryGroupExpanded);
+    && (!hasAllConversationsGroup || !isAllConversationsGroupExpanded);
   const hasExpandableNavigatorGroups =
-    hasProjectsGroup || hasTeamsGroup || hasPinnedGroup || hasTemporaryGroup;
+    hasProjectsGroup || hasTeamsGroup || hasPinnedGroup || hasAllConversationsGroup;
+
+  const primaryVisibleSessionIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (isPinnedGroupExpanded) {
+      for (const session of visiblePinnedSessions) ids.add(session.id);
+    }
+    if (isProjectsGroupExpanded) {
+      for (const project of visibleProjects) {
+        if (!isProjectExpanded(project.id)) continue;
+        const list = sessionsByProjectId.get(project.id) ?? [];
+        for (const session of list) {
+          if (!session.isPinned) ids.add(session.id);
+        }
+      }
+    }
+    return ids;
+  }, [
+    isPinnedGroupExpanded,
+    isProjectExpanded,
+    isProjectsGroupExpanded,
+    sessionsByProjectId,
+    visiblePinnedSessions,
+    visibleProjects,
+  ]);
 
   const sharedRowProps = {
     agentClient,
@@ -314,6 +363,15 @@ export function ProjectNavigator({
     },
     "navigator",
   );
+
+  const projectLayoutSignature = visibleProjects
+    .map(
+      (project) =>
+        `${project.id}:${isProjectExpanded(project.id) ? "1" : "0"}:${projectSessionLimits[project.id] ?? 0}`,
+    )
+    .join(",");
+  const expandedSessionIdsKey = [...expandedSessionIds].sort().join(",");
+  const expandedTeamIdsKey = [...expandedTeamIds].sort().join(",");
 
   return (
     <WorkbenchPanel
@@ -351,72 +409,93 @@ export function ProjectNavigator({
           <NavigatorEmpty label="正在读取项目…" loading />
         ) : (
           <>
-            <ProjectNavigatorPinnedSection
-              {...sharedRowProps}
-              expanded={isPinnedGroupExpanded}
-              hasProjects={visibleProjects.length > 0}
-              sessions={visiblePinnedSessions}
-              onToggleGroup={() => toggleGroup("pinned")}
+            <SlidingActiveIndicator
+              activeKey={activeSessionId}
+              className="project-navigator__active-indicator"
+              containerRef={bodyRef}
+              contentRef={bodyContentRef}
+              layoutKey={`${normalizedQuery}:${sortOption}:${companions.length}:${sessions.length}:${visibleProjects.length}:${visibleAllConversations.length}:${isPinnedGroupExpanded}:${isProjectsGroupExpanded}:${isTeamsGroupExpanded}:${isAllConversationsGroupExpanded}:${projectLayoutSignature}:${expandedSessionIdsKey}:${expandedTeamIdsKey}:${primaryVisibleSessionIds.size}`}
+              targetSelector='.project-navigator__session:not([data-side-conversation="true"]):not([data-duplicate-active="true"])[data-active="true"], .project-navigator__session[data-side-conversation="true"][data-main-active="true"], .project-navigator__team-member[data-active="true"]'
             />
-            <ProjectNavigatorProjectsSection
-              {...sharedRowProps}
-              allProjects={tree.projects}
-              canAddProjects={tree.canAddProjects}
-              conversationTeamGroupsBySourceId={conversationTeamGroupsBySourceId}
-              expanded={isProjectsGroupExpanded}
-              expandedTeamIds={expandedTeamIds}
-              hasOtherVisibleItems={
-                visiblePinnedSessions.length > 0
-                || visibleTeamGroups.length > 0
-                || visibleTemporarySessions.length > 0
-              }
-              isAddingProject={tree.isAddingProject}
-              isCreatingSession={isCreatingSession}
-              isProjectExpanded={isProjectExpanded}
-              projectSessionLimits={projectSessionLimits}
-              projectTeamGroupsByProjectId={projectTeamGroupsByProjectId}
-              sessionsByProjectId={sessionsByProjectId}
-              sortOption={sortOption}
-              visibleProjects={visibleProjects}
-              onAddProject={() => void tree.addProject()}
-              onCreateProjectSession={onCreateProjectSession}
-              onCreateTeam={actions.openCreateTeamDialog}
-              onOpenProjectActionsMenu={actions.openProjectActionsMenu}
-              onOpenTeamMember={onOpenTeamMember}
-              onSetTeamInstanceArchived={onSetTeamInstanceArchived}
-              onShowMoreProjectSessions={showMoreProjectSessions}
-              onToggleGroup={() => toggleGroup("projects")}
-              onToggleProjectExpansion={toggleProjectExpansion}
-              onToggleTeamExpansion={toggleTeamExpansion}
-            />
-            <ProjectNavigatorTeamsSection
-              activeSessionId={activeSessionId}
-              agentClient={agentClient}
-              dnd={dnd}
-              expanded={isTeamsGroupExpanded}
-              expandedTeamIds={expandedTeamIds}
-              normalizedQuery={normalizedQuery}
-              projectNamesById={projectNamesById}
-              teams={teams}
-              visibleTeamGroups={visibleTeamGroups}
-              onCreateTeam={() => actions.openCreateTeamDialog("global", null, null)}
-              onOpenContextMenu={actions.openContextMenu}
-              onOpenTeamMember={onOpenTeamMember}
-              onSetTeamInstanceArchived={onSetTeamInstanceArchived}
-              onToggleGroup={() => toggleGroup("teams")}
-              onToggleTeamExpansion={toggleTeamExpansion}
-            />
-            <ProjectNavigatorTemporarySection
-              {...sharedRowProps}
-              expanded={isTemporaryGroupExpanded}
-              hasSeparatedHeader={
-                visibleProjects.length > 0 || visibleTeamGroups.length > 0
-              }
-              isCreatingSession={isCreatingSession}
-              sessions={visibleTemporarySessions}
-              onCreateTemporarySession={onCreateTemporarySession}
-              onToggleGroup={() => toggleGroup("temporary")}
-            />
+            <div className="project-navigator__body-content" ref={bodyContentRef}>
+              <ProjectNavigatorCompanionsSection
+                activeSessionId={activeSessionId}
+                agentClient={agentClient}
+                normalizedQuery={normalizedQuery}
+                projects={tree.projects}
+                sessionsById={sessionsById}
+                onSelectSession={onSelectSession}
+                onUpsertSession={onUpsertSession}
+              />
+              <ProjectNavigatorPinnedSection
+                {...sharedRowProps}
+                expanded={isPinnedGroupExpanded}
+                hasProjects={visibleProjects.length > 0}
+                sessions={visiblePinnedSessions}
+                onToggleGroup={() => toggleGroup("pinned")}
+              />
+              <ProjectNavigatorProjectsSection
+                {...sharedRowProps}
+                allProjects={tree.projects}
+                canAddProjects={tree.canAddProjects}
+                conversationTeamGroupsBySourceId={conversationTeamGroupsBySourceId}
+                expanded={isProjectsGroupExpanded}
+                expandedTeamIds={expandedTeamIds}
+                hasOtherVisibleItems={
+                  visiblePinnedSessions.length > 0
+                  || visibleTeamGroups.length > 0
+                  || visibleAllConversations.length > 0
+                }
+                isAddingProject={tree.isAddingProject}
+                isCreatingSession={isCreatingSession}
+                isProjectExpanded={isProjectExpanded}
+                projectSessionLimits={projectSessionLimits}
+                projectTeamGroupsByProjectId={projectTeamGroupsByProjectId}
+                sessionsByProjectId={sessionsByProjectId}
+                sortOption={sortOption}
+                visibleProjects={visibleProjects}
+                onAddProject={() => void tree.addProject()}
+                onCreateProjectSession={onCreateProjectSession}
+                onCreateTeam={actions.openCreateTeamDialog}
+                onOpenProjectActionsMenu={actions.openProjectActionsMenu}
+                onOpenTeamMember={onOpenTeamMember}
+                onSetTeamInstanceArchived={onSetTeamInstanceArchived}
+                onShowMoreProjectSessions={showMoreProjectSessions}
+                onToggleGroup={() => toggleGroup("projects")}
+                onToggleProjectExpansion={toggleProjectExpansion}
+                onToggleTeamExpansion={toggleTeamExpansion}
+              />
+              <ProjectNavigatorTeamsSection
+                activeSessionId={activeSessionId}
+                agentClient={agentClient}
+                dnd={dnd}
+                expanded={isTeamsGroupExpanded}
+                expandedTeamIds={expandedTeamIds}
+                normalizedQuery={normalizedQuery}
+                projectNamesById={projectNamesById}
+                teams={teams}
+                visibleTeamGroups={visibleTeamGroups}
+                onCreateTeam={() => actions.openCreateTeamDialog("global", null, null)}
+                onOpenContextMenu={actions.openContextMenu}
+                onOpenTeamMember={onOpenTeamMember}
+                onSetTeamInstanceArchived={onSetTeamInstanceArchived}
+                onToggleGroup={() => toggleGroup("teams")}
+                onToggleTeamExpansion={toggleTeamExpansion}
+              />
+              <ProjectNavigatorAllConversationsSection
+                {...sharedRowProps}
+                expanded={isAllConversationsGroupExpanded}
+                hasSeparatedHeader={
+                  visibleProjects.length > 0 || visibleTeamGroups.length > 0
+                }
+                isCreatingSession={isCreatingSession}
+                primaryVisibleSessionIds={primaryVisibleSessionIds}
+                scrollContainerRef={bodyRef}
+                sessions={visibleAllConversations}
+                onCreateTemporarySession={onCreateTemporarySession}
+                onToggleGroup={() => toggleGroup("all")}
+              />
+            </div>
           </>
         )}
       </div>
@@ -424,6 +503,11 @@ export function ProjectNavigator({
       <ProjectNavigatorDialogs
         actions={actions}
         canOpenDirectory={onOpenProjectDirectory !== undefined}
+        canSplitDown={canSplitDown}
+        canSplitRight={canSplitRight}
+        isCreatingSession={isCreatingSession}
+        onCreateSideSession={onCreateSideSession}
+        onOpenSessionInSplit={onOpenSessionInSplit}
         projects={tree.projects}
         teams={teams}
       />

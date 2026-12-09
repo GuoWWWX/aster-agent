@@ -2,11 +2,11 @@
 
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { TeamCollaborationProjection } from "@agent/protocol";
+import type { ConversationRunEvent, TeamCollaborationProjection } from "@agent/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@agent/ui";
-import type { AgentClient } from "../../../runtime/agent-client.js";
+import type { AgentClient } from "@agent/client";
 import {
   applyCollaborationAssistantDelta,
   CollaborationGraph,
@@ -480,6 +480,289 @@ describe("CollaborationGraph", () => {
     }, projection.workItemId);
 
     expect(updated).toBe(projection);
+  });
+
+  it("renders status chip without delivery summary footer or team lead top accent bar in conversation variant", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    act(() => root?.render(
+      <TooltipProvider>
+        <CollaborationGraph
+          projection={{
+            ...projectionFixture(),
+            isLive: false,
+            resultSummary: "团队已完成架构调研与重构方案汇总，全部验证通过。",
+            workItemStatus: "waiting_user",
+          }}
+          variant="conversation"
+        />
+      </TooltipProvider>,
+    ));
+
+    expect(container.querySelector("section")?.className).toContain("shrink-0");
+    expect(container.textContent).toContain("已完成");
+    expect(container.querySelector('[data-collaboration-result-summary="true"]')).toBeNull();
+    expect(container.textContent).not.toContain("团队交付汇总");
+    expect(container.querySelector('g[data-agent-node="lead"] rect[height="2.5"]')).toBeNull();
+  });
+
+  it("ignores stale projection responses and picks up final node output after run.finished follow-up refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      const container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      const base = projectionFixture();
+      let resolveStale!: (value: TeamCollaborationProjection) => void;
+      const stalePromise = new Promise<TeamCollaborationProjection>((resolve) => {
+        resolveStale = resolve;
+      });
+      const responses: Array<Promise<TeamCollaborationProjection>> = [
+        Promise.resolve({ ...base, isLive: true, workItemStatus: "running" }),
+        stalePromise,
+        Promise.resolve({
+          ...base,
+          isLive: false,
+          resultSummary: null,
+          workItemStatus: "running",
+        }),
+        Promise.resolve({
+          ...base,
+          isLive: false,
+          nodes: base.nodes.map((node, index) => (
+            index === 0 ? { ...node, latestOutput: "延迟落盘的最终结论", runStatus: "completed" } : node
+          )),
+          workItemStatus: "waiting_user",
+        }),
+      ];
+      const listeners = new Set<(event: ConversationRunEvent) => void>();
+      const agentClient = {
+        getTeamCollaborationProjection: vi.fn(() => responses.shift() ?? Promise.resolve(base)),
+        onConversationRunEvent: vi.fn((callback: (event: ConversationRunEvent) => void) => {
+          listeners.add(callback);
+          return () => {
+            listeners.delete(callback);
+          };
+        }),
+      } as unknown as AgentClient;
+
+      await act(async () => {
+        renderGraph(
+          <CollaborationProjectionGraph
+            agentClient={agentClient}
+            variant="conversation"
+            workItemId={base.workItemId}
+          />,
+        );
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        const updatedEvent: ConversationRunEvent = {
+          type: "conversation.updated",
+          conversation: {
+            activeRunId: null,
+            activeSubagentCount: 0,
+            agentId: "team-lead",
+            archivedAt: null,
+            avatarIcon: null,
+            createdAt: "2026-12-06T18:09:52.000Z",
+            hasUnreadResult: false,
+            id: "00000000-0000-4000-8000-000000000201",
+            isArchived: false,
+            isPinned: false,
+            lastRunStatus: "completed",
+            modelSelection: null,
+            parentConversationId: null,
+            projectId: null,
+            subagentTaskStatus: null,
+            teamId: "default-team",
+            teamWorkItemId: base.workItemId,
+            threadKind: "team_lead",
+            title: "Team Lead",
+            updatedAt: "2026-12-06T18:13:14.712Z",
+            workspaceRootPath: null,
+          },
+        };
+        for (const listener of listeners) listener(updatedEvent);
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        const finishedEvent: ConversationRunEvent = {
+          agentError: null,
+          conversationId: "00000000-0000-4000-8000-000000000201",
+          error: null,
+          runId: "00000000-0000-4000-8000-000000000299",
+          status: "completed",
+          type: "run.finished",
+        };
+        for (const listener of listeners) listener(finishedEvent);
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(180);
+      });
+
+      expect(container.textContent).toContain("延迟落盘的最终结论");
+      expect(container.textContent).toContain("已完成");
+
+      await act(async () => {
+        resolveStale({ ...base, isLive: true, resultSummary: null, workItemStatus: "running" });
+        await Promise.resolve();
+      });
+
+      expect(container.textContent).toContain("延迟落盘的最终结论");
+      expect(container.textContent).toContain("已完成");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("toggles the in-board inspector from the header summary pill and displays plan, routes, and member outputs", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => renderGraph(
+      <CollaborationGraph projection={projectionFixture()} variant="conversation" />,
+    ));
+
+    expect(container.querySelector('[data-collaboration-inspector="true"]')).toBeNull();
+    const toggle = container.querySelector<HTMLButtonElement>('[data-collaboration-details-toggle="true"]');
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => toggle?.click());
+    const inspector = container.querySelector<HTMLElement>('[data-collaboration-inspector="true"]');
+    expect(inspector).not.toBeNull();
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(inspector?.textContent).toContain("协作测试");
+    expect(inspector?.textContent).toContain("实现");
+
+    const membersTab = [...(inspector?.querySelectorAll<HTMLButtonElement>('button[role="tab"]') ?? [])]
+      .find((tab) => tab.textContent?.includes("成员输出"));
+    act(() => membersTab?.click());
+    expect(inspector?.textContent).toContain("正在检查代码细节");
+
+    act(() => toggle?.click());
+    expect(container.querySelector('[data-collaboration-inspector="true"]')).toBeNull();
+  });
+
+  it("opens route inspection with live agent_message previews when clicking an edge hit-target", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const projection = projectionFixture();
+    const agentClient = {
+      listConversationTimelinePage: vi.fn().mockResolvedValue({
+        hasMore: false,
+        items: [{
+          content: "历史遗留任务的旧委派消息",
+          conversationId: "00000000-0000-4000-8000-000000000202",
+          createdAt: "2026-08-31T04:04:37.000Z",
+          id: "00000000-0000-4000-8000-000000000221",
+          kind: "agent_message",
+          messageType: "message",
+          readAt: "2026-08-31T04:04:38.000Z",
+          replyInstruction: null,
+          runId: "00000000-0000-4000-8000-000000000209",
+          senderConversationId: "00000000-0000-4000-8000-000000000201",
+          senderTitle: "Team Lead",
+          status: "read",
+          taskId: null,
+        }, {
+          content: "请补充边界测试并回传结果",
+          conversationId: "00000000-0000-4000-8000-000000000202",
+          createdAt: "2026-08-31T08:01:30.000Z",
+          id: "00000000-0000-4000-8000-000000000222",
+          kind: "agent_message",
+          messageType: "message",
+          readAt: "2026-08-31T08:01:31.000Z",
+          replyInstruction: null,
+          runId: "00000000-0000-4000-8000-000000000210",
+          senderConversationId: "00000000-0000-4000-8000-000000000201",
+          senderTitle: "Team Lead",
+          status: "read",
+          taskId: null,
+        }],
+        nextAfterSequence: null,
+        nextBeforeSequence: null,
+      }),
+    } as unknown as AgentClient;
+
+    act(() => renderGraph(
+      <CollaborationGraph
+        agentClient={agentClient}
+        projection={projection}
+        variant="conversation"
+      />,
+    ));
+
+    const edgeHit = container.querySelector<SVGPathElement>('[data-agent-edge="route"]');
+    expect(edgeHit).not.toBeNull();
+    await act(async () => {
+      edgeHit?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const inspector = container.querySelector('[data-collaboration-inspector="true"]');
+    expect(inspector?.textContent).toContain("最近通信记录（1）");
+    expect(inspector?.textContent).toContain("请补充边界测试并回传结果");
+    expect(inspector?.textContent).not.toContain("历史遗留任务的旧委派消息");
+  });
+
+  it("adjusts zoom via the floating canvas zoom controls", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => renderGraph(
+      <CollaborationGraph projection={projectionFixture()} variant="conversation" />,
+    ));
+
+    const canvas = container.querySelector<HTMLElement>("[data-collaboration-canvas]");
+    expect(canvas?.getAttribute("data-zoom")).toBe("1.00");
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="放大画布"]')?.click();
+    });
+    expect(canvas?.getAttribute("data-zoom")).toBe("1.10");
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="缩小画布"]')?.click();
+    });
+    expect(canvas?.getAttribute("data-zoom")).toBe("1.00");
+  });
+
+  it("opens a fullscreen lightbox dialog with expanded graph and side inspector", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => renderGraph(
+      <CollaborationGraph
+        projection={{
+          ...projectionFixture(),
+          isLive: false,
+          resultSummary: "**审查结论：**所有测试通过。",
+          workItemStatus: "waiting_user",
+        }}
+        variant="conversation"
+      />,
+    ));
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="放大查看协作画板"]')?.click();
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector('[data-variant="full"]')).not.toBeNull();
+    expect(dialog?.querySelector('[data-variant="full"] header')).toBeNull();
+    expect(dialog?.querySelector('[data-canvas-controls="true"] button[aria-label="定位并适配协作图"]')).not.toBeNull();
+    expect(dialog?.querySelector('[data-collaboration-inspector="true"]')).not.toBeNull();
+    expect(dialog?.textContent).not.toContain("交付汇总");
   });
 });
 

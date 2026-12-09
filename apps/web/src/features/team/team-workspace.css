@@ -176,14 +176,15 @@
   cursor: pointer;
 }
 
-.team-view-switcher button:hover {
+.team-view-switcher button:hover:not([aria-selected="true"]) {
   background: var(--app-hover);
   color: var(--app-foreground);
 }
 
 .team-view-switcher button[aria-selected="true"] {
-  background: var(--app-selection);
+  background: var(--app-selection-surface);
   color: var(--app-selection-foreground);
+  box-shadow: inset 0 0 0 1px var(--app-selection-surface-border), var(--app-selection-shadow);
   font-weight: 700;
 }
 
@@ -256,7 +257,11 @@
   height: 100%;
   min-height: 0;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 5px;
+  gap: 8px;
+}
+
+.team-workitem-board[data-compact="true"] {
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .team-workitem-board__card-main:focus-visible {
@@ -279,11 +284,17 @@
   display: grid;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: 36px minmax(0, 1fr) 34px;
+  grid-template-rows: 36px minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
+  border-radius: var(--app-radius-large);
   background: var(--app-panel);
+  box-shadow: var(--app-shadow-card);
+}
+
+.team-workitem-board__card[data-selected="true"] .team-workitem-board__card-main {
+  border-color: var(--app-accent);
+  background: var(--app-selection);
 }
 
 .team-workitem-board__column > header {
@@ -493,14 +504,15 @@
   cursor: pointer;
 }
 
-.team-inbox-filters button:hover {
+.team-inbox-filters button:hover:not([aria-selected="true"]) {
   background: var(--app-hover);
   color: var(--app-foreground);
 }
 
 .team-inbox-filters button[aria-selected="true"] {
-  background: var(--app-selection);
+  background: var(--app-selection-surface);
   color: var(--app-selection-foreground);
+  box-shadow: inset 0 0 0 1px var(--app-selection-surface-border), var(--app-selection-shadow);
   font-weight: 700;
 }
 
@@ -523,13 +535,14 @@
   padding: 10px 9px 10px 7px;
 }
 
-.team-workitem-row:hover {
+.team-workitem-row:hover:not([aria-selected="true"]) {
   background: var(--app-hover);
 }
 
 .team-workitem-row[aria-selected="true"] {
-  background: var(--app-selection);
+  background: var(--app-selection-surface);
   color: var(--app-selection-foreground);
+  box-shadow: inset 0 0 0 1px var(--app-selection-surface-border), var(--app-selection-shadow);
 }
 
 .team-workitem-row__status {
@@ -694,6 +707,9 @@
 
 .team-inbox-composer textarea {
   min-width: 0;
+  min-height: 44px;
+  max-height: min(260px, 34dvh);
+  overflow-y: auto;
   flex: 1;
   resize: none;
   border: 1px solid var(--app-border);

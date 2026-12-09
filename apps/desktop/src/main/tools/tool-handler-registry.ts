@@ -1,4 +1,4 @@
-import type { ModelToolDefinition } from "../model/model-contracts.js";
+import type { ModelToolDefinition } from "@agent/core";
 import type { ToolExecution } from "./project-tool-registry.js";
 import type { ToolExecutionPolicy } from "./tool-execution-policy.js";
 

@@ -60,6 +60,11 @@ async function fixture(): Promise<{
 describe("SkillRuntime", () => {
   it.each([
     ["browser_control", "open", "browser-use"],
+    ["local_browser_control", "open", "local-browser-cdp"],
+    ["local_browser_control", "observe", "local-browser-cdp"],
+    ["local_browser_control", "status", null],
+    ["local_browser_control", "list", null],
+    ["local_browser_control", "close_tabs", null],
     ["computer_use", "start", "computer-use"],
     ["computer_use", "click", "computer-use"],
     ["generate_images", "", "imagegen"],
@@ -68,6 +73,8 @@ describe("SkillRuntime", () => {
     ["computer_use", "stop", null],
     ["computer_use", "status", null],
     ["computer_use", "list", null],
+    ["computer_use", "displays", null],
+    ["computer_use", "clear_annotations", null],
     ["run_command", "", null],
   ])("applies the common prerequisite to %s/%s", (tool, action, skill) => {
     expect(requiredSkillForTool(tool, JSON.stringify({ action }))).toBe(skill);

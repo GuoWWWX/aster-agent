@@ -1,4 +1,4 @@
-import type { ProjectRegistry } from "../projects/project-registry.js";
+import type { ProjectRegistry } from "@agent/core";
 import {
   AgentDatabase,
   type ConversationDeletionTask,
@@ -16,6 +16,10 @@ export type ConversationDeletionCheckpointStore = {
 };
 
 export type ConversationDeletionThreadLogStore = {
+  deleteConversations(conversationIds: readonly string[]): Promise<void>;
+};
+
+export type ConversationDeletionToolOutputStore = {
   deleteConversations(conversationIds: readonly string[]): Promise<void>;
 };
 
@@ -37,6 +41,7 @@ export class ConversationDeletionService {
     private readonly projects: Pick<ProjectRegistry, "unmountConversationWorkspace">,
     private readonly checkpoints: ConversationDeletionCheckpointStore | null = null,
     private readonly threadLogs: ConversationDeletionThreadLogStore | null = null,
+    private readonly toolOutputs: ConversationDeletionToolOutputStore | null = null,
   ) {}
 
   public async requestDeletion(conversationId: string): Promise<ConversationDeletionOutcome> {
@@ -99,6 +104,9 @@ export class ConversationDeletionService {
         await this.checkpoints.deleteThreads(
           this.database.listRunIdsForConversations(task.conversationIds),
         );
+      }
+      if (this.toolOutputs !== null) {
+        await this.toolOutputs.deleteConversations(task.conversationIds);
       }
       if (this.threadLogs !== null) {
         await this.threadLogs.deleteConversations(task.conversationIds);

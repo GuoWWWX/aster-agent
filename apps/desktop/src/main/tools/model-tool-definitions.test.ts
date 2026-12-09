@@ -4,11 +4,11 @@ import { z } from "zod";
 import { AgentCommunicationTool } from "../agent/agent-communication-tool.js";
 import { SubagentTool } from "../agent/subagent-tool.js";
 import { QuickCoordinationTool } from "../agent/quick-coordination-tool.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters } from "../model/tool-arguments.js";
+import type { ModelToolDefinition } from "@agent/core";
+import { modelToolParameters } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { TaskListTool } from "../tasks/task-list-tool.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "./project-tool-registry.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {

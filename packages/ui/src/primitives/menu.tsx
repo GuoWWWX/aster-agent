@@ -12,6 +12,7 @@ export function Menu(props: MenuPrimitive.Root.Props): ReactElement {
 
 export const MenuTrigger = MenuPrimitive.Trigger;
 export const MenuRadioGroup = MenuPrimitive.RadioGroup;
+export const MenuSubmenu = MenuPrimitive.SubmenuRoot;
 
 export function MenuSeparator({
   className,
@@ -22,12 +23,13 @@ export function MenuSeparator({
 
 type MenuContentProps = Pick<
   MenuPrimitive.Positioner.Props,
-  "align" | "anchor" | "collisionPadding" | "side" | "sideOffset"
+  "align" | "alignOffset" | "anchor" | "collisionPadding" | "side" | "sideOffset"
 > &
   Omit<MenuPrimitive.Popup.Props, "className"> & { className?: string | undefined };
 
 export function MenuContent({
   align = "start",
+  alignOffset,
   anchor,
   collisionPadding = 8,
   side = "bottom",
@@ -41,6 +43,7 @@ export function MenuContent({
     <MenuPrimitive.Portal container={container}>
       <MenuPrimitive.Positioner
         align={align}
+        alignOffset={alignOffset}
         anchor={anchor}
         style={{ zIndex }}
         collisionPadding={collisionPadding}
@@ -62,8 +65,13 @@ export function MenuContent({
   );
 }
 
-const menuItemBase =
-  "flex min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-[6px] px-2.5 py-1 text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] outline-none transition-colors duration-100 data-[highlighted]:bg-[var(--app-hover)] data-[disabled]:pointer-events-none data-[disabled]:opacity-45 [&_svg]:shrink-0";
+const menuItemLayoutBase =
+  "flex min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-[6px] px-2.5 py-1 text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-45 [&_svg]:shrink-0";
+
+const menuItemBase = cn(
+  menuItemLayoutBase,
+  "transition-colors duration-100 data-[highlighted]:bg-[var(--app-hover)]",
+);
 
 export function MenuItem({
   className,
@@ -91,7 +99,18 @@ export function MenuRadioItem({
   className,
   ...props
 }: Omit<MenuPrimitive.RadioItem.Props, "className"> & { className?: string | undefined }): ReactElement {
-  return <MenuPrimitive.RadioItem className={cn(menuItemBase, className)} nativeButton render={<button type="button" />} {...props} />;
+  return (
+    <MenuPrimitive.RadioItem
+      className={cn(
+        menuItemLayoutBase,
+        "transition-[background-color,color,box-shadow] duration-100 data-[highlighted]:not-data-[checked]:bg-[var(--app-hover)] data-[checked]:bg-[var(--app-selection-surface,var(--app-selection))] data-[checked]:font-medium data-[checked]:text-[var(--app-selection-foreground,var(--app-foreground))] data-[checked]:shadow-[var(--app-selection-shadow,var(--app-shadow-control))] data-[checked]:ring-1 data-[checked]:ring-inset data-[checked]:ring-[var(--app-selection-surface-border,var(--app-selection-border))]",
+        className,
+      )}
+      nativeButton
+      render={<button type="button" />}
+      {...props}
+    />
+  );
 }
 
 export function MenuCheckboxItem({
@@ -99,6 +118,20 @@ export function MenuCheckboxItem({
   ...props
 }: Omit<MenuPrimitive.CheckboxItem.Props, "className"> & { className?: string | undefined }): ReactElement {
   return <MenuPrimitive.CheckboxItem className={cn(menuItemBase, className)} nativeButton render={<button type="button" />} {...props} />;
+}
+
+export function MenuSubmenuTrigger({
+  className,
+  ...props
+}: Omit<MenuPrimitive.SubmenuTrigger.Props, "className"> & { className?: string | undefined }): ReactElement {
+  return (
+    <MenuPrimitive.SubmenuTrigger
+      className={cn(menuItemBase, "data-[popup-open]:bg-[var(--app-hover)]", className)}
+      nativeButton
+      render={<button type="button" />}
+      {...props}
+    />
+  );
 }
 
 function PointMenuItems<T>({ point, render }: { point: T; render: (point: T) => ReactNode }): ReactNode {

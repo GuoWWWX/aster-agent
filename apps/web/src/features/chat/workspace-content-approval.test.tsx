@@ -18,14 +18,22 @@ import {
   type ConversationToolItem,
 } from "@agent/protocol";
 
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { TooltipProvider } from "@agent/ui";
-import type { ProjectSession } from "../projects/project-session-model.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
+import { OLDER_TIMELINE_PAGE_SIZE } from "./timeline/conversation-timeline-cache.js";
 import { ConversationWorkspace, WorkspaceContent } from "./workspace-content.js";
-import { ConversationWorkProvider } from "./conversation-work-state.js";
+import {
+  findComposerInput,
+  getComposerPlaceholder,
+  getComposerValue,
+  setComposerSelection,
+  setComposerValue,
+} from "./composer/composer-test-utils.js";
+import { ConversationWorkProvider } from "./session/conversation-work-state.js";
 
 const PARENT_ID = "00000000-0000-4000-8000-000000000001";
 const CHILD_ID = "00000000-0000-4000-8000-000000000002";
@@ -144,6 +152,31 @@ it("routes the assistant's relative QuickSort links into the existing workspace 
   expect(openFile.mock.calls).toEqual([["QuickSortDegenerate.java"], ["quicksort_degenerate.py"], ["quicksort-degenerate.js"]]);
 });
 
+it("shows a cancelled command as stopped in the activity row and terminal even with an interruption reason", async () => {
+  const client = new MockAgentClient();
+  const reason = "任务已取消，未收到这一步的执行结果。";
+  const tool: ConversationToolItem = {
+    id: TOOL_ID, kind: "tool", conversationId: PARENT_ID, runId: RUN_ID, batchId: null,
+    createdAt: "2026-10-16T00:00:00Z", name: "run_command", arguments: '{"command":"ping -n 4 baidu.com"}',
+    result: JSON.stringify({ ok: false, error: reason }), diff: null, status: "cancelled",
+  };
+  vi.spyOn(client, "listConversationTimeline").mockResolvedValue([tool]);
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null}
+      session={session({ id: PARENT_ID, title: "语音任务" })} /></TooltipProvider>);
+    await flushConversationWorkspace();
+  });
+  expandWorkProcess(container);
+  expect(container.querySelector('[data-status="cancelled"]')?.textContent).toContain("已停止");
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="展开调用详情"]')?.click());
+  expect(container.querySelector(".tool-command-terminal")?.textContent).toContain("已停止");
+  expect(container.querySelector(".tool-command-terminal pre")?.textContent).toContain(reason);
+  expect(container.textContent).not.toContain("失败");
+});
+
 it("copies command and output through the host clipboard when browser clipboard is denied", async () => {
   const client = new MockAgentClient();
   const nativeWrite = vi.spyOn(client, "writeClipboardText").mockResolvedValue();
@@ -241,7 +274,7 @@ it("opens task details above the summary and preserves close and reopen controls
   vi.spyOn(client, "listConversationTimeline").mockResolvedValue([]);
   vi.spyOn(client, "getConversationTaskList").mockResolvedValue({
     conversationId: PARENT_ID, status: "active", closedAt: null, createdAt: "2026-10-16T00:00:00Z", updatedAt: "2026-10-16T00:00:00Z",
-    tasks: [{ id: TOOL_ID, title: "检查 QuickSortDegenerate.java 的退化排序输出和边界条件", status: "pending", reason: null }],
+    tasks: [{ id: TOOL_ID, title: "检查 QuickSortDegenerate.java 的退化排序输出和边界条件", status: "pending", description: null, reason: null }],
   });
   const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => {
@@ -579,6 +612,8 @@ it("shows merged file changes without a task list, then keeps the review card af
   expect(container.querySelector('.conversation-workspace__composer-overlay [data-conversation-change-summary]')).toBeNull();
   const card = container.querySelector('[data-run-file-changes]');
   expect(card?.textContent).toContain("已编辑 1 个文件");
+  expect(card?.querySelectorAll('[data-changed-file]')).toHaveLength(0);
+  act(() => card?.querySelector<HTMLButtonElement>('[data-change-card-toggle="true"]')?.click());
   expect(card?.querySelectorAll('[data-changed-file]')).toHaveLength(1);
   act(() => card?.querySelector<HTMLButtonElement>('[data-changed-file]')?.click());
   expect(useWorkbenchUiStore.getState().conversationReviewViewRequest).toMatchObject({ conversationId: PARENT_ID, runId: RUN_ID, path: "src/app.ts" });
@@ -727,45 +762,57 @@ it("shows an answered question without an agent label and opens the original pro
 });
 
 describe("Automatic continuation answer", () => {
-  it("enables quick coordination with full access and persists an explicit mode toggle", async () => {
+  it("toggles team collaboration mode, auto-provisions a team, and sends teamCollaborationInstanceId", async () => {
     const client = new MockAgentClient();
     const conversation = await client.createConversation({ projectId: null });
-    const update = client.setConversationPermissionMode.bind(client);
-    let finishSave: (() => void) | undefined;
-    const pendingSave = new Promise<void>(resolve => { finishSave = resolve; });
-    const save = vi.spyOn(client, "setConversationPermissionMode").mockImplementationOnce(async input => {
-      await pendingSave;
-      return update(input);
-    });
+    const createTeamSpy = vi.spyOn(client, "createTeamInstance");
+    const sendSpy = vi.spyOn(client, "sendConversationMessage");
     const container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
     await act(async () => {
       root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null}
-        session={session({ id: conversation.id, title: "快速协作验收" })} /></TooltipProvider>);
+        session={session({ id: conversation.id, title: "团队协作模式验收" })} /></TooltipProvider>);
       await flushConversationWorkspace();
     });
-    let toggle = container.querySelector<HTMLButtonElement>('button[aria-label="快速协作"]');
+    let toggle = container.querySelector<HTMLButtonElement>('button[aria-label="团队协作"]');
     expect(toggle?.textContent).toBe("");
     expect(toggle?.querySelector(".lucide-users-round")).not.toBeNull();
     expect(container.querySelector('button[aria-label="对话 Agent"]')?.textContent).toBe("");
     expect(container.querySelector('button[aria-label="生成图片"]')).toBeNull();
     expect(toggle?.getAttribute("aria-pressed")).toBe("false");
-    const permission = container.querySelector<HTMLButtonElement>('[aria-label="权限模式"]');
-    await act(async () => { toggle?.click(); await Promise.resolve(); });
-    expect(container.querySelector('[aria-label="权限模式"]')).toBe(permission);
-    expect(permission?.disabled).toBe(true);
-    expect(permission?.getAttribute("aria-busy")).toBe("true");
-    expect(permission?.className).toContain("disabled:opacity-100!");
-    await act(async () => { finishSave?.(); await flushConversationWorkspace(); });
-    expect(save).toHaveBeenLastCalledWith({ conversationId: conversation.id, permissionMode: "full_access", coordinationMode: "parallel_queue" });
-    expect(container.querySelector('[aria-label="快速协作"]')?.getAttribute("aria-pressed")).toBe("true");
-    expect(container.querySelector('[aria-label="权限模式"]')?.textContent).toBe("");
-    expect(container.querySelector('[aria-label="权限模式"]')?.getAttribute("data-permission-mode")).toBe("full_access");
-    toggle = container.querySelector<HTMLButtonElement>('button[aria-label="快速协作"]');
-    await act(async () => { toggle?.click(); await flushConversationWorkspace(); });
-    expect(save).toHaveBeenLastCalledWith({ conversationId: conversation.id, permissionMode: "full_access", coordinationMode: "direct" });
-    expect(container.querySelector('[aria-label="快速协作"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('button[aria-label="选择协作团队"]')).toBeNull();
+
+    await act(async () => {
+      toggle?.click();
+      await flushConversationWorkspace();
+    });
+    expect(createTeamSpy).toHaveBeenCalledTimes(1);
+    const createdInstance = await createTeamSpy.mock.results[0]?.value as { id: string; name: string };
+    expect(container.querySelector('[aria-label="团队协作"]')?.getAttribute("aria-pressed")).toBe("true");
+    const teamChip = container.querySelector<HTMLButtonElement>('button[aria-label="选择协作团队"]');
+    expect(teamChip?.textContent).toContain(createdInstance.name);
+    const input = findComposerInput(container);
+    expect(getComposerPlaceholder(input)).toContain(createdInstance.name);
+
+    setComposerValue(input, "请团队协作完成调研");
+    await act(async () => {
+      container.querySelector<HTMLFormElement>("form")?.requestSubmit();
+      await flushConversationWorkspace();
+    });
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({
+      content: "请团队协作完成调研",
+      conversationId: conversation.id,
+      teamCollaborationInstanceId: createdInstance.id,
+    }));
+
+    toggle = container.querySelector<HTMLButtonElement>('button[aria-label="团队协作"]');
+    await act(async () => {
+      toggle?.click();
+      await flushConversationWorkspace();
+    });
+    expect(container.querySelector('[aria-label="团队协作"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('button[aria-label="选择协作团队"]')).toBeNull();
   });
   it("renders one running work-process status after a team request, never above its bubble", async () => {
     const client = new MockAgentClient();
@@ -889,9 +936,20 @@ describe("Conversation cache status", () => {
         await flushConversationWorkspace();
       });
     };
-    const metric = () => container.querySelector('[data-cache-metric="本次命中率"]');
+    const metric = () => container.querySelector<HTMLButtonElement>('[data-cache-metric="本次命中率"]');
+    const speedMetric = () => container.querySelector<HTMLButtonElement>('[data-cache-metric="速度"]');
+    const openMetric = async (trigger: HTMLButtonElement | null): Promise<void> => {
+      if (trigger?.getAttribute("data-open") === "true") return;
+      await act(async () => {
+        trigger?.click();
+        await flushConversationWorkspace();
+      });
+    };
     try {
       await act(async () => { root?.render(render(target)); await flushConversationWorkspace(); });
+      expect(container.querySelector('.conversation-workspace__header [data-cache-metric="本次命中率"]')).not.toBeNull();
+      expect(container.querySelector('.conversation-workspace__header [data-cache-metric="速度"]')).not.toBeNull();
+      expect(container.querySelector('.conversation-workspace__composer [data-cache-metric]')).toBeNull();
       expect(metric()?.textContent).toContain("--");
       load.mockResolvedValue(withUsage(0.8));
       await finish("completed");
@@ -906,15 +964,17 @@ describe("Conversation cache status", () => {
         await flushConversationWorkspace();
       });
       expect(metric()?.textContent).toContain("80%");
-      expect(container.querySelector('[data-token-direction="up"]')?.textContent).toContain("100");
-      expect(container.querySelector('[data-token-direction="down"]')?.textContent).toContain("10");
-      expect(container.querySelector('[data-token-direction="up"]')?.textContent).not.toContain("≈");
+      await openMetric(metric());
+      expect(document.body.querySelector('[data-token-direction="up"]')?.textContent).toContain("100");
+      expect(document.body.querySelector('[data-token-direction="down"]')?.textContent).toContain("10");
+      expect(document.body.querySelector('[data-token-direction="up"]')?.textContent).not.toContain("≈");
       pending.providerCache!.firstTokenLatencyMs = 1200;
       await act(async () => {
         listener({ type: "model.first_token_received", conversationId: PARENT_ID, runId: RUN_ID, latencyMs: 1200 });
         await flushConversationWorkspace();
       });
-      expect(container.querySelector('[data-cache-metric="首字"]')?.textContent).toContain("250ms");
+      await openMetric(speedMetric());
+      expect(document.body.querySelector('[data-cache-detail="首字"]')?.textContent).toContain("250ms");
       expect(metric()?.textContent).toContain("80%");
       load.mockRejectedValue(new Error("IPC unavailable"));
       await finish("failed");
@@ -927,7 +987,8 @@ describe("Conversation cache status", () => {
       load.mockResolvedValue(nextResult);
       await finish("completed");
       expect(metric()?.textContent).toContain("0%");
-      expect(container.querySelector('[data-cache-metric="首字"]')?.textContent).toContain("1.20s");
+      await openMetric(speedMetric());
+      expect(document.body.querySelector('[data-cache-detail="首字"]')?.textContent).toContain("1.20s");
       expect(metric()?.textContent).not.toContain("80%");
       load.mockRejectedValue(new Error("Usage not received yet"));
       await act(async () => {
@@ -970,7 +1031,11 @@ describe("Conversation timeline location", () => {
     });
     await act(async () => { await flushConversationWorkspace(); });
     expect(page).toHaveBeenCalledTimes(2);
-    expect(page.mock.calls[1]?.[0]).toEqual({ conversationId: PARENT_ID, aroundItemId: MESSAGE_ID, limit: 120 });
+    expect(page.mock.calls[1]?.[0]).toEqual({
+      conversationId: PARENT_ID,
+      aroundItemId: MESSAGE_ID,
+      limit: OLDER_TIMELINE_PAGE_SIZE,
+    });
     expect(container.querySelector(`[data-conversation-timeline-item="${MESSAGE_ID}"]`)).not.toBeNull();
     expect(container.textContent).not.toContain("历史消息 399");
   });
@@ -1288,9 +1353,6 @@ describe("Communication tool identities", () => {
 
 describe("Conversation scroll navigation", () => {
   it("opens uncached conversations at the latest message and restores a cached position", async () => {
-    const nextFrame = async (): Promise<void> => {
-      await act(async () => { await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
-    };
     const client = new MockAgentClient();
     const target = session({ id: PARENT_ID, title: "切换对话滚动位置测试" });
     vi.spyOn(client, "listConversationTimeline").mockResolvedValue([]);
@@ -1326,8 +1388,6 @@ describe("Conversation scroll navigation", () => {
     });
 
     await renderWorkspace(true);
-    expect(messages.scrollTop).toBe(0);
-    await nextFrame();
     expect(messages.scrollTop).toBe(1_200);
 
     messages.scrollTop = 240;
@@ -1339,7 +1399,6 @@ describe("Conversation scroll navigation", () => {
     messages.scrollTop = 0;
 
     await renderWorkspace(true);
-    await nextFrame();
     expect(messages.scrollTop).toBe(240);
 
     messages.scrollTop = 600;
@@ -1355,7 +1414,6 @@ describe("Conversation scroll navigation", () => {
     messages.scrollTop = 0;
 
     await renderWorkspace(true);
-    await nextFrame();
     expect(messages.scrollTop).toBe(1_800);
   });
 
@@ -1508,11 +1566,12 @@ describe("Tool activity disclosure", () => {
     expandWorkProcess(container);
     act(() => container.querySelector<HTMLButtonElement>('button[aria-label="展开调用详情"]')?.click());
     expect(container.textContent).toContain("第 7495-7540 行");
+    expect(container.textContent).not.toContain("，共");
+    expect(container.textContent).not.toContain("共 8000 行");
     expect(container.textContent).not.toContain("分段源码");
+    expect(container.querySelector('[data-file-icon-kind="rs"]')).not.toBeNull();
     act(() => container.querySelector<HTMLButtonElement>('button[aria-label="查看调用情况"]')?.click());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("分段源码");
-    if (totalLines === null) expect(container.textContent).not.toContain("，共");
-    else expect(container.textContent).toContain("共 8000 行");
   });
 
   it("defaults to collapsed and preserves user disclosure choices through tool updates", async () => {
@@ -2050,18 +2109,112 @@ describe("Conversation Agent identity after a failed Run", () => {
       const selector = container.querySelector<HTMLButtonElement>('button[aria-label="对话 Agent"]');
       expect(selector?.textContent).toBe("");
       expect(selector?.getAttribute("aria-description")).toContain(lead.name);
-      expect(selector?.disabled).toBe(true);
-      const composer = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入任务"]');
-      act(() => { setNativeTextValue(composer, "继续"); composer?.dispatchEvent(new InputEvent("input", { bubbles: true })); });
+      expect(selector?.disabled).toBe(false);
+      const composer = findComposerInput(container);
+      setComposerValue(composer, "继续");
       await act(async () => { container.querySelector<HTMLFormElement>("form")?.requestSubmit(); await flushConversationWorkspace(); });
       expect(send).toHaveBeenCalledTimes(1);
       expect(send.mock.calls[0]?.[0]).toMatchObject({ content: "继续", conversationId: PARENT_ID, agent: { id: lead.id } });
       expect(container.textContent).not.toContain("操作失败");
-      expect(composer?.value).toBe("");
+      expect(getComposerValue(composer)).toBe("");
     } finally {
       if (previousSelection === null) window.localStorage.removeItem(storageKey);
       else window.localStorage.setItem(storageKey, previousSelection);
     }
+  });
+
+  it("allows switching the bound Agent at any time from the footer bar while keeping only send and voice inside the composer surface", async () => {
+    const lead = DEFAULT_AGENT_DIRECTORY_CONFIGURATION.agents.find(agent => agent.id === "team-lead")!;
+    const defaultAgent = DEFAULT_AGENT_DIRECTORY_CONFIGURATION.agents.find(agent => agent.isDefault)!;
+    const client = new MockAgentClient();
+    const target = session({ id: PARENT_ID, title: "Team Lead", agentId: lead.id });
+    vi.spyOn(client, "listConversationTimeline").mockResolvedValue([]);
+    const send = vi.spyOn(client, "sendConversationMessage").mockResolvedValue({
+      kind: "started",
+      runId: CHILD_ID,
+      userMessage: {
+        id: MESSAGE_ID,
+        kind: "message",
+        conversationId: PARENT_ID,
+        runId: CHILD_ID,
+        role: "user",
+        content: "改用默认智能体",
+        modelId: null,
+        status: "completed",
+        attachments: [],
+        createdAt: "2026-10-17T00:01:00Z",
+      },
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={target} /></TooltipProvider>);
+      await flushConversationWorkspace();
+    });
+
+    const surface = container.querySelector<HTMLElement>(".conversation-workspace__composer-surface")!;
+    const composerRow = container.querySelector<HTMLElement>(".conversation-workspace__composer-row")!;
+    const footer = container.querySelector<HTMLElement>(".conversation-workspace__composer-footer")!;
+    expect(surface).not.toBeNull();
+    expect(composerRow).not.toBeNull();
+    expect(footer).not.toBeNull();
+    const initialComposer = findComposerInput(surface);
+    expect(initialComposer).not.toBeNull();
+    expect(surface.querySelector('button[aria-label="预览 Markdown 效果"]')).toBeNull();
+    expect(surface.querySelector('button[aria-label="添加文件或图片，也可直接粘贴"]')).not.toBeNull();
+    const voiceButton = surface.querySelector<HTMLButtonElement>('button[aria-label="开启语音通话"]')!;
+    expect(voiceButton).not.toBeNull();
+    expect(voiceButton.querySelector("svg.lucide-phone")).not.toBeNull();
+    expect(voiceButton.querySelector("svg.lucide-mic")).toBeNull();
+    expect(surface.querySelector('button[aria-label="发送任务"]')).not.toBeNull();
+    expect(composerRow.getAttribute("data-multiline")).toBeNull();
+    expect(surface.getAttribute("data-multiline")).toBeNull();
+    expect(footer.querySelector('button[aria-label="添加文件或图片，也可直接粘贴"]')).toBeNull();
+    expect(surface.querySelector('button[aria-label="对话 Agent"]')).toBeNull();
+    expect(surface.querySelector('[aria-label="权限模式"]')).toBeNull();
+    expect(container.textContent).not.toContain("正在使用 ChatGPT 套餐");
+
+    setComposerValue(initialComposer, "第一行\n第二行");
+    expect(composerRow.getAttribute("data-multiline")).toBe("true");
+    expect(surface.getAttribute("data-multiline")).toBe("true");
+    expect(findComposerInput(surface)).toBe(initialComposer);
+
+    setComposerValue(initialComposer, "");
+    expect(composerRow.getAttribute("data-multiline")).toBeNull();
+    expect(surface.getAttribute("data-multiline")).toBeNull();
+
+    const selector = footer.querySelector<HTMLButtonElement>('button[aria-label="对话 Agent"]')!;
+    expect(selector).not.toBeNull();
+    expect(footer.querySelector('[aria-label="权限模式"]')).not.toBeNull();
+    expect(selector.disabled).toBe(false);
+
+    act(() => {
+      selector.click();
+    });
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((candidate) => candidate.textContent?.includes(defaultAgent.name));
+    expect(option).toBeDefined();
+    act(() => {
+      option?.click();
+    });
+
+    expect(selector.getAttribute("aria-description")).toBe(`当前 Agent：${defaultAgent.name}`);
+    const composer = findComposerInput(surface);
+    expect(getComposerPlaceholder(composer)).toBe(`向 ${defaultAgent.name} 输入任务`);
+
+    setComposerValue(composer, "改用默认智能体");
+    await act(async () => {
+      container.querySelector<HTMLFormElement>("form")?.requestSubmit();
+      await flushConversationWorkspace();
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      content: "改用默认智能体",
+      conversationId: PARENT_ID,
+      agent: { id: defaultAgent.id },
+    });
   });
 });
 
@@ -2091,17 +2244,8 @@ describe("Run progress indicator", () => {
       await flushConversationWorkspace();
     });
 
-    const composer = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入任务"]');
-    // React tracks the instance setter, so the test must call the native setter with the textarea as receiver.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const valueSetter = Object.getOwnPropertyDescriptor(
-      HTMLTextAreaElement.prototype,
-      "value",
-    )?.set;
-    act(() => {
-      valueSetter?.call(composer, "检查重复分隔线");
-      composer?.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    });
+    const composer = findComposerInput(container);
+    setComposerValue(composer, "检查重复分隔线");
     act(() => container.querySelector<HTMLFormElement>("form")?.requestSubmit());
 
     expect(container.querySelectorAll(".conversation-run-progress")).toHaveLength(1);
@@ -2486,9 +2630,9 @@ describe("Subagent approval queue", () => {
     Object.defineProperty(pasteEvent, "clipboardData", {
       value: { files: [file], items: [] },
     });
-    const textarea = container.querySelector<HTMLTextAreaElement>('[aria-label="输入任务"]');
+    const textarea = findComposerInput(container);
     await act(async () => {
-      textarea?.dispatchEvent(pasteEvent);
+      textarea.dispatchEvent(pasteEvent);
       await flushConversationWorkspace();
     });
 
@@ -2736,9 +2880,11 @@ describe("Subagent approval queue", () => {
       status: "awaiting_approval",
     };
     const client = new MockAgentClient();
-    vi.spyOn(client, "listConversationTimeline").mockImplementation(({ conversationId }) =>
-      Promise.resolve(conversationId === CHILD_ID ? [approval] : [])
-    );
+    vi.spyOn(client, "listConversationTimelinePage").mockImplementation(({ conversationId, view }) => Promise.resolve({
+      hasMore: false,
+      nextBeforeSequence: null,
+      items: conversationId === PARENT_ID && view === "child_approvals" ? [approval] : [],
+    }));
     const approve = vi.spyOn(client, "approveToolChange").mockResolvedValue();
     const onOpenTeamConversation = vi.fn();
     const container = document.createElement("div");
@@ -2819,9 +2965,11 @@ describe("Subagent approval queue", () => {
         runEventListener = null;
       };
     });
-    vi.spyOn(client, "listConversationTimeline").mockImplementation(({ conversationId }) =>
-      Promise.resolve(conversationId === CHILD_ID ? [approval] : [])
-    );
+    vi.spyOn(client, "listConversationTimelinePage").mockImplementation(({ conversationId, view }) => Promise.resolve({
+      hasMore: false,
+      nextBeforeSequence: null,
+      items: conversationId === PARENT_ID && view === "child_approvals" ? [approval] : [],
+    }));
     const container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -2845,8 +2993,9 @@ describe("Subagent approval queue", () => {
       runEventListener?.({
         conversationId: CHILD_ID,
         runId: RUN_ID,
-        tool: { ...approval, status: "running" },
-        type: "tool.started",
+        tool: { id: approval.id, name: approval.name, createdAt: approval.createdAt, status: "running" },
+        activity: "started",
+        type: "tool.activity",
       });
     });
     expect(container.textContent).not.toContain("Subagent 等待审批");
@@ -2875,9 +3024,11 @@ describe("Subagent approval queue", () => {
       status: "awaiting_approval",
     };
     const client = new MockAgentClient();
-    vi.spyOn(client, "listConversationTimeline").mockImplementation(({ conversationId }) =>
-      Promise.resolve(conversationId === CHILD_ID ? [approval] : [])
-    );
+    vi.spyOn(client, "listConversationTimelinePage").mockImplementation(({ conversationId, view }) => Promise.resolve({
+      hasMore: false,
+      nextBeforeSequence: null,
+      items: conversationId === PARENT_ID && view === "child_approvals" ? [approval] : [],
+    }));
     vi.spyOn(client, "approveToolChange").mockRejectedValue(new Error(
       `Error invoking remote method 'conversation.approve_tool_change': Error: ${serializeAgentError({
       code: "APPROVAL_EXPIRED",
@@ -3005,13 +3156,34 @@ describe("Subagent approval queue", () => {
       await flushConversationWorkspace();
     });
 
-    expect(container.querySelector('textarea[aria-label="输入任务"]')).not.toBeNull();
+    const composer = findComposerInput(container);
+    expect(composer).not.toBeNull();
     expect(container.querySelector('[aria-label="模型"]')).not.toBeNull();
     expect(container.querySelector('[aria-label="权限模式"]')).not.toBeNull();
     expect((container.querySelector('[aria-label="模型"]') as HTMLButtonElement).disabled).toBe(false);
     expect((container.querySelector('[aria-label="权限模式"]') as HTMLButtonElement).disabled).toBe(false);
 
+    const initialStopButton = container.querySelector('[aria-label="停止任务"]') as HTMLButtonElement;
+    expect(initialStopButton).not.toBeNull();
+    expect(initialStopButton.type).toBe("button");
+    expect(initialStopButton.getAttribute("data-stop")).toBe("true");
+    expect(initialStopButton.className).not.toContain("bg-[var(--app-accent)]");
+
+    setComposerValue(composer, "郭德纲发");
+    expect(container.querySelector('[aria-label="停止任务"]')).toBeNull();
+    const activeSendButton = container.querySelector('[aria-label="发送任务"]') as HTMLButtonElement;
+    expect(activeSendButton).not.toBeNull();
+    expect(activeSendButton.type).toBe("submit");
+    expect(activeSendButton.disabled).toBe(false);
+    expect(activeSendButton.getAttribute("data-stop")).toBeNull();
+    expect(activeSendButton.className).not.toContain("bg-[var(--app-accent)]");
+
+    setComposerValue(composer, "   ");
+    expect(container.querySelector('[aria-label="停止任务"]')).not.toBeNull();
+
+    setComposerValue(composer, "");
     const stopButton = container.querySelector('[aria-label="停止任务"]') as HTMLButtonElement;
+    expect(stopButton).not.toBeNull();
     await act(async () => {
       stopButton.click();
       await flushConversationWorkspace();
@@ -3052,12 +3224,14 @@ describe("Subagent approval queue", () => {
       status: "active",
       tasks: [
         {
+          description: null,
           id: TOOL_ID,
           reason: null,
           status: "running",
           title: "核对任务状态",
         },
         {
+          description: null,
           id: "00000000-0000-4000-8000-000000000099",
           reason: null,
           status: "running",
@@ -3136,8 +3310,8 @@ describe("Subagent approval queue", () => {
     expect(container.querySelector(".conversation-task-list__summary")?.textContent)
       .toContain("0/2 已完成");
     expect(container.querySelector(".conversation-task-list__summary")?.textContent)
-      .toContain("任务已停止");
-    const closeButton = container.querySelector('[aria-label="关闭任务清单"]') as HTMLButtonElement;
+      .toContain("待办已停止");
+    const closeButton = container.querySelector('[aria-label="关闭待办清单"]') as HTMLButtonElement;
     expect(closeButton).not.toBeNull();
 
     await act(async () => {
@@ -3214,16 +3388,13 @@ describe("Subagent approval queue", () => {
       await flushConversationWorkspace();
     });
 
-    const textarea = container.querySelector<HTMLTextAreaElement>('[aria-label="输入任务"]');
-    act(() => {
-      setNativeTextValue(textarea, "先检查 /code");
-      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    const textarea = findComposerInput(container);
+    setComposerValue(textarea, "先检查 /code");
     await act(async () => {
       await flushConversationWorkspace();
     });
 
-    expect(textarea?.dataset.queryActive).toBe("true");
+    expect(container.querySelector("[data-composer-query]")?.textContent).toBe("/code");
     const skillOption = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')]
       .find((option) => option.querySelector("strong")?.textContent === "/代码审查");
     expect(skillOption).toBeDefined();
@@ -3231,45 +3402,38 @@ describe("Subagent approval queue", () => {
 
     act(() => skillOption?.click());
 
-    expect(textarea?.value).toBe("先检查 \u3000code-review ");
-    expect(textarea?.dataset.queryActive).toBe("true");
-    expect(container.querySelector("[data-composer-query]")?.textContent).toBe("\u3000code-review");
+    expect(getComposerValue(textarea)).toBe("先检查 /code-review ");
+    expect(container.querySelector("[data-composer-query]")?.textContent).toBe("code-review");
     expect(container.querySelector("[data-composer-reference-icon] svg")).not.toBeNull();
     expect(container.querySelector(".conversation-mentions--draft")).toBeNull();
+    setComposerSelection(textarea, 17);
     await act(async () => {
-      textarea?.setSelectionRange(17, 17);
-      textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
       await flushConversationWorkspace();
     });
-    expect(textarea?.value).toBe("先检查 ");
+    expect(getComposerValue(textarea)).toBe("先检查 ");
     expect(container.querySelector("[data-composer-query]")).toBeNull();
-    act(() => {
-      setNativeTextValue(textarea, "@");
-      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    setComposerValue(textarea, "@");
     expect(container.querySelector('.conversation-mention-menu [role="presentation"]')?.textContent).toBe("对话");
     expect(container.querySelector('.conversation-mention-menu')?.textContent).toContain(referenced.title);
     expect(send).not.toHaveBeenCalled();
-    act(() => {
-      setNativeTextValue(textarea, "先看 @你好");
-      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    setComposerValue(textarea, "先看 @你好");
     const referenceOption = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')]
       .find((option) => option.textContent?.includes(referenced.title));
     expect(referenceOption).toBeDefined();
     await act(async () => { referenceOption?.click(); await flushConversationWorkspace(); });
     expect(container.querySelector(".conversation-mentions--draft")).toBeNull();
-    expect(container.querySelector("[data-composer-query]")?.textContent).toBe(`\u3000${referenced.title}`);
+    expect(container.querySelector("[data-composer-query]")?.textContent).toBe(referenced.title);
     expect(usage).toHaveBeenCalledWith(expect.objectContaining({ referencedConversationIds: [CHILD_ID] }));
+    setComposerSelection(textarea, 6);
     await act(async () => {
-      textarea?.setSelectionRange(6, 6);
-      textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
       await flushConversationWorkspace();
     });
-    expect(textarea?.value).toBe("先看  ");
+    expect(getComposerValue(textarea)).toBe("先看  ");
     expect(container.querySelector("[data-composer-query]")).toBeNull();
     await act(async () => {
-      textarea?.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      textarea.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await flushConversationWorkspace();
     });
     expect(send).toHaveBeenCalled();
@@ -3339,12 +3503,9 @@ describe("Subagent approval queue", () => {
       );
       await flushConversationWorkspace();
     });
-    const textarea = container.querySelector<HTMLTextAreaElement>('[aria-label="输入任务"]');
-    act(() => {
-      setNativeTextValue(textarea, "@默认");
-      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(textarea?.dataset.queryActive).toBe("true");
+    const textarea = findComposerInput(container);
+    setComposerValue(textarea, "@默认");
+    expect(container.querySelector("[data-composer-query]")?.textContent).toBe("@默认");
     const teamMention = [...container.querySelectorAll<HTMLButtonElement>(
       '[role="option"]',
     )].find((option) => option.textContent?.includes(team.name) === true);
@@ -3354,11 +3515,11 @@ describe("Subagent approval queue", () => {
       await flushConversationWorkspace();
     });
 
-    expect(textarea?.value).toBe(`\u3000${team.name} `);
+    expect(getComposerValue(textarea)).toBe(`@${team.name} `);
     expect(container.querySelector('[aria-label="交给团队"]')).toBeNull();
     expect(container.querySelector(`[aria-label="交给 ${team.name} 并自动分发"]`)).toBeNull();
     await act(async () => {
-      textarea?.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      textarea.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await flushConversationWorkspace();
     });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
@@ -3373,16 +3534,6 @@ async function flushConversationWorkspace(): Promise<void> {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
     await Promise.resolve();
   }
-}
-
-function setNativeTextValue(
-  element: HTMLTextAreaElement | null,
-  value: string,
-): void {
-  if (element === null) throw new Error("Expected a conversation textarea.");
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
-  if (descriptor === undefined) throw new Error("Textarea value setter is unavailable.");
-  Reflect.set(HTMLTextAreaElement.prototype, "value", value, element);
 }
 
 function attachment(
@@ -3429,7 +3580,7 @@ it.each(["running", "completed"] as const)("expands image generation details and
   expect(row).toBeDefined();
   await act(async () => { row.querySelector<HTMLButtonElement>('[aria-label="展开调用详情"]')!.click(); await Promise.resolve(); });
   expect(row.querySelectorAll("img")).toHaveLength(1);
-  expect(container.querySelectorAll("img")).toHaveLength(1);
+  expect(container.querySelectorAll("img:not(.cm-widgetBuffer)")).toHaveLength(1);
   expect(row.textContent).toContain(status === "running" ? "已完成 1/2" : "已生成 1 张图片");
   if (status === "running") expect(row.textContent).toContain("正在生成 2/2");
 });

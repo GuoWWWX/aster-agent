@@ -37,7 +37,7 @@ export function modelWorkingPose(phase: ModelWorkPhase, time: number, index: num
   return { x: (index - 1) * .55, y: 0, z: 0, opacity: .75, scale: .82 };
 }
 
-type Target = { element: HTMLElement; dots: HTMLElement[]; poses: Pose[]; visible: boolean };
+type Target = { element: HTMLElement; dots: HTMLElement[]; poses: Pose[]; zIndices: number[]; visible: boolean };
 type Subscription = { dispose: () => void; wake: () => void };
 const animators = new WeakMap<Document, ReturnType<typeof createAnimator>>();
 
@@ -59,7 +59,11 @@ function createAnimator(document: Document) {
       const dot = target.dots[index]!;
       dot.style.transform = `translate(-50%, -50%) translate3d(${(pose.x * size * .4).toFixed(2)}px, ${(pose.y * size * .25).toFixed(2)}px, 0) scale(${pose.scale.toFixed(3)})`;
       dot.style.opacity = pose.opacity.toFixed(3);
-      dot.style.zIndex = String(Math.round((pose.z + 1) * 5));
+      const zIndex = Math.round(pose.z + 1);
+      if (target.zIndices[index] !== zIndex) {
+        target.zIndices[index] = zIndex;
+        dot.style.zIndex = String(zIndex);
+      }
     });
   }
   function tick(now: number) {
@@ -100,7 +104,7 @@ function createAnimator(document: Document) {
   reduced?.addEventListener("change", visibilityChanged);
   return {
     subscribe(element: HTMLElement): Subscription {
-      const target: Target = { element, dots: [...element.children] as HTMLElement[], poses: [0, 1, 2].map(index => modelWorkingPose("done", 0, index)), visible: observer === null };
+      const target: Target = { element, dots: [...element.children] as HTMLElement[], poses: [0, 1, 2].map(index => modelWorkingPose("done", 0, index)), zIndices: [Number.NaN, Number.NaN, Number.NaN], visible: observer === null };
       targets.set(element, target);
       draw(target, 1, reduced?.matches ?? false);
       observer?.observe(element);

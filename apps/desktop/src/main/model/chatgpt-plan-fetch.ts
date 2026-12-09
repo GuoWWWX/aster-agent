@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ModelRequestError, ModelResponseError } from "./model-request-error.js";
+import { ModelRequestError, ModelResponseError } from "@agent/core";
 
 const requestSchema = z.object({
   input: z.array(z.unknown()),
@@ -12,25 +12,84 @@ const unsupported = [
   "top_p", "truncation", "user", "previous_response_id",
 ] as const;
 
-function requestBody(body: BodyInit | null | undefined): string {
+export type AdaptedChatGptPlanRequest = Record<string, unknown> & {
+  input: unknown[];
+  store: false;
+};
+
+export type ChatGptPlanWebSocketSender = {
+  sendResponse(input: {
+    accessToken: (signal?: AbortSignal) => Promise<string>;
+    payload: AdaptedChatGptPlanRequest;
+    sessionId: string;
+    signal?: AbortSignal;
+    onRequestBody?: (body: string) => void;
+  }): Promise<Response | null>;
+};
+
+export type ChatGptPlanFetchOptions = {
+  onRequestBody?: (body: string) => void;
+  sessionId?: string;
+  webSocketPool?: ChatGptPlanWebSocketSender;
+};
+
+export function normalizeChatGptSessionId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  let trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  if (trimmed.startsWith("aster:")) {
+    trimmed = trimmed.slice("aster:".length).trim();
+  }
+  if (trimmed.length === 0) return undefined;
+  return trimmed.slice(0, 128);
+}
+
+export function chatGptPlanSessionHeaders(sessionId: string | undefined): Record<string, string> {
+  if (sessionId === undefined) return {};
+  return {
+    "session-id": sessionId,
+    "thread-id": sessionId,
+    "x-client-request-id": sessionId,
+  };
+}
+
+export function classifyChatGptFailureError(code: string | null | undefined): Error {
+  if (code === "subscription_sharing_usage_limit_exceeded") {
+    return new ModelRequestError(429, `ChatGPT 套餐用量达到限制（${code}），请通过“管理用量”查看。`, false);
+  }
+  if (code === "subscription_sharing_usage_unavailable") {
+    return new ModelRequestError(503, `暂时无法检查 ChatGPT 套餐用量（${code}），请稍后重试。`);
+  }
+  return new ModelResponseError(`ChatGPT 响应失败${code ? `（${code}）` : ""}，请重试。`);
+}
+
+export function adaptChatGptPlanRequest(
+  body: BodyInit | null | undefined,
+  options?: { forWebSocket?: boolean },
+): AdaptedChatGptPlanRequest {
   if (typeof body !== "string") throw new Error("ChatGPT 套餐请求格式无效。");
   const parsed: unknown = JSON.parse(body);
   const payload = requestSchema.parse(parsed);
   const { tools, ...rest } = payload;
   for (const key of unsupported) delete rest[key];
+  if (typeof rest.prompt_cache_key === "string") {
+    const normalizedKey = normalizeChatGptSessionId(rest.prompt_cache_key);
+    if (normalizedKey === undefined) delete rest.prompt_cache_key;
+    else rest.prompt_cache_key = normalizedKey;
+  }
   const input = rest.input.map((item) => {
     if (item === null || typeof item !== "object" || Array.isArray(item)) return item;
     const entry = item as Record<string, unknown>;
     return entry.role === "system" ? { ...entry, role: "developer" } : item;
   });
-  return JSON.stringify({
+  return {
     ...rest,
     input: tools === undefined || tools.length === 0
       ? input
       : [{ type: "additional_tools", role: "developer", tools }, ...input],
     store: false,
-    stream: true,
-  });
+    ...(options?.forWebSocket ? {} : { stream: true }),
+  };
 }
 
 function requireCompletedResponse(response: Response): Response {
@@ -59,13 +118,7 @@ function requireCompletedResponse(response: Response): Response {
       code: z.string().max(100).regex(/^[a-z0-9_]+$/u).nullish(),
     }).nullish() }).nullish() }).safeParse(raw);
     const code = failure.success ? failure.data.response?.error?.code : null;
-    if (code === "subscription_sharing_usage_limit_exceeded") {
-      throw new ModelRequestError(429, `ChatGPT 套餐用量达到限制（${code}），请通过“管理用量”查看。`, false);
-    }
-    if (code === "subscription_sharing_usage_unavailable") {
-      throw new ModelRequestError(503, `暂时无法检查 ChatGPT 套餐用量（${code}），请稍后重试。`);
-    }
-    throw new ModelResponseError(`ChatGPT 响应失败${code ? `（${code}）` : ""}，请重试。`);
+    throw classifyChatGptFailureError(code);
   }
   const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -88,16 +141,38 @@ function requireCompletedResponse(response: Response): Response {
 }
 
 /** Adapt only official ChatGPT plan requests; credentials never leave the OpenAI origin. */
-export function createChatGptPlanFetch(accessToken: () => Promise<string>, request: typeof fetch): typeof fetch {
+export function createChatGptPlanFetch(
+  accessToken: (signal?: AbortSignal) => Promise<string>,
+  request: typeof fetch,
+  options?: ChatGptPlanFetchOptions,
+): typeof fetch {
   return async (requestInfo, init) => {
     const url = new URL(requestInfo instanceof Request ? requestInfo.url : requestInfo.toString());
     if (url.toString() !== "https://api.openai.com/v1/responses" || init?.method?.toUpperCase() !== "POST") {
       throw new Error("ChatGPT 套餐只能用于官方 Responses API。");
     }
-    const body = requestBody(init.body);
-    const token = await accessToken();
+    init.signal?.throwIfAborted();
+    const sessionId = normalizeChatGptSessionId(options?.sessionId);
+    if (options?.webSocketPool !== undefined && sessionId !== undefined) {
+      const wsPayload = adaptChatGptPlanRequest(init.body, { forWebSocket: true });
+      const wsResponse = await options.webSocketPool.sendResponse({
+        accessToken,
+        payload: wsPayload,
+        sessionId,
+        ...(init.signal == null ? {} : { signal: init.signal }),
+        ...(options.onRequestBody === undefined ? {} : { onRequestBody: options.onRequestBody }),
+      });
+      if (wsResponse !== null) return wsResponse;
+    }
+    const body = JSON.stringify(adaptChatGptPlanRequest(init.body));
+    options?.onRequestBody?.(body);
+    const token = await accessToken(init.signal ?? undefined);
+    init.signal?.throwIfAborted();
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${token}`);
+    for (const [key, value] of Object.entries(chatGptPlanSessionHeaders(sessionId))) {
+      headers.set(key, value);
+    }
     let response: Response;
     try {
       response = await request(url, { ...init, body, headers, redirect: "error" });
@@ -107,6 +182,7 @@ export function createChatGptPlanFetch(accessToken: () => Promise<string>, reque
     }
     if (response.ok) return requireCompletedResponse(response);
     const detail = (await response.text()).replaceAll(token, "[redacted]");
+    init.signal?.throwIfAborted();
     const responseHeaders = new Headers(response.headers);
     responseHeaders.delete("content-length");
     responseHeaders.delete("content-encoding");

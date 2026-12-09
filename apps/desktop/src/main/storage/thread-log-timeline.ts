@@ -4,6 +4,7 @@ import {
   type ConversationTimelinePage,
   type ConversationTimelinePageInput,
 } from "@agent/protocol";
+import { unfinishedToolResult } from "./unfinished-tool-result.js";
 import { ThreadLog, type ThreadLogEvent, type ThreadLogRecordLocation, type ThreadLogScanCursor } from "./thread-log.js";
 import { setImmediate } from "node:timers/promises";
 
@@ -17,9 +18,38 @@ type Entry = {
   slot: number;
   patch: Record<string, unknown>;
   kind: ConversationTimelineItem["kind"];
+  role?: string | undefined;
   status: string | undefined;
 };
-export type ThreadLogTimelineIndex = { signature: string; entries: Entry[]; items: Map<string, Entry>; cursor: ThreadLogScanCursor | null; sequence: number };
+export type ThreadLogTimelineIndex = { signature: string; entries: Entry[]; items: Map<string, Entry>; runStarts: Map<string, string>; cursor: ThreadLogScanCursor | null; sequence: number };
+
+export type ThreadLogTimelinePageSelection = {
+  conversationId: string;
+  entries: readonly Pick<Entry, "id" | "location" | "patch" | "slot">[];
+  hasMore: boolean;
+  nextBeforeSequence: number | null;
+  nextAfterSequence: number | null;
+};
+
+export function readThreadLogTimelineSelection(log: ThreadLog, selection: ThreadLogTimelinePageSelection): ConversationTimelinePage {
+  const { conversationId, entries, ...page } = selection;
+  return { ...page, items: entries.length === 0 ? [] : log.withRecordReader(conversationId,
+    read => entries.map(createTimelineEntryReader(read))) };
+}
+
+function createTimelineEntryReader(readRecord: (location: ThreadLogRecordLocation) => ThreadLogEvent): (entry: ThreadLogTimelinePageSelection["entries"][number]) => ConversationTimelineItem {
+  let offset = -1;
+  let decoded: ConversationTimelineItem[] = [];
+  return (entry) => {
+    if (offset !== entry.location.offset) {
+      decoded = timelineItems(readRecord(entry.location));
+      offset = entry.location.offset;
+    }
+    const item = decoded[entry.slot];
+    if (item === undefined || item.id !== entry.id) throw new Error("ThreadLog timeline location is stale.");
+    return conversationTimelineItemSchema.parse({ ...item, ...entry.patch });
+  };
+}
 
 /** Keeps record locations, never message bodies, between page requests. */
 export class ThreadLogTimeline {
@@ -52,6 +82,10 @@ export class ThreadLogTimeline {
   }
 
   public page(input: ConversationTimelinePageInput): ConversationTimelinePage {
+    return readThreadLogTimelineSelection(this.log, this.selectPage(input));
+  }
+
+  public selectPage(input: ConversationTimelinePageInput, maxBytes = Infinity): ThreadLogTimelinePageSelection {
     const index = this.index(input.conversationId);
     const entries = index.entries;
     let end = input.beforeSequence === undefined ? entries.length : lowerBound(entries, input.beforeSequence);
@@ -65,11 +99,31 @@ export class ThreadLogTimeline {
       start = Math.max(0, lowerBound(entries, target.sequence) - Math.floor(input.limit / 2));
       end = Math.min(entries.length, start + input.limit);
     }
+    // Budget source bytes before touching message bodies. A single large record can still
+    // be reached: keep at least one row, preserving the requested anchor/direction.
+    const fromStart = input.afterSequence !== undefined;
+    if (end > start && Number.isFinite(maxBytes)) {
+      const center = input.aroundItemId === undefined ? null
+        : lowerBound(entries, index.items.get(input.aroundItemId)!.sequence);
+      let left = center ?? (fromStart ? start : end - 1);
+      let right = left + 1;
+      let bytes = entries[left]!.location.length;
+      while (left > start || right < end) {
+        const addLeft = left > start && (right === end || (center !== null && center - left <= right - center));
+        const next = addLeft ? entries[left - 1]! : entries[right]!;
+        if (bytes + next.location.length > maxBytes) break;
+        bytes += next.location.length;
+        if (addLeft) left -= 1;
+        else right += 1;
+      }
+      start = left;
+      end = right;
+    }
     const selected = entries.slice(start, end);
     return {
+      conversationId: input.conversationId,
+      entries: selected,
       hasMore: start > 0,
-      items: selected.length === 0 ? [] : this.log.withRecordReader(input.conversationId,
-        read => selected.map(this.reader(input.conversationId, read))),
       nextBeforeSequence: start > 0 ? selected[0]?.sequence ?? null : null,
       nextAfterSequence: end < entries.length ? selected.at(-1)?.sequence ?? null : null,
     };
@@ -79,28 +133,12 @@ export class ThreadLogTimeline {
     item: ConversationTimelineItem; sequence: number;
   }> {
     const entries = this.index(conversationId).entries;
-    const read = this.reader(conversationId);
+    const read = createTimelineEntryReader(location => this.log.readRecord(conversationId, location));
     for (let i = (beforeSequence === undefined ? entries.length : lowerBound(entries, beforeSequence)) - 1; i >= 0; i--) {
       const entry = entries[i];
       if (entry !== undefined && messagesOnly && entry.kind !== "message" && entry.kind !== "agent_message") continue;
       if (entry !== undefined) yield { item: read(entry), sequence: entry.sequence };
     }
-  }
-
-  private reader(conversationId: string,
-    readRecord = (location: ThreadLogRecordLocation): ThreadLogEvent => this.log.readRecord(conversationId, location),
-  ): (entry: Entry) => ConversationTimelineItem {
-    let offset = -1;
-    let decoded: ConversationTimelineItem[] = [];
-    return (entry) => {
-      if (offset !== entry.location.offset) {
-        decoded = timelineItems(readRecord(entry.location));
-        offset = entry.location.offset;
-      }
-      const item = decoded[entry.slot];
-      if (item === undefined || item.id !== entry.id) throw new Error("ThreadLog timeline location is stale.");
-      return conversationTimelineItemSchema.parse({ ...item, ...entry.patch });
-    };
   }
 
   private index(conversationId: string, maxRecords = Infinity): ThreadLogTimelineIndex {
@@ -112,6 +150,7 @@ export class ThreadLogTimeline {
       && source !== null && source.sizeBytes > cached.cursor.offset
       && this.log.canContinueScan(conversationId, cached.cursor);
     const items = incremental ? cached.items : new Map<string, Entry>();
+    const runStarts = incremental ? (cached.runStarts ?? new Map<string, string>()) : new Map<string, string>();
     let sequence = incremental ? cached.sequence : 0;
     const cursor = this.log.scan(conversationId, (event, location) => {
       this.onEvent?.(event, location);
@@ -119,12 +158,23 @@ export class ThreadLogTimeline {
         : event.type === "run_replaced" || event.type === "user_message_replaced" ? event.payload.previousRunId : undefined;
       if (typeof removedRun === "string") {
         for (const [id, entry] of items) if (entry.runId === removedRun) items.delete(id);
+        runStarts.delete(removedRun);
+      }
+      if (event.type === "run_queued" || event.type === "run_created" || event.type === "run_replaced") {
+        if (typeof event.payload.runId === "string") {
+          const startedAt = typeof event.payload.createdAt === "string" ? event.payload.createdAt : event.createdAt;
+          runStarts.set(event.payload.runId, startedAt);
+        }
+      } else if (event.type === "run_started" && typeof event.payload.runId === "string" && !runStarts.has(event.payload.runId)) {
+        runStarts.set(event.payload.runId, event.createdAt);
       }
       for (const [slot, item] of timelineItems(event).entries()) {
         const previous = items.get(item.id);
         items.set(item.id, {
           id: item.id, runId: item.runId, sequence: previous?.sequence ?? ++sequence,
-          location, slot, patch: {}, kind: item.kind, status: "status" in item ? item.status : undefined,
+          location, slot, patch: {}, kind: item.kind,
+          role: item.kind === "message" ? item.role : undefined,
+          status: "status" in item ? item.status : undefined,
         });
       }
       if (event.type === "tool_approval_requested" && typeof event.payload.toolId === "string") {
@@ -139,21 +189,45 @@ export class ThreadLogTimeline {
         if (entry !== undefined) entry.patch = { status: "read", readAt: event.createdAt };
       }
       if (event.type === "run_terminal" || event.type === "run_finished") {
+        const runId = typeof event.payload.runId === "string" ? event.payload.runId : null;
+        const terminalStatus = typeof event.payload.status === "string" ? event.payload.status : null;
+        const isTerminalStatus = terminalStatus === "completed" || terminalStatus === "failed" || terminalStatus === "cancelled";
+        const startedAt = runId === null ? undefined : runStarts.get(runId);
+        const startMs = startedAt === undefined ? Number.NaN : Date.parse(startedAt);
+        const endMs = Date.parse(event.createdAt);
+        const durationMs = (event.type === "run_finished" ? isTerminalStatus : isTerminalStatus || terminalStatus === null)
+          && Number.isFinite(startMs)
+          && Number.isFinite(endMs)
+          ? Math.max(0, endMs - startMs)
+          : null;
         for (const entry of items.values()) {
           if (entry.runId === event.payload.runId && entry.kind === "tool" && entry.status === "running") {
-            entry.status = "failed";
-            entry.patch = { status: "failed", result: JSON.stringify({ ok: false, error: "执行已中断：所属运行已结束，未收到完成结果。不会在重启后自动重放。" }) };
+            const patch = unfinishedToolResult(terminalStatus);
+            entry.status = patch.status;
+            entry.patch = patch;
           }
           if (entry.runId === event.payload.runId && entry.kind === "tool" && entry.status === "awaiting_approval") {
             entry.status = "cancelled";
             entry.patch = { status: "cancelled", result: "审批已失效：所属运行已经结束。" };
+          }
+          if (
+            durationMs !== null
+            && entry.runId === runId
+            && ((entry.kind === "message" && entry.role === "assistant")
+              || (entry.kind === "model_retry" && entry.status !== "retrying"))
+          ) {
+            entry.patch = {
+              ...entry.patch,
+              completedAt: event.createdAt,
+              durationMs,
+            };
           }
         }
       }
     }, incremental ? cached.cursor ?? undefined : undefined, maxRecords);
     const partial = cursor !== null && source !== null && cursor.offset < source.sizeBytes;
     const result = {
-      signature: partial ? "partial" : signature, cursor, sequence, items,
+      signature: partial ? "partial" : signature, cursor, sequence, items, runStarts,
       entries: partial ? [] : [...items.values()].sort((a, b) => a.sequence - b.sequence),
     };
     this.indexes.delete(conversationId);

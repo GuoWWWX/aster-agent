@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import type { ChatReference } from "@agent/protocol";
 import { AgentMarkdown } from "./agent-markdown.js";
 import { ChatReferenceScope, proseReferenceIds } from "./chat-reference-scope.js";
-import { UserMessageContent } from "../../features/chat/user-message-content.js";
+import { UserMessageContent } from "../../features/chat/timeline/user-message-content.js";
 
 it("turns legacy inline-code message IDs and task IDs into source quotes and named task links", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

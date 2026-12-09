@@ -1,12 +1,17 @@
 import type { HtmlPreviewServer } from "../preview/html-preview-server.js";
 import type { ScheduledTaskController } from "../schedules/scheduled-task-controller.js";
+import type { CompanionController } from "../companions/companion-controller.js";
+import type { MemoryController } from "../memory/memory-controller.js";
 import type { AgentRuntime } from "../agent/agent-runtime.js";
 import type { ModelCatalogStore } from "../model/model-catalog-store.js";
 import type { ModelCredentialStore } from "../model/model-credential-store.js";
-import type { ProjectRegistry } from "../projects/project-registry.js";
+import type { ProjectRegistry } from "@agent/core";
+import type { ExternalCodePluginRuntime } from "../plugins/code-plugin-runtime.js";
 import type { PluginCatalog } from "../plugins/plugin-catalog.js";
 import type { OfficeDocumentService } from "../plugins/office/office-document-service.js";
 import type { ProjectToolRegistry } from "../tools/project-tool-registry.js";
+import type { VoiceRuntimeController } from "../voice/voice-runtime-controller.js";
+import type { VoiceFloatingWindowController } from "../windows/voice-floating-window.js";
 import type { GitReviewReader } from "../tools/git-review-reader.js";
 import type { TerminalSessionController } from "../tools/terminal-session-controller.js";
 import type { WorkspaceTerminalTabController } from "../tools/workspace-terminal-tab-controller.js";
@@ -28,9 +33,11 @@ import type {
 import type { SkillDocumentStore } from "../settings/skill-document-store.js";
 import type { ConfigurationWorkspaceStore } from "../settings/configuration-workspace-store.js";
 import type { TerminalConfigurationStore } from "../settings/terminal-configuration-store.js";
+import type { WallpaperAssetStore } from "../settings/wallpaper-asset-store.js";
 import type { TeamWorkItemRuntime } from "../teams/team-work-item-runtime.js";
 import type { ComputerUseConfigurationStore } from "../settings/computer-use-configuration-store.js";
-import type { WindowsComputerController } from "../computer-use/windows-computer-controller.js";
+import type { ComputerApplicationAccessService } from "../computer-use/computer-application-access-service.js";
+import type { DesktopComputerControlPort } from "../computer-use/computer-control-port.js";
 import type { AppUpdateController } from "../updates/app-update-controller.js";
 import type { LocalControlRuntime } from "../control/local-control-runtime.js";
 
@@ -38,12 +45,15 @@ export type MainIpcDependencies = {
   appUpdates: AppUpdateController;
   localControl: Pick<LocalControlRuntime, "getStatus">;
   scheduledTasks: ScheduledTaskController;
+  companions?: CompanionController;
+  memory?: MemoryController;
   agentRuntime: AgentRuntime;
   applicationStorageLocation: ApplicationStorageLocationStore;
   applicationSettings: ApplicationSettingsStore;
   browserConfiguration: BrowserConfigurationStore;
   computerUseConfiguration: ComputerUseConfigurationStore;
-  computerUse: WindowsComputerController;
+  computerAccess?: Pick<ComputerApplicationAccessService, "list" | "respond">;
+  computerUse: DesktopComputerControlPort;
   attachments: ConversationAttachmentStore;
   conversationDeletion: ConversationDeletionService;
   conversationLifecycle: ConversationLifecycleService;
@@ -53,6 +63,7 @@ export type MainIpcDependencies = {
   modelCatalog: ModelCatalogStore;
   officeDocuments?: OfficeDocumentService;
   pluginCatalog: PluginCatalog;
+  codePluginRuntime?: ExternalCodePluginRuntime;
   database: AgentDatabase;
   eventProjector: EventProjector;
   integrationConfiguration: IntegrationConfigurationStore;
@@ -65,7 +76,10 @@ export type MainIpcDependencies = {
   terminalConfiguration: TerminalConfigurationStore;
   teamWorkItems: TeamWorkItemRuntime;
   terminalSessions: TerminalSessionController;
+  wallpapers?: WallpaperAssetStore;
   workspaceTerminalTabs: WorkspaceTerminalTabController;
   workspaceBrowserTabs: WorkspaceBrowserTabController;
   tools: ProjectToolRegistry;
+  voice: VoiceRuntimeController;
+  voiceFloatingWindow?: VoiceFloatingWindowController | undefined;
 };

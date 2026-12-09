@@ -3,19 +3,18 @@ import {
   CalendarClock,
   MessageSquareText,
   Moon,
-  PanelsTopLeft,
   Puzzle,
-  Search,
   Settings,
   Sun,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactElement } from "react";
+import { useMemo, useRef, type ReactElement } from "react";
 
-import { IconButton, type IconButtonMotion, TooltipSideContext, cn } from "@agent/ui";
+import { IconButton, type IconButtonMotion, SlidingActiveIndicator, TooltipSideContext } from "@agent/ui";
 import { useAppUpdate } from "../../features/updates/use-app-update.js";
-import type { AgentClient } from "../../runtime/index.js";
-import { useActiveThemeExtension } from "../../shared/extensions/index.js";
+import type { AgentClient } from "@agent/client";
+import { useActivityPageExtensions } from "../../shared/extensions/index.js";
+import { useResolvedThemeMode } from "../../shared/theme/use-resolved-theme.js";
 import { useWorkbenchUiStore, type ActivityView } from "../../stores/workbench-ui-store.js";
 
 type ActivityItem = {
@@ -25,21 +24,19 @@ type ActivityItem = {
   label: string;
 };
 
-const ACTIVITY_ITEMS: readonly ActivityItem[] = [
+const CORE_TOP_ACTIVITY_ITEMS: readonly ActivityItem[] = [
   { id: "conversations", label: "对话", icon: MessageSquareText, iconMotion: "pulse" },
-  { id: "team", label: "任务看板", icon: PanelsTopLeft, iconMotion: "pulse" },
+];
+
+const CORE_BOTTOM_ACTIVITY_ITEMS: readonly ActivityItem[] = [
   { id: "schedules", label: "定时任务", icon: CalendarClock, iconMotion: "wiggle" },
 ];
 
 export function ActivityBar({
   agentClient,
-  layout = "footer",
-  onOpenGlobalSearch,
   onConversationHoverChange,
 }: {
   agentClient?: AgentClient;
-  layout?: "footer" | "titlebar";
-  onOpenGlobalSearch?: () => void;
   onConversationHoverChange?: (isHovered: boolean) => void;
 }): ReactElement {
   const activeActivity = useWorkbenchUiStore((state) => state.activeActivity);
@@ -47,10 +44,7 @@ export function ActivityBar({
   const setActiveActivity = useWorkbenchUiStore(
     (state) => state.setActiveActivity,
   );
-  const themeId = useWorkbenchUiStore((state) => state.themeId);
-  const themeMode = useWorkbenchUiStore((state) => state.themeMode);
-  const activeTheme = useActiveThemeExtension(themeId);
-  const effectiveThemeMode = activeTheme?.baseAppearance ?? themeMode;
+  const effectiveThemeMode = useResolvedThemeMode();
   const toggleThemeMode = useWorkbenchUiStore(
     (state) => state.toggleThemeMode,
   );
@@ -61,25 +55,50 @@ export function ActivityBar({
   const themeLabel = effectiveThemeMode === "dark" ? "切换为浅色主题" : "切换为深色主题";
   const isPluginsActive = activeActivity === "settings" && settingsSection === "plugins";
   const isSettingsActive = activeActivity === "settings" && settingsSection !== "plugins";
-  const buttonSize = layout === "titlebar" ? "titlebar" : "toolbar";
-  const selectedClassName = layout === "titlebar"
-    ? "bg-[var(--app-chrome-selection)] text-[var(--app-selection-foreground)]"
-    : "bg-[var(--app-chrome-selection)] ring-[var(--app-chrome-selection-border)]";
+  const activeNavKey = isPluginsActive
+    ? "plugins"
+    : isSettingsActive
+      ? "settings"
+      : activeActivity === "tasks"
+        ? "team"
+        : activeActivity;
+  const activityPageExtensions = useActivityPageExtensions();
+  const activityItems = useMemo<readonly ActivityItem[]>(
+    () => [
+      ...CORE_TOP_ACTIVITY_ITEMS,
+      ...activityPageExtensions.map((page) => ({
+        icon: page.icon,
+        iconMotion: page.iconMotion ?? "pulse",
+        id: page.activity,
+        label: page.label,
+      })),
+      ...CORE_BOTTOM_ACTIVITY_ITEMS,
+    ],
+    [activityPageExtensions],
+  );
+  const activityLayoutSignature = activityItems.map((item) => item.id).join(",");
+  const barRef = useRef<HTMLElement>(null);
+  const selectedClassName = "bg-[var(--app-chrome-selection-surface)] ring-[var(--app-chrome-selection-surface-border)]";
 
   return (
-    <TooltipSideContext.Provider value={layout === "footer" ? "top" : "bottom"}>
+    <TooltipSideContext.Provider value="top">
       <aside
-        className={cn(
-          "activity-bar",
-          layout === "footer" ? "activity-bar--footer" : "activity-bar--titlebar",
-        )}
+        ref={barRef}
+        className="activity-bar activity-bar--footer"
         aria-label="主导航"
         data-app-drag-region="false"
-        data-layout={layout}
+        data-layout="footer"
         data-slot="activity-bar"
       >
+        <SlidingActiveIndicator
+          activeKey={activeNavKey}
+          className="activity-bar__active-indicator"
+          containerRef={barRef}
+          layoutKey={`${update?.availableVersion ?? ""}|${activityLayoutSignature}`}
+          targetSelector='button[aria-pressed="true"]'
+        />
         <nav className="activity-bar__navigation" aria-label="工作区视图">
-          {ACTIVITY_ITEMS.map((item) => {
+          {activityItems.map((item) => {
             const ItemIcon = item.icon;
             const isActive = activeActivity === item.id || (item.id === "team" && activeActivity === "tasks");
 
@@ -90,8 +109,8 @@ export function ActivityBar({
                 className={isActive ? selectedClassName : "hover:bg-[var(--app-navigation-hover)]"}
                 iconMotion={item.iconMotion}
                 label={item.label}
-                size={buttonSize}
-                variant={isActive ? "selected" : layout === "titlebar" ? "titlebar" : "quiet"}
+                size="toolbar"
+                variant={isActive ? "selected" : "quiet"}
                 onClick={() => setActiveActivity(item.id)}
                 onMouseEnter={item.id === "conversations" ? () => onConversationHoverChange?.(true) : undefined}
                 onMouseLeave={item.id === "conversations" ? () => onConversationHoverChange?.(false) : undefined}
@@ -100,16 +119,6 @@ export function ActivityBar({
               </IconButton>
             );
           })}
-          <IconButton
-            className="hover:bg-[var(--app-navigation-hover)]"
-            iconMotion="pulse"
-            label="搜索所有对话"
-            size={buttonSize}
-            variant={layout === "titlebar" ? "titlebar" : "quiet"}
-            onClick={onOpenGlobalSearch}
-          >
-            <Search aria-hidden="true" size={16} strokeWidth={1.8} />
-          </IconButton>
         </nav>
 
         <div className="activity-bar__footer">
@@ -118,8 +127,8 @@ export function ActivityBar({
               className="relative hover:bg-[var(--app-navigation-hover)]"
               iconMotion="none"
               label={`更新至 ${update.availableVersion}`}
-              size={buttonSize}
-              variant={layout === "titlebar" ? "titlebar" : "quiet"}
+              size="toolbar"
+              variant="quiet"
               onClick={() => { setSettingsSection("about"); setSettings(); }}
             >
               <ArrowDownToLine
@@ -138,9 +147,9 @@ export function ActivityBar({
             className="hover:bg-[var(--app-navigation-hover)]"
             iconMotion="tilt"
             label={themeLabel}
-            size={buttonSize}
-            variant={layout === "titlebar" ? "titlebar" : "quiet"}
-            onClick={toggleThemeMode}
+            size="toolbar"
+            variant="quiet"
+            onClick={() => toggleThemeMode(effectiveThemeMode)}
           >
             <ThemeIcon
               aria-hidden="true"
@@ -153,8 +162,8 @@ export function ActivityBar({
             className={isPluginsActive ? selectedClassName : "hover:bg-[var(--app-navigation-hover)]"}
             iconMotion="wiggle"
             label="插件"
-            size={buttonSize}
-            variant={isPluginsActive ? "selected" : layout === "titlebar" ? "titlebar" : "quiet"}
+            size="toolbar"
+            variant={isPluginsActive ? "selected" : "quiet"}
             onClick={() => {
               setSettingsSection("plugins");
               setSettings();
@@ -167,8 +176,8 @@ export function ActivityBar({
             className={isSettingsActive ? selectedClassName : "hover:bg-[var(--app-navigation-hover)]"}
             iconMotion="spin-cw"
             label="设置"
-            size={buttonSize}
-            variant={isSettingsActive ? "selected" : layout === "titlebar" ? "titlebar" : "quiet"}
+            size="toolbar"
+            variant={isSettingsActive ? "selected" : "quiet"}
             onClick={() => {
               if (settingsSection === "plugins") {
                 setSettingsSection("general");

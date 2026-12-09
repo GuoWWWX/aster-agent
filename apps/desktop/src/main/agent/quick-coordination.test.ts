@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "../model/model-contracts.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "@agent/core";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { EventProjector } from "../storage/event-projector.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
@@ -123,7 +123,7 @@ describe("quick coordination request queue", () => {
         expect(detail.sources.filter(item => item.containerId === parent.id && item.purpose === "request").map(item => item.messageId)).toEqual([messageId]);
       }
     } finally {
-      start.resolve(); releaseWorker.resolve(); releaseDelivery.resolve(); runtime.cancelConversation(parent.id);
+      start.resolve(); releaseWorker.resolve(); releaseDelivery.resolve(); void runtime.cancelConversation(parent.id);
       await runtime.stopAllRuns(); db.close(); await rm(directory, { recursive: true, force: true });
     }
   });
@@ -164,7 +164,7 @@ describe("quick coordination request queue", () => {
       await vi.waitFor(() => expect(turns).toBe(3));
       expect(db.listPendingMessages(parent.id).map(message => message.id)).toEqual(ids);
       expect(db.listTimeline(parent.id).filter(item => item.kind === "message" && item.role === "user")).toHaveLength(1);
-      runtime.cancelConversation(parent.id);
+      void runtime.cancelConversation(parent.id);
       await runtime.stopAllRuns();
       expect(db.listPendingMessages(parent.id).map(message => message.id)).toEqual(ids);
       if (log !== undefined) {
@@ -183,7 +183,7 @@ describe("quick coordination request queue", () => {
         } finally { restored.close(); }
       }
     } finally {
-      start.resolve(); runtime.cancelConversation(parent.id); await runtime.stopAllRuns();
+      start.resolve(); void runtime.cancelConversation(parent.id); await runtime.stopAllRuns();
       db.close(); await rm(directory, { recursive: true, force: true });
     }
   });
@@ -267,7 +267,7 @@ describe("quick coordination request queue", () => {
       expect(db.listPendingMessages(parent.id)).toEqual([]);
       expect(db.getConversation(parent.id).activeRunId).toBe(originalRunId);
       expect(db.listSubagentTasks(parent.id)).toHaveLength(2);
-      expect(workerRequests).toHaveLength(2);
+      await vi.waitFor(() => expect(workerRequests).toHaveLength(2));
       expect(db.listUnreadAgentMessages(childId())).toHaveLength(2);
       expect(db.listContextMessages(childId()).some(message => message.content.includes("worker-2-4"))).toBe(false);
       releaseWorkers.resolve();
@@ -299,7 +299,7 @@ describe("quick coordination request queue", () => {
       }
     } finally {
       start.resolve(); releaseWorkers.resolve(); releaseDelivery.resolve();
-      runtime.cancelConversation(parent.id);
+      void runtime.cancelConversation(parent.id);
       await vi.waitFor(() => expect(db.listConversationHierarchy().every(conversation => conversation.activeRunId === null)).toBe(true));
       await new Promise<void>(resolve => setImmediate(resolve));
       db.close(); await rm(directory, { recursive: true, force: true });
@@ -330,7 +330,7 @@ describe("quick coordination request queue", () => {
       expect(db.listPendingMessages(parent.id)).toHaveLength(5);
       expect(JSON.stringify(requests[1]?.messages)).not.toContain("后续独立任务");
     } finally {
-      first.resolve(); runtime.cancelConversation(parent.id);
+      first.resolve(); void runtime.cancelConversation(parent.id);
       await vi.waitFor(() => expect(db.getConversation(parent.id).activeRunId).toBeNull());
       db.close(); await rm(directory, { recursive: true, force: true });
     }
@@ -365,7 +365,7 @@ describe("quick coordination request queue", () => {
       expect(JSON.stringify(childRequests[1]?.messages)).not.toContain("child-next-independent");
       expect(db.listUnreadAgentMessages(child.id)).toMatchObject([{ deliveryMode: "queue" }]);
     } finally {
-      first.resolve(); runtime.cancelConversation(parent.id);
+      first.resolve(); void runtime.cancelConversation(parent.id);
       await vi.waitFor(() => expect(db.getConversation(child.id).activeRunId).toBeNull());
       db.close(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

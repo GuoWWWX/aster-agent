@@ -8,14 +8,19 @@
 @import "./base.css";
 @import "./controls.css";
 @import "./shell.css";
+@import "./wallpaper.css";
+@import "./context-menus.css";
+@import "./icon-themes.css";
 @import "./workspace-page.css";
 @import "./error-boundary.css";
 @import "@agent/ui/styles/transitions.css";
 @import "@agent/ui/styles/loading.css";
 @import "@agent/ui/styles/message.css";
 
-/* Keep the reserved inline space when auto overflow starts or stops scrolling. */
-@utility overflow-auto { scrollbar-gutter: stable; }
-@utility overflow-y-auto { scrollbar-gutter: stable; }
-@utility overflow-scroll { scrollbar-gutter: stable; }
-@utility overflow-y-scroll { scrollbar-gutter: stable; }
+/* Keep the reserved inline space when auto overflow starts or stops scrolling,
+ * while allowing utility overrides such as [scrollbar-gutter:auto] to win. */
+@layer base {
+  :where(.overflow-auto, .overflow-y-auto, .overflow-scroll, .overflow-y-scroll) {
+    scrollbar-gutter: stable;
+  }
+}

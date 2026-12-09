@@ -10,11 +10,15 @@ import {
   PopoverTrigger,
   Select,
   SelectContent,
+  SelectGroup,
+  SelectGroupLabel,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
+  TooltipAnchor,
 } from "@agent/ui";
-import { isImageGenerationModel } from "@agent/protocol";
+import { isChatModel } from "@agent/protocol";
 import {
   ArrowDownAZ,
   ArrowDownUp,
@@ -26,7 +30,7 @@ import {
   ListOrdered,
   Search,
 } from "lucide-react";
-import { useMemo, useState, type ReactElement } from "react";
+import { Fragment, useMemo, useState, type ReactElement } from "react";
 
 import type {
   ContextCompressionThreshold,
@@ -34,17 +38,51 @@ import type {
   ModelProviderIcon,
 } from "@agent/protocol";
 
-import { cn } from "../../lib/cn.js";
+import { cn } from "@agent/ui";
+import { ModelTagBadges, modelSearchTagText } from "./models/model-capability-tags.js";
 import { ProviderLogo } from "./provider-logo.js";
 import "./model-profile-picker.css";
 
 type ProviderModelGroup = {
+  authentication?: ModelProfile["providerAuthentication"];
   baseUrl: string;
   id: string;
   icon: ModelProviderIcon;
   models: ModelProfile[];
   name: string;
 };
+
+export type ProviderCategoryKey = "account" | "api-key";
+
+export type ProviderCategoryGroup<
+  T extends { authentication?: ModelProfile["providerAuthentication"] },
+> = {
+  key: ProviderCategoryKey;
+  label: string;
+  providers: T[];
+};
+
+export function groupProvidersByAuthentication<
+  T extends { authentication?: ModelProfile["providerAuthentication"] },
+>(providers: readonly T[]): ProviderCategoryGroup<T>[] {
+  const accountProviders: T[] = [];
+  const apiKeyProviders: T[] = [];
+  for (const provider of providers) {
+    if (provider.authentication !== undefined) {
+      accountProviders.push(provider);
+    } else {
+      apiKeyProviders.push(provider);
+    }
+  }
+  const categories: ProviderCategoryGroup<T>[] = [];
+  if (accountProviders.length > 0) {
+    categories.push({ key: "account", label: "账号登录", providers: accountProviders });
+  }
+  if (apiKeyProviders.length > 0) {
+    categories.push({ key: "api-key", label: "API Key", providers: apiKeyProviders });
+  }
+  return categories;
+}
 
 type ModelProfileSortOption = "default" | "name-ascending" | "name-descending";
 
@@ -98,12 +136,15 @@ export function ModelProfilePicker({
   const providerGroups = useMemo(() => {
     const groups = new Map<string, ProviderModelGroup>();
     for (const model of models) {
-      if (isImageGenerationModel(model)) continue;
+      if (!isChatModel(model)) continue;
       const existing = groups.get(model.providerId);
       if (existing !== undefined) {
         existing.models.push(model);
       } else {
         groups.set(model.providerId, {
+          ...(model.providerAuthentication === undefined
+            ? {}
+            : { authentication: model.providerAuthentication }),
           baseUrl: model.providerBaseUrl,
           id: model.providerId,
           icon: model.providerIcon ?? "auto",
@@ -114,6 +155,10 @@ export function ModelProfilePicker({
     }
     return [...groups.values()];
   }, [models]);
+  const providerCategoryGroups = useMemo(
+    () => groupProvidersByAuthentication(providerGroups),
+    [providerGroups],
+  );
   const activeFilterProviderId = providerGroups.some(provider => provider.id === filterProviderId)
     ? filterProviderId : providerGroups[0]?.id;
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
@@ -123,7 +168,7 @@ export function ModelProfilePicker({
       .some((value) => value.toLocaleLowerCase().includes(normalizedQuery)));
     const filteredModels = matchesProvider
       ? provider.models
-      : provider.models.filter((model) => [model.displayName, model.modelId]
+      : provider.models.filter((model) => [model.displayName, model.modelId, modelSearchTagText(model)]
         .some((value) => value.toLocaleLowerCase().includes(normalizedQuery)));
     return filteredModels.length === 0 ? [] : [{ ...provider, models: filteredModels }];
   });
@@ -172,88 +217,114 @@ export function ModelProfilePicker({
             <SelectTrigger aria-label="筛选供应商" className="w-full">
               <SelectValue placeholder="选择供应商" />
             </SelectTrigger>
-            <SelectContent>
-              {providerGroups.map(provider => (
-                <SelectItem key={provider.id} value={provider.id}>
-                  <span className="flex min-w-0 items-center gap-[5px]">
-                    <ProviderLogo icon={provider.icon} providerName={provider.name} size="small" />
-                    <span className="truncate">{provider.name}</span>
-                  </span>
-                </SelectItem>
+            <SelectContent align="start">
+              {providerCategoryGroups.map((category, categoryIndex) => (
+                <Fragment key={category.key}>
+                  {categoryIndex > 0 ? <SelectSeparator /> : null}
+                  <SelectGroup>
+                    <SelectGroupLabel>{category.label}</SelectGroupLabel>
+                    {category.providers.map((provider) => (
+                      <SelectItem key={provider.id} value={provider.id}>
+                        <span className="flex min-w-0 items-center gap-[5px]">
+                          <ProviderLogo icon={provider.icon} providerName={provider.name} size="small" />
+                          <span className="truncate">{provider.name}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </Fragment>
               ))}
             </SelectContent>
           </Select>
         ) : null}
         <div className="model-profile-picker__toolbar">
-          <label className="model-profile-picker__search app-search-field">
-            <Search aria-hidden="true" size={14} />
-            <input
-              aria-label="搜索模型"
-              autoFocus
-              placeholder={providerFilter ? "搜索模型 ID 或名称" : "搜索供应商、地址、模型 ID 或名称"}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-            />
-          </label>
-          <span aria-hidden="true" className="model-profile-picker__toolbar-divider" />
-          <Menu open={sortOpen} onOpenChange={setSortOpen}>
-            <MenuTrigger render={<IconButton
-                label={`排序：${sortLabel}`}
-                size="compact"
-                variant="quiet"
-              >
-                <ArrowDownUp aria-hidden="true" size={15} />
-              </IconButton>} />
-            <MenuContent
-              align="end"
-              className="model-profile-picker__sort-menu"
-              collisionPadding={8}
-              side="bottom"
-              sideOffset={4}
-            >
-              <p>排序方式</p>
-              <MenuRadioGroup value={sortOption}>
-                {MODEL_PROFILE_SORT_OPTIONS.map((option) => (
-                  <MenuRadioItem value={option.value}
-                    key={option.value}
-                    onClick={() => {
-                      setSortOption(option.value);
-                      setSortOpen(false);
-                    }}
-                  >
-                    <span className="model-profile-picker__sort-option">
-                      {option.value === "default" ? (
-                        <ListOrdered aria-hidden="true" size={14} />
-                      ) : option.value === "name-ascending" ? (
+          <div className="model-profile-picker__search app-search-field">
+            <label className="model-profile-picker__search-label">
+              <Search aria-hidden="true" size={14} />
+              <input
+                aria-label="搜索模型"
+                autoFocus
+                placeholder={providerFilter ? "搜索模型 ID 或名称" : "搜索供应商、地址、模型 ID 或名称"}
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+              />
+            </label>
+            <div className="model-profile-picker__search-actions">
+              <Menu open={sortOpen} onOpenChange={setSortOpen}>
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      className="model-profile-picker__search-action model-profile-picker__sort-trigger"
+                      data-active={sortOption !== "default"}
+                      label={`排序：${sortLabel}`}
+                      size="compact"
+                      variant="quiet"
+                    >
+                      {sortOption === "name-ascending" ? (
                         <ArrowDownAZ aria-hidden="true" size={14} />
-                      ) : (
+                      ) : sortOption === "name-descending" ? (
                         <ArrowDownZA aria-hidden="true" size={14} />
+                      ) : (
+                        <ArrowDownUp aria-hidden="true" size={14} />
                       )}
-                      {option.label}
-                    </span>
-                    {option.value === sortOption ? <Check aria-hidden="true" size={14} /> : null}
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuContent>
-          </Menu>
-          {providerFilter ? null : <IconButton
-            disabled={!canToggleAllProviders}
-            label={allProvidersCollapsed ? "全部展开供应商模型" : "全部收起供应商模型"}
-            size="compact"
-            variant="quiet"
-            onClick={() => {
-              setCollapsedProviderIds(allProvidersCollapsed
-                ? new Set()
-                : new Set(providerGroups.map((provider) => provider.id)));
-            }}
-          >
-            {allProvidersCollapsed ? (
-              <ChevronsUpDown aria-hidden="true" size={15} />
-            ) : (
-              <ChevronsDownUp aria-hidden="true" size={15} />
-            )}
-          </IconButton>}
+                    </IconButton>
+                  }
+                />
+                <MenuContent
+                  align="end"
+                  className="model-profile-picker__sort-menu"
+                  collisionPadding={8}
+                  side="bottom"
+                  sideOffset={6}
+                >
+                  <p>排序方式</p>
+                  <MenuRadioGroup value={sortOption}>
+                    {MODEL_PROFILE_SORT_OPTIONS.map((option) => (
+                      <MenuRadioItem value={option.value}
+                        key={option.value}
+                        onClick={() => {
+                          setSortOption(option.value);
+                          setSortOpen(false);
+                        }}
+                      >
+                        <span className="model-profile-picker__sort-option">
+                          {option.value === "default" ? (
+                            <ListOrdered aria-hidden="true" size={14} />
+                          ) : option.value === "name-ascending" ? (
+                            <ArrowDownAZ aria-hidden="true" size={14} />
+                          ) : (
+                            <ArrowDownZA aria-hidden="true" size={14} />
+                          )}
+                          {option.label}
+                        </span>
+                        {option.value === sortOption ? <Check aria-hidden="true" size={14} /> : null}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuContent>
+              </Menu>
+              {providerFilter ? null : (
+                <IconButton
+                  className="model-profile-picker__search-action"
+                  disabled={!canToggleAllProviders}
+                  label={allProvidersCollapsed ? "全部展开供应商模型" : "全部收起供应商模型"}
+                  size="compact"
+                  variant="quiet"
+                  onClick={() => {
+                    setCollapsedProviderIds(allProvidersCollapsed
+                      ? new Set()
+                      : new Set(providerGroups.map((provider) => provider.id)));
+                  }}
+                >
+                  {allProvidersCollapsed ? (
+                    <ChevronsUpDown aria-hidden="true" size={14} />
+                  ) : (
+                    <ChevronsDownUp aria-hidden="true" size={14} />
+                  )}
+                </IconButton>
+              )}
+            </div>
+          </div>
         </div>
         <div className="model-profile-picker__options" role="listbox" aria-label={ariaLabel}>
           {sortedGroups.map((provider) => {
@@ -291,16 +362,17 @@ export function ModelProfilePicker({
                       {provider.name}
                     </span>
                   </button>
-                  <a
-                    aria-label={`打开供应商地址 ${provider.baseUrl}`}
-                    className="model-profile-picker__provider-url"
-                    href={provider.baseUrl}
-                    rel="noreferrer"
-                    target="_blank"
-                    title={provider.baseUrl}
-                  >
-                    {provider.baseUrl}
-                  </a>
+                  <TooltipAnchor content={provider.baseUrl} delay={300} interactive>
+                    <a
+                      aria-label={`打开供应商地址 ${provider.baseUrl}`}
+                      className="model-profile-picker__provider-url"
+                      href={provider.baseUrl}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      {provider.baseUrl}
+                    </a>
+                  </TooltipAnchor>
                 </header>}
                 {isCollapsed ? null : provider.models.map((model) => {
                   const isSelected =
@@ -332,6 +404,7 @@ export function ModelProfilePicker({
                         />
                         <span className="model-profile-picker__option-identity">
                           <strong>{model.displayName}</strong>
+                          <ModelTagBadges iconOnly model={model} />
                         </span>
                       </span>
                       <span className="model-profile-picker__option-side">

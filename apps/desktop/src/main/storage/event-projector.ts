@@ -9,18 +9,24 @@ import {
   ThreadLog,
   type ThreadLogEvent,
   type ThreadLogRead,
+  type ThreadLogSourceSignature,
 } from "./thread-log.js";
 import {
   conversationAgentBindingSchema,
   conversationSummarySchema,
   type ConversationSearchInput,
+  type ConversationSummary,
   type ConversationSearchResult,
 } from "@agent/protocol";
 import { z } from "zod";
-import { setImmediate } from "node:timers/promises";
-import { ThreadLogTimeline } from "./thread-log-timeline.js";
+import { setImmediate, setTimeout as scheduleAfterTimers } from "node:timers/promises";
+import { readThreadLogTimelineSelection, ThreadLogTimeline } from "./thread-log-timeline.js";
 import type { ConversationTimelineItem, ConversationTimelinePageInput, ConversationTimelinePage } from "@agent/protocol";
-import { restoreThreadLogReadIndexes, type ThreadLogReadIndexLoader } from "./thread-log-read-index.js";
+import { restoreThreadLogReadIndexes, sameThreadLogSource, type ThreadLogReadIndexLoader } from "./thread-log-read-index.js";
+import {
+  isLocalHistoryConversation, LOCAL_REPLAY_MAX_SOURCE_BYTES, LOCAL_REPLAY_MIN_SOURCE_BYTES, STAGED_REPLAY_MAX_SOURCE_BYTES,
+  threadLogPayloadDigest, type ThreadLogStagedReplayManifest,
+} from "./thread-log-local-replay.js";
 
 const conversationCreatedPayloadSchema = z.object({
   legacyImport: z.literal(true).optional(),
@@ -29,7 +35,9 @@ const conversationCreatedPayloadSchema = z.object({
 }).strict();
 
 const HYDRATED_CONVERSATION_HISTORY_LIMIT = 8;
+const TIMELINE_PAGE_SOURCE_BUDGET = 512 * 1_024;
 const TIMELINE_PAGE_CACHE_LIMIT = 32;
+const RELEASED_HISTORY_WITNESS_LIMIT = 512;
 
 export type ThreadLogProjectionResult = {
   cursor: ThreadLogProjectionCursor | null;
@@ -42,6 +50,20 @@ export type ThreadLogProjectionVerification = {
   logEventCount: number;
 };
 
+type ReleasedHistoryWitness = {
+  source: ThreadLogSourceSignature;
+  lastSequence: number;
+  lastEventId: string;
+};
+
+function cursorSource(cursor: ThreadLogProjectionCursor | null): ThreadLogSourceSignature | null {
+  if (cursor === null || cursor.sourceModifiedAtMs === null || cursor.sourceSizeBytes === null) return null;
+  return {
+    sizeBytes: cursor.sourceSizeBytes, modifiedAtMs: cursor.sourceModifiedAtMs,
+    ...(cursor.sourceRevision === undefined ? {} : { revision: cursor.sourceRevision }),
+  };
+}
+
 /**
  * Rebuilds and incrementally updates the process-local query projection from
  * canonical ThreadLog events. The projection uses SQLite TEMP tables for the
@@ -49,6 +71,8 @@ export type ThreadLogProjectionVerification = {
  */
 export class EventProjector {
   private readonly hydratedConversationIds = new Map<string, true>();
+  private readonly releasedHistoryWitnesses = new Map<string, ReleasedHistoryWitness>();
+  private readonly pendingHistoryReads = new Map<string, Promise<void>>();
   private readonly timeline: ThreadLogTimeline;
   private readonly timelinePageCache = new Map<string, ConversationTimelinePage>();
 
@@ -64,6 +88,7 @@ export class EventProjector {
   }
 
   public listTimelinePage(input: ConversationTimelinePageInput): ConversationTimelinePage {
+    if (input.view !== undefined) return this.database.listActiveToolPage(input);
     const conversation = this.database.getConversation(input.conversationId);
     const sourceSignature = this.threadLog.getSourceSignature(input.conversationId);
     const canCache = conversation.activeRunId === null && sourceSignature !== null;
@@ -89,6 +114,32 @@ export class EventProjector {
       this.timelinePageCache.set(cacheKey, { ...page, items: [...page.items] });
     }
     return page;
+  }
+
+  /** IPC pages read and validate the body on the bounded conversation-read workers. */
+  public async listTimelinePageAsync(input: ConversationTimelinePageInput): Promise<ConversationTimelinePage> {
+    if (input.view !== undefined) return this.database.listActiveToolPage(input);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await this.prepareTimeline(input.conversationId, { includeContext: false, priority: "high" });
+      const { cursor } = this.timeline.readIndex(input.conversationId);
+      const selection = this.timeline.selectPage(input, TIMELINE_PAGE_SOURCE_BUDGET);
+      const withWatermark = (page: ConversationTimelinePage): ConversationTimelinePage => cursor === null
+        ? page : { ...page, sourceWatermark: { generation: cursor.generation, sequence: cursor.sequence } };
+      const source = this.threadLog.getSourceSignature(input.conversationId);
+      if (selection.entries.length === 0 || this.readIndexes?.readPage === undefined) {
+        return withWatermark(readThreadLogTimelineSelection(this.threadLog, selection));
+      }
+      try {
+        const page = await this.readIndexes.readPage(this.threadLog, selection);
+        // In-process append does not change a cursor generation and preserves offsets.
+        if (cursor !== null && this.threadLog.canContinueScan(input.conversationId, cursor)) return withWatermark(page);
+        if (sameThreadLogSource(source, this.threadLog.getSourceSignature(input.conversationId))) return withWatermark(page);
+      } catch (error) {
+        if (attempt > 0 || sameThreadLogSource(source, this.threadLog.getSourceSignature(input.conversationId))) throw error;
+      }
+      // External replacement invalidates offsets. Reopen from a fresh index once.
+    }
+    throw new Error("The Conversation log changed while loading its page.");
   }
 
   public async prepareTimeline(
@@ -175,13 +226,123 @@ export class EventProjector {
     this.evictExcessConversationHistories(conversationId);
   }
 
+  /** Share cold file reads; no incomplete projection is visible while Main yields. */
+  public ensureConversationHistoryProjectedAsync(conversationId: string): Promise<void> {
+    const existing = this.pendingHistoryReads.get(conversationId);
+    if (existing !== undefined) return existing;
+    const operation = this.hydrateConversationHistory(conversationId).finally(() => {
+      this.pendingHistoryReads.delete(conversationId);
+    });
+    this.pendingHistoryReads.set(conversationId, operation);
+    return operation;
+  }
+
+  private async hydrateConversationHistory(conversationId: string): Promise<void> {
+    if (this.hydratedConversationIds.has(conversationId) || this.database.getConversation(conversationId).activeRunId !== null
+      || this.readIndexes?.readReplay === undefined) {
+      this.ensureConversationHistoryProjected(conversationId);
+      return;
+    }
+    const witness = this.releasedHistoryWitnesses.get(conversationId);
+    const tryIsolated = witness !== undefined && sameThreadLogSource(witness.source, this.threadLog.getSourceSignature(conversationId))
+      && isLocalHistoryConversation(this.database.getConversation(conversationId));
+    if (tryIsolated && witness !== undefined && witness.source.revision !== undefined
+      && witness.source.sizeBytes > LOCAL_REPLAY_MAX_SOURCE_BYTES && this.readIndexes.withStagedReplay !== undefined) {
+      const published = await this.readIndexes.withStagedReplay(this.threadLog, conversationId,
+        (token, plan) => this.tryPublishStagedReplay(conversationId, witness, token, plan));
+      if (published === true) return;
+      this.assertHistoryProjectable(conversationId);
+      if (this.hydratedConversationIds.has(conversationId) || this.database.getConversation(conversationId).activeRunId !== null) return;
+    }
+    const snapshot = await this.readIndexes.readReplay(this.threadLog, conversationId, tryIsolated);
+    // Let other IPC/painting requests run between the worker's message
+    // delivery and the atomic SQLite insert. Re-check every guard afterward.
+    if (snapshot?.localHistory !== undefined) await scheduleAfterTimers(0);
+    this.assertHistoryProjectable(conversationId);
+    if (this.hydratedConversationIds.has(conversationId) || this.database.getConversation(conversationId).activeRunId !== null) return;
+    const last = snapshot?.log.events.at(-1);
+    if (snapshot === null || last === undefined || !this.threadLog.rememberReplaySequence(conversationId, snapshot.source, last.sequence)) {
+      this.ensureConversationHistoryProjected(conversationId);
+      return;
+    }
+    // Stage only independent events when Main retains compact state from
+    // this exact journal boundary. Recheck the witness after the worker yields.
+    if (tryIsolated && witness !== undefined && snapshot.localHistory !== undefined
+      && sameThreadLogSource(snapshot.source, witness.source)
+      && this.releasedHistoryWitnesses.get(conversationId) === witness
+      && witness.lastSequence === last.sequence && witness.lastEventId === last.eventId
+      && isLocalHistoryConversation(this.database.getConversation(conversationId))) {
+      const published = this.database.publishLocalThreadHistory(conversationId, snapshot.log.events, snapshot.source, snapshot.localHistory);
+      if (published !== null) {
+        this.touchHydratedConversation(conversationId);
+        this.evictExcessConversationHistories(conversationId);
+        return;
+      }
+    }
+    // Reusing the atomic restore preserves conversation state and cross-thread
+    // references. The projection index validates order and ID ownership itself;
+    // do not clone and stringify the whole index again on the IPC hot path.
+    this.database.clearVolatileConversationHistory(conversationId);
+    const result = this.projectConversationFromLog(conversationId, snapshot.log, true);
+    if (result.cursor?.lastSequence !== last.sequence || result.cursor.lastEventId !== last.eventId) {
+      throw new Error("ThreadLog event index does not match the replayed source.");
+    }
+    this.markProjectionCurrent(conversationId, result);
+    this.touchHydratedConversation(conversationId);
+    this.evictExcessConversationHistories(conversationId);
+  }
+
+  private assertHistoryProjectable(id: string): void {
+    if (!this.database.isOpen() || !this.database.isConversationProjectable(id)) throw new Error("The Conversation is no longer available.");
+  }
+
+  private tryPublishStagedReplay(id: string, witness: ReleasedHistoryWitness, token: string, plan: ThreadLogStagedReplayManifest): boolean {
+    this.assertHistoryProjectable(id);
+    const current = this.database.getConversation(id);
+    if (this.hydratedConversationIds.has(id) || current.activeRunId !== null) return true;
+    const tail = plan.events.at(-1);
+    if (tail === undefined || tail.sequence !== witness.lastSequence || tail.eventId !== witness.lastEventId
+      || plan.conversationId !== id || plan.projectId !== current.projectId
+      || this.releasedHistoryWitnesses.get(id) !== witness || !isLocalHistoryConversation(current)
+      || !sameThreadLogSource(plan.source, witness.source)
+      || !this.threadLog.rememberReplaySequence(id, plan.source, tail.sequence)) return false;
+
+    // Source and ownership guards, the native rows, and the cursor become
+    // visible in this same Main turn. No transaction is held across an await.
+    const published = this.database.publishStagedLocalThreadHistory(id, token, plan,
+      () => sameThreadLogSource(plan.source, this.threadLog.getSourceSignature(id)));
+    if (published === null) return false;
+    this.touchHydratedConversation(id);
+    this.evictExcessConversationHistories(id);
+    return true;
+  }
+
+  private releaseConversationHistory(id: string): void {
+    const cursor = this.database.getThreadLogProjectionCursor(id);
+    if (cursor !== null) {
+      this.releasedHistoryWitnesses.delete(id);
+      const source = cursorSource(cursor);
+      if (source !== null && source.sizeBytes >= LOCAL_REPLAY_MIN_SOURCE_BYTES && source.sizeBytes <= STAGED_REPLAY_MAX_SOURCE_BYTES) {
+        this.releasedHistoryWitnesses.set(id, {
+          source,
+          lastEventId: cursor.lastEventId, lastSequence: cursor.lastSequence,
+        });
+        if (this.releasedHistoryWitnesses.size > RELEASED_HISTORY_WITNESS_LIMIT) {
+          const oldest = this.releasedHistoryWitnesses.keys().next().value;
+          if (oldest !== undefined) this.releasedHistoryWitnesses.delete(oldest);
+        }
+      }
+    }
+    this.database.clearVolatileConversationHistory(id);
+    this.hydratedConversationIds.delete(id);
+  }
+
   /** Keep startup state small; old pages are restored on first access. */
   public releaseInactiveConversationHistories(): void {
     for (const conversationId of this.database.listAllConversationIds()) {
       const conversation = this.database.getConversation(conversationId);
       if (conversation.activeRunId !== null) continue;
-      this.database.clearVolatileConversationHistory(conversationId);
-      this.hydratedConversationIds.delete(conversationId);
+      this.releaseConversationHistory(conversationId);
     }
   }
 
@@ -226,10 +387,7 @@ export class EventProjector {
     if (!this.database.hasConversation(conversationId)) return false;
     const cursor = this.database.getThreadLogProjectionCursor(conversationId);
     const source = this.threadLog.getSourceSignature(conversationId);
-    return cursor !== null
-      && source !== null
-      && cursor.sourceSizeBytes === source.sizeBytes
-      && cursor.sourceModifiedAtMs === source.modifiedAtMs;
+    return source !== null && sameThreadLogSource(cursorSource(cursor), source);
   }
 
   private projectConversationFromLog(
@@ -261,6 +419,22 @@ export class EventProjector {
     if (!restored) this.database.projectThreadLogBusinessEvents(conversationId, events.filter((event) => event.sequence > importedSequence));
     const nextCursor = this.database.projectThreadLogEvents(conversationId, events);
     return { cursor: nextCursor, projectedEventCount: events.length };
+  }
+
+  /** A freshly published creation is already validated and does not need a disk reread. */
+  public projectNewConversation(
+    creation: PreparedConversationCreation,
+    event: ThreadLogEvent,
+    source: ThreadLogSourceSignature,
+  ): ConversationSummary {
+    const id = creation.conversation.id;
+    if (event.conversationId !== id || event.type !== "conversation_created" || event.sequence !== 1) {
+      throw new Error("Invalid initial Conversation event.");
+    }
+    const conversation = this.database.projectConversationCreated(creation);
+    this.database.projectThreadLogEvents(id, [event], source);
+    this.touchHydratedConversation(id);
+    return conversation;
   }
 
   public projectEvent(
@@ -423,8 +597,7 @@ export class EventProjector {
       cursor: this.database.getThreadLogProjectionCursor(conversationId), projectedEventCount: count,
     });
     if (this.database.getConversation(conversationId).activeRunId === null) {
-      this.database.clearVolatileConversationHistory(conversationId);
-      this.hydratedConversationIds.delete(conversationId);
+      this.releaseConversationHistory(conversationId);
     } else this.touchHydratedConversation(conversationId);
     return result;
   }
@@ -439,7 +612,17 @@ export class EventProjector {
       if (Buffer.byteLength(serialized, "utf8") > 1_048_576) continue;
       const previous = this.threadLog.readLatestStateCheckpoint(id);
       if (previous !== null && JSON.stringify(previous.event.payload) === serialized) continue;
-      this.threadLog.append(id, { type: "state_checkpoint", payload: state });
+      // The checkpoint adds compact state already materialized by Main, so it
+      // can extend this witness only across its own append.
+      const witness = this.releasedHistoryWitnesses.get(id);
+      const previousSource = witness === undefined ? null : this.threadLog.getSourceSignature(id);
+      const event = this.threadLog.journal.append(id, { type: "state_checkpoint", payload: state });
+      if (witness !== undefined && sameThreadLogSource(witness.source, previousSource) && event.sequence === witness.lastSequence + 1) {
+        const source = this.threadLog.getSourceSignature(id);
+        if (source !== null) this.releasedHistoryWitnesses.set(id, {
+          source, lastEventId: event.eventId, lastSequence: event.sequence,
+        });
+      }
     }
   }
 
@@ -462,7 +645,9 @@ export class EventProjector {
           && event.sequence === indexed.sequence
           && event.type === indexed.type
           && event.createdAt === indexed.createdAt
-          && JSON.stringify(event.payload) === JSON.stringify(indexed.payload);
+          && ("payload" in indexed
+            ? JSON.stringify(event.payload) === JSON.stringify(indexed.payload)
+            : indexed.payloadDigest === threadLogPayloadDigest(event.payload));
       });
     return {
       indexedEventCount: indexedEvents.length,
@@ -485,6 +670,7 @@ export class EventProjector {
   }
 
   private touchHydratedConversation(conversationId: string): void {
+    this.releasedHistoryWitnesses.delete(conversationId);
     this.hydratedConversationIds.delete(conversationId);
     this.hydratedConversationIds.set(conversationId, true);
   }
@@ -494,8 +680,7 @@ export class EventProjector {
       if (this.hydratedConversationIds.size <= HYDRATED_CONVERSATION_HISTORY_LIMIT) break;
       if (candidate === protectedConversationId) continue;
       if (this.database.getConversation(candidate).activeRunId !== null) continue;
-      this.hydratedConversationIds.delete(candidate);
-      this.database.clearVolatileConversationHistory(candidate);
+      this.releaseConversationHistory(candidate);
     }
   }
 

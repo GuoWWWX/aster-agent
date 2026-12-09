@@ -284,7 +284,7 @@ function connectOverlayHost(
     root.addEventListener("transitionend", schedule);
 
     const synchronizeTheme = (): void => {
-      for (const name of ["class", "data-theme", "style", "lang", "dir"]) {
+      for (const name of ["class", "data-theme", "data-has-wallpaper", "style", "lang", "dir"]) {
         const value = document.documentElement.getAttribute(name);
         if (value === null) child.document.documentElement.removeAttribute(name);
         else child.document.documentElement.setAttribute(name, value);

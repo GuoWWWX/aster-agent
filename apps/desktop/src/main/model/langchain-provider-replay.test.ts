@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CompleteTurnInput, ModelMessage, ModelProviderState } from "./model-contracts.js";
+import type { CompleteTurnInput, ModelMessage, ModelProviderState } from "@agent/core";
 import { matchingProviderState, openAiChatReasoningByAssistant, providerReplayFields } from "./langchain-provider-replay.js";
 
 function state(payload: unknown, apiFormat: ModelProviderState["apiFormat"] = "openai-chat-completions"): ModelProviderState {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_APPLICATION_SETTINGS, type ApplicationSettings } from "@agent/protocol";
 import { AgentDatabase } from "../storage/agent-database.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { WebSearchTool } from "../tools/web-search-tool.js";
 import { AgentRuntime } from "./agent-runtime.js";

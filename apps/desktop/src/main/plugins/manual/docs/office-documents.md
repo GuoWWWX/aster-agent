@@ -1,37 +1,31 @@
-# Office 文档（Word / Excel / PPT）读写与预览规范
+# Office 文档（Word / Excel / PPT）读写、排版与编辑规范
 
-`builtin.office` 为 Agent 提供纯后端 OOXML（`.docx` / `.xlsx` / `.pptx`）结构化读写能力，并与前端右侧栏文档预览、时间线工具卡片实时联动。
+`builtin.office` 为 Agent 提供纯后端 OOXML（`.docx` / `.xlsx` / `.pptx`）结构化读取、富样式创作与非破坏性局部编辑能力，并与前端右侧栏高保真文档预览、底部交付卡片及时间线卡片实时联动。
 
 ## 1. 读取文档：`office_read_document`
 
 - `path`（必填）：工作区相对路径，必须以 `.docx`、`.xlsx` 或 `.pptx` 结尾。
-- `.xlsx` 可选参数：
-  - `sheetName`：精确读取指定工作表名称；省略时读取全部工作表。
-  - `maxRows`：每个工作表最多返回行数（默认 `200`，范围 `1..500`）。
-- `.pptx` 可选参数：
-  - `startSlide` / `endSlide`：1-based 起止页码，避免超长演示文稿一次性占用过多上下文。
+- `.xlsx` 可选 `sheetName`、`maxRows`（`1..500`，默认 `200`）；`.pptx` 可选 `startSlide` / `endSlide`。
 
-## 2. 创建或更新文档：`office_write_document`
+## 2. 创作或覆盖文档：`office_write_document`
 
-操作复杂文档或排版要求高时，建议先调用 `load_skill({ skillId: "office-documents" })` 获取完整样式建议。非 `full_access` 模式下写入会经过人类确认。
+- `mode`：`"overwrite"` 整篇创建或覆盖；`"merge"` 对 `.xlsx` 非破坏性替换/追加工作表，对 `.docx` / `.pptx` 保留原文件内容并追加新块或新页面。
+- **Word (`.docx`)**：支持 `docx.pageSetup`（页面方向、页边距、默认中文字体/字号、页眉/页脚/页码）与富样式块 `title`、`heading`（1–4 级）、`paragraph`（混排 `runs[]` 含颜色/加粗/字号/超链接及对齐/首行缩进/行距）、`bullets` / `numbered`（原生多级编号）、`callout` 提示框、支持合并单元格/底色/斑马纹的 `table`、工作区图片 `image`、`divider`、`pageBreak`。
+- **Excel (`.xlsx`)**：单元格支持 `{ value?, formula?, style? }`，内置常用数字格式缩写（`currency` / `percent` / `integer` / `decimal` / `date`）与 `SUM`/`AVERAGE`/`MIN`/`MAX`/`COUNT` 自动估值缓存；工作表支持 `merges` 合并单元格、`columnWidths: "auto"`、`freeze` 冻结行列、`autoFilter`、条件/范围样式 `rangeStyles`、斑马纹和边框。
+- **PowerPoint (`.pptx`)**：支持 `pptx.theme` 5 套配色预设与页脚页码配置；每页支持 `cover` / `section` / `content` / `two_column` / `cards` / `image_left` / `image_right` / `blank` 8 种版式，支持 KPI 卡片组、双栏对比、主题配色表格、工作区插图、自由定位元素 `elements[]` 和演讲备注 `notes`。
 
-- `path`（必填）：目标文件路径（`.docx` / `.xlsx` / `.pptx`）。
-- `mode`（可选）：
-  - `"overwrite"`：新建或覆盖写入整个文档。
-  - `"merge"`：增量更新既有文档——对 `.xlsx` 可保留未提及的既有工作表并仅新增/替换传入工作表；对 `.docx` / `.pptx` 追加新段落块或新幻灯片页。
-- **Word (`.docx`) 结构 `docx.blocks`**：
-  - `heading`：`{ type: "heading", level: 1 | 2 | 3, text }`
-  - `paragraph`：`{ type: "paragraph", text }`
-  - `bullets` / `numbered`：`{ type: "bullets" | "numbered", items: string[] }`
-  - `table`：`{ type: "table", headers?: string[], rows: string[][] }`
-- **Excel (`.xlsx`) 结构 `xlsx.sheets`**：
-  - 每个工作表 `{ name, rows }`（`name` 最长 31 字符；`rows` 为二维数组，单元格支持 `string | number | boolean | null`）。
-  - **公式支持**：字符串以 `=` 开头（如 `"=SUM(B2:B10)"`、`"=B2*1.06"`）会自动编码为真正的 Excel OOXML 公式节点 `<f>`。
-- **PowerPoint (`.pptx`) 结构 `pptx.slides`**：
-  - 每页 `{ title, bullets?: string[], table?: string[][], notes?: string }`，同时写入正文、原生表格与演讲者备注。
+## 3. 非破坏性局部编辑：`office_edit_document`
 
-## 3. 前端预览与自动刷新
+对已有文档做增量或精细修订时优先调用 `office_edit_document`，保留未修改部分的样式、图片与排版：
 
-- `office_write_document` 执行成功后会随工具结果发出 `fileChange` 事件；
-- 若用户右侧栏正在预览同一 `.docx` / `.xlsx` / `.pptx` 文件，`OfficeFileViewer` 会自动收到变更并重新渲染内容（Word 经 HTML XSS 清洗转义后展示；Excel 支持多工作表切换与公式显示；PPT 支持分页浏览、表格与演讲者备注）。
-- 时间线中的 `office_read_document` / `office_write_document` 卡片也支持点击路径直接在右侧栏打开对应文档。
+- **Word `docx.operations`**：`replace_text`、`append_blocks`、`insert_after_text`、`delete_paragraph`、`update_table_cell`。
+- **Excel `xlsx.operations`**：`set_cells`、`set_range_style`、`append_rows`、`add_sheet`、`delete_sheet`、`rename_sheet`、`merge_cells`、`unmerge_cells`、`set_column_widths`、`replace_text`。
+- **PowerPoint `pptx.operations`**：`replace_text`、`update_notes`、`append_slides`、`delete_slide`、`reorder_slides`。
+
+## 4. 高级脚本引擎：`office_run_script`
+
+- 针对 Excel 条件格式 / 数据验证 / 复杂工作簿处理、PPT 原生图表与多元素母版、Word 复杂排版或底层 OOXML 操作，内置了基于预打包库（`ExcelJS`、`docx`、`PptxGenJS`、`JSZip`）的 `office_run_script` 工具，无需用户本地安装 Python 或 Node 依赖即可直接生成多份 Office 文档并受工作区路径与命令审批策略保护。
+
+## 5. 前端预览与交付卡片
+
+- `office_write_document` / `office_edit_document` / `office_run_script` 成功后会触发 `fileChange`，自动刷新已打开的右侧栏预览（定比例防压缩 Word/PPT/Excel、双向滚动与 `Ctrl + 滚轮` 缩放），并在回答底部为每份生成文档显示可右键/下拉定位本地文件夹或默认应用打开的交付卡片。

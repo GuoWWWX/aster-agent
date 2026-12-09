@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { agentPermissionToolSchema, type AgentPermissionTool } from "@agent/protocol";
-import type { ModelMessageAttachment } from "../model/model-contracts.js";
-import { type ModelMessage, type ModelToolCall } from "../model/model-contracts.js";
+import type { ModelMessageAttachment } from "@agent/core";
+import { type ModelMessage, type ModelToolCall } from "@agent/core";
 import { type SkillSnapshotRef } from "./skill-runtime.js";
-import { parseToolArguments } from "../model/tool-arguments.js";
+import { parseToolArguments } from "@agent/core";
 
 export class ToolCallLimitError extends Error {
   public readonly code = "TOOL_CALL_LIMIT_EXCEEDED";

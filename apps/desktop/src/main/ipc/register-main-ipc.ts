@@ -23,7 +23,7 @@ import {
   ipcMain as electronIpcMain,
   type IpcMainEvent,
 } from "electron";
-import { openProjectDirectory } from "../projects/open-project-directory.js";
+import { openProjectDirectory } from "@agent/core";
 import { z } from "zod";
 import { publishConversationAttentionEvent } from "../windows/conversation-attention.js";
 import {
@@ -39,7 +39,6 @@ import {
   conversationRunEventSchema,
   conversationStreamSubscriptionSchema,
   conversationTimelinePageIpcArgumentsSchema,
-  conversationTimelinePageSchema,
   emptyIpcArgumentsSchema,
   gitFileDiffIpcArgumentsSchema,
   gitFileDiffSchema,
@@ -59,6 +58,7 @@ import {
   runAcceptedSchema,
   terminalSessionEventSchema,
   workspaceBrowserTabCloseRequestSchema,
+  workspaceBrowserTabGroupsSyncEventSchema,
   workspaceBrowserTabOpenedIpcArgumentsSchema,
   workspaceBrowserTabOpenRequestSchema,
   workspaceTerminalTabCloseRequestSchema,
@@ -67,7 +67,12 @@ import {
   updatePendingConversationMessageIpcArgumentsSchema,
   voidIpcResponseSchema,
   windowStateSchema,
+  windowSyncThemeAppearanceIpcArgumentsSchema,
 } from "@agent/protocol";
+import {
+  applyMainWindowThemeAppearance,
+  normalizeMainWindowThemeAppearance,
+} from "../windows/main-window.js";
 import { runIpcHandler } from "./ipc-error-boundary.js";
 import { DESKTOP_CAPABILITIES } from "./desktop-capabilities.js";
 import { createIpcHandlerRegistrar, DESKTOP_IPC_HANDLER_CHANNELS } from "./ipc-handler-registrar.js";
@@ -85,6 +90,7 @@ import {
   registerApplicationSettingsHandlers,
   registerStorageAndIntegrationSettingsHandlers,
 } from "./settings-handlers.js";
+import { registerWallpaperHandlers } from "./wallpaper-handlers.js";
 import { registerComputerUseHandlers } from "./computer-use-handlers.js";
 import { registerBrowserSettingsHandlers, registerManagedBrowserHandlers } from "./browser-handlers.js";
 import { registerTerminalSettingsHandlers, registerTerminalSessionHandlers } from "./terminal-handlers.js";
@@ -92,6 +98,9 @@ import { registerSkillDocumentHandlers } from "./skill-document-handlers.js";
 import { registerConfigurationWorkspaceHandlers } from "./configuration-workspace-handlers.js";
 import { registerAppUpdateHandlers } from "./app-update-handlers.js";
 import { registerPluginHandlers } from "./plugin-handlers.js";
+import { registerVoiceHandlers } from "./voice-handlers.js";
+import { registerCompanionHandlers } from "./companion-handlers.js";
+import { registerMemoryHandlers } from "./memory-handlers.js";
 
 function getWindowState(window: BrowserWindow) {
   return windowStateSchema.parse({
@@ -148,10 +157,13 @@ export function registerMainIpcHandlers(
     localControl,
     agentRuntime,
     scheduledTasks,
+    companions,
+    memory,
     applicationStorageLocation,
     applicationSettings,
     browserConfiguration,
     computerUseConfiguration,
+    computerAccess,
     computerUse,
     attachments,
     conversationDeletion,
@@ -162,6 +174,7 @@ export function registerMainIpcHandlers(
     modelCatalog,
     officeDocuments,
     pluginCatalog,
+    codePluginRuntime,
     database,
     eventProjector,
     integrationConfiguration,
@@ -174,11 +187,18 @@ export function registerMainIpcHandlers(
     terminalConfiguration,
     teamWorkItems,
     terminalSessions,
+    wallpapers,
     workspaceTerminalTabs,
     workspaceBrowserTabs,
     tools,
+    voice,
+    voiceFloatingWindow,
   }: MainIpcDependencies,
-  { resumePendingMessages = true, eventStreams: configuredStreams, emitConversationRunEvent: configuredEmitter }: MainIpcRegistrationOptions = {},
+  {
+    resumePendingMessages = true,
+    eventStreams: configuredStreams,
+    emitConversationRunEvent: configuredEmitter,
+  }: MainIpcRegistrationOptions = {},
 ): () => void {
   const eventStreams = configuredStreams ?? new ConversationStreamSubscriptions();
   const emitConversationRunEvent = configuredEmitter ?? ((event: unknown) =>
@@ -221,6 +241,8 @@ export function registerMainIpcHandlers(
     getTrustedWindow(event, getMainWindow); const [input] = scheduledTaskReferenceIpcArgumentsSchema.parse(args);
     return scheduledTaskSchema.parse(scheduledTasks.run(input.id));
   });
+  const disposeCompanionListener = registerCompanionHandlers(ipcMain, getMainWindow, companions);
+  const disposeMemoryListener = registerMemoryHandlers(ipcMain, getMainWindow, memory);
   ipcMain.handle(IPC_CHANNELS.htmlPreview, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     if (event.senderFrame !== event.sender.mainFrame) throw new Error("Rejected HTML preview request from a subframe.");
@@ -308,6 +330,15 @@ export function registerMainIpcHandlers(
     );
     return true;
   });
+  const disposeWorkspaceBrowserTabGroupsListener = workspaceBrowserTabs.onGroupsUpdated((syncEvent) => {
+    const window = getMainWindow();
+    if (window === undefined || window.isDestroyed()) return false;
+    window.webContents.send(
+      IPC_CHANNELS.workspaceBrowserGroupsUpdated,
+      workspaceBrowserTabGroupsSyncEventSchema.parse(syncEvent),
+    );
+    return true;
+  });
   const disposeManagedBrowserListener = managedBrowser.onEvent((event) => {
     const window = getMainWindow();
     if (window === undefined || window.isDestroyed()) return;
@@ -351,7 +382,13 @@ export function registerMainIpcHandlers(
     return backgroundCommandOutputSchema.parse(agentRuntime.readBackgroundCommand(input));
   });
 
-  registerPluginHandlers({ ipcMain, getMainWindow }, { pluginCatalog });
+  registerPluginHandlers(
+    { ipcMain, getMainWindow },
+    {
+      pluginCatalog,
+      ...(codePluginRuntime === undefined ? {} : { codePluginRuntime }),
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.localControlGetStatus, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
@@ -374,16 +411,16 @@ export function registerMainIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.conversationSendMessage,
-    (event, ...args: unknown[]) => {
+    async (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = sendConversationMessageIpcArgumentsSchema.parse(args);
+      await eventProjector.ensureConversationHistoryProjectedAsync(input.conversationId);
       return conversationMessageSubmissionSchema.parse(
         database.isTeamWorkItemExecutionTreeConversation(input.conversationId)
           ? teamWorkItems.sendExecutionGuidance(input, (runEvent) =>
             emitConversationRunEvent(runEvent))
-          : agentRuntime.sendMessage(input, (runEvent) =>
-            emitConversationRunEvent(runEvent)
-          )
+          : await conversationLifecycle.runAwaitableCommand([input.conversationId],
+            () => agentRuntime.sendMessage(input, (runEvent) => emitConversationRunEvent(runEvent)))
       );
     }
   );
@@ -494,11 +531,17 @@ export function registerMainIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.conversationCancelRun,
-    (event, ...args: unknown[]) => {
+    async (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = cancelRunIpcArgumentsSchema.parse(args);
-      if ("conversationId" in input) agentRuntime.cancelConversation(input.conversationId);
-      else agentRuntime.cancelRun(input.runId);
+      const emit = (runEvent: unknown): void => emitConversationRunEvent(runEvent);
+      if ("conversationId" in input) {
+        const { finished } = await conversationLifecycle.runAwaitableCommand([input.conversationId],
+          () => ({ finished: agentRuntime.cancelConversation(input.conversationId, emit) }));
+        // Do not hold journal admission while stopping the Run: its finish
+        // handlers can write more events or send dependent receipts.
+        await finished;
+      } else agentRuntime.cancelRun(input.runId, emit);
       return voidIpcResponseSchema.parse(undefined);
     }
   );
@@ -513,26 +556,35 @@ export function registerMainIpcHandlers(
     }
   );
 
-  registerModelHandlers({ ipcMain, getMainWindow }, { credentials, modelCatalog });
+  registerModelHandlers(
+    { ipcMain, getMainWindow },
+    { credentials, modelCatalog },
+    companions === undefined ? undefined : () => companions.onModelConfigurationChanged(),
+  );
 
   registerApplicationSettingsHandlers({ ipcMain, getMainWindow }, { applicationSettings });
 
   ipcMain.handle(
     IPC_CHANNELS.conversationListTimelinePage,
-    async (event, ...args: unknown[]) => {
+    (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = conversationTimelinePageIpcArgumentsSchema.parse(args);
-      await eventProjector.prepareTimeline(input.conversationId, {
-        includeContext: false,
-        priority: "high",
-      });
-      return conversationTimelinePageSchema.parse(eventProjector.listTimelinePage(input));
+      return eventProjector.listTimelinePageAsync(input);
     },
   );
 
   registerStorageAndIntegrationSettingsHandlers({ ipcMain, getMainWindow }, { applicationStorageLocation, contextCompression, configurationWorkspaces, integrationConfiguration });
 
-  registerComputerUseHandlers({ ipcMain, getMainWindow }, { computerUseConfiguration, computerUse });
+  registerWallpaperHandlers({ ipcMain, getMainWindow }, wallpapers === undefined ? {} : { wallpapers });
+
+  registerComputerUseHandlers(
+    { ipcMain, getMainWindow },
+    {
+      computerUseConfiguration,
+      computerUse,
+      ...(computerAccess === undefined ? {} : { computerAccess }),
+    },
+  );
 
   registerBrowserSettingsHandlers({ ipcMain, getMainWindow }, { browserConfiguration, managedBrowser });
 
@@ -557,6 +609,11 @@ export function registerMainIpcHandlers(
   });
 
   registerTerminalSessionHandlers({ ipcMain, getMainWindow }, { terminalSessions, workspaceTerminalTabs });
+
+  const disposeVoiceHandlers = registerVoiceHandlers(
+    { ipcMain, getMainWindow },
+    { voice, ...(voiceFloatingWindow === undefined ? {} : { voiceFloatingWindow }) },
+  );
 
   ipcMain.handle(IPC_CHANNELS.workspaceBrowserOpened, (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
@@ -604,6 +661,13 @@ export function registerMainIpcHandlers(
     return voidIpcResponseSchema.parse(undefined);
   });
 
+  ipcMain.handle(IPC_CHANNELS.windowSyncThemeAppearance, (event, ...args: unknown[]) => {
+    const window = getTrustedWindow(event, getMainWindow);
+    const [appearance] = windowSyncThemeAppearanceIpcArgumentsSchema.parse(args);
+    applyMainWindowThemeAppearance(window, normalizeMainWindowThemeAppearance(appearance));
+    return voidIpcResponseSchema.parse(undefined);
+  });
+
   ipcMain.handle(IPC_CHANNELS.clipboardWriteText, (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     const [text] = clipboardWriteTextIpcArgumentsSchema.parse(args);
@@ -622,7 +686,11 @@ export function registerMainIpcHandlers(
     disposeWorkspaceTerminalTabCloseListener();
     disposeWorkspaceBrowserTabListener();
     disposeWorkspaceBrowserTabCloseListener();
+    disposeWorkspaceBrowserTabGroupsListener();
     disposeManagedBrowserListener();
+    disposeCompanionListener();
+    disposeMemoryListener();
+    disposeVoiceHandlers();
     electronIpcMain.removeListener(IPC_CHANNELS.managedBrowserSetBounds, handleManagedBrowserBounds);
     ipcMain.dispose();
     throw error;
@@ -649,7 +717,11 @@ export function registerMainIpcHandlers(
     disposeWorkspaceTerminalTabCloseListener();
     disposeWorkspaceBrowserTabListener();
     disposeWorkspaceBrowserTabCloseListener();
+    disposeWorkspaceBrowserTabGroupsListener();
     disposeManagedBrowserListener();
+    disposeCompanionListener();
+    disposeMemoryListener();
+    disposeVoiceHandlers();
     electronIpcMain.removeListener(IPC_CHANNELS.managedBrowserSetBounds, handleManagedBrowserBounds);
     workspaceTerminalTabs.dispose();
     workspaceBrowserTabs.dispose();

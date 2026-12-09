@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compactProviderReplayState } from "./provider-replay-state.js";
-import type { ModelProviderState } from "./model-contracts.js";
+import type { ModelProviderState } from "@agent/core";
 
 describe("compactProviderReplayState", () => {
   it("omits echoed settings while retaining identity, encrypted reasoning and usage", () => {

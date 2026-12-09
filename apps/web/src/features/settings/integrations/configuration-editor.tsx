@@ -1,12 +1,12 @@
 import {
   IconButton,
-  LoadingState,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@agent/ui";
+import { SettingsLoadingView } from "../components/settings-loading-view.js";
 import {
   Braces,
   ChevronLeft,
@@ -21,7 +21,7 @@ import { type ReactElement, type ReactNode } from "react";
 import { type ConfigurationScope } from "@agent/protocol";
 import { SettingsDirectoryDeleteButton } from "../components/settings-directory-delete-button.js";
 import { DocumentCodeEditor } from "../../../components/editor/document-code-editor.js";
-import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
+import { useResolvedThemeMode } from "../../../shared/theme/use-resolved-theme.js";
 import { type AutoSaveState } from "../use-queued-auto-save.js";
 import { autoSaveStateLabel, nextConfigurationId } from "../configuration-state.js";
 
@@ -50,9 +50,17 @@ export function ConfigurationModeSwitch({
   );
 }
 
-export function ConfigurationStatus({ error }: { error: string | null }): ReactElement {
-  return (
-    error === null ? <LoadingState label="正在读取配置…" className="h-full flex-1" /> : <div className="settings-configuration-status" role="alert">{error}</div>
+export function ConfigurationStatus({
+  error,
+  hasError = false,
+}: {
+  error: string | null;
+  hasError?: boolean;
+}): ReactElement {
+  return error === null && !hasError ? (
+    <SettingsLoadingView variant="split" label="正在读取配置…" />
+  ) : (
+    <div className="settings-configuration-status">无法读取配置，请稍后重试。</div>
   );
 }
 
@@ -314,37 +322,35 @@ export function KeyValueEditor({
 }
 
 export function ConfigurationEditorFooter({
-  error,
   saveState,
 }: {
-  error: string | null;
+  error?: string | null;
   saveState: AutoSaveState;
 }): ReactElement {
   return (
     <footer className="settings-integration-editor__footer">
       <div>
-        {error === null ? <span>{autoSaveStateLabel(saveState)}</span> : <p role="alert">{error}</p>}
+        <span>{autoSaveStateLabel(saveState)}</span>
       </div>
     </footer>
   );
 }
 
 export function JsonConfigurationEditor({
-  error,
   saveState,
   label,
   onChange,
   onCommit,
   value,
 }: {
-  error: string | null;
+  error?: string | null;
   saveState: AutoSaveState;
   label: string;
   onChange: (value: string) => void;
   onCommit: () => void;
   value: string;
 }): ReactElement {
-  const isDark = useWorkbenchUiStore((state) => state.themeMode === "dark");
+  const isDark = useResolvedThemeMode() === "dark";
   return (
     <div className="settings-json-editor">
       <div className="settings-json-editor__toolbar">
@@ -359,7 +365,6 @@ export function JsonConfigurationEditor({
         onChange={onChange}
         onSave={onCommit}
       />
-      {error === null ? null : <p className="settings-operation-error" role="alert">{error}</p>}
     </div>
   );
 }

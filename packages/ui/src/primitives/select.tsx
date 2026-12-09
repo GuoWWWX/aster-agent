@@ -112,7 +112,7 @@ export function SelectContent({
       >
         <SelectPrimitive.Popup
           className={cn(
-            "flex max-h-[min(18rem,var(--available-height))] w-max min-w-[max(140px,min(var(--anchor-width),320px))] max-w-[min(360px,var(--available-width),calc(100vw-24px))] flex-col overflow-hidden rounded-[10px] border border-[var(--app-popover-border)] bg-[var(--app-popover)] text-[var(--app-foreground)] shadow-[var(--app-shadow-popup)] outline-none",
+            "relative flex max-h-[min(18rem,var(--available-height))] w-max min-w-[max(140px,min(var(--anchor-width),320px))] max-w-[min(360px,var(--available-width),calc(100vw-24px))] flex-col overflow-hidden rounded-[10px] border border-[var(--app-popover-border)] bg-[var(--app-popover)] text-[var(--app-foreground)] shadow-[var(--app-shadow-popup)] outline-none",
             className,
           )}
           data-ui-popup=""
@@ -152,14 +152,14 @@ export function SelectItem({
   return (
     <SelectPrimitive.Item
       className={cn(
-        "relative flex min-h-8 w-full min-w-0 cursor-pointer select-none items-center justify-between gap-2 rounded-[6px] px-2.5 py-1 text-[length:var(--app-font-size-control)] font-normal outline-none transition-colors duration-100 data-[highlighted]:not-data-[selected]:bg-[var(--app-hover)] data-[highlighted]:not-data-[selected]:text-[var(--app-foreground)] data-[selected]:bg-[color-mix(in_srgb,var(--app-accent)_12%,transparent)] data-[selected]:font-medium data-[selected]:text-[var(--app-accent)] data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
+        "relative flex min-h-8 w-full min-w-0 cursor-pointer select-none items-center justify-between gap-2 rounded-[6px] px-2.5 py-1 text-[length:var(--app-font-size-control)] font-normal outline-none transition-[background-color,color,box-shadow] duration-100 data-[highlighted]:not-data-[selected]:bg-[var(--app-hover)] data-[highlighted]:not-data-[selected]:text-[var(--app-foreground)] data-[selected]:bg-[var(--app-selection-surface,var(--app-selection))] data-[selected]:font-medium data-[selected]:text-[var(--app-selection-foreground,var(--app-foreground))] data-[selected]:shadow-[var(--app-selection-shadow,var(--app-shadow-control))] data-[selected]:ring-1 data-[selected]:ring-inset data-[selected]:ring-[var(--app-selection-surface-border,var(--app-selection-border))] data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
         className,
       )}
       data-slot="select-item"
       {...props}
     >
-      <SelectPrimitive.ItemText className="min-w-0 flex-1 truncate">{children}</SelectPrimitive.ItemText>
-      <SelectPrimitive.ItemIndicator className="ml-auto flex shrink-0 items-center text-[var(--app-accent)]">
+      <SelectPrimitive.ItemText className="block min-w-0 flex-1 truncate">{children}</SelectPrimitive.ItemText>
+      <SelectPrimitive.ItemIndicator className="ml-auto flex shrink-0 items-center text-[var(--app-selection-foreground,var(--app-foreground))]">
         <Check aria-hidden="true" className="size-3.5" />
       </SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>
@@ -179,12 +179,17 @@ export function SelectSeparator({
   );
 }
 
-function SelectScrollUpButton(
-  props: ComponentProps<typeof SelectPrimitive.ScrollUpArrow>,
-): ReactElement {
+function SelectScrollUpButton({
+  className,
+  ...props
+}: Omit<ComponentProps<typeof SelectPrimitive.ScrollUpArrow>, "className"> & { className?: string | undefined }): ReactElement {
   return (
     <SelectPrimitive.ScrollUpArrow
-      className="flex h-6 shrink-0 cursor-default items-center justify-center"
+      data-slot="select-scroll-up-button"
+      className={cn(
+        "inset-x-0 top-0 z-10 flex h-5 w-full shrink-0 cursor-default items-center justify-center rounded-t-[9px] bg-[linear-gradient(to_bottom,var(--app-popover)_70%,transparent)] text-[var(--app-muted-foreground)]",
+        className,
+      )}
       {...props}
     >
       <ChevronUp aria-hidden="true" size={13} />
@@ -192,12 +197,17 @@ function SelectScrollUpButton(
   );
 }
 
-function SelectScrollDownButton(
-  props: ComponentProps<typeof SelectPrimitive.ScrollDownArrow>,
-): ReactElement {
+function SelectScrollDownButton({
+  className,
+  ...props
+}: Omit<ComponentProps<typeof SelectPrimitive.ScrollDownArrow>, "className"> & { className?: string | undefined }): ReactElement {
   return (
     <SelectPrimitive.ScrollDownArrow
-      className="flex h-6 shrink-0 cursor-default items-center justify-center"
+      data-slot="select-scroll-down-button"
+      className={cn(
+        "inset-x-0 bottom-0 z-10 flex h-5 w-full shrink-0 cursor-default items-center justify-center rounded-b-[9px] bg-[linear-gradient(to_top,var(--app-popover)_70%,transparent)] text-[var(--app-muted-foreground)]",
+        className,
+      )}
       {...props}
     >
       <ChevronDown aria-hidden="true" size={13} />

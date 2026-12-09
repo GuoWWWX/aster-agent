@@ -34,6 +34,7 @@ const electronMocks = vi.hoisted(() => {
     popup,
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system" },
     loadOverlayUrl,
+    openExternal: vi.fn(() => Promise.resolve()),
     openPath: vi.fn(() => Promise.resolve("")),
     overlayViews,
     showMessageBox: vi.fn(() => Promise.resolve({ response: 0 })),
@@ -44,6 +45,7 @@ const electronMocks = vi.hoisted(() => {
 
 vi.mock("electron", () => ({
   app: { getPath: electronMocks.getPath },
+  clipboard: { writeText: vi.fn() },
   BrowserWindow: class {
     public readonly setBackgroundColor = vi.fn((color: string) => { electronMocks.backgroundColors.push(color); });
     public readonly setContentSize = vi.fn();
@@ -92,6 +94,7 @@ vi.mock("electron", () => ({
   nativeTheme: electronMocks.nativeTheme,
   session: { fromPartition: electronMocks.fromPartition },
   shell: {
+    openExternal: electronMocks.openExternal,
     openPath: electronMocks.openPath,
     showItemInFolder: electronMocks.showItemInFolder,
   },
@@ -873,7 +876,7 @@ describe("ManagedBrowserController", () => {
       "终端",
       "浏览器",
       "文件",
-      "侧边聊天",
+      "子对话",
     ]);
     expect(addTemplate?.[0]?.enabled).toBe(false);
     expect(electronMocks.popup).toHaveBeenLastCalledWith({ window, x: 800, y: 72 });
@@ -986,5 +989,75 @@ describe("ManagedBrowserController", () => {
     contentSize = [1_500, 900];
     windowEmitter.emit("resize");
     expect(visiblePage.setBounds).not.toHaveBeenCalled();
+  });
+
+  it("emits quoteSelection events when page selection shortcuts trigger", async () => {
+    const page = createFakePage();
+    const window = createFakeWindow();
+    const captured: {
+      shortcuts?: {
+        onQuoteSelection: (payload: { pageTitle: string; pageUrl: string; text: string }) => void;
+      };
+    } = {};
+    const controller = new ManagedBrowserController(
+      () => window,
+      { getConfiguration: () => browserConfiguration() },
+      (_win, shortcuts) => {
+        captured.shortcuts = shortcuts;
+        return page;
+      },
+    );
+    const events: ManagedBrowserEvent[] = [];
+    controller.onEvent((event) => events.push(event));
+    const session = await controller.open({});
+
+    captured.shortcuts?.onQuoteSelection({
+      pageTitle: "Aster Guide",
+      pageUrl: "https://example.com/guide",
+      text: "  Selected web snippet  ",
+    });
+    captured.shortcuts?.onQuoteSelection({
+      pageTitle: "Aster Guide",
+      pageUrl: "https://example.com/guide",
+      text: "   ",
+    });
+
+    expect(events).toContainEqual({
+      pageTitle: "Aster Guide",
+      pageUrl: "https://example.com/guide",
+      sessionId: session.sessionId,
+      text: "Selected web snippet",
+      type: "quoteSelection",
+    });
+    expect(events.filter((event) => event.type === "quoteSelection")).toHaveLength(1);
+  });
+
+  it("opens only clean http/https URLs in the local default browser via openExternal", async () => {
+    electronMocks.openExternal.mockClear();
+    let currentUrl = "https://example.com/guide?tab=1";
+    const page = createFakePage();
+    page.getState = vi.fn(() => ({
+      canGoBack: false,
+      canGoForward: false,
+      isLoading: false,
+      title: "Guide",
+      url: currentUrl,
+      zoomPercent: 100,
+    }));
+    const controller = new ManagedBrowserController(
+      () => createFakeWindow(),
+      { getConfiguration: () => browserConfiguration() },
+      () => page,
+    );
+    const session = await controller.open({});
+
+    await controller.command({ command: "openExternal", sessionId: session.sessionId });
+    expect(electronMocks.openExternal).toHaveBeenCalledWith("https://example.com/guide?tab=1");
+
+    currentUrl = "about:blank";
+    await expect(controller.command({ command: "openExternal", sessionId: session.sessionId })).rejects.toThrow("本地默认浏览器");
+
+    currentUrl = "https://user:secret@example.com/private";
+    await expect(controller.command({ command: "openExternal", sessionId: session.sessionId })).rejects.toThrow("本地默认浏览器");
   });
 });

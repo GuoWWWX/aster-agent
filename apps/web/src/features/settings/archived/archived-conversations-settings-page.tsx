@@ -1,32 +1,42 @@
-import { LoadingState, showMessage, Spinner } from "@agent/ui";
+import { showMessage, Spinner } from "@agent/ui";
 import { Archive, ArchiveRestore, MessageSquareText, Trash2 } from "lucide-react";
+import { SettingsLoadingView } from "../components/settings-loading-view.js";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
   ARCHIVED_CONVERSATION_RETENTION_DAYS,
   type ConversationSummary,
   type ProjectSummary,
 } from "@agent/protocol";
-import { getUserErrorMessage, type AgentClient } from "../../../runtime/index.js";
+import { getUserErrorMessage, type AgentClient } from "@agent/client";
 import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import {
   getArchivedConversationDaysRemaining,
   getArchivedConversations,
 } from "../archived-conversation-model.js";
 import { errorMessage } from "../configuration-state.js";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
 
 export function ArchivedConversationsSettings({
   agentClient,
 }: {
   agentClient: AgentClient;
 }): ReactElement {
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const cached = getSettingsSnapshot(agentClient).archived;
+  const [conversations, setConversations] = useState<ConversationSummary[]>(
+    () => cached?.conversations ?? [],
+  );
+  const [projects, setProjects] = useState<ProjectSummary[]>(() => cached?.projects ?? []);
+  const [isLoading, setIsLoading] = useState(cached === undefined);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [busyConversationId, setBusyConversationId] = useState<string | null>(null);
   const [busyOperation, setBusyOperation] = useState<"delete" | "restore" | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ConversationSummary | null>(null);
+  const projectsRef = useRef(projects);
+
+  useEffect(() => {
+    projectsRef.current = projects;
+  }, [projects]);
 
   useErrorMessageToast(operationError, () => setOperationError(null), "archived-settings");
 
@@ -38,6 +48,9 @@ export function ArchivedConversationsSettings({
     ])
       .then(([nextConversations, nextProjects]) => {
         if (disposed) return;
+        patchSettingsSnapshot(agentClient, {
+          archived: { conversations: nextConversations, projects: nextProjects },
+        });
         setConversations(nextConversations);
         setProjects(nextProjects);
       })
@@ -72,9 +85,15 @@ export function ArchivedConversationsSettings({
         archived: false,
         conversationId: conversation.id,
       });
-      setConversations((current) => current.map((candidate) =>
-        candidate.id === restored.id ? restored : candidate
-      ));
+      setConversations((current) => {
+        const nextConversations = current.map((candidate) =>
+          candidate.id === restored.id ? restored : candidate
+        );
+        patchSettingsSnapshot(agentClient, {
+          archived: { conversations: nextConversations, projects: projectsRef.current },
+        });
+        return nextConversations;
+      });
       showMessage({ id: `archived-restored:${restored.id}`, title: "已恢复归档对话", type: "success" });
     } catch (error) {
       setOperationError(errorMessage(error));
@@ -92,9 +111,15 @@ export function ArchivedConversationsSettings({
     setOperationError(null);
     try {
       await agentClient.deleteConversation({ conversationId: conversation.id });
-      setConversations((current) => current.filter(
-        (candidate) => candidate.id !== conversation.id,
-      ));
+      setConversations((current) => {
+        const nextConversations = current.filter(
+          (candidate) => candidate.id !== conversation.id,
+        );
+        patchSettingsSnapshot(agentClient, {
+          archived: { conversations: nextConversations, projects: projectsRef.current },
+        });
+        return nextConversations;
+      });
       setPendingDelete(null);
       showMessage({ id: `archived-deleted:${conversation.id}`, title: "已永久删除对话", type: "success" });
     } catch (error) {
@@ -115,15 +140,15 @@ export function ArchivedConversationsSettings({
         归档对话不会显示在项目栏中，到期后由应用自动永久删除。
       </p>
       {isLoading ? (
-        <LoadingState label="正在读取归档记录" className="h-full flex-1" />
+        <SettingsLoadingView variant="list" label="正在读取归档记录…" />
       ) : archivedConversations.length === 0 ? (
-        <div className="settings-archived-empty">
+        <div className="settings-archived-empty settings-content-reveal">
           <Archive aria-hidden="true" size={22} />
           <strong>暂无已归档对话</strong>
           <span>从项目栏归档的对话会显示在这里。</span>
         </div>
       ) : (
-        <div className="settings-archived-list" role="list">
+        <div className="settings-archived-list settings-content-reveal" role="list">
           {archivedConversations.map((conversation) => {
             const isRestoring = busyConversationId === conversation.id
               && busyOperation === "restore";

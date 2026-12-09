@@ -1,6 +1,9 @@
 import { mermaidConfig } from "./mermaid-theme.js";
 import { layoutMermaidKanban, styleMermaidEdgeLabels, ensureMermaidContrast } from "./mermaid-layout.js";
-import { normalizeMermaidThemes, resolveMermaidTheme, type MermaidThemeId, type MermaidThemeSettings } from "./mermaid-theme-settings.js";
+import { formatMermaidSvgMarkdown, mermaidMarkdownLayout, prepareMermaidMarkdown } from "./mermaid-markdown.js";
+import { layoutMermaidLabels } from "./mermaid-label-layout.js";
+import { mermaidDiagramType, normalizeMermaidThemes, resolveMermaidTheme, type MermaidThemeId, type MermaidThemeSettings } from "./mermaid-theme-settings.js";
+import type { MermaidMarkdownLayoutOverrides } from "./mermaid-theme.js";
 import { calculateRasterSize, svgDataUrl } from "./svg-image.js";
 
 /**
@@ -27,12 +30,17 @@ export function setMermaidThemes(settings?: MermaidThemeSettings) {
   activeThemes = normalizeMermaidThemes(settings);
 }
 
-async function loadMermaid(dark: boolean, selectedTheme: MermaidThemeId) {
+async function loadMermaid(
+  dark: boolean,
+  selectedTheme: MermaidThemeId,
+  layout?: MermaidMarkdownLayoutOverrides,
+) {
   const wanted = dark ? "dark" : "default";
-  const identity = `${wanted}:${selectedTheme}`;
+  const layoutKey = layout === undefined || Object.keys(layout).length === 0 ? "" : `:${JSON.stringify(layout)}`;
+  const identity = `${wanted}:${selectedTheme}${layoutKey}`;
   if (!mermaidReady) {
     mermaidReady = import("mermaid").then(({ default: mermaid }) => {
-      mermaid.initialize(mermaidConfig(wanted, selectedTheme));
+      mermaid.initialize(mermaidConfig(wanted, selectedTheme, layout));
       currentTheme = identity;
       return mermaid;
     });
@@ -40,10 +48,8 @@ async function loadMermaid(dark: boolean, selectedTheme: MermaidThemeId) {
 
   const mermaid = await mermaidReady;
   if (currentTheme !== identity) {
-    // 主题变了要重新初始化 mermaid 引擎，但保留已有的 svgCache 和 pngCache：
-    // cacheKey 同时区分画布深浅和所选主题，保留缓存可让用户来回切换时直接复用，
-    // 彻底避免图表高度瞬间坍缩导致页面滚动位置丢失。
-    mermaid.initialize(mermaidConfig(wanted, selectedTheme));
+    // 主题或定高行配置变了要重新初始化 mermaid 引擎，同时保留 svgCache 与 pngCache。
+    mermaid.initialize(mermaidConfig(wanted, selectedTheme, layout));
     currentTheme = identity;
   }
   return mermaid;
@@ -89,13 +95,29 @@ export async function renderMermaid(source: string, dark: boolean, settings = ac
   if (pending) return pending;
 
   const task = renderQueue.then(async () => {
-    const mermaid = await loadMermaid(dark, selectedTheme);
+    const layout = mermaidMarkdownLayout(normalized);
+    const mermaid = await loadMermaid(dark, selectedTheme, layout);
+    let prepared = prepareMermaidMarkdown(normalized);
     renderSeq += 1;
     // id 必须唯一：mermaid 会用它做 DOM 元素 id 和 SVG 内部的 clip-path 引用，
     // 重复 id 会让同一页里的多张图互相串。
-    const { svg } = await mermaid.render(`mk-mermaid-${renderSeq}`, normalized);
-    const size = measureSvg(svg);
-    const result = { svg: readableEdgeLabels(svg, size, dark), ...size };
+    let rendered = await mermaid.render(`mk-mermaid-${renderSeq}`, prepared.source);
+    if (mermaidDiagramType(normalized) === "sequence" && /^[ \t]*note\s+over\s+[^:\r\n]+,/im.test(normalized)) {
+      const parsed = new DOMParser().parseFromString(rendered.svg, "image/svg+xml");
+      const widths = Array.from(parsed.querySelectorAll('g[data-et="note"] > rect.note'))
+        .map((rect) => Number(rect.getAttribute("width")));
+      const fitted = prepareMermaidMarkdown(normalized, widths);
+      if (fitted.source !== prepared.source) {
+        prepared = fitted;
+        renderSeq += 1;
+        rendered = await mermaid.render(`mk-mermaid-${renderSeq}`, prepared.source);
+      }
+    }
+    const size = measureSvg(rendered.svg);
+    const result = {
+      svg: readableEdgeLabels(rendered.svg, size, dark, normalized, prepared.replacements),
+      ...size,
+    };
     svgCache.set(key, result);
     return result;
   });
@@ -109,8 +131,14 @@ export async function renderMermaid(source: string, dark: boolean, settings = ac
   }
 }
 
-/** 标签背景透明后，要按标签实际落点的底色选字色，而不是对整张图强制白字。 */
-function readableEdgeLabels(svg: string, size: { width: number; height: number }, dark: boolean): string {
+/** 标签背景透明后，要按标签实际落点的底色选字色，并对富文本和标签布局做二次增强。 */
+function readableEdgeLabels(
+  svg: string,
+  size: { width: number; height: number },
+  dark: boolean,
+  source = "",
+  replacements?: Record<string, string>,
+): string {
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none";
   host.innerHTML = svg;
@@ -124,7 +152,11 @@ function readableEdgeLabels(svg: string, size: { width: number; height: number }
       size.height = Math.ceil(root.viewBox.baseVal.height);
       root.setAttribute("height", String(size.height));
     }
+    if (source.length > 0) {
+      formatMermaidSvgMarkdown(root, source, replacements);
+    }
     styleMermaidEdgeLabels(root, dark);
+    layoutMermaidLabels(root);
 
     // 嵌套子图防遮挡与标题避让：使用相对于 SVG 的绝对屏幕全局几何坐标，精准判定父子包含关系
     const rootBbox = root.getBoundingClientRect();

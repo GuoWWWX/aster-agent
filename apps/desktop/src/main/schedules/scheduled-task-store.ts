@@ -1,5 +1,5 @@
 import { scheduledTaskStateSchema, type ScheduledTask } from "@agent/protocol";
-import { readJsonConfiguration, writeJsonConfiguration } from "../settings/json-configuration-file.js";
+import { readJsonConfiguration, writeJsonConfiguration } from "@agent/core";
 
 export class ScheduledTaskStore {
   public constructor(private readonly filePath: string) {}

@@ -1,10 +1,17 @@
 import type { MermaidConfig } from "mermaid";
 import type { MermaidThemeId } from "@agent/protocol";
 
+export type MermaidMarkdownLayoutOverrides = {
+  ganttBarHeight?: number;
+  packetRowHeight?: number;
+  journeyTaskHeight?: number;
+};
+
 // Shared by conversation diagrams and Markdown documents.
 const MERMAID_FONT_FAMILY = "Microsoft YaHei, Segoe UI Emoji, sans-serif";
 const MERMAID_FONT_SIZE = 14;
-const MERMAID_LABEL_WRAP_WIDTH = 240;
+const MERMAID_EDGE_LABEL_FONT_SIZE = 12;
+const MERMAID_LABEL_WRAP_WIDTH = 480;
 const MERMAID_THEME_CSS = `
 .nodeLabel {
   display: inline-block;
@@ -16,6 +23,19 @@ const MERMAID_THEME_CSS = `
   text-align: center;
 }
 .nodeLabel p { margin: 0; }
+.nodeLabel ul, .nodeLabel ol, .edgeLabel ul, .edgeLabel ol {
+  margin: 0;
+  padding-left: 1.5em;
+  text-align: left;
+}
+.nodeLabel ul, .edgeLabel ul { list-style: disc outside; }
+.nodeLabel ol, .edgeLabel ol { list-style: decimal outside; }
+.nodeLabel code, .edgeLabel code { font-family: Consolas, monospace; }
+[data-mk-markdown-label] p { margin: 0; }
+[data-mk-markdown-label] ul, [data-mk-markdown-label] ol { margin: 0; padding-left: 1.5em; text-align: left; }
+[data-mk-markdown-label] ul { list-style: disc outside; }
+[data-mk-markdown-label] ol { list-style: decimal outside; }
+[data-mk-markdown-label] code { font-family: Consolas, monospace; }
 .cluster-label { padding-bottom: 8px; }
 .cluster-label .nodeLabel { max-width: 480px; font-weight: 600; line-height: 1.35; }
 /* 类图方法与属性列表：单行完整舒展展现，不限宽度、不折行，左对齐展示代码签名 */
@@ -40,6 +60,10 @@ g.classGroup .classTitle .nodeLabel,
 .classTitleText {
   text-align: center !important;
 }
+/* 同时覆盖连线标签字号，保证边标签比节点略轻量。 */
+.edgeLabel, .edgeLabel .label, .edgeLabel .nodeLabel,
+.edgeLabel p, .edgeLabel li, .edgeLabel code,
+.edgeLabel text, .edgeLabel tspan { font-size: ${MERMAID_EDGE_LABEL_FONT_SIZE}px !important; }
 /* 连线标签只显示文字，不绘制 Mermaid 默认的背景块。 */
 .edgeLabel,
 .edgeLabel *,
@@ -68,9 +92,13 @@ g.classGroup .classTitle .nodeLabel,
 }
 `;
 
-export function mermaidConfig(theme: "default" | "dark", selectedTheme?: MermaidThemeId): MermaidConfig {
+export function mermaidConfig(
+  theme: "default" | "dark",
+  selectedTheme?: MermaidThemeId,
+  layout?: MermaidMarkdownLayoutOverrides,
+): MermaidConfig {
   const isDark = theme === "dark";
-  return {
+  const config: MermaidConfig = {
     startOnLoad: false,
     theme: selectedTheme ?? (isDark ? "redux-dark-color" : "redux-color"),
     look: "neo",
@@ -97,4 +125,8 @@ export function mermaidConfig(theme: "default" | "dark", selectedTheme?: Mermaid
       curve: "basis",
     },
   };
+  if (layout?.ganttBarHeight !== undefined) config.gantt = { barHeight: layout.ganttBarHeight };
+  if (layout?.journeyTaskHeight !== undefined) config.journey = { height: layout.journeyTaskHeight };
+  if (layout?.packetRowHeight !== undefined) config.packet = { rowHeight: layout.packetRowHeight };
+  return config;
 }

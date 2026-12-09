@@ -3,8 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/index.js";
-import { rememberModelStatus } from "../../runtime/model-status-cache.js";
+import { MockAgentClient } from "@agent/client";
+import { rememberModelStatus } from "@agent/client";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 

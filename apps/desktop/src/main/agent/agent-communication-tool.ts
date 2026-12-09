@@ -2,11 +2,17 @@ import { z } from "zod";
 
 import type { ConversationAgentMessageItem, ConversationSummary, ConversationPermissionMode } from "@agent/protocol";
 
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import { toolErrorContent } from "@agent/core";
+import type { ModelToolDefinition } from "@agent/core";
+import { modelToolParameters, parseToolArguments } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { buildConversationReferenceBundle, conversationHistoryForRun, type ConversationReferenceHistory } from "./conversation-reference.js";
+import {
+  delegationModelSelectionFields,
+  extractDelegationModelOverride,
+  validateDelegationModelSelection,
+  type DelegationModelOverride,
+} from "./delegation-model-selection.js";
 import type { ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
 
 const LIST_AGENT_CONVERSATIONS_TOOL_NAME = "list_agent_conversations";
@@ -55,20 +61,26 @@ const readConversationArgumentsSchema = z.object({
   query: z.string().trim().min(1).max(500).optional()
     .describe("Optional topic to retrieve from the target conversation. Relevant historical turns are prioritized while recent context remains bounded."),
 }).strict();
-const sendMessageArgumentsSchema = z.object({
+const sendMessageBaseFields = {
   deliveryMode: z.enum(["queue", "steer"]).optional()
     .describe("For assignments to your own reusable Subagent, default queue keeps independent work out of its active task and starts it after completion. Use steer only to explicitly amend the current task. Other Agent messages retain their normal delivery."),
   content: z.string().trim().min(1).max(20_000).describe("Message body to send to the target Agent."),
-  conversationIds: z.array(z.string().uuid()).min(1).max(32)
-    .describe("Target Agent conversation UUIDs. Use a one-element array for one recipient; duplicates are delivered once. All targets must be valid before anything is sent."),
   expectReply: z.boolean().default(true)
     .describe("Use true only for an assignment or question requiring a response. Use false for completion results, progress and notifications; true would create another return receipt."),
+  ...delegationModelSelectionFields,
   replyInstruction: z.string().trim().min(1).max(1_000).optional()
     .describe("Optional guidance for the concise completion receipt, such as required conclusions, evidence, or risks. Full details remain in the target conversation."),
-}).strict();
+};
+const sendMessageArgumentsSchema = z.object({
+  ...sendMessageBaseFields,
+  conversationIds: z.array(z.string().uuid()).min(1).max(32)
+    .describe("Target Agent conversation UUIDs. Use a one-element array for one recipient; duplicates are delivered once. All targets must be valid before anything is sent."),
+}).strict().superRefine(validateDelegationModelSelection);
 // Stored tool calls from existing checkpoints still use the former single-recipient field.
-const legacySendMessageArgumentsSchema = sendMessageArgumentsSchema.omit({ conversationIds: true })
-  .extend({ conversationId: z.string().uuid() }).strict();
+const legacySendMessageArgumentsSchema = z.object({
+  ...sendMessageBaseFields,
+  conversationId: z.string().uuid(),
+}).strict().superRefine(validateDelegationModelSelection);
 const setTeamCollaborationPlanArgumentsSchema = z.object({
   reason: z.string().trim().min(1).max(2_000)
     .describe("Why this complete plan is appropriate, or what changed since the previous revision."),
@@ -127,7 +139,7 @@ export class AgentCommunicationTool {
         parameters: modelToolParameters(readConversationArgumentsSchema),
       },
       {
-        description: "Send the same persistent message to 1–32 conversationIds, using one array element for a single recipient. Use one call for several recipients sharing this message, separate calls for different assignments. Each recipient runs independently; this returns dispatch facts without waiting for their answers. All targets are validated and persisted before any is notified. Own-Subagent assignments default to queue: a busy child finishes its active task before starting the new assignment. Use deliveryMode=steer only to amend the active task. Other messages reach a running recipient at a safe boundary or start an idle recipient. An ended Subagent is read-only. With expectReply=true each recipient returns a bounded completion receipt; replyInstruction specifies its focus. Use expectReply=false for completion results, progress and notifications that ask for no further work. Do not send routine receipt acknowledgements; use an incoming request's automatic receipt instead when applicable.",
+        description: "Send the same persistent message to 1–32 conversationIds, using one array element for a single recipient. Use one call for several recipients sharing this message, separate calls for different assignments. Each recipient runs independently; this returns dispatch facts without waiting for their answers. All targets are validated and persisted before any is notified. Own-Subagent assignments default to queue: a busy child finishes its active task before starting the new assignment. Use deliveryMode=steer only to amend the active task. A parent delegating to its own Subagent or a Team Lead delegating to Team members may optionally pass reasoning alone (or providerId, modelId, and optional reasoning from list_models) to set the recipient's model/reasoning for subsequent runs. Other messages reach a running recipient at a safe boundary or start an idle recipient. An ended Subagent is read-only. With expectReply=true each recipient returns a bounded completion receipt; replyInstruction specifies its focus. Use expectReply=false for completion results, progress and notifications that ask for no further work. Do not send routine receipt acknowledgements; use an incoming request's automatic receipt instead when applicable.",
         name: SEND_AGENT_MESSAGE_TOOL_NAME,
         parameters: modelToolParameters(sendMessageArgumentsSchema),
       },
@@ -187,6 +199,7 @@ export class AgentCommunicationTool {
     conversationId: string;
     onMessagesRead?: (messageIds: readonly string[]) => void;
     onMessageSent?: (message: ConversationAgentMessageItem) => void;
+    onModelOverride?: (targetConversationIds: readonly string[], override: DelegationModelOverride) => void;
     permissionMode?: ConversationPermissionMode;
     runId: string;
     signal: AbortSignal;
@@ -285,6 +298,13 @@ export class AgentCommunicationTool {
           }));
           if (parsed.deliveryMode === "queue" && queuedTargets.size !== targets.length) {
             throw new Error("Independent queued assignments require expectReply=true and your own Subagent recipients.");
+          }
+          const modelOverride = extractDelegationModelOverride(parsed);
+          if (modelOverride !== undefined) {
+            if (input.onModelOverride === undefined) {
+              throw new Error("Model override is not available in this context.");
+            }
+            input.onModelOverride(targets, modelOverride);
           }
           const messages = this.database.sendAgentMessages(targets.map(targetConversationId => ({
             content: parsed.content,

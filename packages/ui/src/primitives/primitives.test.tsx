@@ -397,6 +397,61 @@ describe("primitives", () => {
     expect(trigger.textContent).toBe("第二项");
   });
 
+  it("centers Select scroll up/down arrows at the top and bottom edges on overflow", async () => {
+    act(() => {
+      root?.render(
+        <Select defaultValue="item-1">
+          <SelectTrigger aria-label="长列表选项">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectGroupLabel>分组</SelectGroupLabel>
+              {Array.from({ length: 12 }, (_, index) => (
+                <SelectItem key={index} value={`item-${index + 1}`}>
+                  选项 {index + 1}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>,
+      );
+    });
+
+    const trigger = mount.querySelector<HTMLButtonElement>('[data-slot="select-trigger"]')!;
+    act(() => {
+      trigger.click();
+    });
+    await flush();
+
+    const selectPopup = document.querySelector<HTMLElement>('[data-slot="select-content"]')!;
+    expect(selectPopup.className).toContain("relative");
+
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    Object.defineProperties(listbox, {
+      scrollHeight: { configurable: true, value: 400 },
+      clientHeight: { configurable: true, value: 120 },
+      scrollTop: { configurable: true, writable: true, value: 50 },
+    });
+
+    act(() => {
+      listbox.dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    await flush();
+
+    const upButton = document.querySelector<HTMLElement>('[data-slot="select-scroll-up-button"]')!;
+    const downButton = document.querySelector<HTMLElement>('[data-slot="select-scroll-down-button"]')!;
+    expect(upButton).not.toBeNull();
+    expect(downButton).not.toBeNull();
+
+    for (const token of ["inset-x-0", "top-0", "w-full", "z-10", "items-center", "justify-center"]) {
+      expect(upButton.className).toContain(token);
+    }
+    for (const token of ["inset-x-0", "bottom-0", "w-full", "z-10", "items-center", "justify-center"]) {
+      expect(downButton.className).toContain(token);
+    }
+  });
+
   it("opens and closes Popover via trigger", async () => {
     act(() => {
       root?.render(
@@ -616,5 +671,79 @@ describe("primitives", () => {
 
     expect(mount.querySelector('[data-slot="collapsible-panel"]')).toBeNull();
     expect(mount.textContent).not.toContain("折叠内容");
+  });
+
+  it("keeps CollapsibleSection warm and interruptible on rapid toggles in animated environments", () => {
+    vi.useFakeTimers();
+    const originalGetAnimations = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      "getAnimations",
+    );
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      configurable: true,
+      writable: true,
+      value: () => [],
+    });
+
+    try {
+      function RapidCollapsibleHarness(): ReactElement {
+        const [open, setOpen] = useState(true);
+        return (
+          <div>
+            <button type="button" onClick={() => setOpen((current) => !current)}>
+              切换
+            </button>
+            <CollapsibleSection id="rapid-collapsible-panel" open={open}>
+              <span>快速切换内容</span>
+            </CollapsibleSection>
+          </div>
+        );
+      }
+
+      act(() => {
+        root?.render(<RapidCollapsibleHarness />);
+      });
+
+      const toggle = mount.querySelector("button")!;
+      const initialPanel = mount.querySelector<HTMLElement>('[data-slot="collapsible-panel"]')!;
+      expect(initialPanel).not.toBeNull();
+      expect(initialPanel.dataset.state).toBe("open");
+      expect(initialPanel.dataset.animate).toBeUndefined();
+
+      for (const expectedState of ["closed", "open", "closed", "open"] as const) {
+        act(() => {
+          toggle.click();
+        });
+        const currentPanel = mount.querySelector<HTMLElement>('[data-slot="collapsible-panel"]');
+        expect(currentPanel).toBe(initialPanel);
+        expect(currentPanel?.dataset.state).toBe(expectedState);
+        expect(currentPanel?.dataset.animate).toBe("true");
+        expect(currentPanel?.dataset.settled).toBeUndefined();
+      }
+
+      act(() => {
+        toggle.click();
+      });
+      expect(initialPanel.dataset.state).toBe("closed");
+      expect(initialPanel.dataset.settled).toBeUndefined();
+
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(initialPanel.dataset.settled).toBe("true");
+      expect(mount.querySelector('[data-slot="collapsible-panel"]')).toBe(initialPanel);
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(mount.querySelector('[data-slot="collapsible-panel"]')).toBeNull();
+    } finally {
+      if (originalGetAnimations !== undefined) {
+        Object.defineProperty(Element.prototype, "getAnimations", originalGetAnimations);
+      } else {
+        Reflect.deleteProperty(Element.prototype, "getAnimations");
+      }
+      vi.useRealTimers();
+    }
   });
 });

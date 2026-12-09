@@ -27,8 +27,8 @@ describe("ThreadLogLegacyImporter", () => {
     const log = new ThreadLog(path.join(directory, "conversations"));
     if (existing) log.append(conversation.id, { type: "user_message", payload: { content: "旧审计" } });
     const importer = new ThreadLogLegacyImporter(database, log, new EventProjector(database, log));
-    const append = log.append.bind(log);
-    const fault = vi.spyOn(log, "append").mockImplementation((id, input) => {
+    const append = log.journal.append.bind(log.journal);
+    const fault = vi.spyOn(log.journal, "append").mockImplementation((id, input) => {
       if (input.type === "legacy_snapshot_imported") throw new Error("interrupted");
       return append(id, input);
     });

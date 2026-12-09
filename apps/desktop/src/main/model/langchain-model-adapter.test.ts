@@ -7,8 +7,9 @@ import { ChatOpenAI } from "@langchain/openai";
 import { describe, expect, it, vi } from "vitest";
 import type { ModelApiFormat } from "@agent/protocol";
 
-import type { CompleteTurnInput } from "./model-contracts.js";
+import type { CompleteTurnInput } from "@agent/core";
 import { LangChainModelAdapter, toolDefinitions } from "./langchain-model-adapter.js";
+import { TOOL_SCREENSHOT_CACHE_EPOCH } from "./langchain-model-messages.js";
 import { requestFingerprint } from "./request-fingerprint.js";
 
 type BoundToolConfig = {
@@ -291,7 +292,7 @@ describe("LangChainModelAdapter", () => {
     ]);
   });
 
-  it.each(["browser", "computer"] as const)("sends only the latest %s screenshot bytes to the model", async (source) => {
+  it.each(["browser", "computer"] as const)("evicts prior-epoch %s screenshot bytes once crossing the cache epoch and keeps latest", async (source) => {
     const request = vi.fn<typeof fetch>()
       .mockResolvedValue(createStreamResponse(successChunks("openai-chat-completions")));
     const input = inputFor("openai-chat-completions");
@@ -307,25 +308,31 @@ describe("LangChainModelAdapter", () => {
       source,
       truncated: false,
     });
-    input.messages = [{
-      attachments: [browserAttachment("old-browser", "b2xk")],
-      content: "old screenshot",
-      role: "user",
-      toolCallId: null,
-      toolCalls: [],
-    }, {
-      attachments: [],
-      content: "continue",
-      role: "assistant",
-      toolCallId: null,
-      toolCalls: [],
-    }, {
-      attachments: [browserAttachment("new-browser", "bmV3")],
-      content: "new screenshot",
-      role: "user",
-      toolCallId: null,
-      toolCalls: [],
-    }];
+    const totalScreenshots = TOOL_SCREENSHOT_CACHE_EPOCH + 1;
+    const messages: CompleteTurnInput["messages"] = [];
+    for (let index = 0; index < totalScreenshots; index += 1) {
+      const isFirst = index === 0;
+      const isLast = index === totalScreenshots - 1;
+      const id = isFirst ? "old-browser" : isLast ? "new-browser" : `mid-${index}`;
+      const data = isFirst ? "b2xk" : isLast ? "bmV3" : "bWlk";
+      messages.push({
+        attachments: [browserAttachment(id, data)],
+        content: isLast ? "new screenshot" : `screenshot ${index}`,
+        role: "user",
+        toolCallId: null,
+        toolCalls: [],
+      });
+      if (!isLast) {
+        messages.push({
+          attachments: [],
+          content: "continue",
+          role: "assistant",
+          toolCallId: null,
+          toolCalls: [],
+        });
+      }
+    }
+    input.messages = messages;
 
     await new LangChainModelAdapter("openai-chat-completions", request).completeTurn(input);
 
@@ -898,6 +905,88 @@ describe("LangChainModelAdapter", () => {
     expect(result.toolCalls).toEqual([]);
   });
 
+  it("separates multi-message Responses output items without adding newlines inside a single item", async () => {
+    const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const commentaryMessage = {
+      id: "msg_commentary",
+      type: "message",
+      role: "assistant",
+      phase: "commentary",
+      status: "completed",
+      content: [{ type: "output_text", text: "下面直接给完整 HTML，并检查实际渲染。" }],
+    };
+    const finalMessage = {
+      id: "msg_final",
+      type: "message",
+      role: "assistant",
+      phase: "final_answer",
+      status: "completed",
+      content: [{ type: "output_text", text: "```html\n<div>ok</div>\n```" }],
+    };
+    const request = vi.fn<typeof fetch>().mockResolvedValue(createStreamResponse([
+      event({ type: "response.output_item.added", output_index: 0, item: { ...commentaryMessage, status: "in_progress", content: [] } }),
+      event({ type: "response.output_text.delta", item_id: "msg_commentary", output_index: 0, content_index: 0, delta: "下面直接给完整 HTML，" }),
+      event({ type: "response.output_text.delta", item_id: "msg_commentary", output_index: 0, content_index: 0, delta: "并检查实际渲染。" }),
+      event({ type: "response.output_item.done", output_index: 0, item: commentaryMessage }),
+      event({ type: "response.output_item.added", output_index: 1, item: { ...finalMessage, status: "in_progress", content: [] } }),
+      event({ type: "response.output_text.delta", item_id: "msg_final", output_index: 1, content_index: 0, delta: "```html\n" }),
+      event({ type: "response.output_text.delta", item_id: "msg_final", output_index: 1, content_index: 0, delta: "<div>ok</div>\n```" }),
+      event({ type: "response.output_item.done", output_index: 1, item: finalMessage }),
+      event({
+        type: "response.completed",
+        response: {
+          id: "resp_multi",
+          model: "test-model",
+          status: "completed",
+          output: [commentaryMessage, finalMessage],
+          usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+        },
+      }),
+    ]));
+
+    const streamed: string[] = [];
+    const result = await new LangChainModelAdapter("openai-responses", request)
+      .completeTurn(inputFor("openai-responses", {
+        onTextDelta: delta => streamed.push(delta),
+      }));
+
+    expect(streamed.join("")).toBe("下面直接给完整 HTML，并检查实际渲染。\n\n```html\n<div>ok</div>\n```");
+    expect(result.content).toBe("下面直接给完整 HTML，并检查实际渲染。\n\n```html\n<div>ok</div>\n```");
+    expect(result.finishReason).toBe("completed");
+  });
+
+  it("extracts incomplete_details.reason when an OpenAI Responses turn stops incomplete", async () => {
+    const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const partialMessage = {
+      id: "msg_partial",
+      type: "message",
+      role: "assistant",
+      phase: "final_answer",
+      status: "incomplete",
+      content: [{ type: "output_text", text: "```html\n<div>partial" }],
+    };
+    const request = vi.fn<typeof fetch>().mockResolvedValue(createStreamResponse([
+      event({ type: "response.output_item.added", output_index: 0, item: { ...partialMessage, content: [] } }),
+      event({ type: "response.output_text.delta", item_id: "msg_partial", output_index: 0, content_index: 0, delta: "```html\n<div>partial" }),
+      event({
+        type: "response.incomplete",
+        response: {
+          id: "resp_incomplete",
+          model: "test-model",
+          status: "incomplete",
+          incomplete_details: { reason: "max_output_tokens" },
+          output: [partialMessage],
+          usage: { input_tokens: 10, output_tokens: 8192, total_tokens: 8202 },
+        },
+      }),
+    ]));
+
+    const result = await new LangChainModelAdapter("openai-responses", request)
+      .completeTurn(inputFor("openai-responses"));
+
+    expect(result.finishReason).toBe("max_output_tokens");
+  });
+
   it("replays OpenAI Responses output items through LangChain metadata", async () => {
     const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(createStreamResponse([
@@ -1015,6 +1104,25 @@ describe("LangChainModelAdapter", () => {
     ]));
     const result = await new LangChainModelAdapter("openai-responses", request).completeTurn(inputFor("openai-responses"));
     expect(result.toolCalls).toEqual([{ id: call.call_id, name: call.name, arguments: "{}" }]);
+  });
+
+  it.each([false, true])("backfills empty completed output from output_item.done for two calls to the same tool (partial deltas=%s)", async partial => {
+    const calls = [
+      { id: "fc_first", type: "function_call", call_id: "call_first", name: "update_task_context", arguments: '{"title":"First","goal":"Verify first"}', status: "completed" },
+      { id: "fc_second", type: "function_call", call_id: "call_second", name: "update_task_context", arguments: '{"title":"Second","goal":"Verify second"}', status: "completed" },
+    ];
+    const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`;
+    const request = vi.fn<typeof fetch>().mockResolvedValue(createStreamResponse([
+      ...calls.flatMap((call, index) => [
+        event({ type: "response.output_item.added", output_index: index, item: { ...call, status: "in_progress", arguments: "" } }),
+        ...(partial ? [event({ type: "response.function_call_arguments.delta", item_id: call.id, output_index: index, delta: '{"title":' })] : []),
+        event({ type: "response.function_call_arguments.done", item_id: call.id, output_index: index, arguments: call.arguments }),
+        event({ type: "response.output_item.done", output_index: index, item: call }),
+      ]),
+      event({ type: "response.completed", response: { id: "resp_empty_output", model: "test-model", status: "completed", output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } }),
+    ]));
+    const result = await new LangChainModelAdapter("openai-responses", request).completeTurn(inputFor("openai-responses"));
+    expect(result.toolCalls).toEqual(calls.map(call => ({ id: call.call_id, name: call.name, arguments: call.arguments })));
   });
 
   it.each([
@@ -1470,5 +1578,43 @@ describe("LangChainModelAdapter", () => {
     await expect(adapter.completeTurn(inputFor(apiFormat))).rejects.toThrow(
       `LangChain adapter for openai-chat-completions cannot handle ${apiFormat}.`,
     );
+  });
+
+  it("enforces model capability tags by stripping images and tools when disabled", async () => {
+    const boundInputs: unknown[] = [];
+    const customFactory = vi.fn((input: CompleteTurnInput) => {
+      boundInputs.push(input.tools.map((t) => t.name));
+      return new FakeStreamingChatModel({
+        chunks: [new AIMessageChunk({ content: "plain answer" })],
+      });
+    });
+    const taggedAdapter = new LangChainModelAdapter("openai-chat-completions", vi.fn(), customFactory);
+
+    const imageInput = multimodalInput("openai-chat-completions");
+    const tools: CompleteTurnInput["tools"] = [{
+      description: "Read a file",
+      name: "read_file",
+      parameters: { properties: {}, type: "object" },
+    }];
+
+    // Pure chat: capabilities: [] disables both images and tool binding.
+    await taggedAdapter.completeTurn({
+      ...imageInput,
+      configuration: { ...imageInput.configuration, capabilities: [] },
+      tools,
+    });
+    expect(boundInputs[0]).toEqual([]);
+    const sentPureChat = (customFactory.mock.calls[0]?.[0].messages ?? imageInput.messages)[0]!;
+    expect(sentPureChat.attachments.every((attachment) => attachment.kind === "text")).toBe(true);
+
+    // Vision-only: keeps image attachment while still omitting tool definitions.
+    await taggedAdapter.completeTurn({
+      ...imageInput,
+      configuration: { ...imageInput.configuration, capabilities: ["vision"] },
+      tools,
+    });
+    expect(boundInputs[1]).toEqual([]);
+    const sentVisionOnly = customFactory.mock.calls[1]![0].messages[0]!;
+    expect(sentVisionOnly.attachments.some((attachment) => attachment.kind === "image")).toBe(true);
   });
 });

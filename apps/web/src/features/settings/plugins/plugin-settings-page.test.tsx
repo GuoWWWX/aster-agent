@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
 
-import type { PluginCatalogEntry } from "@agent/protocol";
-import { TooltipProvider } from "@agent/ui";
+import {
+  DEFAULT_USAGE_TELEMETRY_CONFIG,
+  USAGE_TELEMETRY_PLUGIN_ID,
+  type PluginCatalogEntry,
+} from "@agent/protocol";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
+import { domMax, LazyMotion } from "motion/react";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MockAgentClient } from "../../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import {
   ExtensionRegistryProvider,
   useFileViewerExtension,
+  usePluginConfig,
 } from "../../../shared/extensions/index.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { GeneralSettings } from "../general/general-settings-page.js";
@@ -36,6 +42,13 @@ function clickButtonByText(rootNode: ParentNode, text: string): HTMLButtonElemen
     ?? buttons.find((candidate) => candidate.textContent?.includes(text));
   expect(button).toBeDefined();
   return button as HTMLButtonElement;
+}
+
+function findPluginCard(rootNode: ParentNode, pluginName: string): HTMLElement {
+  const cards = [...rootNode.querySelectorAll<HTMLElement>('[data-plugin-card="true"]')];
+  const card = cards.find((candidate) => candidate.textContent?.includes(pluginName));
+  expect(card).toBeDefined();
+  return card as HTMLElement;
 }
 
 function OfficeViewerProbe(): ReactElement {
@@ -76,6 +89,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearMessages();
   act(() => root?.unmount());
   root = null;
   document.body.replaceChildren();
@@ -83,7 +97,7 @@ afterEach(() => {
 });
 
 describe("PluginSettings & ExternalControl relocation", () => {
-  it("defaults to Installed tab showing builtin capabilities (Office, Browser, Computer Use, App Manual) and toggles live Office viewer", async () => {
+  it("defaults to Installed tab showing builtin capabilities, opens detail & inline config views, and toggles live Office viewer", async () => {
     const client = new MockAgentClient();
     const toggleSpy = vi.spyOn(client, "setPluginEnabled");
 
@@ -93,23 +107,28 @@ describe("PluginSettings & ExternalControl relocation", () => {
 
     await act(async () => {
       root?.render(
-        <ExtensionRegistryProvider agentClient={client}>
-          <TooltipProvider>
-            <OfficeViewerProbe />
-            <PluginSettings agentClient={client} />
-          </TooltipProvider>
-        </ExtensionRegistryProvider>,
+        <LazyMotion features={domMax}>
+          <ExtensionRegistryProvider agentClient={client}>
+            <TooltipProvider>
+              <MessageViewport />
+              <OfficeViewerProbe />
+              <PluginSettings agentClient={client} />
+            </TooltipProvider>
+          </ExtensionRegistryProvider>
+        </LazyMotion>,
       );
       await flushPromises();
     });
 
-    expect(container.textContent).toContain("已安装 (4)");
+    expect(container.textContent).toContain("已安装 (6)");
+    expect(container.textContent).toContain("用量与性能监控");
     expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
     expect(container.textContent).toContain("Word .docx");
     expect(container.textContent).toContain("Excel .xlsx");
     expect(container.textContent).toContain("PPT .pptx");
     expect(container.textContent).toContain("托管浏览器控制");
     expect(container.textContent).toContain("桌面控制");
+    expect(container.textContent).toContain("交互式侧边终端");
     expect(container.textContent).toContain("应用使用手册");
     expect(container.textContent).not.toContain("外部 Agent 控制接口");
     expect(container.textContent).not.toContain("工作台扩展点");
@@ -117,11 +136,20 @@ describe("PluginSettings & ExternalControl relocation", () => {
       "Office 文档预览器",
     );
 
-    act(() => {
-      clickButtonByText(container, "查看能力").click();
+    await act(async () => {
+      findPluginCard(container, "Office 文档套件").click();
+      await flushPromises();
     });
+    expect(container.textContent).toContain("builtin.office");
     expect(container.textContent).toContain("office_read_document");
     expect(container.textContent).toContain("office_write_document");
+    expect(container.querySelector("#plugin-detail-config")).toBeNull();
+    expect(container.textContent).not.toContain("无需额外参数或密钥配置");
+    expect(container.textContent).toContain("插件介绍与使用说明");
+
+    act(() => {
+      clickButtonByText(container, "返回已安装").click();
+    });
 
     const officeSwitch = container.querySelector<HTMLElement>(
       '[aria-label="启用插件 Office 文档套件（Word / Excel / PPT）"]',
@@ -138,14 +166,63 @@ describe("PluginSettings & ExternalControl relocation", () => {
       "DISABLED",
     );
 
-    const browserJump = clickButtonByText(container, "前往设置");
-    act(() => {
-      browserJump.click();
+    await act(async () => {
+      clickButtonByText(findPluginCard(container, "托管浏览器控制"), "配置").click();
+      await flushPromises();
+      await flushPromises();
     });
-    expect(useWorkbenchUiStore.getState().settingsSection).toBe("browser");
+    expect(container.textContent).toContain("默认搜索引擎");
+    expect(container.textContent).toContain("下载目录");
+    expect(container.textContent).toContain("清除浏览数据");
+    const browserConfigEl = container.querySelector("#plugin-detail-config");
+    const browserIntroHeading = [...container.querySelectorAll("h3")].find((el) =>
+      el.textContent?.includes("插件介绍与使用说明"),
+    );
+    expect(browserConfigEl).not.toBeNull();
+    expect(browserIntroHeading).toBeDefined();
+    if (browserConfigEl && browserIntroHeading) {
+      expect(browserConfigEl.compareDocumentPosition(browserIntroHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+
+    act(() => {
+      clickButtonByText(container, "返回已安装").click();
+    });
+
+    await act(async () => {
+      clickButtonByText(findPluginCard(container, "桌面控制"), "配置").click();
+      await flushPromises();
+      await flushPromises();
+    });
+    expect(container.textContent).toContain("启用电脑控制");
+    expect(container.textContent).toContain("软件授权模式");
+    expect(container.textContent).toContain("管理员模式");
+
+    act(() => {
+      clickButtonByText(container, "打开独立设置页").click();
+    });
+    expect(useWorkbenchUiStore.getState().settingsSection).toBe("computer-use");
+
+    act(() => {
+      clickButtonByText(container, "返回已安装").click();
+    });
+
+    await act(async () => {
+      clickButtonByText(findPluginCard(container, "交互式侧边终端"), "配置").click();
+      await flushPromises();
+      await flushPromises();
+    });
+    expect(container.textContent).toContain("builtin.terminal");
+    expect(container.textContent).toContain("默认 Shell");
+    expect(container.textContent).toContain("字体预设");
+    expect(container.textContent).toContain("效果预览");
+
+    act(() => {
+      clickButtonByText(container, "打开独立设置页").click();
+    });
+    expect(useWorkbenchUiStore.getState().settingsSection).toBe("terminal");
   });
 
-  it("unifies theme showcase + install-and-apply alongside skill/tool plugins in Plugin Marketplace and manages extensions", async () => {
+  it("includes builtin and installed plugins in Marketplace, opens unified detail/config views, and installs themes & skills", async () => {
     const client = new MockAgentClient();
     const skillPlugin = createSampleSkillPlugin();
     const baseBuiltins = await client.listPlugins();
@@ -161,19 +238,26 @@ describe("PluginSettings & ExternalControl relocation", () => {
 
     await act(async () => {
       root?.render(
-        <TooltipProvider>
-          <PluginSettings agentClient={client} />
-        </TooltipProvider>,
+        <LazyMotion features={domMax}>
+          <TooltipProvider>
+            <MessageViewport />
+            <PluginSettings agentClient={client} />
+          </TooltipProvider>
+        </LazyMotion>,
       );
       await flushPromises();
     });
 
     expect(container.textContent).toContain("代码规范助手");
 
-    act(() => {
-      clickButtonByText(container, "详情").click();
+    await act(async () => {
+      findPluginCard(container, "代码规范助手").click();
+      await flushPromises();
     });
     expect(container.textContent).toContain("demo.code-style");
+    act(() => {
+      clickButtonByText(container, "返回已安装").click();
+    });
 
     await act(async () => {
       clickButtonByText(container, "打开目录").click();
@@ -194,38 +278,82 @@ describe("PluginSettings & ExternalControl relocation", () => {
     expect(uninstallSpy).toHaveBeenCalledWith({ pluginId: "demo.code-style" });
     expect(container.textContent).toContain("暂无扩展插件");
 
+    // Re-include custom installed plugin for unified marketplace verification
+    vi.spyOn(client, "listPlugins").mockResolvedValue([...baseBuiltins, skillPlugin]);
+    await act(async () => {
+      clickButtonByText(container, "重新扫描").click();
+      await flushPromises();
+    });
+
     act(() => {
       clickButtonByText(container, "插件市场").click();
     });
 
+    // Marketplace shows built-ins, installed third-party plugins, and marketplace items together
+    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
+    expect(container.textContent).toContain("托管浏览器控制");
+    expect(container.textContent).toContain("桌面控制");
+    expect(container.textContent).toContain("交互式侧边终端");
+    expect(container.textContent).toContain("应用使用手册");
+    expect(container.textContent).toContain("代码规范助手");
     expect(container.textContent).toContain("Nord Frost 极地蓝主题");
     expect(container.textContent).toContain("Git 变更与发布检查");
 
-    const themeCategory = clickButtonByText(container, "外观主题");
     act(() => {
-      themeCategory.click();
+      clickButtonByText(container, "系统内置").click();
+    });
+    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
+    expect(container.textContent).toContain("交互式侧边终端");
+    expect(container.textContent).not.toContain("Nord Frost 极地蓝主题");
+
+    act(() => {
+      clickButtonByText(container, "全部").click();
+      clickButtonByText(container, "仅看已安装").click();
+    });
+    expect(container.textContent).toContain("代码规范助手");
+    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
+    expect(container.textContent).not.toContain("Git 变更与发布检查");
+
+    act(() => {
+      clickButtonByText(container, "仅看已安装").click();
+      clickButtonByText(container, "外观主题").click();
     });
     expect(container.textContent).toContain("Nord Frost 极地蓝主题");
     expect(container.textContent).not.toContain("Git 变更与发布检查");
 
-    act(() => {
-      clickButtonByText(container, "查看详情").click();
-    });
     await act(async () => {
+      findPluginCard(container, "Nord Frost 极地蓝主题").click();
       await flushPromises();
     });
-
-    expect(document.body.textContent).toContain("工作台界面效果预览");
-    expect(document.body.textContent).toContain("主题核心色板");
+    expect(container.textContent).toContain("工作台界面效果预览");
+    expect(container.textContent).toContain("主题核心色板");
 
     await act(async () => {
-      clickButtonByText(document, "安装并应用").click();
+      clickButtonByText(container, "安装并应用").click();
       await flushPromises();
     });
 
     expect(installSpy).toHaveBeenCalledWith({ catalogId: "aster.theme.nord-frost" });
     expect(useWorkbenchUiStore.getState().themeId).toBe("aster.theme.nord-frost:nord-frost");
     expect(useWorkbenchUiStore.getState().themeMode).toBe("dark");
+    expect(container.textContent).toContain("当前使用中");
+    expect(container.textContent).toContain("恢复默认浅色");
+
+    act(() => {
+      clickButtonByText(container, "恢复默认浅色").click();
+    });
+    expect(useWorkbenchUiStore.getState().themeId).toBeNull();
+    expect(useWorkbenchUiStore.getState().themeMode).toBe("light");
+
+    await act(async () => {
+      clickButtonByText(container, "卸载").click();
+      await flushPromises();
+    });
+    expect(container.textContent).toContain("安装并应用");
+
+    act(() => {
+      clickButtonByText(container, "返回插件市场").click();
+    });
 
     act(() => {
       clickButtonByText(container, "编程技能").click();
@@ -239,13 +367,19 @@ describe("PluginSettings & ExternalControl relocation", () => {
     });
 
     await act(async () => {
-      clickButtonByText(container, "安装").click();
+      clickButtonByText(findPluginCard(container, "Git 变更与发布检查"), "安装").click();
       await flushPromises();
     });
 
     expect(installSpy).toHaveBeenCalledWith({ catalogId: "aster.skill.git-release-assistant" });
     act(() => {
-      clickButtonByText(container, "配置").click();
+      clickButtonByText(findPluginCard(container, "Git 变更与发布检查"), "配置").click();
+    });
+    expect(container.textContent).toContain("插件配置与资源管理");
+    expect(container.textContent).toContain("前往 Skill 管理");
+
+    act(() => {
+      clickButtonByText(container, "前往 Skill 管理").click();
     });
     expect(useWorkbenchUiStore.getState().settingsSection).toBe("skills");
   });
@@ -287,7 +421,7 @@ describe("PluginSettings & ExternalControl relocation", () => {
     });
 
     expect(githubSpy).toHaveBeenCalledWith({ ref: "v1.0.0", repository: "aster-dev/sample-suite" });
-    expect(container.textContent).toContain("已安装 (5)");
+    expect(container.textContent).toContain("已安装 (7)");
 
     act(() => {
       clickButtonByText(container, "手动安装").click();
@@ -338,7 +472,7 @@ describe("PluginSettings & ExternalControl relocation", () => {
       name: "自定义主题包",
       template: "theme",
     });
-    expect(container.textContent).toContain("已安装 (6)");
+    expect(container.textContent).toContain("已安装 (8)");
   });
 
   it("renders ExternalControlCard inside GeneralSettings and toggles local control status", async () => {
@@ -374,5 +508,220 @@ describe("PluginSettings & ExternalControl relocation", () => {
     expect(status.running).toBe(true);
     expect(status.enabled).toBe(true);
     expect(status.connectionPath).toContain("local-control.json");
+  });
+
+  it("displays granular plugin permissions card, pending permission badges, and toggles grants", async () => {
+    const client = new MockAgentClient();
+    const initialPlugins = await client.listPlugins();
+    const communityWithMcp: PluginCatalogEntry = {
+      author: "Community Lab",
+      contentHash: "c".repeat(64),
+      description: "包含技能与本地子进程工具的社区插件",
+      enabled: true,
+      grantedPermissions: ["skills"],
+      id: "community.mcp-runner",
+      keywords: ["mcp", "community"],
+      mcpCount: 1,
+      name: "社区脚本执行器",
+      requestedPermissions: ["skills", "mcp:stdio"],
+      skillCount: 1,
+      source: { kind: "github", ref: "main", repository: "community/mcp-runner" },
+      templateCount: 0,
+      themeCount: 0,
+      themes: [],
+      trustTier: "community",
+      updatedAt: "2026-04-12T00:00:00.000Z",
+      version: "1.0.0",
+    };
+    vi.spyOn(client, "listPlugins").mockResolvedValue([...initialPlugins, communityWithMcp]);
+    const setPermissionsSpy = vi
+      .spyOn(client, "setPluginPermissions")
+      .mockImplementation((input) =>
+        Promise.resolve({
+          ...communityWithMcp,
+          grantedPermissions: [...input.grantedPermissions],
+        }),
+      );
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <LazyMotion features={domMax}>
+          <ExtensionRegistryProvider agentClient={client}>
+            <TooltipProvider>
+              <MessageViewport />
+              <PluginSettings agentClient={client} />
+            </TooltipProvider>
+          </ExtensionRegistryProvider>
+        </LazyMotion>,
+      );
+      await flushPromises();
+    });
+
+    const card = findPluginCard(container, "社区脚本执行器");
+    expect(card.textContent).toContain("待授权 1 项权限");
+
+    await act(async () => {
+      findPluginCard(container, "社区脚本执行器").click();
+      await flushPromises();
+    });
+    expect(container.textContent).toContain("权限与安全边界");
+    expect(container.textContent).toContain("社区插件（受限）");
+    expect(container.textContent).toContain("未授权 · 已拦截");
+
+    const stdioSwitch = container.querySelector<HTMLElement>(
+      '[aria-label="授权插件 社区脚本执行器 权限 本地子进程（mcp:stdio）"]',
+    );
+    expect(stdioSwitch).not.toBeNull();
+    expect(stdioSwitch?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      stdioSwitch?.click();
+      await flushPromises();
+    });
+
+    expect(setPermissionsSpy).toHaveBeenCalledWith({
+      grantedPermissions: ["skills", "mcp:stdio"],
+      pluginId: "community.mcp-runner",
+    });
+    expect(
+      container
+        .querySelector('[aria-label="授权插件 社区脚本执行器 权限 本地子进程（mcp:stdio）"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(container.textContent).not.toContain("未授权 · 已拦截");
+  });
+
+  it("renders declarative configSchema above screenshot gallery and Markdown readme for Route B code-tool plugins", async () => {
+    const client = new MockAgentClient();
+    const setConfigSpy = vi.spyOn(client, "setPluginConfig");
+    await client.createPluginTemplate({
+      id: "demo.code-tool",
+      name: "智能巡检工具",
+      template: "code-tool",
+    });
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <LazyMotion features={domMax}>
+          <TooltipProvider>
+            <MessageViewport />
+            <PluginSettings agentClient={client} />
+          </TooltipProvider>
+        </LazyMotion>,
+      );
+      await flushPromises();
+    });
+
+    await act(async () => {
+      clickButtonByText(findPluginCard(container, "智能巡检工具"), "配置").click();
+      await flushPromises();
+      await flushPromises();
+    });
+
+    // Config section renders above intro & runtime sections.
+    const configSection = container.querySelector("#plugin-detail-config");
+    const screenshotBtn = container.querySelector('button[aria-label="预览插件效果图：插件能力示意图"]');
+    expect(configSection).not.toBeNull();
+    expect(screenshotBtn).not.toBeNull();
+    if (configSection && screenshotBtn) {
+      expect(configSection.compareDocumentPosition(screenshotBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(container.textContent).toContain("原生代码工具插件示例文档");
+    expect(container.textContent).toContain("plugin__demo_code-tool__echo_status");
+
+    const prefixInput = container.querySelector<HTMLInputElement>('input[aria-label="输出前缀"]');
+    expect(prefixInput?.value).toBe("Hello");
+    const cleanSaveBtn = container.querySelector<HTMLButtonElement>('button[aria-label="已保存"]');
+    expect(cleanSaveBtn?.disabled).toBe(true);
+    expect(cleanSaveBtn?.getAttribute("data-dirty")).toBe("false");
+    act(() => {
+      if (prefixInput) setInputValue(prefixInput, "Aster");
+    });
+    const dirtySaveBtn = container.querySelector<HTMLButtonElement>('button[aria-label="保存配置"]');
+    expect(dirtySaveBtn?.disabled).toBe(false);
+    expect(dirtySaveBtn?.getAttribute("data-dirty")).toBe("true");
+    await act(async () => {
+      dirtySaveBtn?.click();
+      await flushPromises();
+    });
+
+    expect(setConfigSpy).toHaveBeenCalledWith({
+      config: { greetingPrefix: "Aster", includeTimestamp: true },
+      pluginId: "demo.code-tool",
+    });
+    expect(container.textContent).toContain("已保存并生效");
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="已保存"]')?.getAttribute("data-dirty")).toBe("false");
+  });
+
+  it("opens inline configuration for builtin.usage-telemetry and updates live extension config on save", async () => {
+    const client = new MockAgentClient();
+    const setConfigSpy = vi.spyOn(client, "setPluginConfig");
+
+    function TelemetryConfigProbe(): ReactElement {
+      const config = usePluginConfig(USAGE_TELEMETRY_PLUGIN_ID);
+      return (
+        <span data-testid="telemetry-latency-flag">
+          {String(config?.showFirstTokenLatency ?? "unset")}
+        </span>
+      );
+    }
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <LazyMotion features={domMax}>
+          <ExtensionRegistryProvider agentClient={client}>
+            <TooltipProvider>
+              <MessageViewport />
+              <TelemetryConfigProbe />
+              <PluginSettings agentClient={client} />
+            </TooltipProvider>
+          </ExtensionRegistryProvider>
+        </LazyMotion>,
+      );
+      await flushPromises();
+    });
+
+    await act(async () => {
+      clickButtonByText(findPluginCard(container, "用量与性能监控"), "配置").click();
+      await flushPromises();
+      await flushPromises();
+    });
+
+    expect(container.textContent).toContain(USAGE_TELEMETRY_PLUGIN_ID);
+    const latencySwitch = container.querySelector<HTMLElement>('[aria-label="行内显示首字耗时"]');
+    expect(latencySwitch?.getAttribute("aria-checked")).toBe("false");
+
+    act(() => {
+      latencySwitch?.click();
+    });
+
+    const dirtySaveBtn = container.querySelector<HTMLButtonElement>('button[aria-label="保存配置"]');
+    expect(dirtySaveBtn?.disabled).toBe(false);
+
+    await act(async () => {
+      dirtySaveBtn?.click();
+      await flushPromises();
+    });
+
+    expect(setConfigSpy).toHaveBeenCalledWith({
+      config: {
+        ...DEFAULT_USAGE_TELEMETRY_CONFIG,
+        showFirstTokenLatency: true,
+      },
+      pluginId: USAGE_TELEMETRY_PLUGIN_ID,
+    });
+    expect(container.querySelector('[data-testid="telemetry-latency-flag"]')?.textContent).toBe("true");
   });
 });

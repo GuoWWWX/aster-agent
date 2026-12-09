@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { imageGenerationResultSchema, modelRuntimeStatusSchema } from "@agent/protocol";
 import { AgentDatabase } from "../storage/agent-database.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
 import { IntegrationConfigurationStore } from "../settings/integration-configuration-store.js";

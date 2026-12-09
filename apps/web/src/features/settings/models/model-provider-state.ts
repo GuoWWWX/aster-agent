@@ -2,9 +2,11 @@ import {
   type ContextCompressionConfiguration,
   type ContextCompressionThreshold,
   type ModelApiFormat,
+  type ModelCapabilityTag,
   type ModelProviderIcon,
   type ModelProfile,
   type ModelReasoningOption,
+  type ModelType,
 } from "@agent/protocol";
 
 export type ConfiguredProvider = {
@@ -29,7 +31,8 @@ export type ModelTestResultState =
   | { kind: "failed"; message: string };
 
 export type ConfiguredModelDraft = {
-  modelType?: "chat" | "image";
+  capabilities?: ModelCapabilityTag[];
+  modelType?: ModelType;
   contextCompression: ContextCompressionThreshold;
   contextWindow: string;
   displayName: string;

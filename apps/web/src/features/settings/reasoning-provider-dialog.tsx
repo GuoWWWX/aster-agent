@@ -81,7 +81,7 @@ function ReasoningProviderDraft({ provider, isNew, onClose, onSave }: ReasoningP
   return <>
       <DialogHeader>
         <DialogTitle>{isNew ? "添加供应商" : "编辑供应商"}</DialogTitle>
-        <DialogDescription>维护推理程度目录中的供应商与可选协议。</DialogDescription>
+        <DialogDescription>维护模型目录中的供应商与可选协议。</DialogDescription>
       </DialogHeader>
       <label className="grid gap-[5px] text-[length:var(--app-font-size-control)]">名称
         <input aria-label="供应商名称" maxLength={200} className="h-8 w-full min-w-0 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel-subtle)] px-2 text-[var(--app-foreground)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)]" value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} />

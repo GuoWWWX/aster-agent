@@ -203,4 +203,126 @@ describe("MessageViewport", () => {
     });
     expect(getMessagesSnapshot()).toHaveLength(0);
   });
+
+  it("allows text selection inside widened message body without initiating swipe dismiss", async () => {
+    act(() => {
+      root.render(<ViewportHarness />);
+      showMessage({
+        description: "External buffers are not allowed",
+        duration: 60_000,
+        id: "selectable-1",
+        title: "软件内部发生错误，请重试",
+        type: "error",
+      });
+    });
+    await flush();
+
+    const card = document.querySelector<HTMLElement>('[data-slot="app-message"]')!;
+    act(() => {
+      card.click();
+    });
+    await flush();
+    expect(card.getAttribute("data-widened")).toBe("true");
+
+    const text = card.querySelector<HTMLElement>(".ui-message-text")!;
+    act(() => {
+      dispatchPointer(text, "pointerdown", { clientX: 200, clientY: 60 });
+      dispatchPointer(card, "pointermove", { clientX: 20, clientY: 60 });
+      dispatchPointer(card, "pointerup", { clientX: 20, clientY: 60 });
+    });
+    expect(getMessagesSnapshot()).toHaveLength(1);
+  });
+
+  it("resumes auto-dismiss after clicking outside a widened message even when remaining time reached zero", async () => {
+    vi.useFakeTimers();
+    act(() => {
+      root.render(<ViewportHarness />);
+      showMessage({
+        description: "详细技术原因：模拟超长报错",
+        duration: 1_000,
+        id: "timer-collapse-1",
+        title: "软件内部发生错误，请重试",
+        type: "error",
+      });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const stack = document.querySelector<HTMLElement>('[data-slot="app-message-stack"]')!;
+    const card = document.querySelector<HTMLElement>('[data-slot="app-message"]')!;
+    // Advance close to expiry so remaining time reaches 0 during pause cleanup.
+    act(() => {
+      vi.advanceTimersByTime(950);
+      dispatchPointer(stack, "pointerover", { clientX: 0, clientY: 0, pointerType: "mouse" });
+      card.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(card.getAttribute("data-widened")).toBe("true");
+
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(getMessagesSnapshot()).toHaveLength(1);
+
+    // Click blank area outside without firing pointerleave on the stack.
+    act(() => {
+      dispatchPointer(document.body, "pointerdown", { clientX: 10, clientY: 500, pointerType: "mouse" });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(card.getAttribute("data-widened")).toBeNull();
+    expect(stack.getAttribute("data-expanded")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(getMessagesSnapshot()).toHaveLength(0);
+  });
+
+  it("resets stuck hover state when queue empties so the next message auto-dismisses", async () => {
+    vi.useFakeTimers();
+    act(() => {
+      root.render(<ViewportHarness />);
+      showMessage({ duration: 1_200, id: "first-hover", title: "第一条消息", type: "info" });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const stack = document.querySelector<HTMLElement>('[data-slot="app-message-stack"]')!;
+    act(() => {
+      dispatchPointer(stack, "pointerover", { clientX: 0, clientY: 0, pointerType: "mouse" });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(stack.getAttribute("data-expanded")).toBe("true");
+
+    // Close directly while hovered (simulating missing pointerleave on unmount).
+    act(() => {
+      document.querySelector<HTMLButtonElement>(".ui-message-close")?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getMessagesSnapshot()).toHaveLength(0);
+
+    // Next toast must start unpaused and auto-dismiss on schedule.
+    act(() => {
+      showMessage({ duration: 1_200, id: "second-auto", title: "第二条消息", type: "info" });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(stack.getAttribute("data-expanded")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    expect(getMessagesSnapshot()).toHaveLength(0);
+  });
 });

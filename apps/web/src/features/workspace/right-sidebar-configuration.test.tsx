@@ -6,9 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { DocumentCodeEditor } from "../../components/editor/document-code-editor.js";
 import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { useProjectTree } from "../projects/use-project-tree.js";
+import { useProjectTree } from "../projects/tree/use-project-tree.js";
 import { RightSidebarWorkspace } from "./right-sidebar-workspace.js";
 
 vi.mock("../../components/editor/document-code-editor.js", () => ({

@@ -1,32 +1,40 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { MessageViewport } from "@agent/ui";
 import type { ConversationSearchResult } from "@agent/protocol";
 import { AppShell } from "../components/layout/app-shell.js";
+import { SplitLayoutControl } from "../components/layout/split-layout-control.js";
 import { MediaPreviewDialogHost } from "../components/media/image-viewer.js";
-import { ConversationActivity } from "../features/chat/conversation-activity.js";
-import { ConversationWorkProvider } from "../features/chat/conversation-work-state.js";
-import { GlobalConversationSearchDialogHost } from "../features/chat/global-conversation-search-dialog.js";
-import { teamChatTabId, teamChatInstanceId } from "../features/chat/workbench-tabs.js";
-import { WorkspaceContent } from "../features/chat/workspace-content.js";
+import type { WorkspaceFileRevealTarget } from "../components/markdown/workspace-file-link.js";
+import { ConversationActivity } from "../features/chat/session/conversation-activity.js";
+import { ConversationWorkProvider } from "../features/chat/session/conversation-work-state.js";
+import { GlobalConversationSearchDialogHost } from "../features/chat/session/global-conversation-search-dialog.js";
+import { VoiceTitlebarPill } from "../features/voice/voice-titlebar-pill.js";
+import { useVoiceCallStore } from "../features/voice/voice-call-store.js";
+import { WorkbenchSplitGrid } from "../features/chat/workbench-split/workbench-split-grid.js";
+import { allPanes } from "../features/chat/workbench-split/workbench-split-model.js";
+import { WorkbenchSplitPaneBar } from "../features/chat/workbench-split/workbench-split-pane-bar.js";
+import { isFunctionTab, teamChatTabId, teamChatInstanceId } from "../features/chat/workbench-split/workbench-tabs.js";
 import { ProjectNavigator, type ProjectNavigatorLocateRequest } from "../features/projects/project-navigator.js";
 import {
   classifyConversationMode,
   resolveConversationRootId,
-} from "../features/projects/conversation-mode.js";
-import type { ProjectSession } from "../features/projects/project-session-model.js";
-import { useProjectSessions } from "../features/projects/use-project-sessions.js";
-import { useProjectTree } from "../features/projects/use-project-tree.js";
+} from "../features/projects/sessions/conversation-mode.js";
+import type { ProjectSession } from "../features/projects/sessions/project-session-model.js";
+import { useProjectSessions } from "../features/projects/sessions/use-project-sessions.js";
+import { useProjectTree } from "../features/projects/tree/use-project-tree.js";
 import {
   RightSidebarWorkspace,
   type GitReviewOpenRequest,
   type ProjectFileOpenRequest,
   type TeamMemberOpenRequest,
 } from "../features/workspace/right-sidebar-workspace.js";
-import { createAgentClientForCurrentHost, type AgentClient } from "../runtime/index.js";
+import { createAgentClientForCurrentHost, type AgentClient } from "@agent/client";
 import { ExtensionRegistryProvider } from "../shared/extensions/index.js";
 import { useAgentDirectoryStore } from "../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../stores/workbench-ui-store.js";
 import { useApplicationSettingsSync } from "./use-application-settings-sync.js";
+import { useCompanionsSync } from "../features/companions/use-companions-store.js";
+import { useConversationSoundEffects } from "./use-conversation-sound-effects.js";
 import { useTeamNavigatorState } from "./use-team-navigator-state.js";
 import { useWorkbenchTabs } from "./use-workbench-tabs.js";
 
@@ -39,6 +47,14 @@ function sourceConversationIdForMember(
 
 export function App(): ReactElement {
   const agentClient = useMemo<AgentClient>(() => createAgentClientForCurrentHost(), []);
+  return (
+    <ExtensionRegistryProvider agentClient={agentClient}>
+      <WorkbenchApp agentClient={agentClient} />
+    </ExtensionRegistryProvider>
+  );
+}
+
+function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactElement {
   const setFilePanelOpenForConversation = useWorkbenchUiStore(
     (state) => state.setFilePanelOpenForConversation,
   );
@@ -47,10 +63,14 @@ export function App(): ReactElement {
   const activeActivity = useWorkbenchUiStore((state) => state.activeActivity);
   const teamChatTarget = useWorkbenchUiStore((state) => state.teamChatTarget);
   const settingsSection = useWorkbenchUiStore((state) => state.settingsSection);
+  const activeVoiceConversationId = useVoiceCallStore(
+    (state) => state.activeCall?.conversationId ?? null,
+  );
   const agents = useAgentDirectoryStore((state) => state.agents);
   const teams = useAgentDirectoryStore((state) => state.teams);
 
   useApplicationSettingsSync(agentClient);
+  useCompanionsSync(agentClient);
 
   const projectTree = useProjectTree(agentClient);
   const projectSessions = useProjectSessions(agentClient, projectTree.activeProject?.id ?? null);
@@ -162,15 +182,25 @@ export function App(): ReactElement {
           || session.parentConversationId === resolvedTeamChat.rootConversationId
         ) ? session : undefined;
       })();
-  const sidebarProject = sidebarBaseProject ?? (groupFileConversation === undefined ? null : {
-    id: groupFileConversation.id,
-    name: `${groupFileConversation.title} 工作区`,
-    rootPath: groupFileConversation.workspaceRootPath ?? "",
-    isPinned: false,
-  });
+  const temporaryWorkspaceConversation = resolvedTeamChat === null
+    && sidebarSession !== null
+    && sidebarSession.projectId === null
+    && sidebarSession.workspaceRootPath !== null
+    ? sidebarSession
+    : undefined;
+  const fallbackWorkspaceConversation = groupFileConversation ?? temporaryWorkspaceConversation;
+  const sidebarProject = (temporaryWorkspaceConversation === undefined ? sidebarBaseProject : null)
+    ?? (fallbackWorkspaceConversation === undefined ? null : {
+      id: fallbackWorkspaceConversation.id,
+      name: `${fallbackWorkspaceConversation.title} 工作区`,
+      rootPath: fallbackWorkspaceConversation.workspaceRootPath ?? "",
+      isPinned: false,
+    });
 
-  const requestOpenProjectFile = useCallback((projectId: string, path: string): void => {
-    setFileOpenRequest({ path, projectId });
+  const fileOpenRequestIdRef = useRef(0);
+  const requestOpenProjectFile = useCallback((projectId: string, path: string, reveal?: WorkspaceFileRevealTarget): void => {
+    const requestId = ++fileOpenRequestIdRef.current;
+    setFileOpenRequest(reveal === undefined ? { path, projectId, requestId } : { path, projectId, reveal, requestId });
     const group = useWorkbenchUiStore.getState().teamChatTarget;
     const conversationId = group === null ? projectSessions.activeSessionId : teamChatTabId(group.instanceId);
     if (conversationId !== null) setFilePanelOpenForConversation(conversationId, true);
@@ -256,25 +286,15 @@ export function App(): ReactElement {
   }, [projectSessions, projectTree, sessionsById, setFilePanelOpenForConversation, setActiveActivity]);
 
   const openSideConversation = useCallback((sideSession: ProjectSession): void => {
-    const parentId = sideSession.parentConversationId;
-    useWorkbenchUiStore.getState().closeTeamChat();
+    const uiState = useWorkbenchUiStore.getState();
+    uiState.closeTeamChat();
+    uiState.setRightSidebarMaximized(false);
     setActiveActivity("conversations");
     setNavigatorLocateRequest(null);
     if (sideSession.projectId !== null) projectTree.selectProject(sideSession.projectId);
-    if (parentId === null) {
-      projectSessions.selectSession(sideSession.id);
-      return;
-    }
-    projectSessions.selectSession(parentId);
-    setFilePanelOpenForConversation(parentId, true);
-    setTeamMemberOpenRequest((current) => ({
-      conversation: sideSession,
-      requestId: (current?.requestId ?? 0) + 1,
-      sourceConversationId: parentId,
-      timelineItemId: null,
-    }));
+    projectSessions.selectSession(sideSession.id);
     projectSessions.markSessionResultViewed(sideSession.id, true);
-  }, [projectSessions, projectTree, setActiveActivity, setFilePanelOpenForConversation]);
+  }, [projectSessions, projectTree, setActiveActivity]);
 
   const navigateToTeamConversation = useCallback((conversationId: string): void => {
     useWorkbenchUiStore.getState().closeTeamChat();
@@ -293,7 +313,7 @@ export function App(): ReactElement {
     setGlobalSearchOpen(false);
     setActiveActivity("conversations");
     const mode = classifyConversationMode(session, { sessionsById });
-    if (result.parentConversationId !== null && mode !== "subagent") {
+    if (result.parentConversationId !== null && mode === "team_member") {
       openTeamConversation(session, undefined, result.itemId);
       return;
     }
@@ -310,7 +330,7 @@ export function App(): ReactElement {
     const target = sessionsById.get(conversationId);
     if (target === undefined) return;
     const mode = classifyConversationMode(target, { sessionsById });
-    if (target.parentConversationId !== null && mode !== "subagent") {
+    if (target.parentConversationId !== null && mode === "team_member") {
       openTeamConversation(target, undefined, itemId);
       return;
     }
@@ -323,47 +343,142 @@ export function App(): ReactElement {
     }));
   };
 
+  const visibleConversationIds = useMemo(() => {
+    if (activeActivity !== "conversations") return new Set<string>();
+    const activeIds = tabs.isSplitMode
+      ? allPanes(tabs.splitLayout)
+          .map((pane) => pane.activeTabId)
+          .filter((id): id is string => id !== null)
+      : tabs.activeTabId === null ? [] : [tabs.activeTabId];
+    return new Set(
+      activeIds.filter((id) => !isFunctionTab(id) && teamChatInstanceId(id) === null),
+    );
+  }, [activeActivity, tabs.activeTabId, tabs.isSplitMode, tabs.splitLayout]);
+
+  useConversationSoundEffects({
+    activeVoiceConversationId,
+    agentClient,
+    sessionsById,
+    visibleConversationIds,
+  });
+
+  const protectedVoiceSessionIds = useMemo(
+    () =>
+      activeVoiceConversationId === null || tabs.openConversationIds.includes(activeVoiceConversationId)
+        ? tabs.openConversationIds
+        : [...tabs.openConversationIds, activeVoiceConversationId],
+    [activeVoiceConversationId, tabs.openConversationIds],
+  );
+
+  const protectedVoiceTeamChatIds = useMemo(() => {
+    if (activeVoiceConversationId === null) return tabs.openTeamChatInstanceIds;
+    const matchedTeamChat = teamState.teamInstances.find(
+      (instance) => !instance.isArchived && instance.rootConversationId === activeVoiceConversationId,
+    );
+    if (
+      matchedTeamChat === undefined ||
+      tabs.openTeamChatInstanceIds.includes(matchedTeamChat.id)
+    ) {
+      return tabs.openTeamChatInstanceIds;
+    }
+    return [...tabs.openTeamChatInstanceIds, matchedTeamChat.id];
+  }, [activeVoiceConversationId, tabs.openTeamChatInstanceIds, teamState.teamInstances]);
+
   return (
-    <ExtensionRegistryProvider agentClient={agentClient}>
-      <ConversationWorkProvider agentClient={agentClient}>
-        <AppShell
+    <ConversationWorkProvider agentClient={agentClient}>
+      <AppShell
           activeProject={
             projectSessions.activeSession?.projectId == null
               ? null
               : projectsById.get(projectSessions.activeSession.projectId) ?? null
           }
           projects={projectTree.projects}
-          onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
           navigation={tabs.navigation}
           activeConversationId={teamChatTarget === null ? projectSessions.activeSessionId : teamChatTabId(teamChatTarget.instanceId)}
           activeTabId={tabs.activeTabId}
           titlebarActivity={(
-            <ConversationActivity
-              agentClient={agentClient}
-              sessions={projectSessions.sessions}
-              projects={projectTree.projects}
-              teamInstances={teamState.teamInstances}
-              onSelect={(id, timelineItemId, ownerConversationId) => {
-                const sideSession = ownerConversationId === undefined ? undefined : sessionsById.get(id);
-                if (sideSession !== undefined) {
-                  setActiveActivity("conversations");
-                  openTeamConversation(sideSession, ownerConversationId);
-                  projectSessions.markSessionResultViewed(id, true);
-                  return;
-                }
-                tabs.selectSession(id);
-                if (timelineItemId !== undefined) {
-                  setConversationLocateRequest((current) => ({
-                    conversationId: id,
-                    id: timelineItemId,
-                    requestId: (current?.requestId ?? 0) + 1,
-                  }));
-                }
-              }}
-            />
+            <div className="flex items-center gap-1.5">
+              <VoiceTitlebarPill />
+              <ConversationActivity
+                agentClient={agentClient}
+                sessions={projectSessions.sessions}
+                projects={projectTree.projects}
+                teamInstances={teamState.teamInstances}
+                visibleConversationIds={visibleConversationIds}
+                onSelect={(id, timelineItemId, ownerConversationId) => {
+                  const sideSession = ownerConversationId === undefined ? undefined : sessionsById.get(id);
+                  if (sideSession !== undefined) {
+                    setActiveActivity("conversations");
+                    openTeamConversation(sideSession, ownerConversationId);
+                    projectSessions.markSessionResultViewed(id, true);
+                    return;
+                  }
+                  tabs.selectSession(id);
+                  if (timelineItemId !== undefined) {
+                    setConversationLocateRequest((current) => ({
+                      conversationId: id,
+                      id: timelineItemId,
+                      requestId: (current?.requestId ?? 0) + 1,
+                    }));
+                  }
+                }}
+              />
+            </div>
           )}
           agentClient={agentClient}
           conversationTabs={tabs.conversationTabs}
+          canSplitDown={tabs.canSplitDown}
+          canSplitRight={tabs.canSplitRight}
+          {...(tabs.isSplitMode
+            ? {
+                titlebarSplitTabs: (
+                  <>
+                    {tabs.topEdgeSplitPanes.map((pane, index) => (
+                      <div
+                        className="app-titlebar__split-group"
+                        data-titlebar-split-pane-id={pane.id}
+                        key={pane.id}
+                        style={{ flex: `${pane.weight} 1 0px` }}
+                      >
+                        <WorkbenchSplitPaneBar
+                          activeTabId={pane.activeTabId}
+                          canClosePane={tabs.splitPaneCount > 1}
+                          canSplitDown={tabs.canSplitDown}
+                          canSplitRight={tabs.canSplitRight}
+                          isFocused={pane.id === tabs.splitLayout.focusedPaneId}
+                          paneId={pane.id}
+                          paneIndexLabel={`分屏 ${index + 1}`}
+                          tabs={tabs.buildPaneTabs(pane)}
+                          variant="titlebar"
+                          onCloseOtherTabs={tabs.closeOtherTabsInSplitPane}
+                          onClosePane={tabs.closeSplitPaneById}
+                          onCloseTab={tabs.closeTabInSplitPane}
+                          onDropTabOnBar={(targetPaneId, tabId, sourcePaneId) =>
+                            tabs.dropTabOnSplitPane(targetPaneId, "center", tabId, sourcePaneId)}
+                          onFocusPane={tabs.focusSplitPane}
+                          onKeepTab={tabs.keepTabInSplitPane}
+                          onMoveTab={tabs.moveTabInSplitPane}
+                          onSelectTab={tabs.selectTabInSplitPane}
+                          onSplitPane={tabs.splitSpecificPane}
+                        />
+                      </div>
+                    ))}
+                  </>
+                ),
+              }
+            : {})}
+          titlebarSplitControl={(
+            <SplitLayoutControl
+              activePreset={tabs.activeSplitPreset}
+              canSplitDown={tabs.canSplitDown}
+              canSplitRight={tabs.canSplitRight}
+              paneCount={tabs.splitPaneCount}
+              rowCount={tabs.splitRowCount}
+              onApplyPreset={tabs.applyLayoutPreset}
+              onSplitFocused={tabs.splitFocusedPane}
+            />
+          )}
+          onSplitConversationTab={tabs.splitWithTab}
           onCloseAllConversationTabs={tabs.closeAllConversationTitlebarTabs}
           onCloseConversationTab={tabs.closeConversationTitlebarTab}
           onCloseOtherConversationTabs={tabs.closeOtherConversationTitlebarTabs}
@@ -373,6 +488,9 @@ export function App(): ReactElement {
           projectNavigator={(
             <ProjectNavigator
               agentClient={agentClient}
+              canSplitDown={tabs.canSplitDown}
+              canSplitRight={tabs.canSplitRight}
+              onOpenSessionInSplit={tabs.splitWithTab}
               onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
               onCopyText={(text) => agentClient.writeClipboardText(text)}
               onOpenProjectDirectory={(projectId) => agentClient.openProjectDirectory({ projectId })}
@@ -403,6 +521,10 @@ export function App(): ReactElement {
                 useWorkbenchUiStore.getState().closeTeamChat();
                 setActiveActivity("conversations");
                 void projectSessions.createTemporarySession();
+              }}
+              onCreateSideSession={async (parentSessionId) => {
+                const created = await projectSessions.createSideSession(parentSessionId);
+                if (created !== null) openSideConversation(created);
               }}
               onCreateTeamInstance={teamState.createTeamInstance}
               onDeleteSession={(sessionId) => projectSessions.deleteSession(sessionId)}
@@ -437,6 +559,7 @@ export function App(): ReactElement {
                 return moved;
               }}
               onReorderTeamInstances={teamState.reorderTeamInstances}
+              onUpsertSession={(conversation) => projectSessions.updateSession(conversation)}
               onSelectSession={(sessionId) => {
                 setNavigatorLocateRequest(null);
                 tabs.selectSession(sessionId);
@@ -449,46 +572,68 @@ export function App(): ReactElement {
             />
           )}
           mainContent={(
-            <WorkspaceContent
+            <WorkbenchSplitGrid
               activeProject={projectTree.activeProject}
               activeSession={projectSessions.activeSession}
               agentClient={agentClient}
+              agents={agents}
+              buildPaneTabs={tabs.buildPaneTabs}
               canAddProjects={projectTree.canAddProjects}
               isAddingProject={projectTree.isAddingProject}
               isCreatingSession={projectSessions.isCreatingSession}
-              projects={projectTree.projects}
-              protectedSessionIds={tabs.openConversationIds}
-              openTeamChatInstanceIds={tabs.openTeamChatInstanceIds}
-              sessions={projectSessions.sessions}
+              isSplitMode={tabs.isSplitMode}
+              layout={tabs.splitLayout}
               locateTimelineItem={conversationLocateRequest}
+              openTeamChatInstanceIds={protectedVoiceTeamChatIds}
+              projects={projectTree.projects}
+              protectedSessionIds={protectedVoiceSessionIds}
+              sessions={projectSessions.sessions}
               teamInstances={teamState.teamInstances}
               onAddProject={() => projectTree.addProject()}
-              onCreateProjectSession={(projectId) => {
+              onCloseOtherTabsInPane={tabs.closeOtherTabsInSplitPane}
+              onClosePane={tabs.closeSplitPaneById}
+              onCloseTabInPane={tabs.closeTabInSplitPane}
+              onCreateProjectSession={(projectId, paneId) => {
+                if (paneId !== undefined) tabs.focusSplitPane(paneId);
                 useWorkbenchUiStore.getState().closeTeamChat();
                 setNavigatorLocateRequest(null);
                 projectTree.selectProject(projectId);
                 void projectSessions.createProjectSession(projectId);
               }}
-              onCreateTemporarySession={() => {
+              onCreateTemporarySession={(paneId) => {
+                if (paneId !== undefined) tabs.focusSplitPane(paneId);
                 useWorkbenchUiStore.getState().closeTeamChat();
                 void projectSessions.createTemporarySession();
               }}
+              onDropTabOnPane={tabs.dropTabOnSplitPane}
+              onFocusPane={tabs.focusSplitPane}
               onForkConversation={forkConversationFromMessage}
+              onKeepTabInPane={tabs.keepTabInSplitPane}
+              onLocateConversationItem={locateConversationItem}
               onLocateProject={(projectId) => locateInProjectNavigator("project", projectId)}
               onLocateSession={(sessionId) => locateInProjectNavigator("session", sessionId)}
-              onLocateConversationItem={locateConversationItem}
-              onOpenProjectFile={requestOpenProjectFile}
-              onOpenGitReview={requestOpenGitReview}
-              onOpenTeamConversation={openTeamConversation}
+              onMoveTabInPane={tabs.moveTabInSplitPane}
               onNavigateToTeamConversation={navigateToTeamConversation}
+              onOpenGitReview={requestOpenGitReview}
+              onOpenProjectFile={requestOpenProjectFile}
+              onOpenTabInPane={tabs.openTabInSplitPane}
+              onOpenTeamConversation={openTeamConversation}
               onProjectSelected={(projectId) => projectTree.selectProject(projectId)}
-              onRefreshSessions={() => projectSessions.refreshSessions()}
+              onRefreshSessions={async () => {
+                await Promise.all([
+                  projectSessions.refreshSessions(),
+                  teamState.refreshTeamState(),
+                ]);
+              }}
+              onResizeSplitChildren={tabs.resizeSplitBranch}
+              onSelectTabInPane={tabs.selectTabInSplitPane}
               onSessionSelected={(sessionId) => {
                 setNavigatorLocateRequest(null);
                 tabs.selectSession(sessionId);
               }}
               onSessionUpdated={(conversation) => projectSessions.updateSession(conversation)}
               onSessionViewed={(sessionId) => projectSessions.markSessionResultViewed(sessionId, true)}
+              onSplitPane={tabs.splitSpecificPane}
             />
           )}
           filePanel={(
@@ -514,13 +659,12 @@ export function App(): ReactElement {
             />
           )}
         />
-        <GlobalConversationSearchDialogHost
-          agentClient={agentClient}
-          onSelect={selectGlobalSearchResult}
-        />
-        <MediaPreviewDialogHost />
-        <MessageViewport />
-      </ConversationWorkProvider>
-    </ExtensionRegistryProvider>
+      <GlobalConversationSearchDialogHost
+        agentClient={agentClient}
+        onSelect={selectGlobalSearchResult}
+      />
+      <MediaPreviewDialogHost />
+      <MessageViewport />
+    </ConversationWorkProvider>
   );
 }

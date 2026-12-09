@@ -34,9 +34,40 @@
 }
 
 .resizable-divider:hover .resizable-divider__grip,
-.resizable-divider:focus-visible .resizable-divider__grip,
+.resizable-divider:focus-visible:where(:root:not([data-input-modality="pointer"]) *) .resizable-divider__grip,
 .resizable-divider[data-resizing="true"] .resizable-divider__grip {
   opacity: 0.8;
+}
+
+body[data-resizing-panel="true"] .resizable-divider:not([data-resizing="true"]) .resizable-divider__grip {
+  opacity: 0;
+}
+
+.resizable-divider[data-orientation="horizontal"] {
+  width: auto;
+  height: 0;
+  min-height: 0;
+  flex: 0 0 0;
+  align-self: stretch;
+}
+
+.resizable-divider[data-orientation="horizontal"]::before {
+  top: -3px;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  height: 7px;
+  cursor: row-resize;
+}
+
+.resizable-divider[data-orientation="horizontal"] .resizable-divider__grip {
+  top: -1px;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  height: 2px;
 }
 
 .workbench-resizable-divider--left {
@@ -60,4 +91,8 @@
 body[data-resizing-panel="true"] {
   cursor: col-resize;
   user-select: none;
+}
+
+body[data-resizing-panel="true"][data-resizing-axis="y"] {
+  cursor: row-resize;
 }

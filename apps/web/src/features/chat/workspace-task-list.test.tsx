@@ -4,9 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationRunEvent, type ConversationTaskList } from "@agent/protocol";
 import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
-import type { ProjectSession } from "../projects/project-session-model.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
 type OpenChange = NonNullable<ComponentProps<typeof import("@agent/ui").Popover>["onOpenChange"]>;
@@ -42,7 +42,7 @@ const session: ProjectSession = { id: conversationId, title: "任务列表", act
   parentConversationId: null, projectId: null, teamId: null, threadKind: "agent", workspaceRootPath: null };
 const taskList: ConversationTaskList = { conversationId, status: "active", closedAt: null,
   createdAt: "2026-10-16T00:00:00Z", updatedAt: "2026-10-16T00:00:00Z",
-  tasks: [{ id: "task-1", title: "检查页面与交互", status: "running", reason: null }] };
+  tasks: [{ id: "task-1", title: "检查页面与交互", status: "running", description: null, reason: null }] };
 let root: Root;
 let container: HTMLDivElement;
 let emit: (event: ConversationRunEvent) => void;
@@ -128,4 +128,112 @@ it("preserves expansion across task updates and resets after the task list is re
   expect(container.querySelector(".conversation-task-list")).toBeNull();
   act(() => emit({ type: "task_list.updated", conversationId, runId: "00000000-0000-4000-8000-000000000003", taskList }));
   expect(summary().getAttribute("aria-expanded")).toBe("false");
+});
+
+it("keeps fixed list width, renders distinct pending icons, and shows task notes in a side detail popover", () => {
+  act(() => emit({
+    type: "task_list.updated",
+    conversationId,
+    runId: "00000000-0000-4000-8000-000000000004",
+    taskList: {
+      ...taskList,
+      tasks: [
+        { id: "simple-1", title: "轻量一步到位", status: "pending", description: null, reason: null },
+        {
+          id: "detail-1",
+          title: "按方案实现详情面板",
+          status: "failed",
+          description: "包含稳定宽度布局\n支持侧边弹框查看完整验收标准",
+          reason: "脚本退出码非零",
+        },
+        {
+          id: "detail-2",
+          title: "核对阻塞原因",
+          status: "blocked",
+          description: "需要确认端口权限",
+          reason: null,
+        },
+      ],
+    },
+  }));
+
+  act(() => summary().click());
+  const details = document.querySelector(".conversation-task-list__details")!;
+  expect(details.className).not.toContain("w-max");
+  const items = [...details.querySelectorAll<HTMLElement>(".conversation-task-list__task")];
+  expect(items).toHaveLength(3);
+
+  expect(items[0]?.dataset.hasDetail).toBeUndefined();
+  expect(items[0]?.querySelector("button.conversation-task-list__task-toggle")).toBeNull();
+  expect(items[0]?.querySelector(".conversation-task-list__task-detail-trigger")).toBeNull();
+  expect(items[0]?.querySelector('[aria-label="待开始"] .lucide-circle')).not.toBeNull();
+  expect(items[0]?.querySelector(".lucide-x")).toBeNull();
+
+  expect(items[1]?.dataset.hasDetail).toBe("true");
+  expect(items[1]?.dataset.detailOpen).toBe("false");
+  expect(items[1]?.querySelector(".conversation-task-list__task-detail-trigger")?.textContent).toBe("原因");
+  expect(items[1]?.querySelector(".conversation-task-list__task-preview")).toBeNull();
+  expect(document.querySelector(".conversation-task-list__detail-popover")).toBeNull();
+
+  expect(items[2]?.querySelector(".conversation-task-list__task-detail-trigger")?.textContent).toBe("备注");
+
+  const firstToggle = items[1]!.querySelector<HTMLButtonElement>(".conversation-task-list__task-toggle")!;
+  const secondToggle = items[2]!.querySelector<HTMLButtonElement>(".conversation-task-list__task-toggle")!;
+
+  act(() => firstToggle.click());
+  expect(summary().getAttribute("aria-expanded")).toBe("true");
+  expect(items[1]?.dataset.detailOpen).toBe("true");
+  expect(details.className).not.toContain("w-max");
+  const detailPopover = document.querySelector(".conversation-task-list__detail-popover")!;
+  expect(detailPopover).not.toBeNull();
+  expect(detailPopover.textContent).toContain("按方案实现详情面板");
+  expect(detailPopover.textContent).toContain("支持侧边弹框查看完整验收标准");
+  expect(detailPopover.textContent).toContain("失败原因：脚本退出码非零");
+
+  act(() => secondToggle.click());
+  expect(items[1]?.dataset.detailOpen).toBe("false");
+  expect(items[2]?.dataset.detailOpen).toBe("true");
+  expect(document.querySelector(".conversation-task-list__detail-popover")?.textContent).toContain("需要确认端口权限");
+
+  act(() => secondToggle.click());
+  expect(items[2]?.dataset.detailOpen).toBe("false");
+  expect(document.querySelector(".conversation-task-list__detail-popover")).toBeNull();
+
+  act(() => firstToggle.click());
+  expect(document.querySelector(".conversation-task-list__detail-popover")).not.toBeNull();
+  act(() => document.querySelector<HTMLButtonElement>(".conversation-task-list__detail-close-slot button")!.click());
+  expect(document.querySelector(".conversation-task-list__detail-popover")).toBeNull();
+  expect(summary().getAttribute("aria-expanded")).toBe("true");
+
+  act(() => firstToggle.click());
+  expect(document.querySelector(".conversation-task-list__detail-popover")).not.toBeNull();
+  act(() => summary().click());
+  expect(summary().getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector(".conversation-task-list__detail-popover")).toBeNull();
+});
+
+it("uses 待办清单 naming across summary, close button, and detail popover", () => {
+  act(() => emit({
+    type: "task_list.updated",
+    conversationId,
+    runId: "00000000-0000-4000-8000-000000000005",
+    taskList: {
+      ...taskList,
+      tasks: [
+        { id: "todo-1", title: "准备材料", status: "pending", description: null, reason: null },
+        { id: "todo-2", title: "核对详情", status: "pending", description: "逐项确认限制条件", reason: null },
+      ],
+    },
+  }));
+
+  expect(summary().textContent).toContain("待办清单");
+  expect(container.querySelector('[aria-label="关闭待办清单"]')).not.toBeNull();
+
+  act(() => summary().click());
+  const toggle = document.querySelector<HTMLButtonElement>(".conversation-task-list__task-toggle")!;
+  act(() => toggle.click());
+
+  const detailPopover = document.querySelector(".conversation-task-list__detail-popover");
+  expect(detailPopover?.getAttribute("aria-label")).toBe("待办详情：核对详情");
+  expect(document.querySelector('[aria-label="关闭待办详情"]')).not.toBeNull();
 });

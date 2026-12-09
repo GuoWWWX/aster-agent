@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactElement } from "react";
-import { Download, ExternalLink, Info, RefreshCw } from "lucide-react";
-import type { AgentClient } from "../../../runtime/index.js";
+import { Download, ExternalLink, RefreshCw } from "lucide-react";
+import type { AgentClient } from "@agent/client";
+import { AppLogo } from "../../../shared/ui/app-logo.js";
 import { useAppUpdate } from "../../updates/use-app-update.js";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
 
 const REPOSITORY_URL = "https://github.com/GuoWWWX/aster-agent";
 
@@ -14,10 +16,15 @@ function formatBytes(value: number): string {
 
 export function AboutSettings({ agentClient }: { agentClient: AgentClient }): ReactElement {
   const { state, error, run } = useAppUpdate(agentClient);
-  const [version, setVersion] = useState<string | null>(null);
+  const [version, setVersion] = useState<string | null>(
+    () => getSettingsSnapshot(agentClient).runtimeInfo?.appVersion ?? null,
+  );
   useEffect(() => {
     let disposed = false;
-    void agentClient.getRuntimeInfo().then((info) => { if (!disposed) setVersion(info.appVersion); }, () => undefined);
+    void agentClient.getRuntimeInfo().then((info) => {
+      patchSettingsSnapshot(agentClient, { runtimeInfo: info });
+      if (!disposed) setVersion(info.appVersion);
+    }, () => undefined);
     return () => { disposed = true; };
   }, [agentClient]);
   const status = state?.status;
@@ -33,7 +40,7 @@ export function AboutSettings({ agentClient }: { agentClient: AgentClient }): Re
     <SettingsSectionHeader bodyClassName="settings-section__body--general" eyebrow="版本、更新与项目地址" title="关于">
       <section className="settings-general-category" aria-labelledby="about-app-heading">
         <h3 id="about-app-heading">
-          <Info aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          <AppLogo size={18} className="shrink-0 object-contain" />
           Aster
         </h3>
         <div className="settings-general-card">

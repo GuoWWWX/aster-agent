@@ -18,7 +18,7 @@ afterEach(async () => {
 describe("plugin-marketplace", () => {
   it("lists curated marketplace entries covering themes, skills, tools, and workflow", () => {
     const items = listMarketplacePlugins();
-    expect(items.length).toBe(9);
+    expect(items.length).toBe(11);
     expect(new Set(items.map((item) => item.category))).toEqual(
       new Set(["theme", "skills", "tools", "workflow"]),
     );

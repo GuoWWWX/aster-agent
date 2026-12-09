@@ -1,6 +1,167 @@
-/* CSS trigger 3 only: SVG dash-offset keyframes for live message flow. */
+/* SVG flow animation, radial ambient dot-grid canvas, tinted node avatars, and compact markdown summary styling. */
 @keyframes team-collaboration-flow {
   to {
     stroke-dashoffset: -24;
   }
+}
+
+@keyframes team-collaboration-status-pulse {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.14;
+    transform: scale(1.42);
+  }
+}
+
+.collaboration-status-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: team-collaboration-status-pulse 1.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collaboration-status-halo {
+    animation: none;
+  }
+}
+
+.collaboration-graph__canvas {
+  background-color: var(--app-panel);
+  background-image:
+    radial-gradient(
+      ellipse 70% 55% at 50% 0%,
+      color-mix(in srgb, var(--app-accent) 7%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      circle,
+      color-mix(in srgb, var(--app-border) 86%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 100% 100%, 18px 18px;
+}
+
+[data-theme="dark"] .collaboration-graph__canvas {
+  background-color: color-mix(in srgb, var(--app-panel) 94%, #060910);
+  background-image:
+    radial-gradient(
+      ellipse 68% 54% at 50% 0%,
+      color-mix(in srgb, var(--app-accent) 11%, transparent),
+      transparent 74%
+    ),
+    radial-gradient(
+      circle,
+      color-mix(in srgb, var(--app-muted-foreground) 22%, transparent) 1px,
+      transparent 1px
+    );
+}
+
+.collaboration-node-avatar {
+  color: var(--app-muted-foreground);
+}
+
+.collaboration-node-avatar__bg {
+  fill: var(--app-panel-subtle);
+  stroke: var(--app-border);
+  stroke-width: 1.1;
+}
+
+.collaboration-node-avatar[data-tone="blue"] {
+  color: #2563eb;
+}
+.collaboration-node-avatar[data-tone="blue"] .collaboration-node-avatar__bg {
+  fill: #eff6ff;
+  stroke: #bfdbfe;
+}
+
+.collaboration-node-avatar[data-tone="cyan"] {
+  color: #0e7490;
+}
+.collaboration-node-avatar[data-tone="cyan"] .collaboration-node-avatar__bg {
+  fill: #ecfeff;
+  stroke: #a5f3fc;
+}
+
+.collaboration-node-avatar[data-tone="emerald"] {
+  color: #047857;
+}
+.collaboration-node-avatar[data-tone="emerald"] .collaboration-node-avatar__bg {
+  fill: #ecfdf5;
+  stroke: #a7f3d0;
+}
+
+.collaboration-node-avatar[data-tone="amber"] {
+  color: #b45309;
+}
+.collaboration-node-avatar[data-tone="amber"] .collaboration-node-avatar__bg {
+  fill: #fffbeb;
+  stroke: #fde68a;
+}
+
+.collaboration-node-avatar[data-tone="rose"] {
+  color: #be123c;
+}
+.collaboration-node-avatar[data-tone="rose"] .collaboration-node-avatar__bg {
+  fill: #fff1f2;
+  stroke: #fecdd3;
+}
+
+.collaboration-node-avatar[data-tone="violet"] {
+  color: #7c3aed;
+}
+.collaboration-node-avatar[data-tone="violet"] .collaboration-node-avatar__bg {
+  fill: #f5f3ff;
+  stroke: #ddd6fe;
+}
+
+[data-theme="dark"] .collaboration-node-avatar[data-tone="blue"] {
+  color: #93c5fd;
+}
+[data-theme="dark"] .collaboration-node-avatar[data-tone="blue"] .collaboration-node-avatar__bg {
+  fill: rgba(59, 130, 246, 0.16);
+  stroke: rgba(147, 197, 253, 0.34);
+}
+
+[data-theme="dark"] .collaboration-node-avatar[data-tone="cyan"] {
+  color: #67e8f9;
+}
+[data-theme="dark"] .collaboration-node-avatar[data-tone="cyan"] .collaboration-node-avatar__bg {
+  fill: rgba(6, 182, 212, 0.15);
+  stroke: rgba(103, 232, 249, 0.32);
+}
+
+[data-theme="dark"] .collaboration-node-avatar[data-tone="emerald"] {
+  color: #6ee7b7;
+}
+[data-theme="dark"] .collaboration-node-avatar[data-tone="emerald"] .collaboration-node-avatar__bg {
+  fill: rgba(16, 185, 129, 0.15);
+  stroke: rgba(110, 231, 183, 0.32);
+}
+
+[data-theme="dark"] .collaboration-node-avatar[data-tone="amber"] {
+  color: #fcd34d;
+}
+[data-theme="dark"] .collaboration-node-avatar[data-tone="amber"] .collaboration-node-avatar__bg {
+  fill: rgba(245, 158, 11, 0.15);
+  stroke: rgba(252, 211, 77, 0.32);
+}
+
+[data-theme="dark"] .collaboration-node-avatar[data-tone="rose"] {
+  color: #fda4af;
+}
+[data-theme="dark"] .collaboration-node-avatar[data-tone="rose"] .collaboration-node-avatar__bg {
+  fill: rgba(244, 63, 94, 0.16);
+  stroke: rgba(253, 164, 175, 0.32);
+}
+
+[data-theme="dark"] .collaboration-node-avatar[data-tone="violet"] {
+  color: #c4b5fd;
+}
+[data-theme="dark"] .collaboration-node-avatar[data-tone="violet"] .collaboration-node-avatar__bg {
+  fill: rgba(139, 92, 246, 0.17);
+  stroke: rgba(196, 181, 253, 0.34);
 }

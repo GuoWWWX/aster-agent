@@ -1,11 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isPathInsideRoot } from "@agent/core";
 import {
+  LOCAL_BROWSER_CDP_CONFIG_SCHEMA,
+  LOCAL_BROWSER_CDP_PLUGIN_ID,
+  LOCAL_BROWSER_CDP_SKILL_ID,
+  TASK_BOARD_PLUGIN_ID,
   installMarketplacePluginInputSchema,
   pluginMarketplaceListSchema,
   type InstallMarketplacePluginInput,
+  type PluginConfigField,
   type PluginMarketplaceItem,
+  type PluginPermission,
   type PluginThemeContribution,
 } from "@agent/protocol";
 
@@ -15,8 +22,10 @@ interface CuratedPluginFileSpec {
 }
 
 interface CuratedPluginDefinition {
+  readonly configSchema?: readonly PluginConfigField[];
   readonly files?: readonly CuratedPluginFileSpec[];
   readonly item: PluginMarketplaceItem;
+  readonly permissions?: readonly PluginPermission[];
   readonly templateDirs?: readonly string[];
 }
 
@@ -477,12 +486,73 @@ const CURATED_PLUGIN_DEFINITIONS: readonly CuratedPluginDefinition[] = [
       version: "1.0.0",
     },
   },
+  {
+    item: {
+      author: "Aster 官方",
+      catalogId: TASK_BOARD_PLUGIN_ID,
+      category: "workflow",
+      description: "提供多 Agent 团队的异步任务看板与验收工作流，支持快速建单、一键派发、进度跟踪与按需展开协作图；安装后显示于左侧导航栏，随时可停用或卸载。",
+      featured: true,
+      highlights: [
+        "精简 4 列看板 + 列表双视图与右侧详情抽屉，零多余分页与原型文案",
+        "支持待执行列一行快速建单、一键派发执行、验收通过与返工闭环",
+        "停用或卸载后自动隐藏左侧入口并收回工单工具，完全不影响团队群聊",
+      ],
+      keywords: ["task", "board", "kanban", "team", "workflow", "任务看板", "看板", "团队任务", "验收", "协作图"],
+      mcpCount: 0,
+      name: "任务看板",
+      skillCount: 0,
+      themeCount: 0,
+      version: "1.0.0",
+    },
+  },
+  {
+    configSchema: LOCAL_BROWSER_CDP_CONFIG_SCHEMA,
+    files: [
+      {
+        relativePath: `skills/${LOCAL_BROWSER_CDP_SKILL_ID}/SKILL.md`,
+        content: [
+          "---",
+          `name: ${LOCAL_BROWSER_CDP_SKILL_ID}`,
+          "description: 通过 CDP 协议控制用户电脑上已安装的外部 Edge / Chrome / Brave 浏览器（区别于应用右侧内置侧边栏浏览器 browser_control）。",
+          "---",
+          "",
+          "# 本机外部浏览器控制（Edge / Chrome · CDP）",
+          "",
+          "仅当需要操作**用户电脑上已安装的外部桌面浏览器**（Edge、Chrome、Brave）时使用 `local_browser_control`；工作区右侧轻量内置浏览器继续使用 `browser_control`，切勿混淆二者：",
+          "",
+          "- **何时选用 `local_browser_control`**：用户明确要求打开/操作 Chrome、Edge、系统浏览器或外部浏览器；需要复用外部浏览器持久化登录态；或访问内网自签名 / 不受信 HTTPS 站点需要自动放行证书拦截。",
+          "- **何时选用 `browser_control`**：用户提到内置浏览器、右侧栏浏览、本地前端开发页面预览，或泛泛查看公开网页且插件配置未启用默认优先外部浏览器。",
+          "- **与 `computer_use` 分工**：外部 Chrome/Edge 页面内的导航、DOM 观测、点击填表与截图优先走 `local_browser_control`（不抢占物理鼠标且支持忽略证书）；仅遇到浏览器外的系统原生文件框/弹窗时才切 `computer_use`。",
+          "- **可用动作**：`status`（检查本机已探测浏览器与连接状态）、`open`（`url`，可选 `browser: auto|edge|chrome|brave` 与 `groupId`/`groupTitle`/`groupColor`）、`list`（返回 `tabs`、`groups` 与 `tabGroupScope: \"logical\"`）、`create_group`、`update_group`、`group_tabs`、`close_group`（默认 `keepTabs: false` 整组关闭，`keepTabs: true` 仅解散分组）、`observe`、`screenshot`、`navigate`、`back`、`forward`、`reload`、`stop`、`click`、`move`、`drag`、`fill`、`select`、`type`、`key`、`scroll`、`wait`、`close`、`close_tabs`。",
+          "- **跨标签并发与逻辑分组**：多个互异 `ext:<targetId>` 的 `observe`/`screenshot` 可在同一回合并发调用以加速多页核对；安排批量（>= 2 个）关联任务时，建议通过 `create_group` 或 `open(groupTitle, groupColor)` 建立任务分组（因 CDP 无原生标签组写接口，由插件维护 `tabGroupScope: \"logical\"` 逻辑分组），任务收尾时按用户需求整组保留，或通过 `close_group` / `group_tabs(groupId: null)` 按需清理。",
+          "- **未检测到浏览器或未开启 CDP 时的兜底**：若返回 `EXTERNAL_BROWSER_NOT_FOUND` 或 `EXTERNAL_BROWSER_CDP_UNREACHABLE`，如实提示用户在插件详情页填写自定义浏览器 `.exe` 路径或开启远程调试端口；除非用户硬性指定外部浏览器，否则主动改用内置 `browser_control` 继续完成任务。",
+          "- **保留窗口原则**：用户希望查看网页结果或继续操作时，不要调用 `close`、`close_tabs` 或 `close_group(keepTabs: false)`；仅在用户明确要求关闭或清理临时辅助标签页/分组时关闭。",
+          "",
+        ].join("\n"),
+      },
+    ],
+    item: {
+      author: "Aster 官方",
+      catalogId: LOCAL_BROWSER_CDP_PLUGIN_ID,
+      category: "tools",
+      description: "通过 CDP 协议直接控制本机已安装的 Microsoft Edge / Google Chrome / Brave，支持零浏览器扩展自动放行自签名不受信 HTTPS、保留持久化登录态与任务结束后保持窗口打开。",
+      featured: true,
+      highlights: [
+        "零浏览器扩展：直接通过原生 CDP 连接本机 Edge / Chrome（支持托管独立 Profile 与已有端口附着）",
+        "支持自动忽略自签名 / 内网不受信 HTTPS 证书拦截，无需手动点击继续访问",
+        "工具与技能完全独立，安装即生效、随时可停用卸载，清晰区分内置侧边浏览器与外部浏览器",
+      ],
+      keywords: ["cdp", "chrome", "edge", "browser", "https", "本机浏览器", "外部浏览器", "Chrome", "Edge"],
+      mcpCount: 0,
+      name: "本机浏览器控制（Edge / Chrome）",
+      skillCount: 1,
+      themeCount: 0,
+      version: "1.0.0",
+    },
+    permissions: ["skills"],
+  },
 ];
-
-function isPathInsideRoot(rootPath: string, candidatePath: string): boolean {
-  const relativePath = path.relative(rootPath, candidatePath);
-  return relativePath.length > 0 && !relativePath.startsWith("..") && !path.isAbsolute(relativePath);
-}
 
 async function pathExists(targetPath: string): Promise<boolean> {
   try {
@@ -517,7 +587,7 @@ export async function installMarketplacePlugin(
   await mkdir(pluginsRootPath, { mode: 0o700, recursive: true });
   const canonicalPluginsRoot = path.resolve(await realpath(pluginsRootPath));
   const installDir = path.join(canonicalPluginsRoot, definition.item.catalogId);
-  if (!isPathInsideRoot(canonicalPluginsRoot, installDir)) {
+  if (path.resolve(installDir) === canonicalPluginsRoot || !isPathInsideRoot(canonicalPluginsRoot, installDir)) {
     throw new Error(`插件安装路径超出允许目录：${definition.item.catalogId}`);
   }
   if (await pathExists(installDir)) {
@@ -541,7 +611,7 @@ export async function installMarketplacePlugin(
 
     for (const file of files) {
       const targetFile = path.resolve(stagingDir, file.relativePath);
-      if (!isPathInsideRoot(stagingDir, targetFile)) {
+      if (path.resolve(targetFile) === stagingDir || !isPathInsideRoot(stagingDir, targetFile)) {
         throw new Error(`市场插件包文件路径越界：${file.relativePath}`);
       }
       await mkdir(path.dirname(targetFile), { mode: 0o700, recursive: true });
@@ -550,6 +620,9 @@ export async function installMarketplacePlugin(
 
     const manifestPayload = {
       author: definition.item.author,
+      ...(definition.configSchema !== undefined && definition.configSchema.length > 0
+        ? { configSchema: definition.configSchema }
+        : {}),
       contributions: {
         ...(mcpPaths.length > 0 ? { mcp: mcpPaths } : {}),
         ...(skillPaths.length > 0 ? { skills: skillPaths } : {}),
@@ -563,6 +636,9 @@ export async function installMarketplacePlugin(
       keywords: definition.item.keywords,
       manifestVersion: 2,
       name: definition.item.name,
+      ...(definition.permissions !== undefined && definition.permissions.length > 0
+        ? { permissions: definition.permissions }
+        : {}),
       targets: ["desktop", "web", "cli"],
       trustTier: "local",
       version: definition.item.version,
@@ -571,6 +647,21 @@ export async function installMarketplacePlugin(
     await writeFile(
       path.join(stagingDir, "plugin.json"),
       JSON.stringify(manifestPayload, null, 2),
+      "utf8",
+    );
+    await writeFile(
+      path.join(stagingDir, "README.md"),
+      [
+        `# ${definition.item.name}`,
+        "",
+        definition.item.description,
+        "",
+        "## 插件亮点",
+        ...definition.item.highlights.map((highlight) => `- ${highlight}`),
+        "",
+        `> 作者：${definition.item.author} · 版本：v${definition.item.version}`,
+        "",
+      ].join("\n"),
       "utf8",
     );
     await writeFile(

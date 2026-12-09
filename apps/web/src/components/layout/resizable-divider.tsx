@@ -7,13 +7,14 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
-import { cn } from "../../lib/cn.js";
-import { emitLivePanelResize } from "./live-panel-resize.js";
+import { cn } from "@agent/ui";
+import { beginLivePanelResizeSession } from "./live-panel-resize.js";
 import "./resizable-divider.css";
 
 export const RESIZABLE_PANEL_COLLAPSE_THRESHOLD = 24;
 
 export type ResizeDirection = "from-start" | "from-end";
+export type ResizeOrientation = "vertical" | "horizontal";
 
 export function clampResizablePanelWidth(
   width: number,
@@ -53,16 +54,20 @@ type ResizableDividerProps = {
   defaultSize?: number;
   keyboardStep?: number;
   direction: ResizeDirection;
+  getMax?: () => number;
   liveResizeId?: string;
   max: number;
   min: number;
-  onCollapsedChange: (isCollapsed: boolean) => void;
+  orientation?: ResizeOrientation;
+  onCollapsedChange?: (isCollapsed: boolean) => void;
+  onCommitResize?: (width: number) => void;
   onDraggingChange?: (isDragging: boolean) => void;
-  onResize: (width: number) => void;
+  onPreviewResize?: (width: number) => void;
+  onResize?: (width: number) => void;
   size: number;
 };
 
-/** A zero-layout divider with a full-height gap hit area and hover-only indicator. */
+/** A zero-layout divider with a generous hit area and hover-only indicator. */
 export function ResizableDivider({
   ariaLabel,
   className,
@@ -72,15 +77,18 @@ export function ResizableDivider({
   defaultSize,
   keyboardStep = 16,
   direction,
+  getMax,
   liveResizeId,
   max,
   min,
+  orientation = "vertical",
   onCollapsedChange,
+  onCommitResize,
   onDraggingChange,
+  onPreviewResize,
   onResize,
   size,
 }: ResizableDividerProps): ReactElement {
-  const isDraggingRef = useRef(false);
   const cleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(
@@ -93,133 +101,129 @@ export function ResizableDivider({
 
     event.preventDefault();
     const divider = event.currentTarget;
+    const axis = orientation === "horizontal" ? "y" : "x";
+    const resolvedMax = getMax ? getMax() : max;
     let baseWidth = collapsed ? min : size;
-    let latestWidth = baseWidth;
-    let origin = event.clientX;
+    let origin = axis === "x" ? event.clientX : event.clientY;
     let collapsedDuringDrag = collapsed;
 
-    isDraggingRef.current = true;
-    divider.setPointerCapture(event.pointerId);
-    divider.dataset.resizing = "true";
+    cleanupRef.current?.();
     onDraggingChange?.(true);
-    document.body.dataset.resizingPanel = "true";
-    if (liveResizeId !== undefined) {
-      emitLivePanelResize({ id: liveResizeId, phase: "start", size: baseWidth });
-    }
 
-    const stop = (): void => {
-      isDraggingRef.current = false;
-      delete divider.dataset.resizing;
-      delete document.body.dataset.resizingPanel;
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-      if (divider.hasPointerCapture(event.pointerId)) divider.releasePointerCapture(event.pointerId);
-      cleanupRef.current = null;
-      onDraggingChange?.(false);
-      if (liveResizeId !== undefined) {
-        emitLivePanelResize({ id: liveResizeId, phase: "end", size: latestWidth });
-      }
-    };
+    cleanupRef.current = beginLivePanelResizeSession({
+      axis,
+      divider,
+      initialSize: baseWidth,
+      liveResizeId,
+      pointerId: event.pointerId,
+      onMove: (moveEvent) => {
+        const pointerCoord = axis === "x" ? moveEvent.clientX : moveEvent.clientY;
+        const nextWidth = getResizedPanelWidth(
+          baseWidth,
+          pointerCoord - origin,
+          direction,
+        );
 
-    const move = (moveEvent: PointerEvent): void => {
-      if (!isDraggingRef.current) return;
-
-      const nextWidth = getResizedPanelWidth(
-        baseWidth,
-        moveEvent.clientX - origin,
-        direction,
-      );
-
-      const transition = collapsible ? getResizeCollapseTransition(
-        nextWidth,
-        min,
-        collapseThreshold,
-        collapsedDuringDrag,
-      ) : null;
-      if (transition === "collapse") {
-        latestWidth = min;
-        collapsedDuringDrag = true;
-        flushSync(() => {
-          onResize(min);
-          onCollapsedChange(true);
-        });
-        if (liveResizeId !== undefined) {
-          emitLivePanelResize({ id: liveResizeId, phase: "move", size: latestWidth });
+        const transition = collapsible ? getResizeCollapseTransition(
+          nextWidth,
+          min,
+          collapseThreshold,
+          collapsedDuringDrag,
+        ) : null;
+        if (transition === "collapse") {
+          collapsedDuringDrag = true;
+          flushSync(() => {
+            (onPreviewResize ?? onResize)?.(min);
+            onCollapsedChange?.(true);
+          });
+          return min;
         }
-        return;
-      }
 
-      if (transition === "expand") {
-        latestWidth = min;
-        collapsedDuringDrag = false;
-        origin = moveEvent.clientX;
-        baseWidth = min;
-        flushSync(() => {
-          onResize(min);
-          onCollapsedChange(false);
-        });
-        if (liveResizeId !== undefined) {
-          emitLivePanelResize({ id: liveResizeId, phase: "move", size: latestWidth });
+        if (transition === "expand") {
+          collapsedDuringDrag = false;
+          origin = pointerCoord;
+          baseWidth = min;
+          flushSync(() => {
+            (onPreviewResize ?? onResize)?.(min);
+            onCollapsedChange?.(false);
+          });
+          return min;
         }
-        return;
-      }
 
-      if (collapsedDuringDrag) {
-        return;
-      }
+        if (collapsedDuringDrag) {
+          return null;
+        }
 
-      latestWidth = clampResizablePanelWidth(nextWidth, min, max);
-      flushSync(() => onResize(latestWidth));
-      if (liveResizeId !== undefined) {
-        emitLivePanelResize({ id: liveResizeId, phase: "move", size: latestWidth });
-      }
-    };
-
-    cleanupRef.current = stop;
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
+        const latestWidth = clampResizablePanelWidth(nextWidth, min, resolvedMax);
+        if (onPreviewResize !== undefined) {
+          onPreviewResize(latestWidth);
+        } else {
+          flushSync(() => onResize?.(latestWidth));
+        }
+        return latestWidth;
+      },
+      onEnd: (finalSize) => {
+        cleanupRef.current = null;
+        onCommitResize?.(finalSize);
+        onDraggingChange?.(false);
+      },
+    });
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    const resolvedMax = getMax ? getMax() : max;
     const step = keyboardStep;
     const grow = direction === "from-start" ? step : -step;
+    const commit = onCommitResize ?? onResize;
 
     if (event.key === "Home") {
       event.preventDefault();
-      onResize(defaultSize ?? min);
+      commit?.(defaultSize ?? min);
       return;
     }
 
     if (event.key === "End") {
       event.preventDefault();
-      onResize(max);
+      commit?.(resolvedMax);
       return;
     }
 
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    if (orientation === "vertical" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       event.preventDefault();
       const amount = event.key === "ArrowRight" ? grow : -grow;
-      onResize(clampResizablePanelWidth(size + amount, min, max));
+      commit?.(clampResizablePanelWidth(size + amount, min, resolvedMax));
+      return;
+    }
+
+    if (orientation === "horizontal" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      const amount = event.key === "ArrowDown" ? grow : -grow;
+      commit?.(clampResizablePanelWidth(size + amount, min, resolvedMax));
     }
   }
+
+  const commitDoubleClick = onCommitResize ?? onResize;
 
   return (
     <div
       aria-label={ariaLabel}
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={size}
       className={cn("resizable-divider", className)}
       data-collapsed={String(collapsed)}
       data-direction={direction}
+      data-orientation={orientation}
       role="separator"
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
-      onDoubleClick={defaultSize === undefined ? undefined : () => onResize(defaultSize)}
+      onDoubleClick={
+        defaultSize === undefined || commitDoubleClick === undefined
+          ? undefined
+          : () => commitDoubleClick(defaultSize)
+      }
     >
       <span aria-hidden="true" className="resizable-divider__grip" />
     </div>

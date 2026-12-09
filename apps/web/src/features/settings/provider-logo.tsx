@@ -15,6 +15,7 @@ import openrouter from "@iconify-icons/simple-icons/openrouter";
 import qwen from "@iconify-icons/simple-icons/qwen";
 import replicate from "@iconify-icons/simple-icons/replicate";
 import x from "@iconify-icons/simple-icons/x";
+import xiaomi from "@iconify-icons/simple-icons/xiaomi";
 import { Icon, type IconifyIcon } from "@iconify/react";
 import { Check, ChevronDown } from "lucide-react";
 import { useState, type ReactElement } from "react";
@@ -24,7 +25,13 @@ import type { ModelProviderIcon } from "@agent/protocol";
 import { Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 
 import "./provider-logo.css";
+import aihubmixLogo from "./brand-assets/aihubmix.svg";
+import cohereLogo from "./brand-assets/cohere.svg";
 import geminiLogo from "./brand-assets/gemini.png";
+import longcatLogo from "./brand-assets/longcat.svg";
+import newApiLogo from "./brand-assets/new-api.svg";
+import siliconflowLogo from "./brand-assets/siliconflow.svg";
+import stepfunLogo from "./brand-assets/stepfun.svg";
 import zaiLogo from "./brand-assets/zai.svg";
 
 export type ProviderIconOption = {
@@ -49,16 +56,20 @@ export const PROVIDER_ICON_OPTIONS: readonly ProviderIconOption[] = [
   { brandIcon: baidu, label: "百度千帆", mark: "百", value: "baidu" },
   { brandIcon: mistral, label: "Mistral AI", mark: "M", value: "mistral" },
   { brandIcon: meta, label: "Meta Llama", mark: "M", value: "meta" },
+  { imageUrl: stepfunLogo, label: "阶跃星辰 StepFun", mark: "阶", value: "stepfun" },
+  { brandIcon: xiaomi, label: "小米 MiMo", mark: "米", value: "xiaomi" },
+  { imageUrl: longcatLogo, label: "美团 LongCat", mark: "龙", value: "longcat" },
+  { imageUrl: cohereLogo, label: "Cohere", mark: "C", value: "cohere" },
   { brandIcon: huggingface, label: "Hugging Face", mark: "HF", value: "huggingface" },
   { brandIcon: ollama, label: "Ollama", mark: "O", value: "ollama" },
   { brandIcon: modelscope, label: "魔搭 ModelScope", mark: "模", value: "modelscope" },
-  { label: "硅基流动", mark: "SF", value: "siliconflow" },
+  { imageUrl: siliconflowLogo, label: "硅基流动", mark: "SF", value: "siliconflow" },
   { brandIcon: openrouter, label: "OpenRouter", mark: "OR", value: "openrouter" },
   { brandIcon: cloudflare, label: "Cloudflare AI", mark: "CF", value: "cloudflare" },
   { brandIcon: nvidia, label: "NVIDIA NIM", mark: "NV", value: "nvidia" },
   { brandIcon: replicate, label: "Replicate", mark: "R", value: "replicate" },
-  { label: "AiHubMix", mark: "AH", value: "aihubmix" },
-  { label: "New API", mark: "NA", value: "new-api" },
+  { imageUrl: aihubmixLogo, label: "AiHubMix", mark: "AH", value: "aihubmix" },
+  { imageUrl: newApiLogo, label: "New API", mark: "NA", value: "new-api" },
   { label: "One API", mark: "OA", value: "one-api" },
 ];
 

@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "./agent-database.js";
 import { ConversationAttachmentStore } from "./conversation-attachment-store.js";
 import { ConversationDeletionService } from "./conversation-deletion-service.js";

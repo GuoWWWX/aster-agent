@@ -4,10 +4,11 @@ import { act, useEffect, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import { PROJECT_NAVIGATOR_WIDTH_RANGE, useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { TooltipProvider } from "@agent/ui";
 import { AppShell } from "./app-shell.js";
+import { useProjectAccentStore } from "./project-accent-store.js";
 import {
   isWorkbenchPanelResizing,
   WINDOW_RESIZE_EVENT,
@@ -42,8 +43,11 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  useProjectAccentStore.getState().resetProjectAccentOverrides();
   document.body.replaceChildren();
   document.documentElement.removeAttribute("data-theme");
+  delete document.body.dataset.resizingPanel;
+  delete document.body.dataset.resizingAxis;
   delete document.body.dataset.resizingWindow;
   vi.unstubAllGlobals();
 });
@@ -68,6 +72,29 @@ describe("AppShell", () => {
     expect(changes).not.toHaveBeenCalled();
     act(() => { window.dispatchEvent(new MouseEvent("pointerup", { clientX: 680 })); });
     expect(useWorkbenchUiStore.getState().filePanelWidthsByConversationId.test).toBe(640);
+    expect(changes).toHaveBeenCalledOnce();
+    unsubscribe();
+  });
+
+  it("previews left sidebar width during dragging and saves it once on release", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    useWorkbenchUiStore.setState({ projectNavigatorWidth: 260 });
+    act(() => root?.render(<TooltipProvider><AppShell agentClient={new MockAgentClient()}
+      filePanel={<div />} mainContent={<div />} projectNavigator={<div />} /></TooltipProvider>));
+    const divider = container.querySelector<HTMLElement>(".workbench-resizable-divider--left")!;
+    Object.assign(divider, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+    const changes = vi.fn();
+    const unsubscribe = useWorkbenchUiStore.subscribe(changes);
+    act(() => { divider.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 260 })); });
+    for (const clientX of [300, 340]) {
+      act(() => { window.dispatchEvent(new MouseEvent("pointermove", { clientX })); });
+      expect((container.querySelector(".workbench-sidebar--left") as HTMLElement).style.getPropertyValue("--app-live-project-navigator-width")).toBe(`${clientX}px`);
+    }
+    expect(changes).not.toHaveBeenCalled();
+    act(() => { window.dispatchEvent(new MouseEvent("pointerup", { clientX: 340 })); });
+    expect(useWorkbenchUiStore.getState().projectNavigatorWidth).toBe(340);
     expect(changes).toHaveBeenCalledOnce();
     unsubscribe();
   });
@@ -102,7 +129,7 @@ describe("AppShell", () => {
     act(() => useWorkbenchUiStore.getState().setActiveActivity("team"));
     expect(container.querySelector<HTMLButtonElement>('[aria-label="收起右侧工作区"]')?.disabled).toBe(false);
   });
-  it.each(["edge", "icon"] as const)("temporarily reveals the collapsed navigator on %s hover without changing the saved layout", (source) => {
+  it("temporarily reveals the collapsed navigator on edge hover without changing the saved layout", () => {
     vi.useFakeTimers();
     try {
       useWorkbenchUiStore.setState({ isProjectNavigatorOpen: false });
@@ -111,7 +138,7 @@ describe("AppShell", () => {
       root = createRoot(container);
       act(() => root?.render(<TooltipProvider><AppShell agentClient={new MockAgentClient()}
         filePanel={null} mainContent={<div>内容</div>} projectNavigator={<div>对话树</div>} /></TooltipProvider>));
-      const trigger = container.querySelector(source === "edge" ? "[data-navigator-hover-edge]" : '[aria-label="对话"]')!;
+      const trigger = container.querySelector("[data-navigator-hover-edge]")!;
       act(() => { trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); vi.advanceTimersByTime(180); });
       const panel = container.querySelector("[data-navigator-peek]")!;
       expect(panel).not.toBeNull();
@@ -131,7 +158,7 @@ describe("AppShell", () => {
       expect(pinned.hidden).toBe(false);
     } finally { vi.useRealTimers(); }
   });
-  it("cancels a brief conversation icon hover and hides a preview when the pointer leaves the icon", () => {
+  it("cancels a brief edge hover and hides a preview when the pointer leaves", () => {
     vi.useFakeTimers();
     try {
       useWorkbenchUiStore.setState({ isProjectNavigatorOpen: false });
@@ -140,24 +167,23 @@ describe("AppShell", () => {
       root = createRoot(container);
       act(() => root?.render(<TooltipProvider><AppShell agentClient={new MockAgentClient()}
         filePanel={null} mainContent={<div>内容</div>} projectNavigator={<div>对话树</div>} /></TooltipProvider>));
-      const icon = container.querySelector('[aria-label="对话"]')!;
-      const enter = (): void => { act(() => { icon.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); }); };
-      const leave = (): void => { act(() => { icon.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })); }); };
-      enter();
+      const edge = (): Element => container.querySelector("[data-navigator-hover-edge]")!;
+      act(() => { edge().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
       act(() => { vi.advanceTimersByTime(100); });
-      leave();
+      act(() => { edge().dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })); });
       act(() => { vi.advanceTimersByTime(500); });
       expect(container.querySelector("[data-navigator-peek]")).toBeNull();
-      enter();
+      act(() => { edge().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
       act(() => { vi.advanceTimersByTime(180); });
-      expect(container.querySelector("[data-navigator-peek]")).not.toBeNull();
-      leave();
+      const panel = container.querySelector("[data-navigator-peek]")!;
+      expect(panel).not.toBeNull();
+      act(() => { panel.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })); });
       act(() => { vi.advanceTimersByTime(280); });
       expect(container.querySelector("[data-navigator-peek]")).toBeNull();
       expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(false);
     } finally { vi.useRealTimers(); }
   });
-  it("temporarily reveals the collapsed navigator on feature page hover without switching pages or saving expansion", () => {
+  it("temporarily reveals the collapsed navigator on feature page edge hover without switching pages or saving expansion", () => {
     vi.useFakeTimers();
     try {
       useWorkbenchUiStore.setState({ activeActivity: "settings", isProjectNavigatorOpen: false });
@@ -167,7 +193,7 @@ describe("AppShell", () => {
       act(() => root?.render(<TooltipProvider><AppShell agentClient={new MockAgentClient()}
         filePanel={null} mainContent={null} projectNavigator={<div>对话树</div>} /></TooltipProvider>));
       act(() => {
-        container.querySelector('[aria-label="对话"]')?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        container.querySelector("[data-navigator-hover-edge]")?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
         vi.advanceTimersByTime(180);
       });
       expect(container.querySelector("[data-navigator-peek]")).not.toBeNull();
@@ -296,7 +322,7 @@ describe("AppShell", () => {
 
     act(() => useWorkbenchUiStore.getState().setProjectNavigatorOpen(false));
     expect(container.querySelector<HTMLElement>(".workbench-sidebar--left")?.hidden).toBe(true);
-    expect(container.querySelector(".app-titlebar .activity-bar")).not.toBeNull();
+    expect(container.querySelector(".app-titlebar .activity-bar")).toBeNull();
     expect(container.querySelector('.app-titlebar [aria-label="展开对话列表"]')).not.toBeNull();
 
     const tabList = container.querySelector<HTMLElement>(
@@ -448,7 +474,7 @@ describe("AppShell", () => {
     pointer(window, "pointermove", 340);
     expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(true);
     pointer(window, "pointermove", 380);
-    expect(useWorkbenchUiStore.getState().projectNavigatorWidth).toBe(min + 40);
+    expect((container.querySelector(".workbench-sidebar--left") as HTMLElement).style.getPropertyValue("--app-live-project-navigator-width")).toBe(`${min + 40}px`);
     pointer(window, "pointermove", 300);
     expect(useWorkbenchUiStore.getState().isProjectNavigatorOpen).toBe(false);
     pointer(window, endEvent, 300);
@@ -779,7 +805,7 @@ describe("AppShell", () => {
     expect(leftToggle().disabled).toBe(false);
   });
 
-  it.each(["edge", "icon"] as const)("clears pending and visible %s hover previews on page changes while preserving the collapsed preference", async (source) => {
+  it("clears pending and visible edge hover previews on page changes while preserving the collapsed preference", async () => {
     vi.useFakeTimers();
     try {
       useWorkbenchUiStore.setState({ isProjectNavigatorOpen: false });
@@ -788,7 +814,7 @@ describe("AppShell", () => {
         filePanel={null} mainContent={null} projectNavigator={<div>对话列表</div>} /></TooltipProvider>));
       await act(async () => Promise.resolve());
       const hover = (): void => { act(() => {
-        container.querySelector(source === "edge" ? '[data-navigator-hover-edge]' : '[aria-label="对话"]')?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        container.querySelector('[data-navigator-hover-edge]')?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
       }); };
       hover();
       act(() => useWorkbenchUiStore.getState().setActiveActivity("settings"));
@@ -985,10 +1011,11 @@ describe("AppShell", () => {
       expect(leftPanel.dataset.snapAnimating).toBe("true");
 
       pointer(window, "pointermove", 380);
-      expect(useWorkbenchUiStore.getState().projectNavigatorWidth).toBe(min + 40);
+      expect(leftPanel.style.getPropertyValue("--app-live-project-navigator-width")).toBe(`${min + 40}px`);
       expect(leftPanel.dataset.snapAnimating).toBeUndefined();
 
       pointer(window, "pointerup", 380);
+      expect(useWorkbenchUiStore.getState().projectNavigatorWidth).toBe(min + 40);
       expect(leftPanel.dataset.resizing).toBeUndefined();
     } finally {
       vi.useRealTimers();
@@ -1101,5 +1128,39 @@ describe("AppShell", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("renders the 4-square project brand mark and updates accent reactively on custom override", async () => {
+    const agentClient = new MockAgentClient();
+    const projects = await agentClient.listProjects();
+    const project = projects[0]!;
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => root?.render(
+      <TooltipProvider>
+        <AppShell
+          activeProject={project}
+          agentClient={agentClient}
+          filePanel={null}
+          mainContent={<div />}
+          projectNavigator={<div>导航</div>}
+          projects={projects}
+        />
+      </TooltipProvider>,
+    ));
+
+    const shell = container.querySelector<HTMLElement>(".app-shell")!;
+    const brandMark = container.querySelector<HTMLElement>(".workbench-sidebar__brand-mark");
+    const brandLogo = brandMark?.querySelector<HTMLImageElement>('img[data-app-brand-logo="true"]');
+    expect(brandLogo).not.toBeNull();
+    expect(brandLogo?.getAttribute("src")).toBe("./aster-logo.png");
+
+    act(() => {
+      useProjectAccentStore.getState().setProjectAccentColor(project.id, "#ff4488");
+    });
+
+    expect(shell.style.getPropertyValue("--app-project-accent-start")).toBe("#ff4488");
+    expect(shell.style.getPropertyValue("--app-project-accent-end")).toMatch(/^#[0-9a-f]{6}$/u);
   });
 });

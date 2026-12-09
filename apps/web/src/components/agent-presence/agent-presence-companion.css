@@ -94,6 +94,29 @@
   border-radius: 11px;
 }
 
+.agent-presence[data-avatar-kind="preset"] .agent-presence__orb-frame,
+.agent-presence .agent-presence__orb-frame[data-frameless-plush="true"] {
+  width: 52px;
+  height: 52px;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none !important;
+  filter: drop-shadow(0 6px 10px rgba(15, 23, 42, 0.18));
+}
+
+.agent-presence[data-size="regular"][data-avatar-kind="preset"] .agent-presence__orb-frame,
+.agent-presence[data-size="regular"] .agent-presence__orb-frame[data-frameless-plush="true"] {
+  width: 34px;
+  height: 34px;
+}
+
+[data-theme="dark"] .agent-presence[data-avatar-kind="preset"] .agent-presence__orb-frame,
+[data-theme="dark"] .agent-presence .agent-presence__orb-frame[data-frameless-plush="true"] {
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.44));
+}
+
 .agent-presence__orb-media,
 .agent-presence__orb-media > svg,
 .agent-presence__orb-media > img {

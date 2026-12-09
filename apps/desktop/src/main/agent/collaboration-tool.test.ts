@@ -19,6 +19,70 @@ function fixture() {
   return { database, instance, lead, tool: new CollaborationTool(database) };
 }
 
+it("rejects model overrides on notify group posts and forwards them on request delegations", async () => {
+  const { database, instance, lead, tool } = fixture();
+  const member = database.createConversation(null, {
+    agent: {
+      avatarIcon: "bot",
+      id: "implementer",
+      instructions: "Implement assigned work.",
+      isDefault: false,
+      name: "Implementer",
+      role: "Implementation",
+    },
+    parentConversationId: lead.id,
+    teamId: instance.teamId,
+    threadKind: "agent",
+  });
+  database.bindTeamMemberConversation({
+    agentId: "implementer",
+    conversationId: member.id,
+    teamExecutionConversationId: lead.id,
+  });
+  const onModelOverride = vi.fn();
+  const post = vi.fn().mockReturnValue({ id: randomUUID() });
+
+  const notifyResult = await tool.execute({
+    arguments: JSON.stringify({
+      content: "只是通知",
+      intent: "notify",
+      reasoning: { kind: "effort", value: "high" },
+    }),
+    changed: vi.fn(),
+    conversationId: lead.id,
+    name: "post_team_message",
+    onModelOverride,
+    post,
+    runId: randomUUID(),
+    toolCallId: randomUUID(),
+  });
+  expect(notifyResult).toMatchObject({ isError: true });
+  expect(onModelOverride).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+
+  const requestResult = await tool.execute({
+    arguments: JSON.stringify({
+      content: "请高推理处理",
+      intent: "request",
+      reasoning: { kind: "effort", value: "high" },
+      recipientConversationIds: [member.id],
+    }),
+    changed: vi.fn(),
+    conversationId: lead.id,
+    name: "post_team_message",
+    onModelOverride,
+    post,
+    runId: randomUUID(),
+    toolCallId: randomUUID(),
+  });
+  expect(requestResult).toMatchObject({ isError: false });
+  expect(onModelOverride).toHaveBeenCalledWith([member.id], {
+    hasReasoningOverride: true,
+    reasoning: { kind: "effort", value: "high" },
+  });
+  expect(post).toHaveBeenCalledOnce();
+});
+
 it("updates several persistent tasks in one call with one change notification", async () => {
   const { database, lead, tool } = fixture();
   const run = database.createRunWithUserMessage(lead.id, "完成两项独立验收", "fixture");

@@ -1,0 +1,308 @@
+import { useRef, useState, type ReactElement } from "react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, ListTodo, X } from "lucide-react";
+import type { ConversationTaskList } from "@agent/protocol";
+import { IconButton, Popover, PopoverContent, PopoverTrigger, Spinner } from "@agent/ui";
+import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
+import { ConversationChangesBadge } from "../deliveries/conversation-file-changes.js";
+import type { TaskFileChangeSummary } from "../deliveries/task-file-change-summary.js";
+
+type TaskDisplayStatus =
+  | ConversationTaskList["tasks"][number]["status"]
+  | "paused"
+  | "stopped"
+  | "interrupted";
+
+function taskStatusLabel(status: TaskDisplayStatus): string {
+  switch (status) {
+    case "completed":
+      return "已完成";
+    case "running":
+      return "正在进行";
+    case "pending":
+      return "待开始";
+    case "blocked":
+      return "已阻塞";
+    case "failed":
+      return "已失败";
+    case "stopped":
+      return "已停止";
+    case "interrupted":
+      return "已中断";
+    case "paused":
+      return "已暂停";
+  }
+}
+
+function renderTaskStatusBadge(status: TaskDisplayStatus): ReactElement {
+  return (
+    <span
+      aria-label={taskStatusLabel(status)}
+      className="conversation-task-list__status"
+      data-status={status}
+    >
+      {status === "completed" ? (
+        <Check aria-hidden="true" size={15} strokeWidth={2.4} />
+      ) : status === "running" ? (
+        <Spinner aria-hidden="true" size={15} />
+      ) : status === "pending" ? (
+        <Circle aria-hidden="true" size={15} strokeWidth={1.9} />
+      ) : status === "blocked" ? (
+        <CircleAlert aria-hidden="true" size={15} strokeWidth={2.2} />
+      ) : status === "paused" ? (
+        <ListTodo aria-hidden="true" size={15} strokeWidth={1.9} />
+      ) : (
+        <X aria-hidden="true" size={15} strokeWidth={2.2} />
+      )}
+    </span>
+  );
+}
+
+function isTaskToggleElement(target: EventTarget | null | undefined): boolean {
+  return target instanceof Element && target.closest(".conversation-task-list__task-toggle") !== null;
+}
+
+export function ConversationTaskListPanel({
+  active,
+  allowClose = true,
+  fileChanges,
+  isActioning,
+  isRunActive,
+  lastRunStatus,
+  taskList,
+  onClose,
+  onOpenReview,
+}: {
+  active: boolean;
+  allowClose?: boolean;
+  fileChanges: TaskFileChangeSummary | undefined;
+  onOpenReview: (path?: string) => void;
+  isActioning: boolean;
+  isRunActive: boolean;
+  lastRunStatus: ProjectSession["lastRunStatus"];
+  taskList: ConversationTaskList;
+  onClose: () => void;
+}): ReactElement {
+  const [expanded, setExpanded] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const selectedRowAnchorRef = useRef<HTMLDivElement | null>(null);
+  const toggleTaskDetail = (taskId: string, rowElement: HTMLDivElement | null): void => {
+    selectedRowAnchorRef.current = rowElement;
+    setSelectedTaskId((current) => (current === taskId ? null : taskId));
+  };
+  const runningCount = taskList.tasks.filter((task) => task.status === "running").length;
+  const blockedIndex = taskList.tasks.findIndex((task) => task.status === "blocked");
+  const failedIndex = taskList.tasks.findIndex((task) => task.status === "failed");
+  const completedCount = taskList.tasks.filter((task) => task.status === "completed").length;
+  const isCompleted = completedCount === taskList.tasks.length;
+  const inactiveRunningStatus = runningCount === 0 || isRunActive
+    ? null
+    : lastRunStatus === "cancelled"
+      ? "stopped"
+      : lastRunStatus === "failed"
+        ? "interrupted"
+        : "paused";
+  const summaryStatus = isCompleted
+    ? "completed"
+    : failedIndex >= 0
+      ? "failed"
+      : blockedIndex >= 0
+        ? "blocked"
+        : inactiveRunningStatus ?? "active";
+  const summaryControlRef = useRef<HTMLDivElement>(null);
+  const summaryId = `conversation-task-list-${taskList.conversationId}`;
+  const selectedTask = active && expanded && selectedTaskId !== null
+    ? taskList.tasks.find((task) => task.id === selectedTaskId && (task.description !== null || task.reason !== null)) ?? null
+    : null;
+  const selectedTaskDisplayStatus: TaskDisplayStatus | null = selectedTask === null
+    ? null
+    : selectedTask.status === "running" && inactiveRunningStatus !== null
+      ? inactiveRunningStatus
+      : selectedTask.status;
+
+  return (
+    <div
+      className="conversation-task-list"
+      data-has-changes={fileChanges !== undefined}
+      data-expanded={String(expanded)}
+      data-status={summaryStatus}
+    >
+      <Popover open={active && expanded} onOpenChange={(open, details) => {
+        if (details.reason === "escape-key" || details.reason === "outside-press" || details.reason === "focus-out") {
+          details.cancel();
+          return;
+        }
+        setExpanded(open);
+        if (!open) setSelectedTaskId(null);
+      }}>
+      <div className="conversation-task-list__body">
+          <PopoverContent className="conversation-task-list__details w-[min(max(var(--anchor-width),340px),var(--available-width))]" id={summaryId} role="list" side="top" align="center" sideOffset={5}
+            anchor={summaryControlRef} initialFocus={false} finalFocus={false} data-native-overlay-interactive="false">
+            {taskList.tasks.map((task) => {
+              const displayStatus: TaskDisplayStatus = task.status === "running" && inactiveRunningStatus !== null
+                ? inactiveRunningStatus
+                : task.status;
+              const hasDetail = task.description !== null || task.reason !== null;
+              const isDetailOpen = selectedTask?.id === task.id;
+              const detailKind = task.reason !== null ? task.status : "description";
+              return (
+                <div
+                  ref={isDetailOpen ? (node) => {
+                    if (node !== null) selectedRowAnchorRef.current = node;
+                  } : undefined}
+                  className="conversation-task-list__task"
+                  data-detail-open={hasDetail ? String(isDetailOpen) : undefined}
+                  data-has-detail={hasDetail ? "true" : undefined}
+                  key={task.id}
+                  role="listitem"
+                >
+                  {renderTaskStatusBadge(displayStatus)}
+                  <div className="conversation-task-list__task-content">
+                    {hasDetail ? (
+                      <button
+                        aria-expanded={isDetailOpen}
+                        aria-haspopup="dialog"
+                        className="conversation-task-list__task-toggle"
+                        type="button"
+                        onClick={(event) => toggleTaskDetail(
+                          task.id,
+                          event.currentTarget.closest<HTMLDivElement>(".conversation-task-list__task"),
+                        )}
+                      >
+                        <span className="conversation-task-list__task-title">{task.title}</span>
+                        <span
+                          className="conversation-task-list__task-detail-trigger"
+                          data-kind={detailKind}
+                        >
+                          <span>{task.reason !== null ? "原因" : "备注"}</span>
+                          <ChevronRight aria-hidden="true" className="conversation-task-list__task-chevron" size={15} />
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="conversation-task-list__task-title">{task.title}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </PopoverContent>
+        <div ref={summaryControlRef} className="conversation-task-list__summary-control">
+          <PopoverTrigger render={<button
+            aria-controls={summaryId}
+            aria-expanded={expanded}
+            className="conversation-task-list__summary"
+            type="button"
+          >
+            {isCompleted ? (
+              <Check aria-hidden="true" className="conversation-task-list__summary-status" size={15} />
+            ) : summaryStatus === "failed" ? (
+              <X aria-hidden="true" className="conversation-task-list__summary-status" size={15} />
+            ) : summaryStatus === "blocked" ? (
+              <CircleAlert aria-hidden="true" className="conversation-task-list__summary-status" size={15} />
+            ) : summaryStatus === "paused" ? (
+              <ListTodo aria-hidden="true" className="conversation-task-list__summary-status" size={15} strokeWidth={1.9} />
+            ) : summaryStatus === "stopped" || summaryStatus === "interrupted" ? (
+              <X aria-hidden="true" className="conversation-task-list__summary-status" size={15} />
+            ) : runningCount > 0 ? (
+              <Spinner aria-hidden="true" className="conversation-task-list__summary-status" size={15} />
+            ) : (
+              <ListTodo aria-hidden="true" size={15} strokeWidth={1.9} />
+            )}
+            <span className="shrink-0">{`${completedCount}/${taskList.tasks.length} 已完成`}</span>
+            <span className="conversation-task-list__summary-divider" aria-hidden="true">·</span>
+            <span className="min-w-0 truncate">{
+              isCompleted
+                ? "待办已完成"
+                : summaryStatus === "failed"
+                  ? "待办已失败"
+                  : summaryStatus === "blocked"
+                    ? "待办已阻塞"
+                    : summaryStatus === "stopped"
+                      ? "待办已停止"
+                      : summaryStatus === "interrupted"
+                        ? "待办已中断"
+                        : summaryStatus === "paused"
+                          ? "待办已暂停"
+                          : runningCount > 0
+                            ? `${runningCount} 项进行中`
+                            : "待办清单"
+            }</span>
+            {expanded ? <ChevronUp aria-hidden="true" className="conversation-task-list__chevron" size={15} />
+              : <ChevronDown aria-hidden="true" className="conversation-task-list__chevron" size={15} />}
+          </button>} />
+          {fileChanges !== undefined ? <ConversationChangesBadge summary={fileChanges} joined onReview={onOpenReview} /> : null}
+        </div>
+      </div>
+      </Popover>
+      {selectedTask !== null && selectedTaskDisplayStatus !== null ? (
+        <Popover
+          open
+          onOpenChange={(open, details) => {
+            if (open) return;
+            if (details.reason === "outside-press" && isTaskToggleElement(details.event.target)) {
+              details.cancel();
+              return;
+            }
+            if (details.reason === "focus-out" && "relatedTarget" in details.event && isTaskToggleElement(details.event.relatedTarget)) {
+              details.cancel();
+              return;
+            }
+            setSelectedTaskId(null);
+          }}
+        >
+          <PopoverContent
+            anchor={selectedRowAnchorRef}
+            align="start"
+            aria-label={`待办详情：${selectedTask.title}`}
+            className="conversation-task-list__detail-popover w-[min(320px,var(--available-width))]"
+            collisionPadding={12}
+            data-native-overlay-interactive="false"
+            finalFocus={false}
+            initialFocus={false}
+            role="dialog"
+            side="right"
+            sideOffset={8}
+          >
+            <div className="conversation-task-list__detail-header">
+              {renderTaskStatusBadge(selectedTaskDisplayStatus)}
+              <span className="conversation-task-list__detail-title">{selectedTask.title}</span>
+              <span className="conversation-task-list__detail-close-slot">
+                <IconButton
+                  label="关闭待办详情"
+                  size="toolbar"
+                  variant="quiet"
+                  onClick={() => setSelectedTaskId(null)}
+                >
+                  <X aria-hidden="true" size={15} />
+                </IconButton>
+              </span>
+            </div>
+            <div className="conversation-task-list__detail-body">
+              {selectedTask.description !== null ? (
+                <p className="conversation-task-list__task-description">{selectedTask.description}</p>
+              ) : null}
+              {selectedTask.reason !== null ? (
+                <p className="conversation-task-list__task-reason" data-status={selectedTask.status}>
+                  {`${selectedTask.status === "blocked" ? "阻塞原因" : "失败原因"}：${selectedTask.reason}`}
+                </p>
+              ) : null}
+            </div>
+          </PopoverContent>
+        </Popover>
+      ) : null}
+      {allowClose ? <IconButton
+        className="conversation-task-list__action"
+        disabled={isActioning}
+        label="关闭待办清单"
+        size="compact"
+        variant="quiet"
+        onClick={onClose}
+      >
+        {isActioning ? (
+          <Spinner aria-hidden="true" size={14} />
+        ) : (
+          <X aria-hidden="true" size={15} />
+        )}
+      </IconButton> : null}
+    </div>
+  );
+}

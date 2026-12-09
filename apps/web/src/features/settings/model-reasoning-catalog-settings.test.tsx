@@ -3,8 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_MODEL_CATALOG, DEFAULT_MODEL_REASONING_RULES } from "@agent/protocol";
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "@agent/ui";
+import { MockAgentClient } from "@agent/client";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
 import { ModelReasoningCatalogSettings } from "./model-reasoning-catalog-settings.js";
 import { createReasoningCatalogDraft, reasoningCatalogModels } from "./model-reasoning-catalog-draft.js";
 
@@ -15,6 +15,7 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 afterEach(() => {
+  clearMessages();
   act(() => root?.unmount()); root = null; document.body.replaceChildren();
   vi.restoreAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
@@ -22,7 +23,7 @@ afterEach(() => {
 async function render(client: MockAgentClient): Promise<HTMLDivElement> {
   const container = document.createElement("div");
   document.body.append(container); root = createRoot(container);
-  await act(async () => { root?.render(<TooltipProvider><ModelReasoningCatalogSettings agentClient={client} /></TooltipProvider>); await Promise.resolve(); });
+  await act(async () => { root?.render(<TooltipProvider><MessageViewport /><ModelReasoningCatalogSettings agentClient={client} /></TooltipProvider>); await Promise.resolve(); });
   return container;
 }
 
@@ -53,8 +54,13 @@ async function selectProtocol(label: string, trigger = "推理配置对话协议
 it("keeps protocol options independent, saves a change, and reloads it", async () => {
   const client = new MockAgentClient();
   const container = await render(client);
-  expect(container.querySelector("h2")?.textContent).toBe("推理程度");
+  expect(container.querySelector("h2")?.textContent).toBe("模型目录");
+  const initialSaveButton = button("已保存");
+  expect(initialSaveButton.disabled).toBe(true);
+  expect(initialSaveButton.getAttribute("data-dirty")).toBe("false");
   act(() => container.querySelector<HTMLInputElement>('[aria-label="启用 低 | low"]')?.click());
+  expect(button("保存修改").getAttribute("data-dirty")).toBe("true");
+  expect(button("保存修改").disabled).toBe(false);
   await selectProtocol("OpenAI Responses");
   expect(container.querySelector<HTMLInputElement>('[aria-label="启用 低 | low"]')?.checked).toBe(true);
   await selectProtocol("OpenAI Chat Completions");
@@ -160,7 +166,8 @@ it("preserves the draft and exposes retry when saving fails", async () => {
   vi.spyOn(client, "saveModelCatalog").mockRejectedValue(new Error("write failed"));
   const container = await render(client);
   click("为 OpenAI 添加模型"); await save();
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain("保存失败");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("保存失败");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(container.textContent).toContain("新模型"); expect(button("保存修改").disabled).toBe(false);
 });
 
@@ -219,4 +226,96 @@ it("finds concrete Fable versions inside a wildcard group without displaying aud
   expect(document.body.textContent).not.toContain("2026-10-15");
   input("模型匹配规则", "claude-opus-5*");
   expect(document.querySelector<HTMLTextAreaElement>('[aria-label="模型匹配规则"]')?.value).toBe("claude-opus-5*");
+});
+
+it("starts completely collapsed with bare hover action icons, renders category tags, and keeps Basic Config compact", async () => {
+  const client = new MockAgentClient();
+  const container = await render(client);
+  const aside = container.querySelector("aside")!;
+  const providerButtons = [...aside.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")];
+  expect(providerButtons.length).toBeGreaterThan(0);
+  expect(providerButtons.every(btn => btn.getAttribute("aria-expanded") === "false")).toBe(true);
+  expect(aside.querySelectorAll("li button[aria-pressed]").length).toBe(0);
+  expect(aside.innerHTML).not.toContain("bg-[var(--app-panel)]");
+
+  const basicConfigCard = container.querySelector('[aria-label="推理模型基本配置"]')!;
+  expect(basicConfigCard.querySelector('[role="radiogroup"]')).toBeNull();
+  expect(container.textContent).not.toContain("每行一个匹配模式");
+  const matchTextarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="模型匹配规则"]')!;
+  expect(matchTextarea.className).toContain("resize-none");
+  expect(Number(matchTextarea.getAttribute("rows"))).toBeGreaterThanOrEqual(4);
+
+  click("展开 OpenAI");
+  expect(button("收起 OpenAI").getAttribute("aria-expanded")).toBe("true");
+  expect(button("展开 OpenAI 生图").getAttribute("aria-expanded")).toBe("false");
+  expect(button("展开 OpenAI 生图").querySelector(".model-tag-pill")).not.toBeNull();
+  expect(aside.querySelectorAll("li button[aria-pressed]").length).toBe(0);
+
+  click("展开 OpenAI 生图");
+  expect(button("收起 OpenAI 生图").getAttribute("aria-expanded")).toBe("true");
+  const imageButton = [...aside.querySelectorAll<HTMLButtonElement>("li button")]
+    .find(btn => btn.textContent?.includes("GPT Image"));
+  expect(imageButton).toBeDefined();
+  act(() => imageButton?.click());
+  click("编辑模型分类标签");
+  const imageRadio = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    .find(btn => btn.textContent === "生图");
+  expect(imageRadio?.getAttribute("aria-checked")).toBe("true");
+});
+
+it("reclassifies a model via header tag popover and manages manual category groups", async () => {
+  const client = new MockAgentClient();
+  await render(client);
+
+  click("编辑模型分类标签");
+  const visionToggle = document.querySelector<HTMLButtonElement>('button[aria-label$="支持识图"]')!;
+  act(() => visionToggle.click());
+  await save();
+
+  const saved = await client.getModelCatalog();
+  const gpt6Rules = saved.reasoningRules?.filter(item => item.providerId === "openai" && item.modelKey === "gpt6") ?? [];
+  expect(gpt6Rules.length).toBe(2);
+  expect(gpt6Rules.every(item => item.modelType === "chat" && JSON.stringify(item.capabilities) === JSON.stringify(["tools"]))).toBe(true);
+
+  act(() => root?.unmount()); root = null; document.body.replaceChildren();
+  await render(client);
+  click("展开 OpenAI");
+  click("展开 OpenAI 对话 · 工具");
+  const toolsListItem = [...document.querySelectorAll<HTMLButtonElement>("aside li button")]
+    .find(btn => btn.getAttribute("title")?.includes("GPT-6.2 Astra"));
+  expect(toolsListItem).toBeDefined();
+
+  click("为 OpenAI 添加分类分组");
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog).not.toBeNull();
+  const pureChatVision = dialog.querySelector<HTMLButtonElement>('button[aria-label$="支持识图"]')!;
+  const pureChatTools = dialog.querySelector<HTMLButtonElement>('button[aria-label$="支持工具调用"]')!;
+  act(() => pureChatVision.click());
+  act(() => pureChatTools.click());
+  click("确定");
+
+  const emptyCategoryBtn = button("收起 OpenAI 对话 · 纯文本");
+  expect(emptyCategoryBtn.querySelector(".model-tag-pill")?.textContent).toContain("纯对话");
+  expect(document.body.textContent).toContain("暂无模型，点击右侧 ＋ 添加");
+
+  click("为 OpenAI 添加对话 · 纯文本模型");
+  click("编辑模型分类标签");
+  expect(document.body.textContent).toContain("纯文本对话");
+
+  click("编辑分类 OpenAI 对话 · 纯文本");
+  const editDialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const sttRadio = [...editDialog.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(btn => btn.textContent === "语音识别")!;
+  act(() => sttRadio.click());
+  click("确定");
+
+  expect(button("收起 OpenAI 语音识别")).toBeDefined();
+  click("编辑分类 OpenAI 语音识别");
+  const editDialog2 = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const ttsRadio = [...editDialog2.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(btn => btn.textContent === "语音合成")!;
+  act(() => ttsRadio.click());
+  click("确定");
+
+  click("删除分类 OpenAI 语音合成");
+  click("确认删除");
+  expect([...document.querySelectorAll("button")].some(btn => btn.getAttribute("aria-label")?.includes("OpenAI 语音合成"))).toBe(false);
 });

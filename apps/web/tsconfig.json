@@ -8,6 +8,8 @@
     "noEmit": true,
     "paths": {
       "@/*": ["./src/*"],
+      "@agent/client": ["../../packages/client/src/index.ts"],
+      "@agent/markdown": ["../../packages/markdown/src/index.ts"],
       "@agent/protocol": ["../../packages/protocol/src/index.ts"],
       "@agent/ui": ["../../packages/ui/src/index.ts"],
       "@agent/ui/styles/*": ["../../packages/ui/src/styles/*"]

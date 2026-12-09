@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { ModelProviderState } from "../model/model-contracts.js";
+import type { ModelProviderState } from "@agent/core";
 import { ConversationHistoryRepository } from "./conversation-history-repository.js";
 
 const databases: DatabaseSync[] = [];

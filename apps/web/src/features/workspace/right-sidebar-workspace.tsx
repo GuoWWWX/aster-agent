@@ -1,4 +1,5 @@
-import { TooltipSideContext } from "@agent/ui";
+import { TooltipAnchor, TooltipSideContext } from "@agent/ui";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { useCallback, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
 
 import type {
@@ -10,25 +11,28 @@ import type {
 } from "@agent/protocol";
 
 import { WorkbenchPanel } from "../../components/layout/panel.js";
-import type { AgentClient } from "../../runtime/index.js";
-import type { ProjectSession } from "../projects/project-session-model.js";
-import type { ProjectTreeController } from "../projects/use-project-tree.js";
-import type { ManagedBrowserWorkspaceMenuRequest } from "./managed-browser-workspace.js";
-import { RightSidebarFileTreePane, RightSidebarTabContent } from "./right-sidebar-tab-content.js";
-import { SidebarTabContextMenu } from "./sidebar-tab-context-menu.js";
-import { SidebarWorkspaceAddMenu } from "./sidebar-workspace-add-menu.js";
-import { SidebarWorkspaceTabs } from "./sidebar-workspace-tabs.js";
+import type { AgentClient } from "@agent/client";
+import { useErrorMessageToast } from "../../shared/ui/use-error-message-toast.js";
+import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
+import type { ProjectTreeController } from "../projects/tree/use-project-tree.js";
+import type { ManagedBrowserWorkspaceMenuRequest } from "./tools/managed-browser-workspace.js";
+import { RightSidebarFileTreePane, RightSidebarTabContent } from "./sidebar/right-sidebar-tab-content.js";
+import { SidebarTabContextMenu } from "./sidebar/sidebar-tab-context-menu.js";
+import { SidebarWorkspaceAddMenu } from "./sidebar/sidebar-workspace-add-menu.js";
+import { SidebarWorkspaceTabs } from "./sidebar/sidebar-workspace-tabs.js";
+import { SidebarWorkspaceTabsPopover } from "./sidebar/sidebar-workspace-tabs-popover.js";
 import type {
   GitReviewOpenRequest,
   ManagedBrowserTab,
   ProjectFileOpenRequest,
   TeamMemberOpenRequest,
-} from "./sidebar-workspace-types.js";
-import { useRightSidebarTabs } from "./use-right-sidebar-tabs.js";
+} from "./sidebar/sidebar-workspace-types.js";
+import { useRightSidebarTabs } from "./sidebar/use-right-sidebar-tabs.js";
 
 import "./right-sidebar-workspace.css";
 
-export { RightSidebarEmptyState } from "./right-sidebar-empty-state.js";
+export { RightSidebarEmptyState } from "./sidebar/right-sidebar-empty-state.js";
 export {
   isAutoOpenedSideConversation,
   isDirectTeamMemberConversation,
@@ -36,20 +40,20 @@ export {
   shouldLoadSideConversations,
   updateSideSessionsForRunEvent,
   upsertSideSession,
-} from "./sidebar-conversation-model.js";
+} from "./sidebar/sidebar-conversation-model.js";
 export {
   activeSidebarTabIdAfterClosingTabs,
   nextTerminalTabName,
   nextWorkspaceTabName,
   scrollWorkspaceTabsOnWheel,
   shouldCollapseRightSidebarAfterClosingTabs,
-} from "./sidebar-tab-model.js";
+} from "./sidebar/sidebar-tab-model.js";
 export {
   isProjectPreviewImagePath,
   projectImageNavigation,
   type ProjectImageNavigation,
-} from "./sidebar-file-model.js";
-export type { GitReviewOpenRequest, ProjectFileOpenRequest, TeamMemberOpenRequest } from "./sidebar-workspace-types.js";
+} from "./sidebar/sidebar-file-model.js";
+export type { GitReviewOpenRequest, ProjectFileOpenRequest, SidebarFileRevealRequest, TeamMemberOpenRequest } from "./sidebar/sidebar-workspace-types.js";
 
 /** Orchestrates right-sidebar tabs, file/settings previews, native menus, and companion tree pane. */
 export function RightSidebarWorkspace({
@@ -187,27 +191,20 @@ export function RightSidebarWorkspace({
     });
   }, []);
 
+  const { setOperationError } = tabState;
+  const clearOperationError = useCallback(() => setOperationError(null), [setOperationError]);
+  useErrorMessageToast(tabState.operationError, clearOperationError, "right-sidebar");
+  const isRightSidebarMaximized = useWorkbenchUiStore((state) => state.isRightSidebarMaximized);
+  const toggleRightSidebarMaximized = useWorkbenchUiStore(
+    (state) => state.toggleRightSidebarMaximized,
+  );
   const activeManagedBrowserTab = tabState.activeTab?.kind === "managed-browser" ? tabState.activeTab : null;
 
   return (
-    <TooltipSideContext.Provider value="left">
+    <TooltipSideContext.Provider value="bottom">
       <WorkbenchPanel className="right-sidebar-workspace" aria-label="右侧工作区">
         <div className="right-sidebar-workspace__main">
           <div className="right-sidebar-workspace__tabs-row">
-            <SidebarWorkspaceTabs
-              activeTabId={tabState.activeTab?.id ?? null}
-              tabs={tabState.tabs}
-              sessions={sessions}
-              teamInstances={teamInstances}
-              onActivate={(tab) => void tabState.activateTab(tab)}
-              onClose={(tab) => void tabState.closeTabs([tab])}
-              onMove={tabState.moveTab}
-              onContextMenu={(tab, event) => {
-                if (tab.kind === "managed-browser") { showNativeWorkspaceTabMenu(tab, event); return; }
-                tabState.setTabContextMenu({ tab, trigger: event.currentTarget, x: event.clientX, y: event.clientY });
-              }}
-            />
-
             <SidebarWorkspaceAddMenu
               hasActiveBrowser={activeManagedBrowserTab !== null}
               hasProject={activeProject !== null}
@@ -227,11 +224,50 @@ export function RightSidebarWorkspace({
               onOpenFiles={openFilesFromWorkspaceMenu}
               onCreateSideChat={() => void tabState.createSideChat()}
             />
-          </div>
 
-          {tabState.operationError !== null ? (
-            <div className="right-sidebar-workspace__error" role="alert">{tabState.operationError}</div>
-          ) : null}
+            <SidebarWorkspaceTabs
+              activeTabId={tabState.activeTab?.id ?? null}
+              browserTabGroups={tabState.browserTabGroups}
+              tabs={tabState.tabs}
+              sessions={sessions}
+              teamInstances={teamInstances}
+              onActivate={(tab) => void tabState.activateTab(tab)}
+              onClose={(tab) => void tabState.closeTabs([tab])}
+              onCloseGroup={(_group, groupTabs) => void tabState.closeBrowserTabGroup(groupTabs)}
+              onMove={tabState.moveTab}
+              onToggleGroupCollapsed={tabState.toggleBrowserTabGroupCollapsed}
+              onContextMenu={(tab, event) => {
+                if (tab.kind === "managed-browser") { showNativeWorkspaceTabMenu(tab, event); return; }
+                tabState.setTabContextMenu({ tab, trigger: event.currentTarget, x: event.clientX, y: event.clientY });
+              }}
+            />
+
+            <SidebarWorkspaceTabsPopover
+              activeTabId={tabState.activeTab?.id ?? null}
+              tabs={tabState.tabs}
+              sessions={sessions}
+              teamInstances={teamInstances}
+              onActivate={(tab) => void tabState.activateTab(tab)}
+              onClose={(tab) => void tabState.closeTabs([tab])}
+            />
+
+            <TooltipAnchor content={isRightSidebarMaximized ? "还原窗口" : "放大窗口"} delay={260}>
+              <button
+                aria-label={isRightSidebarMaximized ? "还原右侧工作区" : "放大右侧工作区"}
+                aria-pressed={isRightSidebarMaximized}
+                className="right-sidebar-workspace__maximize"
+                data-active={isRightSidebarMaximized ? "true" : undefined}
+                type="button"
+                onClick={toggleRightSidebarMaximized}
+              >
+                {isRightSidebarMaximized ? (
+                  <Minimize2 aria-hidden="true" size={16} />
+                ) : (
+                  <Maximize2 aria-hidden="true" size={16} />
+                )}
+              </button>
+            </TooltipAnchor>
+          </div>
 
           <RightSidebarTabContent
             activeActivity={tabState.activeActivity}
@@ -239,6 +275,7 @@ export function RightSidebarWorkspace({
             activeConfigurationPreview={tabState.activeConfigurationPreview}
             activeConfigurationTab={tabState.activeConfigurationTab}
             activeFilePreview={tabState.activeFilePreview}
+            activeFileRevealRequest={tabState.activeFileRevealRequest}
             activeFileTab={tabState.activeFileTab}
             activeImageNavigation={tabState.activeImageNavigation}
             activeProject={activeProject}
@@ -317,6 +354,9 @@ export function RightSidebarWorkspace({
         ) : null}
 
         <SidebarTabContextMenu
+          activeProject={activeProject}
+          agentClient={agentClient}
+          projects={tree.projects}
           tabs={tabState.tabs}
           tabContextMenu={tabState.tabContextMenu}
           onClose={(tabsToClose) => void tabState.closeTabs(tabsToClose)}

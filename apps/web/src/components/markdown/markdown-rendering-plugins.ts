@@ -1,12 +1,69 @@
+import { ChevronRight } from "lucide-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { MarkdownIt, Token } from "markdown-it";
-import { parseMarkdownInlineHtmlTag, markdownInlineHtmlPlugin } from "../../lib/markdown-inline-html.js";
+
+/**
+ * Separates opening fenced code blocks that were emitted directly after prose
+ * without a line break (e.g. from concatenated multi-part model responses).
+ */
+export function normalizeInlineCodeFenceOpenings(markdown: string): string {
+  const lines = markdown.split("\n");
+  const normalized: string[] = [];
+  let openFenceChar: "`" | "~" | null = null;
+  let openFenceLength = 0;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const rawLine = lines[index] ?? "";
+    const lineEnding = rawLine.endsWith("\r") ? "\r" : "";
+    const line = lineEnding ? rawLine.slice(0, -1) : rawLine;
+
+    if (openFenceChar !== null) {
+      normalized.push(rawLine);
+      const closingMatch = new RegExp(`^[ \\t]{0,3}(${openFenceChar}{${openFenceLength},})[ \\t]*$`, "u").exec(line);
+      if (closingMatch !== null) {
+        openFenceChar = null;
+        openFenceLength = 0;
+      }
+      continue;
+    }
+
+    const openingMatch = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    if (openingMatch?.[1] !== undefined) {
+      const marker = openingMatch[1];
+      const info = openingMatch[2] ?? "";
+      if (marker[0] === "~" || !info.includes("`")) {
+        openFenceChar = marker[0] as "`" | "~";
+        openFenceLength = marker.length;
+      }
+      normalized.push(rawLine);
+      continue;
+    }
+
+    if (index < lines.length - 1) {
+      const inlineFenceMatch = /^([^\n`]+?[^`\s])(`{3,})([a-zA-Z][a-zA-Z0-9_+-]*(?:[ \t]+[^\n`]*)?)$/u.exec(line);
+      if (inlineFenceMatch !== null) {
+        const [, prefix, fence, info] = inlineFenceMatch;
+        if (prefix !== undefined && fence !== undefined && info !== undefined) {
+          normalized.push(`${prefix}${lineEnding}`, lineEnding, `${fence}${info}${lineEnding}`);
+          openFenceChar = "`";
+          openFenceLength = fence.length;
+          continue;
+        }
+      }
+    }
+
+    normalized.push(rawLine);
+  }
+
+  return normalized.join("\n");
+}
+import { parseMarkdownInlineHtmlTag, markdownInlineHtmlPlugin } from "@agent/markdown";
 import { markdownCalloutIcon } from "./markdown-callout-icon.js";
-import { parseMarkdownCalloutHeader, type MarkdownCalloutHeader } from "../../lib/markdown-callout.js";
-import { parseUnnumberedHeadingText } from "../../lib/markdown-heading-attributes.js";
+import { parseMarkdownCalloutHeader, type MarkdownCalloutHeader } from "@agent/markdown";
+import { parseUnnumberedHeadingText } from "@agent/markdown";
 import { parseMarkdownTable } from "../editor/cm/markdown-table.js";
-import { markdownCaptionText, mermaidFenceCaption } from "../../lib/mermaid-fence.js";
+import { markdownCaptionText, mermaidFenceCaption } from "@agent/markdown";
 import { isMermaidLanguage } from "../../lib/mermaid.js";
 
 export function markdownCaptionPlugin(md: MarkdownIt): void {
@@ -56,9 +113,12 @@ export function safeMarkdownHtmlPlugin(md: MarkdownIt): void {
     if (tag.name === "a" || tag.name === "img") {
       const name = tag.name === "a" ? "href" : "src";
       const value = tag.attributes[name];
-      if (value !== undefined && md.validateLink(value)) attrs.push(`${name}="${md.utils.escapeHtml(value)}"`);
-      if (tag.name === "a") attrs.push('target="_blank" rel="noreferrer noopener"');
-      else attrs.push('loading="lazy" role="button" tabindex="0" data-action="preview-image"');
+      const isFileHref = value !== undefined && /^file:/iu.test(value.trim());
+      if (value !== undefined && md.validateLink(value) && !(tag.name === "img" && isFileHref)) {
+        attrs.push(`${name}="${md.utils.escapeHtml(value)}"`);
+      }
+      if (tag.name === "a" && !isFileHref) attrs.push('target="_blank" rel="noreferrer noopener"');
+      else if (tag.name === "img") attrs.push('loading="lazy" role="button" tabindex="0" data-action="preview-image"');
     }
     if (tag.name === "details" && Object.hasOwn(tag.attributes, "open")) attrs.push("open");
     return `<${tag.name}${attrs.length ? ` ${attrs.join(" ")}` : ""}>`;
@@ -87,6 +147,7 @@ export function markdownCalloutPlugin(md: MarkdownIt): void {
       inline.children = md.parseInline(inline.content, state.env)[0]?.children ?? [];
     }
   });
+  const calloutFoldIcon = renderToStaticMarkup(createElement(ChevronRight, { size: 16, "aria-hidden": true }));
   md.renderer.rules.blockquote_open = (tokens, index, options, _env, self) => {
     const token = tokens[index];
     if (token === undefined) return "";
@@ -96,8 +157,8 @@ export function markdownCalloutPlugin(md: MarkdownIt): void {
     const icon = renderToStaticMarkup(createElement(markdownCalloutIcon(header.type, header.tone), { size: 16, "aria-hidden": true }));
     const attributes = `class="agent-markdown__callout" data-tone="${header.tone}"`;
     return header.fold === undefined
-      ? `<aside ${attributes} role="note"><div class="agent-markdown__callout-title">${icon}${title}</div>`
-      : `<details ${attributes}${header.fold === "expanded" ? " open" : ""}><summary class="agent-markdown__callout-title">${icon}${title}</summary>`;
+      ? `<aside ${attributes} role="note"><div class="agent-markdown__callout-title">${icon}<span class="agent-markdown__callout-title-text">${title}</span></div>`
+      : `<details ${attributes}${header.fold === "expanded" ? " open" : ""}><summary class="agent-markdown__callout-title"><span class="agent-markdown__callout-fold" aria-hidden="true">${calloutFoldIcon}</span>${icon}<span class="agent-markdown__callout-title-text">${title}</span></summary>`;
   };
   md.renderer.rules.blockquote_close = (tokens, index, options, _env, self) => {
     const token = tokens[index];

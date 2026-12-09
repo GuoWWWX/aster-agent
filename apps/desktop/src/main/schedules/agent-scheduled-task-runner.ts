@@ -1,6 +1,6 @@
 import type { ConversationRunEvent, SaveScheduledTaskInput, ScheduledTask } from "@agent/protocol";
 import type { AgentRuntime } from "../agent/agent-runtime.js";
-import type { ProjectRegistry } from "../projects/project-registry.js";
+import type { ProjectRegistry } from "@agent/core";
 import type { ApplicationSettingsStore } from "../settings/application-settings-store.js";
 import type { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import type { AgentDatabase } from "../storage/agent-database.js";

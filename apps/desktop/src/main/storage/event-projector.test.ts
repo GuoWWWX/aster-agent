@@ -10,7 +10,7 @@ import { ConversationAttachmentStore } from "./conversation-attachment-store.js"
 import { EventProjector } from "./event-projector.js";
 import { ThreadLog } from "./thread-log.js";
 import { ThreadLogLegacyImporter } from "./thread-log-legacy-importer.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { conversationMutablePropertiesSchema } from "./conversation-properties-event.js";
 
 const temporaryDirectories: string[] = [];
@@ -1890,9 +1890,10 @@ describe("EventProjector", () => {
     const projector = new EventProjector(recovered, log);
     projector.projectAllConversationLogs({ releaseHistory: true });
     const page = projector.listTimelinePage({ conversationId, limit: 20 });
-    expect(page.items).toContainEqual(expect.objectContaining({ id: running.id, status: "failed" }));
+    const expectedStatus = status === "cancelled" ? "cancelled" : "failed";
+    expect(page.items).toContainEqual(expect.objectContaining({ id: running.id, status: expectedStatus }));
     const interrupted = page.items.find(item => item.id === running.id);
-    expect(interrupted?.kind === "tool" ? interrupted.result : null).toContain("执行已中断");
+    expect(interrupted?.kind === "tool" ? interrupted.result : null).toContain(status === "cancelled" ? "已取消" : "执行已中断");
     expect(page.items).toContainEqual(completed);
     expect(recovered.interruptRecoveredThreadLogRuns()).toEqual([]);
     recovered.close(); source.close();

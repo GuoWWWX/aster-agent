@@ -18,7 +18,7 @@ import {
   type TerminalShell,
 } from "@agent/protocol";
 
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { TerminalConfigurationStore } from "../settings/terminal-configuration-store.js";
 import { commandEnvironmentWithBundledRipgrep } from "./project-tool-registry.js";
 import { resolveTerminalExecutable } from "./terminal-executable-resolver.js";

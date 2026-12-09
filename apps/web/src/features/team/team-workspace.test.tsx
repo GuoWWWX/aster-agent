@@ -15,7 +15,7 @@ import type {
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
+import { MockAgentClient } from "@agent/client";
 import { TooltipProvider } from "@agent/ui";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { TeamWorkspace } from "./team-workspace.js";
@@ -38,15 +38,15 @@ function renderTeamWorkspace(workspace: ReactElement): void {
 }
 
 describe("TeamWorkspace", () => {
-  it("keeps execution planning at the right side of the team tabs", () => {
+  it("renders a single-row toolbar with board/list switch and hides drawer until a card is clicked", () => {
     const container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
     act(() => renderTeamWorkspace(
-        <TeamWorkspace
-          agentClient={new MockAgentClient()}
-          onOpenConversation={() => undefined}
-          projects={[{
+      <TeamWorkspace
+        agentClient={new MockAgentClient()}
+        onOpenConversation={() => undefined}
+        projects={[{
           id: "00000000-0000-4000-8000-000000000001",
           name: "Mock Project",
           rootPath: "C:/mock-project",
@@ -55,22 +55,17 @@ describe("TeamWorkspace", () => {
     ));
 
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('.team-view-switcher [role="tab"]')];
-    expect(tabs.map((tab) => tab.textContent)).toEqual([
-      "需求看板",
-      "任务与验收",
-      "执行规划",
-      "团队上下文",
-    ]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["看板", "列表"]);
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
-    expect(container.querySelector(".team-live-execution-panel")).toBeNull();
+    expect(container.querySelector('[data-team-detail-drawer="true"]')).toBeNull();
     expect(container.querySelector('[aria-label="新建团队任务"]')).not.toBeNull();
     expect(container.querySelector('[aria-label="按项目筛选"]')).not.toBeNull();
-    expect(container.querySelector(".team-workspace__toolbar.team-command-panel__heading")).not.toBeNull();
-    expect(container.querySelector(".team-workitem-board__heading")).toBeNull();
+    expect(container.querySelector(".team-workspace__toolbar")).not.toBeNull();
+    expect(container.querySelector('[aria-label="搜索看板任务"]')).not.toBeNull();
 
-    act(() => tabs[2]?.click());
-    expect(container.textContent).toContain("选择任务后查看真实协作计划与通信");
-    expect(container.querySelector("#workflow-canvas-heading")).toBeNull();
+    act(() => tabs[1]?.click());
+    expect(tabs[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelector('[aria-label="任务列表视图"]')).not.toBeNull();
   });
 
   it("creates and publishes a project-linked task from the team page", async () => {
@@ -161,30 +156,34 @@ describe("TeamWorkspace", () => {
       await flushTeamWorkspace();
     });
     expect(container.querySelector('[aria-label="向团队发送需求"]')).toBeNull();
+    expect(container.querySelector('[data-team-detail-drawer="true"]')).toBeNull();
 
-    const runtimeTab = [...container.querySelectorAll<HTMLButtonElement>(
-      '.team-view-switcher [role="tab"]',
-    )].find((tab) => tab.textContent === "任务与验收");
+    const cardButton = container.querySelector<HTMLButtonElement>(".team-workitem-board__card-main");
+    expect(cardButton).not.toBeNull();
     await act(async () => {
-      runtimeTab?.click();
+      cardButton?.click();
       await flushTeamWorkspace();
     });
-    const editButton = container.querySelector<HTMLButtonElement>(
-      `[aria-label="编辑需求：${created.title}"]`,
-    );
+
+    const editButton = container.querySelector<HTMLButtonElement>('[aria-label="修改任务"]');
     expect(editButton).not.toBeNull();
     act(() => editButton?.click());
 
-    const textarea = container.querySelector<HTMLTextAreaElement>(
-      '[aria-label="修改待执行需求"]',
-    );
+    const titleInput = document.querySelector<HTMLInputElement>('[aria-label="修改任务标题"]');
+    const textarea = document.querySelector<HTMLTextAreaElement>('[aria-label="修改任务需求"]');
+    expect(titleInput?.value).toBe(created.title);
     expect(textarea?.value).toBe(created.requirement);
     act(() => {
+      setNativeInputValue(titleInput, "修改后的需求，仍然使用同一个任务。");
+      titleInput?.dispatchEvent(new Event("input", { bubbles: true }));
       setNativeTextValue(textarea, "修改后的需求，仍然使用同一个任务。");
       textarea?.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    const saveButton = [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.includes("保存修改"));
+    expect(saveButton).not.toBeUndefined();
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[aria-label="保存需求"]')?.click();
+      saveButton?.click();
       await flushTeamWorkspace();
     });
 
@@ -202,7 +201,7 @@ describe("TeamWorkspace", () => {
     ]);
   });
 
-  it("shows task conversation activity without a comment composer", async () => {
+  it("opens the detail drawer with on-demand collaboration graph and without a comment composer", async () => {
     const client = new MockAgentClient();
     const team = DEFAULT_AGENT_DIRECTORY_CONFIGURATION.teams[0];
     if (team === undefined) throw new Error("Default team fixture is unavailable.");
@@ -211,9 +210,9 @@ describe("TeamWorkspace", () => {
       permissionMode: "ask_before_changes",
       priority: "normal",
       projectId: "00000000-0000-4000-8000-000000000001",
-      requirement: "先完成任务，再通过任务讨论补充说明。",
+      requirement: "先完成任务，再通过任务详情查看结果与协作图。",
       teamId: team.id,
-      title: "任务评论",
+      title: "任务详情抽屉",
     });
     const container = document.createElement("div");
     document.body.append(container);
@@ -232,17 +231,24 @@ describe("TeamWorkspace", () => {
       );
       await flushTeamWorkspace();
     });
-    const runtimeTab = [...container.querySelectorAll<HTMLButtonElement>(
-      '.team-view-switcher [role="tab"]',
-    )].find((tab) => tab.textContent === "任务与验收");
+
     await act(async () => {
-      runtimeTab?.click();
+      container.querySelector<HTMLButtonElement>(".team-workitem-board__card-main")?.click();
       await flushTeamWorkspace();
     });
     expect(created.id).not.toHaveLength(0);
-    expect(container.textContent).toContain("任务对话轨迹");
+    const drawer = container.querySelector('[data-team-detail-drawer="true"]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.textContent).toContain("需求说明");
+    expect(container.querySelector('[data-team-drawer-graph="true"]')).toBeNull();
     expect(container.querySelector('[aria-label="添加任务评论"]')).toBeNull();
     expect(container.querySelector('[aria-label="发表评论"]')).toBeNull();
+
+    const graphToggle = [...(drawer?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+      .find((button) => button.textContent?.includes("协作图"));
+    expect(graphToggle).not.toBeUndefined();
+    act(() => graphToggle?.click());
+    expect(container.querySelector('[data-team-drawer-graph="true"]')).not.toBeNull();
   });
 
   it("refreshes the roster when a newly delegated member reports its Conversation", async () => {
@@ -311,44 +317,21 @@ describe("TeamWorkspace", () => {
       await flushTeamWorkspace();
     });
 
-    const runtimeTab = [...container.querySelectorAll<HTMLButtonElement>(
-      '.team-view-switcher [role="tab"]',
-    )].find((tab) => tab.textContent === "任务与验收");
     await act(async () => {
-      runtimeTab?.click();
+      container.querySelector<HTMLButtonElement>(".team-workitem-board__card-main")?.click();
       await flushTeamWorkspace();
     });
     await act(async () => {
       await flushTeamWorkspace();
     });
-    expect(container.querySelector('[aria-label="用户需求"]')).not.toBeNull();
-    expect(container.querySelector('[aria-label="协作与执行"]')).not.toBeNull();
-    expect(container.querySelectorAll('[data-team-runtime-card]')).toHaveLength(3);
-    expect(container.querySelector('[data-team-runtime-card="requirement"]')?.textContent).toContain(workItem.requirement);
-    expect(container.querySelector('[data-team-runtime-card="collaboration"]')).not.toBeNull();
-    expect(container.querySelector('[data-team-runtime-card="progress"]')).not.toBeNull();
-    expect(container.textContent).toContain("用户需求");
-    expect(container.textContent).toContain("查看完整需求");
-    expect(container.textContent).toContain("P2");
-    expect(container.querySelector('[data-team-lead-avatar="true"]')).not.toBeNull();
-    expect(container.querySelector('[aria-label="用户需求"]')?.firstElementChild?.textContent).toContain("Team Lead 主对话");
-    expect(container.querySelector('[aria-label="用户需求"]')?.firstElementChild?.textContent).toContain("查看完整需求");
-    expect(container.querySelector('[aria-label="用户需求"]')?.firstElementChild?.textContent).toContain("打开对话");
-    const requirementButton = [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "查看完整需求");
-    act(() => requirementButton?.click());
-    const requirementDialog = container.querySelector<HTMLElement>('[aria-label="完整用户需求"]');
-    expect(requirementDialog?.className).toContain("shadow-lg");
-    expect(requirementDialog?.parentElement?.className).toContain("bg-transparent");
-    expect(requirementDialog?.parentElement?.className).not.toContain("bg-black");
-    expect(requirementDialog?.parentElement?.className).not.toContain("backdrop-blur");
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="关闭完整用户需求"]')?.click());
-    const runtimeTracks = "grid-rows-[145px_minmax(220px,280px)_minmax(320px,1fr)]";
-    expect(container.querySelector('[data-team-runtime-layout="details"]')?.className).toContain(runtimeTracks);
-    expect(container.querySelector('[data-team-runtime-layout="operations"]')?.className).toContain(runtimeTracks);
-    expect(container.textContent).not.toContain("展开完整需求");
-    expect(container.textContent).not.toContain("成员 Agent 位于该对话节点下方");
-    expect(container.textContent).not.toContain("Implementer");
+    const drawer = container.querySelector('[data-team-detail-drawer="true"]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.querySelector('[aria-label="任务需求"]')?.textContent).toContain(workItem.requirement);
+    expect(drawer?.textContent).toContain("展开全文");
+    expect(drawer?.textContent).toContain("P2");
+    expect(drawer?.textContent).toContain("打开主对话");
+    expect(drawer?.textContent).toContain("Team Lead");
+    expect(drawer?.textContent).not.toContain("Implementer");
     expect(client.executionRequests).toContain(workItem.id);
 
     client.execution = {
@@ -375,6 +358,7 @@ describe("TeamWorkspace", () => {
     };
     await act(async () => {
       client.emit({ conversation: member, type: "conversation.updated" });
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
       await flushTeamWorkspace();
     });
     await act(async () => {
@@ -384,7 +368,7 @@ describe("TeamWorkspace", () => {
     expect(container.textContent).toContain("Implementer");
   });
 
-  it("refreshes collaboration data again after a run finishes", async () => {
+  it("refreshes the selected team projection once after a related run but ignores other runs", async () => {
     const client = new TeamWorkspaceEventClient({
       agents: [],
       workItemId: "00000000-0000-4000-8000-000000000000",
@@ -428,7 +412,17 @@ describe("TeamWorkspace", () => {
       );
       await flushTeamWorkspace();
     });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(".team-workitem-board__card-main")?.click();
+      await flushTeamWorkspace();
+    });
     const requestCountBeforeFinish = client.projectionRequests.length;
+    await act(async () => {
+      client.emit({ agentError: null, conversationId: crypto.randomUUID(), error: null, runId: crypto.randomUUID(),
+        status: "completed", type: "run.finished" });
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
+    });
+    expect(client.projectionRequests).toHaveLength(requestCountBeforeFinish);
 
     await act(async () => {
       client.emit({
@@ -443,10 +437,10 @@ describe("TeamWorkspace", () => {
       await flushTeamWorkspace();
     });
 
-    expect(client.projectionRequests.length).toBeGreaterThanOrEqual(requestCountBeforeFinish + 2);
+    expect(client.projectionRequests).toHaveLength(requestCountBeforeFinish + 1);
   });
 
-  it("publishes an unhandled blocked WorkItem from the collaboration card", async () => {
+  it("publishes an unhandled blocked WorkItem from the detail drawer", async () => {
     const client = new TeamWorkspacePublishClient();
     const team = DEFAULT_AGENT_DIRECTORY_CONFIGURATION.teams[0];
     if (team === undefined) throw new Error("Default team fixture is unavailable.");
@@ -477,18 +471,15 @@ describe("TeamWorkspace", () => {
       );
       await flushTeamWorkspace();
     });
-    const runtimeTab = [...container.querySelectorAll<HTMLButtonElement>(
-      '.team-view-switcher [role="tab"]',
-    )].find((tab) => tab.textContent === "任务与验收");
     await act(async () => {
-      runtimeTab?.click();
+      container.querySelector<HTMLButtonElement>(".team-workitem-board__card-main")?.click();
       await flushTeamWorkspace();
     });
 
     const publishButton = [...container.querySelectorAll<HTMLButtonElement>(
-      '[data-team-runtime-card="collaboration"] button',
+      '[data-team-detail-drawer="true"] button',
     )].find((button) => button.textContent?.includes("重新发布"));
-    expect(publishButton).not.toBeNull();
+    expect(publishButton).not.toBeUndefined();
 
     await act(async () => {
       publishButton?.click();
@@ -497,7 +488,7 @@ describe("TeamWorkspace", () => {
 
     expect(client.publishRequests).toEqual([{ workItemId: workItem.id }]);
     expect([...container.querySelectorAll<HTMLButtonElement>(
-      '[data-team-runtime-card="collaboration"] button',
+      '[data-team-detail-drawer="true"] button',
     )].some((button) => button.textContent?.includes("重新发布"))).toBe(false);
   });
 });

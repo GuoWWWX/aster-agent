@@ -1,5 +1,6 @@
-import { ConversationWorkIndicator } from "../../features/chat/conversation-work-state.js";
+import { ConversationWorkIndicator } from "../../features/chat/session/conversation-work-state.js";
 import {
+  Columns2,
   Copy,
   MessageSquareText,
   Minus,
@@ -7,11 +8,17 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Pin,
+  Rows2,
   Square,
   X,
-  Pin,
 } from "lucide-react";
-import { IconButton, MenuItem, PointMenu, TooltipSideContext } from "@agent/ui";
+import { IconButton, MenuItem, MenuSeparator, PointMenu, TooltipAnchor, TooltipSideContext } from "@agent/ui";
+import {
+  beginWorkbenchDrag,
+  clearActiveWorkbenchDrag,
+  type WorkbenchDragPayload,
+} from "@/shared/ui/conversation-drag.js";
 import {
   useEffect,
   useLayoutEffect,
@@ -25,16 +32,21 @@ import {
 
 import type { WindowState } from "@agent/protocol";
 
-import type { AgentClient } from "../../runtime/index.js";
-import { prefetchConversationTimeline } from "../../features/chat/conversation-timeline-cache.js";
-import { isFunctionTab, teamChatInstanceId } from "../../features/chat/workbench-tabs.js";
+import type { AgentClient } from "@agent/client";
+import { prefetchConversationTimeline } from "../../features/chat/timeline/conversation-timeline-cache.js";
+import { isFunctionTab, teamChatInstanceId } from "../../features/chat/workbench-split/workbench-tabs.js";
 import { isWorkbenchPanelResizing, subscribeWorkbenchPanelResizeEnd } from "./live-panel-resize.js";
 import { useTabReorder } from "@/shared/ui/use-tab-reorder.js";
+import { AppLogo } from "@/shared/ui/app-logo.js";
 
 type AppTitlebarProps = {
   activity?: ReactNode;
+  splitControl?: ReactNode;
+  splitTabs?: ReactNode;
+  canSplitRight?: boolean;
+  canSplitDown?: boolean;
+  onSplitConversationTab?: (conversationId: string, direction: "right" | "bottom") => void;
   collapsedHistoryControls?: ReactNode;
-  collapsedUtilities?: ReactNode;
   onKeepConversationTab?: (id: string) => void;
   activeConversationId?: string | null;
   agentClient: AgentClient;
@@ -63,6 +75,7 @@ export type AppTitlebarConversationTab = {
   isRunning: boolean;
   activeRunId?: string | null;
   title: string;
+  dragPayload?: WorkbenchDragPayload;
 };
 
 type HostWindowState = {
@@ -113,8 +126,12 @@ const CONVERSATION_TAB_WIDTH = 220;
 
 export function AppTitlebar({
   activity,
+  splitControl,
+  splitTabs,
+  canSplitRight = true,
+  canSplitDown = true,
+  onSplitConversationTab,
   collapsedHistoryControls,
-  collapsedUtilities,
   onKeepConversationTab,
   activeConversationId = null,
   agentClient,
@@ -177,7 +194,51 @@ export function AppTitlebar({
       unsubscribeResizeEnd();
     };
   }, [activeConversationId, tabIds]);
-  const reorderTabProps = useTabReorder((source, target, side) => onMoveConversationTab?.(source, target, side));
+  const hasConversationTabs = splitTabs === undefined && conversationTabs.length > 0;
+  useEffect(() => {
+    if (!hasConversationTabs) return undefined;
+    const list = tabsRef.current;
+    if (list === null) return undefined;
+    const handleWheel = (event: WheelEvent): void => {
+      if (list.scrollWidth <= list.clientWidth) return;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY)
+        ? event.deltaX
+        : event.deltaY;
+      if (delta === 0) return;
+      event.preventDefault();
+      const measuredTabWidth = list
+        .querySelector<HTMLElement>(".app-titlebar__conversation-tab")
+        ?.getBoundingClientRect().width ?? 0;
+      const scrollStep = measuredTabWidth > 0 ? measuredTabWidth : CONVERSATION_TAB_WIDTH;
+      const currentTabIndex = delta > 0
+        ? Math.floor(list.scrollLeft / scrollStep)
+        : Math.ceil(list.scrollLeft / scrollStep);
+      const nextScrollLeft = Math.max(
+        0,
+        Math.min(
+          list.scrollWidth - list.clientWidth,
+          (currentTabIndex + Math.sign(delta)) * scrollStep,
+        ),
+      );
+      list.scrollLeft = nextScrollLeft;
+    };
+    list.addEventListener("wheel", handleWheel, { passive: false });
+    return () => list.removeEventListener("wheel", handleWheel);
+  }, [hasConversationTabs]);
+  const reorderTabProps = useTabReorder(
+    (source, target, side) => onMoveConversationTab?.(source, target, side),
+    {
+      onDragEnd: clearActiveWorkbenchDrag,
+      onDragStart: (id, event) => {
+        const tab = conversationTabs.find((candidate) => candidate.id === id);
+        if (tab === undefined) return;
+        beginWorkbenchDrag(
+          event.dataTransfer,
+          tab.dragPayload ?? { kind: "tab", tabId: tab.id, title: tab.title },
+        );
+      },
+    },
+  );
   const [hostWindowState, setHostWindowState] = useState<HostWindowState>(
     INITIAL_HOST_WINDOW_STATE,
   );
@@ -258,28 +319,37 @@ export function AppTitlebar({
         }}
       >
         {showProjectNavigatorToggle ? (
-          <IconButton
-            aria-pressed={isProjectNavigatorOpen}
-            disabled={!canToggleProjectNavigator}
-            iconMotion={isProjectNavigatorOpen ? "nudge-left" : "nudge-right"}
-            label={isProjectNavigatorOpen ? "收起对话列表" : "展开对话列表"}
-            size="titlebar"
-            tooltipSide="bottom"
-            variant="titlebar"
-            onClick={onToggleProjectNavigator}
-            onDoubleClick={(event) => event.stopPropagation()}
-          >
-          {isProjectNavigatorOpen ? (
-            <PanelLeftClose aria-hidden="true" size={16} />
-          ) : (
-            <PanelLeftOpen aria-hidden="true" size={16} />
-          )}
-        </IconButton>
-      ) : null}
+          <>
+            <span aria-hidden="true" className="app-titlebar__brand-mark">
+              <AppLogo className="app-titlebar__brand-logo" size={16} />
+            </span>
+            <IconButton
+              aria-pressed={isProjectNavigatorOpen}
+              disabled={!canToggleProjectNavigator}
+              iconMotion={isProjectNavigatorOpen ? "nudge-left" : "nudge-right"}
+              label={isProjectNavigatorOpen ? "收起对话列表" : "展开对话列表"}
+              size="titlebar"
+              tooltipSide="bottom"
+              variant="titlebar"
+              onClick={onToggleProjectNavigator}
+              onDoubleClick={(event) => event.stopPropagation()}
+            >
+              {isProjectNavigatorOpen ? (
+                <PanelLeftClose aria-hidden="true" size={16} />
+              ) : (
+                <PanelLeftOpen aria-hidden="true" size={16} />
+              )}
+            </IconButton>
+          </>
+        ) : null}
 
       {collapsedHistoryControls ?? null}
 
-      {conversationTabs.length === 0 ? (
+      {splitTabs !== undefined ? (
+        <div className="app-titlebar__split-groups" data-app-drag-region="true">
+          {splitTabs}
+        </div>
+      ) : conversationTabs.length === 0 ? (
         <div className="app-titlebar__context" data-app-drag-region="true">
           {contextText}
         </div>
@@ -306,26 +376,6 @@ export function AppTitlebar({
               ref={tabsRef}
               {...reorderTabProps.listProps}
               onDoubleClick={(event) => event.stopPropagation()}
-              onWheel={(event) => {
-                const tabs = event.currentTarget;
-                if (tabs.scrollWidth <= tabs.clientWidth) return;
-                const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY)
-                  ? event.deltaX
-                  : event.deltaY;
-                if (delta === 0) return;
-                event.preventDefault();
-                const currentTabIndex = delta > 0
-                  ? Math.floor(tabs.scrollLeft / CONVERSATION_TAB_WIDTH)
-                  : Math.ceil(tabs.scrollLeft / CONVERSATION_TAB_WIDTH);
-                const nextScrollLeft = Math.max(
-                  0,
-                  Math.min(
-                    tabs.scrollWidth - tabs.clientWidth,
-                    (currentTabIndex + Math.sign(delta)) * CONVERSATION_TAB_WIDTH,
-                  ),
-                );
-                tabs.scrollLeft = nextScrollLeft;
-              }}
               role="tablist"
             >
               {conversationTabs.map((tab) => {
@@ -335,6 +385,8 @@ export function AppTitlebar({
                     className="app-titlebar__conversation-tab reorderable-tab"
                     {...reorderTabProps.tabProps(tab.id)}
                     data-active={String(isActive)}
+                    data-tab-id={tab.id}
+                    data-tab-kind={tab.kind ?? "conversation"}
                     key={tab.id}
                     onContextMenu={(event) => {
                       event.preventDefault();
@@ -346,46 +398,48 @@ export function AppTitlebar({
                       });
                     }}
                   >
-                    <button
-                      aria-selected={isActive}
-                      className="app-titlebar__conversation-tab-select"
-                      role="tab"
-                      title={tab.title}
-                      type="button"
-                      onPointerDown={() => {
-                        if (
-                          !isActive
-                          && tab.kind !== "page"
-                          && !isFunctionTab(tab.id)
-                          && teamChatInstanceId(tab.id) === null
-                        ) {
-                          void prefetchConversationTimeline(agentClient, tab.id);
-                        }
-                      }}
-                      onClick={() => onSelectConversationTab?.(tab.id)}
-                      onDoubleClick={(event) => { event.stopPropagation(); if (tab.kind !== "page") onKeepConversationTab?.(tab.id); }}
-                    >
-                      <span className="relative grid size-5 shrink-0 place-items-center overflow-visible">
-                        {tab.icon ?? (tab.isRunning ? (
-                          <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} size={13} />
-                        ) : (
-                          <MessageSquareText aria-hidden="true" size={13} />
-                        ))}
-                        {tab.icon !== undefined && tab.isRunning ? (
-                          <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} className="absolute -right-0.5 -bottom-0.5 rounded-full bg-[var(--app-panel)]" size={9} />
-                        ) : null}
-                      </span>
-                      <span className={`app-titlebar__conversation-tab-title${tab.isPreview ? " italic" : ""}`}>{tab.title}</span>
-                    </button>
-                    <button
-                      aria-label={`关闭${tab.kind === "page" ? "页面" : "对话"}标签：${tab.title}`}
-                      className="app-titlebar__conversation-tab-close"
-                      title="关闭标签"
-                      type="button"
-                      onClick={() => onCloseConversationTab?.(tab.id)}
-                    >
-                      <X aria-hidden="true" size={12} />
-                    </button>
+                    <TooltipAnchor content={tab.title} delay={320} interactive>
+                      <button
+                        aria-selected={isActive}
+                        className="app-titlebar__conversation-tab-select"
+                        role="tab"
+                        type="button"
+                        onPointerDown={() => {
+                          if (
+                            !isActive
+                            && tab.kind !== "page"
+                            && !isFunctionTab(tab.id)
+                            && teamChatInstanceId(tab.id) === null
+                          ) {
+                            void prefetchConversationTimeline(agentClient, tab.id);
+                          }
+                        }}
+                        onClick={() => onSelectConversationTab?.(tab.id)}
+                        onDoubleClick={(event) => { event.stopPropagation(); if (tab.kind !== "page") onKeepConversationTab?.(tab.id); }}
+                      >
+                        <span className="relative grid size-4 shrink-0 place-items-center overflow-visible">
+                          {tab.icon ?? (tab.isRunning ? (
+                            <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} size={13} />
+                          ) : (
+                            <MessageSquareText aria-hidden="true" size={13} />
+                          ))}
+                          {tab.icon !== undefined && tab.isRunning ? (
+                            <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} className="absolute -right-0.5 -bottom-0.5 rounded-full bg-[var(--app-panel)]" size={9} />
+                          ) : null}
+                        </span>
+                        <span className={`app-titlebar__conversation-tab-title${tab.isPreview ? " italic" : ""}`}>{tab.title}</span>
+                      </button>
+                    </TooltipAnchor>
+                    <TooltipAnchor content="关闭标签" delay={260}>
+                      <button
+                        aria-label={`关闭${tab.kind === "page" ? "页面" : "对话"}标签：${tab.title}`}
+                        className="app-titlebar__conversation-tab-close"
+                        type="button"
+                        onClick={() => onCloseConversationTab?.(tab.id)}
+                      >
+                        <X aria-hidden="true" size={12} />
+                      </button>
+                    </TooltipAnchor>
                   </div>
                 );
               })}
@@ -395,25 +449,20 @@ export function AppTitlebar({
       )}
 
       <div data-app-drag-region="false" className="flex shrink-0 items-center" onDoubleClick={(event) => event.stopPropagation()}>{activity}</div>
-      {collapsedUtilities === undefined ? null : (
-        <>
-          <div data-app-drag-region="false" className="flex shrink-0 items-center" onDoubleClick={(event) => event.stopPropagation()}>
-            {collapsedUtilities}
-          </div>
-          <span aria-hidden="true" className="mx-1 h-3 border-l border-[var(--app-border)]" />
-        </>
-      )}
+      {splitControl ? (
+        <div data-app-drag-region="false" className="flex shrink-0 items-center" onDoubleClick={(event) => event.stopPropagation()}>{splitControl}</div>
+      ) : null}
       <div
         className="app-titlebar__panel-controls"
         onDoubleClick={(event) => event.stopPropagation()}
       >
         <IconButton
-          tooltipSide="left"
+          tooltipSide="bottom"
           aria-pressed={isFilePanelOpen}
           disabled={!canToggleFilePanel}
           iconMotion={isFilePanelOpen ? "nudge-right" : "nudge-left"}
           label={isFilePanelOpen ? "收起右侧工作区" : "展开右侧工作区"}
-          tooltip={!canToggleFilePanel ? "当前页面暂无可展开的右侧内容" : isFilePanelOpen ? "收起右侧工作区" : "展开右侧工作区"}
+          tooltip={!canToggleFilePanel ? "无右侧工作区" : isFilePanelOpen ? "收起右侧工作区" : "展开右侧工作区"}
           size="titlebar"
           variant="titlebar"
           onClick={onToggleFilePanel}
@@ -442,6 +491,7 @@ export function AppTitlebar({
             disabled={!canControlWindow}
             label={canControlWindow ? "最小化窗口" : "最小化窗口（仅桌面端可用）"}
             size="titlebar"
+            tooltip={canControlWindow ? "最小化" : "仅桌面端可用"}
             variant="titlebar"
             onClick={() => runWindowAction(() => agentClient.minimizeWindow())}
           >
@@ -453,6 +503,7 @@ export function AppTitlebar({
               canControlWindow ? maximizeLabel : `${maximizeLabel}（仅桌面端可用）`
             }
             size="titlebar"
+            tooltip={canControlWindow ? (isMaximized ? "还原" : "最大化") : "仅桌面端可用"}
             variant="titlebar"
             onClick={() =>
               runWindowAction(() => agentClient.toggleMaximizeWindow())
@@ -468,6 +519,7 @@ export function AppTitlebar({
             disabled={!canControlWindow}
             label={canControlWindow ? "关闭窗口" : "关闭窗口（仅桌面端可用）"}
             size="titlebar"
+            tooltip={canControlWindow ? "关闭" : "仅桌面端可用"}
             variant="destructive"
             onClick={() => runWindowAction(() => agentClient.closeWindow())}
           >
@@ -486,7 +538,32 @@ export function AppTitlebar({
               <MenuItem onClick={() => {
                 onKeepConversationTab?.(menu.conversationId);
                 setConversationTabContextMenu(null);
-              }}><Pin aria-hidden="true" size={16} />保留标签</MenuItem>
+              }}><Pin aria-hidden="true" size={15} />保留标签</MenuItem>
+            ) : null}
+            {onSplitConversationTab !== undefined ? (
+              <>
+                <MenuItem
+                  disabled={!canSplitRight}
+                  onClick={() => {
+                    setConversationTabContextMenu(null);
+                    onSplitConversationTab(menu.conversationId, "right");
+                  }}
+                >
+                  <Columns2 aria-hidden="true" size={15} />
+                  向右分屏打开
+                </MenuItem>
+                <MenuItem
+                  disabled={!canSplitDown}
+                  onClick={() => {
+                    setConversationTabContextMenu(null);
+                    onSplitConversationTab(menu.conversationId, "bottom");
+                  }}
+                >
+                  <Rows2 aria-hidden="true" size={15} />
+                  向下分屏打开
+                </MenuItem>
+                <MenuSeparator />
+              </>
             ) : null}
             <MenuItem
               onClick={() => {
@@ -494,7 +571,7 @@ export function AppTitlebar({
                 onCloseConversationTab?.(menu.conversationId);
               }}
             >
-              <X aria-hidden="true" size={16} />
+              <X aria-hidden="true" size={15} />
               关闭标签
             </MenuItem>
             <MenuItem
@@ -506,7 +583,7 @@ export function AppTitlebar({
                 );
               }}
             >
-              <X aria-hidden="true" size={16} />
+              <X aria-hidden="true" size={15} />
               关闭其他标签
             </MenuItem>
             <MenuItem
@@ -515,7 +592,7 @@ export function AppTitlebar({
                 onCloseAllConversationTabs?.();
               }}
             >
-              <X aria-hidden="true" size={16} />
+              <X aria-hidden="true" size={15} />
               关闭全部标签
             </MenuItem>
         </>}

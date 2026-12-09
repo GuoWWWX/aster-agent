@@ -1,26 +1,51 @@
 import { CalendarClock, PanelsTopLeft, Settings, UsersRound } from "lucide-react";
-import { createElement, useCallback, useEffect, useMemo, useState } from "react";
+import { createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentProfile, TeamInstanceView } from "@agent/protocol";
 import type { AppTitlebarConversationTab } from "../components/layout/app-titlebar.js";
 import { useNavigationHistory } from "../components/layout/use-navigation-history.js";
-import { moveTabId } from "@/shared/ui/tab-order.js";
-import { conversationIdentity, ConversationIdentityIcon } from "../features/chat/conversation-identity.js";
-import { closeConversationTab } from "../features/chat/conversation-tabs.js";
+import { useArePluginsSynced, useIsActivityPageEnabled } from "../shared/extensions/index.js";
+import { conversationIdentity, ConversationIdentityIcon } from "../features/chat/session/conversation-identity.js";
+import {
+  allOpenTabIds,
+  allPanes,
+  applySplitPreset,
+  canSplitMore,
+  closePane,
+  closeTabInPane,
+  closeOtherTabsInPane,
+  createSinglePaneLayout,
+  detectActiveSplitPreset,
+  dropTabOnNode,
+  findPane,
+  focusPane,
+  isSplitLayout,
+  keepTabInPane,
+  moveTabInPane,
+  openTabInPane,
+  reconcileSplitLayout,
+  resizeSplitChildren,
+  splitPane,
+  splitVerticalTrackCount,
+  topEdgePanes,
+  totalPaneCount,
+  type PaneDropZone,
+  type SplitLayoutPreset,
+  type WorkbenchPane,
+  type WorkbenchSplitLayout,
+} from "../features/chat/workbench-split/workbench-split-model.js";
 import {
   FUNCTION_TABS,
   isFunctionTab,
-  reconcileWorkbenchTabs,
   teamChatInstanceId,
   teamChatTabId,
-  type WorkbenchTabs,
-} from "../features/chat/workbench-tabs.js";
-import { isProjectSessionRunning, type ProjectSession } from "../features/projects/project-session-model.js";
-import type { ProjectSessionsController } from "../features/projects/use-project-sessions.js";
-import type { ProjectTreeController } from "../features/projects/use-project-tree.js";
-import type { AgentClient } from "../runtime/index.js";
+} from "../features/chat/workbench-split/workbench-tabs.js";
+import { isProjectSessionRunning, type ProjectSession } from "../features/projects/sessions/project-session-model.js";
+import type { ProjectSessionsController } from "../features/projects/sessions/use-project-sessions.js";
+import type { ProjectTreeController } from "../features/projects/tree/use-project-tree.js";
+import type { AgentClient } from "@agent/client";
 import { useWorkbenchUiStore, type ActivityView, type SettingsSection } from "../stores/workbench-ui-store.js";
 
-/** Manages open titlebar tabs, navigation history (back/forward), and session selection routing. */
+/** Manages open titlebar tabs, multi-pane split layout, navigation history, and session selection routing. */
 export function useWorkbenchTabs({
   activeActivity,
   agentClient,
@@ -44,8 +69,12 @@ export function useWorkbenchTabs({
   teamChatTarget: { instanceId: string } | null;
   teamInstances: readonly TeamInstanceView[];
 }) {
-  const [tabState, setTabState] = useState<WorkbenchTabs>({ ids: [], previewId: null });
+  const [splitLayout, setSplitLayout] = useState<WorkbenchSplitLayout>(() => createSinglePaneLayout());
+  const splitLayoutRef = useRef(splitLayout);
   const [previousTabSource, setPreviousTabSource] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    splitLayoutRef.current = splitLayout;
+  }, [splitLayout]);
 
   const sessionsById = useMemo(
     () => new Map(projectSessions.sessions.map((session) => [session.id, session])),
@@ -56,16 +85,17 @@ export function useWorkbenchTabs({
     [teamInstances],
   );
 
+  const allTabIds = useMemo(() => allOpenTabIds(splitLayout), [splitLayout]);
   const openConversationIds = useMemo(
-    () => tabState.ids.filter((id) => !isFunctionTab(id) && teamChatInstanceId(id) === null),
-    [tabState.ids],
+    () => allTabIds.filter((id) => !isFunctionTab(id) && teamChatInstanceId(id) === null),
+    [allTabIds],
   );
   const openTeamChatInstanceIds = useMemo(
-    () => tabState.ids.flatMap((id) => {
+    () => allTabIds.flatMap((id) => {
       const instanceId = teamChatInstanceId(id);
       return instanceId === null ? [] : [instanceId];
     }),
-    [tabState.ids],
+    [allTabIds],
   );
 
   const activeTabId = activeActivity === "settings" ? "page:settings"
@@ -105,40 +135,90 @@ export function useWorkbenchTabs({
     ],
     [projectSessions.sessions, teamInstances],
   );
-  const tabSource = `${activeTabId ?? ""}:${availableConversationIds.join(",")}`;
+  const tabSource = `${splitLayout.focusedPaneId}:${activeTabId ?? ""}:${availableConversationIds.join(",")}`;
   if (previousTabSource !== tabSource) {
     setPreviousTabSource(tabSource);
-    const next = reconcileWorkbenchTabs(tabState, availableConversationIds, activeTabId);
-    if (next !== tabState) setTabState(next);
+    const next = reconcileSplitLayout(splitLayout, availableConversationIds, activeTabId);
+    if (next !== splitLayout) {
+      setSplitLayout(next);
+    }
   }
 
-  const conversationTabs = useMemo(() => {
-    return tabState.ids.flatMap<AppTitlebarConversationTab>((id) => {
+  const syncStoreToTabId = useCallback((nextTabId: string | null): void => {
+    if (nextTabId === null) {
+      useWorkbenchUiStore.getState().closeTeamChat();
+      setActiveActivity("conversations");
+      projectSessions.clearSessionSelection();
+      return;
+    }
+    const chatInstanceId = teamChatInstanceId(nextTabId);
+    if (chatInstanceId !== null) {
+      useWorkbenchUiStore.getState().openTeamChat({ instanceId: chatInstanceId });
+      return;
+    }
+    useWorkbenchUiStore.getState().closeTeamChat();
+    if (isFunctionTab(nextTabId)) {
+      setActiveActivity(nextTabId === "page:team" ? "team" : nextTabId === "page:schedules" ? "schedules" : "settings");
+      return;
+    }
+    setActiveActivity("conversations");
+    const session = sessionsById.get(nextTabId);
+    if (session?.projectId !== null && session?.projectId !== undefined) {
+      projectTree.selectProject(session.projectId);
+    }
+    projectSessions.selectSession(nextTabId);
+  }, [projectSessions, projectTree, sessionsById, setActiveActivity]);
+
+  const commitLayoutUpdate = useCallback((
+    updater: (current: WorkbenchSplitLayout) => WorkbenchSplitLayout,
+    options?: { forceSync?: boolean },
+  ): void => {
+    const current = splitLayoutRef.current;
+    const prevFocused = findPane(current, current.focusedPaneId);
+    const next = updater(current);
+    if (next === current) return;
+    splitLayoutRef.current = next;
+    setSplitLayout(next);
+    const nextFocused = findPane(next, next.focusedPaneId);
+    const prevTab = prevFocused?.activeTabId ?? null;
+    const nextTab = nextFocused?.activeTabId ?? null;
+    if (options?.forceSync || next.focusedPaneId !== current.focusedPaneId || nextTab !== prevTab) {
+      syncStoreToTabId(nextTab);
+    }
+  }, [syncStoreToTabId]);
+
+  const buildPaneTabs = useCallback((pane: WorkbenchPane): AppTitlebarConversationTab[] => {
+    return pane.tabs.ids.flatMap<AppTitlebarConversationTab>((id) => {
       if (isFunctionTab(id)) {
         const PageIcon = id === "page:schedules"
           ? CalendarClock
           : id === "page:team"
             ? PanelsTopLeft
             : Settings;
+        const title = FUNCTION_TABS[id];
         return [{
           id,
           isRunning: false,
-          title: FUNCTION_TABS[id],
-          icon: createElement(PageIcon, { size: 14 }),
+          title,
+          icon: createElement(PageIcon, { size: 16, strokeWidth: 1.7 }),
           kind: "page" as const,
           isPreview: false,
+          dragPayload: { kind: "tab", tabId: id, title, sourcePaneId: pane.id },
         }];
       }
       const chatInstanceId = teamChatInstanceId(id);
       if (chatInstanceId !== null) {
         const instance = teamInstancesById.get(chatInstanceId);
-        return instance === undefined || instance.isArchived ? [] : [{
+        if (instance === undefined || instance.isArchived) return [];
+        const title = `${instance.name} · 群聊`;
+        return [{
           id,
           isRunning: false,
-          title: `${instance.name} · 群聊`,
-          icon: createElement(UsersRound, { size: 14 }),
+          title,
+          icon: createElement(UsersRound, { size: 16, strokeWidth: 1.7 }),
           kind: "conversation" as const,
-          isPreview: tabState.previewId === id,
+          isPreview: pane.tabs.previewId === id,
+          dragPayload: { kind: "tab", tabId: id, title, sourcePaneId: pane.id },
         }];
       }
       const session = sessionsById.get(id);
@@ -152,18 +232,42 @@ export function useWorkbenchTabs({
         activeRunId: session.activeRunId,
         title: identity.title,
         kind: "conversation" as const,
-        isPreview: tabState.previewId === session.id,
+        isPreview: pane.tabs.previewId === session.id,
+        dragPayload: {
+          kind: "conversation",
+          tabId: session.id,
+          title: identity.title,
+          conversation: {
+            id: session.id,
+            projectId: session.projectId,
+            teamId: session.teamId,
+            threadKind: session.threadKind,
+            title: identity.title,
+          },
+          sourcePaneId: pane.id,
+        },
       }];
     });
-  }, [agents, projectSessions.sessions, sessionsById, tabState, teamInstances, teamInstancesById]);
+  }, [agents, projectSessions.sessions, sessionsById, teamInstances, teamInstancesById]);
+
+  const focusedPane = useMemo(
+    () => findPane(splitLayout, splitLayout.focusedPaneId) ?? allPanes(splitLayout)[0]!,
+    [splitLayout],
+  );
+  const conversationTabs = useMemo(
+    () => buildPaneTabs(focusedPane),
+    [buildPaneTabs, focusedPane],
+  );
 
   const selectSession = useCallback((sessionId: string): void => {
+    const uiState = useWorkbenchUiStore.getState();
+    uiState.setRightSidebarMaximized(false);
     const chatInstanceId = teamChatInstanceId(sessionId);
     if (chatInstanceId !== null) {
-      useWorkbenchUiStore.getState().openTeamChat({ instanceId: chatInstanceId });
+      uiState.openTeamChat({ instanceId: chatInstanceId });
       return;
     }
-    useWorkbenchUiStore.getState().closeTeamChat();
+    uiState.closeTeamChat();
     if (isFunctionTab(sessionId)) {
       setActiveActivity(sessionId === "page:team" ? "team" : sessionId === "page:schedules" ? "schedules" : "settings");
       return;
@@ -184,62 +288,199 @@ export function useWorkbenchTabs({
     if (event.type === "notification.activated") selectSession(event.conversationId);
   }), [agentClient, selectSession]);
 
-  const closeConversationTitlebarTab = useCallback((conversationId: string): void => {
-    const result = closeConversationTab(tabState.ids, conversationId, activeTabId);
-    setTabState({
-      ids: result.openIds,
-      previewId: tabState.previewId === conversationId ? null : tabState.previewId,
+  const pluginsSynced = useArePluginsSynced();
+  const isTaskBoardEnabled = useIsActivityPageEnabled("team");
+  useEffect(() => {
+    if (!pluginsSynced || isTaskBoardEnabled) return;
+    const hasTeamTab = allPanes(splitLayoutRef.current).some((pane) =>
+      pane.tabs.ids.includes("page:team"),
+    );
+    if (!hasTeamTab) return;
+    commitLayoutUpdate((current) => {
+      let next = current;
+      for (const pane of allPanes(current)) {
+        if (pane.tabs.ids.includes("page:team")) {
+          next = closeTabInPane(next, pane.id, "page:team").layout;
+        }
+      }
+      return next;
     });
-    if (result.nextActiveId === null) {
-      useWorkbenchUiStore.getState().closeTeamChat();
-      setActiveActivity("conversations");
-      projectSessions.clearSessionSelection();
-    } else if (result.nextActiveId !== activeTabId) {
-      selectSession(result.nextActiveId);
+  }, [commitLayoutUpdate, isTaskBoardEnabled, pluginsSynced]);
+
+  const closeTabInSplitPane = useCallback((paneId: string, tabId: string): void => {
+    const current = splitLayoutRef.current;
+    const prevFocused = findPane(current, current.focusedPaneId);
+    const { layout: next } = closeTabInPane(current, paneId, tabId);
+    splitLayoutRef.current = next;
+    setSplitLayout(next);
+    const nextFocused = findPane(next, next.focusedPaneId);
+    if (
+      next.focusedPaneId !== current.focusedPaneId
+      || (prevFocused?.activeTabId ?? null) !== (nextFocused?.activeTabId ?? null)
+    ) {
+      syncStoreToTabId(nextFocused?.activeTabId ?? null);
     }
-  }, [activeTabId, projectSessions, selectSession, setActiveActivity, tabState]);
+  }, [syncStoreToTabId]);
+
+  const closeConversationTitlebarTab = useCallback((conversationId: string): void => {
+    closeTabInSplitPane(splitLayoutRef.current.focusedPaneId, conversationId);
+  }, [closeTabInSplitPane]);
 
   const closeOtherConversationTitlebarTabs = useCallback((conversationId: string): void => {
-    if (!tabState.ids.includes(conversationId)) return;
-    setTabState({
-      ids: [conversationId],
-      previewId: tabState.previewId === conversationId ? conversationId : null,
-    });
-    if (activeTabId !== conversationId) selectSession(conversationId);
-  }, [activeTabId, selectSession, tabState]);
+    commitLayoutUpdate((current) => closeOtherTabsInPane(current, current.focusedPaneId, conversationId));
+  }, [commitLayoutUpdate]);
 
   const closeAllConversationTitlebarTabs = useCallback((): void => {
-    useWorkbenchUiStore.getState().closeTeamChat();
-    setTabState({ ids: [], previewId: null });
-    setActiveActivity("conversations");
-    projectSessions.clearSessionSelection();
-  }, [projectSessions, setActiveActivity]);
+    const focused = findPane(splitLayoutRef.current, splitLayoutRef.current.focusedPaneId);
+    if (focused === null) return;
+    if (isSplitLayout(splitLayoutRef.current)) {
+      commitLayoutUpdate((current) => closePane(current, focused.id), { forceSync: true });
+      return;
+    }
+    const next = createSinglePaneLayout();
+    splitLayoutRef.current = next;
+    setSplitLayout(next);
+    syncStoreToTabId(null);
+  }, [commitLayoutUpdate, syncStoreToTabId]);
 
   const keepConversationTab = useCallback((id: string): void => {
-    setTabState((current) => (current.previewId === id ? { ...current, previewId: null } : current));
-  }, []);
+    commitLayoutUpdate((current) => keepTabInPane(current, current.focusedPaneId, id));
+  }, [commitLayoutUpdate]);
 
   const moveConversationTab = useCallback((
     source: string,
     target: string,
     side: "before" | "after",
   ): void => {
-    setTabState((current) => ({ ...current, ids: moveTabId(current.ids, source, target, side) }));
+    commitLayoutUpdate((current) => moveTabInPane(current, current.focusedPaneId, source, target, side));
+  }, [commitLayoutUpdate]);
+
+  const focusSplitPane = useCallback((paneId: string): void => {
+    commitLayoutUpdate((current) => focusPane(current, paneId));
+  }, [commitLayoutUpdate]);
+
+  const selectTabInSplitPane = useCallback((paneId: string, tabId: string): void => {
+    commitLayoutUpdate((current) => {
+      const pane = findPane(current, paneId);
+      if (pane === null) return current;
+      if (pane.activeTabId === tabId) return focusPane(current, paneId);
+      return openTabInPane(current, paneId, tabId, { keep: false, focus: true });
+    });
+  }, [commitLayoutUpdate]);
+
+  const openTabInSplitPane = useCallback((paneId: string, tabId: string): void => {
+    commitLayoutUpdate((current) => openTabInPane(current, paneId, tabId, { keep: true, focus: true }));
+  }, [commitLayoutUpdate]);
+
+  const closeOtherTabsInSplitPane = useCallback((paneId: string, tabId: string): void => {
+    commitLayoutUpdate((current) => closeOtherTabsInPane(current, paneId, tabId));
+  }, [commitLayoutUpdate]);
+
+  const keepTabInSplitPane = useCallback((paneId: string, tabId: string): void => {
+    commitLayoutUpdate((current) => keepTabInPane(current, paneId, tabId));
+  }, [commitLayoutUpdate]);
+
+  const moveTabInSplitPane = useCallback((
+    paneId: string,
+    source: string,
+    target: string,
+    side: "before" | "after",
+  ): void => {
+    commitLayoutUpdate((current) => moveTabInPane(current, paneId, source, target, side));
+  }, [commitLayoutUpdate]);
+
+  const closeSplitPaneById = useCallback((paneId: string): void => {
+    commitLayoutUpdate((current) => closePane(current, paneId));
+  }, [commitLayoutUpdate]);
+
+  const splitSpecificPane = useCallback((
+    paneId: string,
+    direction: "right" | "bottom",
+    tabId?: string,
+  ): void => {
+    commitLayoutUpdate((current) => splitPane(current, paneId, direction, tabId ?? null, { keep: true }));
+  }, [commitLayoutUpdate]);
+
+  const splitWithTab = useCallback((tabId: string, direction: "right" | "bottom"): void => {
+    commitLayoutUpdate((current) => splitPane(current, current.focusedPaneId, direction, tabId, { keep: true }));
+  }, [commitLayoutUpdate]);
+
+  const splitFocusedPane = useCallback((direction: "right" | "bottom"): void => {
+    commitLayoutUpdate((current) => splitPane(current, current.focusedPaneId, direction, null));
+  }, [commitLayoutUpdate]);
+
+  const dropTabOnSplitPane = useCallback((
+    targetNodeId: string,
+    zone: PaneDropZone,
+    tabId: string,
+    sourcePaneId?: string,
+  ): void => {
+    commitLayoutUpdate((current) => dropTabOnNode(current, targetNodeId, zone, tabId, sourcePaneId), {
+      forceSync: true,
+    });
+  }, [commitLayoutUpdate]);
+
+  const applyLayoutPreset = useCallback((preset: SplitLayoutPreset): void => {
+    commitLayoutUpdate((current) => applySplitPreset(current, preset), { forceSync: true });
+  }, [commitLayoutUpdate]);
+
+  const resizeSplitBranch = useCallback((
+    splitId: string,
+    firstChildId: string,
+    secondChildId: string,
+    deltaRatio: number,
+  ): void => {
+    setSplitLayout((current) => {
+      const next = resizeSplitChildren(current, splitId, firstChildId, secondChildId, deltaRatio);
+      splitLayoutRef.current = next;
+      return next;
+    });
   }, []);
 
+  const splitPaneCount = totalPaneCount(splitLayout);
+  const splitRowCount = splitVerticalTrackCount(splitLayout);
+  const splitMode = splitPaneCount > 1;
+  const topEdgeSplitPanes = useMemo(() => topEdgePanes(splitLayout), [splitLayout]);
+  const canSplitRight = canSplitMore(splitLayout);
+  const canSplitDown = canSplitRight;
+  const activeSplitPreset = detectActiveSplitPreset(splitLayout);
+
   return {
+    activeSplitPreset,
     activeTabId,
+    applyLayoutPreset,
+    buildPaneTabs,
+    canSplitDown,
+    canSplitRight,
     closeAllConversationTitlebarTabs,
     closeConversationTitlebarTab,
     closeOtherConversationTitlebarTabs,
+    closeOtherTabsInSplitPane,
+    closeSplitPaneById,
+    closeTabInSplitPane,
     conversationTabs,
+    dropTabOnSplitPane,
+    focusSplitPane,
+    isSplitMode: splitMode,
     keepConversationTab,
+    keepTabInSplitPane,
     moveConversationTab,
+    moveTabInSplitPane,
     navigation,
     openConversationIds,
+    openTabInSplitPane,
     openTeamChatInstanceIds,
+    resizeSplitBranch,
     selectSession,
+    selectTabInSplitPane,
     sessionsById,
+    splitFocusedPane,
+    splitLayout,
+    splitPaneCount,
+    splitRowCount,
+    splitSpecificPane,
+    splitWithTab,
     teamInstancesById,
+    topEdgeSplitPanes,
   };
 }

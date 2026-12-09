@@ -54,21 +54,35 @@ function TooltipHost({
   );
 }
 
-function pointer(target: Element, type: string, relatedTarget: Element | null = null, clientX = 5, clientY = 5): void {
-  const event = new MouseEvent(type, { bubbles: true, relatedTarget, clientX, clientY });
+function pointer(
+  target: Element,
+  type: string,
+  relatedTarget: Element | null = null,
+  clientX = 5,
+  clientY = 5,
+  init: { button?: number; buttons?: number } = {},
+): void {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    relatedTarget,
+    clientX,
+    clientY,
+    button: init.button ?? 0,
+    buttons: init.buttons ?? 0,
+  });
   Object.defineProperty(event, "pointerType", { value: "mouse" });
   act(() => {
     target.dispatchEvent(event);
   });
 }
 
-function render(): HTMLButtonElement[] {
+function render(interactive = false): HTMLButtonElement[] {
   act(() => {
     root.render(
       <TooltipHost>
         <TooltipProvider delayDuration={0}>
-          <TooltipAnchor content="复制提示"><button>复制</button></TooltipAnchor>
-          <TooltipAnchor content="分支提示"><button>分支</button></TooltipAnchor>
+          <TooltipAnchor content="复制提示" interactive={interactive}><button>复制</button></TooltipAnchor>
+          <TooltipAnchor content="分支提示" interactive={interactive}><button>分支</button></TooltipAnchor>
         </TooltipProvider>
       </TooltipHost>,
     );
@@ -198,7 +212,7 @@ it("also keeps keyboard and accessibility activation dismissed until the next ho
 });
 
 it("closes from native cursor updates when mouse events are consumed by another native view", async () => {
-  const [first] = render();
+  const [first] = render(true);
   await hover(first!);
   vi.spyOn(first!, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 40, 30));
   const popup = document.querySelector<HTMLElement>("[data-native-view-overlay]")!;
@@ -222,7 +236,7 @@ it.each([false, true])("stays over its popup and closes when leaving both surfac
     document.body.append(iframe);
     portalContainer = iframe.contentDocument!.body;
   }
-  const [first] = render();
+  const [first] = render(true);
   await hover(first!);
   const owner = native ? iframe.contentDocument! : document;
   const content = owner.querySelector("[data-native-view-overlay]")!;
@@ -252,7 +266,7 @@ it.each([false, true])("allows crossing the gap, selecting popup text and leavin
     document.body.append(iframe);
     portalContainer = iframe.contentDocument!.body;
   }
-  const [first] = render();
+  const [first] = render(true);
   act(() => {
     first!.focus();
   });
@@ -292,12 +306,12 @@ it("also dismisses controlled navigation hints on window blur", () => {
   expect(document.querySelector("[role=tooltip]")).toBeNull();
 });
 
-it("renders non-interactive hints with pointer-events-none and closes immediately on trigger leave", async () => {
+it("defaults to non-interactive hints with pointer-events-none and closes immediately on trigger leave", async () => {
   act(() => {
     root.render(
       <TooltipHost>
         <TooltipProvider delayDuration={0}>
-          <TooltipAnchor content="工具提示" hideArrow interactive={false}>
+          <TooltipAnchor content="工具提示" hideArrow>
             <button>操作</button>
           </TooltipAnchor>
         </TooltipProvider>
@@ -318,6 +332,86 @@ it("renders non-interactive hints with pointer-events-none and closes immediatel
   expect(popup.dataset.nativeOverlayInteractive).toBe("false");
   pointer(button, "pointerout", document.body, 120, 100);
   expect(document.querySelector("[role=tooltip]")).toBeNull();
+});
+
+it("keeps interactive long-path tooltips open while drag-selecting and blocks parent click/contextmenu propagation", async () => {
+  const parentClick = vi.fn();
+  const parentContextMenu = vi.fn();
+  const longPath = "D:\\very\\long\\unbroken\\file-path\\with\\nested\\segments\\component.tsx";
+  act(() => {
+    root.render(
+      <TooltipHost>
+        <TooltipProvider delayDuration={0}>
+          <div onContextMenu={parentContextMenu}>
+            <TooltipAnchor content={longPath} interactive>
+              <button onClick={parentClick}>路径</button>
+            </TooltipAnchor>
+          </div>
+        </TooltipProvider>
+      </TooltipHost>,
+    );
+  });
+  const button = mount.querySelector("button")!;
+  vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 40, 30));
+  await hover(button);
+  const popup = document.querySelector<HTMLElement>("[role=tooltip]")!;
+  expect(popup.className).toContain("select-text");
+  expect(popup.className).toContain("cursor-text");
+  expect(popup.className).toContain("[overflow-wrap:anywhere]");
+  vi.spyOn(popup, "getBoundingClientRect").mockReturnValue(new DOMRect(60, 60, 180, 30));
+
+  pointer(popup, "pointerdown", null, 120, 75, { button: 0, buttons: 1 });
+  pointer(popup, "pointerout", document.body, 300, 200, { buttons: 1 });
+  pointer(document.body, "pointermove", null, 300, 200, { buttons: 1 });
+  expect(document.querySelector("[role=tooltip]")).not.toBeNull();
+
+  pointer(document.body, "pointerup", null, 300, 200, { button: 0, buttons: 0 });
+  expect(document.querySelector("[role=tooltip]")).not.toBeNull();
+
+  pointer(popup, "click", null, 120, 75);
+  pointer(popup, "dblclick", null, 120, 75);
+  pointer(popup, "contextmenu", null, 120, 75);
+  expect(parentClick).not.toHaveBeenCalled();
+  expect(parentContextMenu).not.toHaveBeenCalled();
+
+  pointer(document.body, "pointermove", null, 300, 200, { buttons: 0 });
+  expect(document.querySelector("[role=tooltip]")).toBeNull();
+});
+
+it("does not open a tooltip when content is empty, while still supporting lazy onOpenChange content", async () => {
+  act(() => {
+    root.render(
+      <TooltipHost>
+        <TooltipProvider delayDuration={0}>
+          <TooltipAnchor content="   " interactive>
+            <button>空提示</button>
+          </TooltipAnchor>
+        </TooltipProvider>
+      </TooltipHost>,
+    );
+  });
+  const button = mount.querySelector("button")!;
+  await hover(button);
+  expect(document.querySelector("[role=tooltip]")).toBeNull();
+  act(() => button.focus());
+  expect(document.querySelector("[role=tooltip]")).toBeNull();
+
+  function LazyTooltip(): ReactElement {
+    const [opened, setOpened] = useState(false);
+    return (
+      <TooltipHost>
+        <TooltipProvider delayDuration={0}>
+          <TooltipAnchor content={opened ? "延迟加载的提示" : null} onOpenChange={setOpened}>
+            <button>懒加载</button>
+          </TooltipAnchor>
+        </TooltipProvider>
+      </TooltipHost>
+    );
+  }
+  act(() => root.render(<LazyTooltip />));
+  const lazyButton = mount.querySelector("button")!;
+  await hover(lazyButton);
+  expect(document.querySelector("[role=tooltip]")?.textContent).toBe("延迟加载的提示");
 });
 
 it("delays hover opening and cancels pending timers on leave or pointerdown", async () => {

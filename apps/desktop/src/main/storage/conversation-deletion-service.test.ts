@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "./agent-database.js";
 import { ConversationAttachmentStore } from "./conversation-attachment-store.js";
 import {
@@ -12,6 +12,7 @@ import {
   type ConversationDeletionFileStore,
 } from "./conversation-deletion-service.js";
 import { ThreadLog } from "./thread-log.js";
+import { ToolOutputStore } from "./tool-output-store.js";
 
 const databases: AgentDatabase[] = [];
 const temporaryDirectories: string[] = [];
@@ -373,5 +374,42 @@ describe("ConversationDeletionService", () => {
     expect(() => fixture.database.getConversation(expired.id)).toThrow("not found");
     expect(() => fixture.database.getConversation(expiredChild.id)).toThrow("not found");
     expect(fixture.database.getConversation(retained.id).isArchived).toBe(true);
+  });
+
+  it("cleans up spilled tool outputs before removing the conversation directory", async () => {
+    const fixture = await createFixture();
+    const conversation = fixture.database.createConversation(fixture.project.id);
+    fixture.threadLog.append(conversation.id, {
+      payload: { conversation },
+      type: "conversation_created",
+    });
+    const toolOutputs = new ToolOutputStore(fixture.managedRoot);
+    const meta = toolOutputs.saveText({ conversationId: conversation.id, content: "spilled log", key: "cmd-1" });
+    const events: string[] = [];
+    const trackedToolOutputs = {
+      async deleteConversations(ids: readonly string[]) {
+        events.push("toolOutputs");
+        await toolOutputs.deleteConversations(ids);
+      },
+    };
+    const trackedThreadLogs = {
+      async deleteConversations(ids: readonly string[]) {
+        events.push("threadLogs");
+        await fixture.threadLog.deleteConversations(ids);
+      },
+    };
+    const service = new ConversationDeletionService(
+      fixture.database,
+      fixture.attachments,
+      fixture.projects,
+      null,
+      trackedThreadLogs,
+      trackedToolOutputs,
+    );
+
+    await expect(service.requestDeletion(conversation.id)).resolves.toBe("completed");
+    expect(events).toEqual(["toolOutputs", "threadLogs"]);
+    await expect(access(meta.filePath)).rejects.toThrow();
+    await expect(access(path.join(fixture.managedRoot, conversation.id))).rejects.toThrow();
   });
 });

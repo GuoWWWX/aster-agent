@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ManagedBrowserSnapshot } from "@agent/protocol";
-import type { ModelMessageAttachment } from "../model/model-contracts.js";
+import type { ModelMessageAttachment } from "@agent/core";
 
 export function browserScreenshotAttachment(snapshot: ManagedBrowserSnapshot, name: string): Extract<ModelMessageAttachment, { kind: "image" }> {
   const sizeBytes = Math.ceil(snapshot.data.length * 0.75);

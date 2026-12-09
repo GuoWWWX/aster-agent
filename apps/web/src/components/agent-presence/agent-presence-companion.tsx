@@ -1,6 +1,7 @@
 import type { AgentAvatar } from "@agent/protocol";
 import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import { cn } from "../../lib/cn.js";
+import { useFluffyEyeTracking } from "../../features/team/avatar/fluffy-avatar-rig.js";
+import { cn } from "@agent/ui";
 import "./agent-presence-companion.css";
 import { AgentPresenceFigure } from "./agent-presence-figure.js";
 import {
@@ -41,6 +42,7 @@ export function AgentPresenceCompanion({
   const showRadar = phase === "monitoring" || phase === "scheduled";
   const showProactiveDot = showProactiveBadge && ((presence.proactiveCount ?? 0) > 0 || phase === "proactive");
   const showMonitoringBeacon = Boolean(presence.monitoring) || showRadar;
+  useFluffyEyeTracking(rootRef, interactive && active && phase !== "paused");
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLSpanElement>): void => {
     if (!interactive || !active) return;
@@ -77,6 +79,7 @@ export function AgentPresenceCompanion({
       aria-hidden="true"
       className={cn("agent-presence", className)}
       data-agent-presence=""
+      data-avatar-kind={avatar.kind}
       data-presence-animated={animated ? "true" : "false"}
       data-presence-phase={phase}
       data-size={size}

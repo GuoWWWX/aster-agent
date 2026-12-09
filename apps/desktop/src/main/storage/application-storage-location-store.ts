@@ -14,7 +14,7 @@ import { z } from "zod";
 import {
   readJsonConfiguration,
   writeJsonConfiguration,
-} from "../settings/json-configuration-file.js";
+} from "@agent/core";
 
 const storageLocationPreferenceSchema = z.object({
   customPath: z.string().min(1).nullable(),

@@ -18,6 +18,9 @@ describe("IPC handler registrar", () => {
     expect(DESKTOP_IPC_HANDLER_CHANNELS).not.toContain(
       IPC_CHANNELS.workspaceBrowserCloseRequested,
     );
+    expect(DESKTOP_IPC_HANDLER_CHANNELS).not.toContain(
+      IPC_CHANNELS.workspaceBrowserGroupsUpdated,
+    );
   });
 
   it("disposes the same desktop channels that it registers", () => {

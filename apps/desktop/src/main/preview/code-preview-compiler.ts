@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { compileScript, compileStyle, compileTemplate, parse } from "@vue/compiler-sfc";
 import { z } from "zod";
 import { unpackedExecutablePath } from "../tools/bundled-executable-path.js";
-import { ToolArgumentsError } from "../model/tool-arguments.js";
+import { ToolArgumentsError } from "@agent/core";
 import type { CodePreviewLanguage } from "@agent/protocol";
 
 const requirePreview = createRequire(typeof __filename === "string" ? __filename : import.meta.url);

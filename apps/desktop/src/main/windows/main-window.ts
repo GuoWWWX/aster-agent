@@ -4,17 +4,24 @@ import {
   type BrowserWindowConstructorOptions,
   type WebPreferences
 } from "electron";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { APPLICATION_DISPLAY_NAME, type PluginThemeContribution } from "@agent/protocol";
+import {
+  APPLICATION_DISPLAY_NAME,
+  resolveThemeTokensForAppearance,
+  type PluginThemeContribution,
+  type WindowThemeAppearanceInput,
+} from "@agent/protocol";
+import { resolveAppIconPath } from "./app-icon.js";
 import { installTextContextMenu } from "./text-context-menu.js";
 
-const WINDOW_DARK_BACKGROUND_COLOR = "#191a1c";
-const WINDOW_LIGHT_BACKGROUND_COLOR = "#ffffff";
+const WINDOW_DARK_BACKGROUND_COLOR = "#161618";
+const WINDOW_LIGHT_BACKGROUND_COLOR = "#f3f5f9";
 const TITLEBAR_OVERLAY_HEIGHT = 35;
-const TITLEBAR_DARK_SYMBOL_COLOR = "#b4b8c0";
-const TITLEBAR_LIGHT_SYMBOL_COLOR = "#626773";
-const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u;
+const TITLEBAR_DARK_SYMBOL_COLOR = "#a1a1aa";
+const TITLEBAR_LIGHT_SYMBOL_COLOR = "#5a6b85";
+const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u;
 const WINDOW_MIN_HEIGHT = 720;
 const WINDOW_MIN_WIDTH = 960;
 const WINDOW_START_HEIGHT = 1080;
@@ -22,6 +29,7 @@ const WINDOW_START_WIDTH = 1440;
 
 export type MainWindowThemeAppearance = {
   backgroundColor: string;
+  hasWallpaper?: boolean;
   isDark: boolean;
   symbolColor: string;
 };
@@ -41,21 +49,29 @@ export function resolveMainWindowBackgroundColor(isDark: boolean): string {
 }
 
 export function resolveMainWindowAppearance(options: {
+  hasWallpaper?: boolean;
   isDark: boolean;
   theme?: PluginThemeContribution | null | undefined;
 }): MainWindowThemeAppearance {
-  const effectiveIsDark = options.theme?.baseAppearance !== undefined
-    ? options.theme.baseAppearance === "dark"
+  const preferredAppearance = options.isDark ? "dark" : "light";
+  const resolvedTheme =
+    options.theme !== undefined && options.theme !== null
+      ? resolveThemeTokensForAppearance(options.theme, preferredAppearance)
+      : null;
+  const effectiveIsDark = resolvedTheme !== null
+    ? resolvedTheme.appearance === "dark"
     : options.isDark;
   const fallbackBackground = resolveMainWindowBackgroundColor(effectiveIsDark);
-  const fallbackSymbol = effectiveIsDark ? TITLEBAR_DARK_SYMBOL_COLOR : TITLEBAR_LIGHT_SYMBOL_COLOR;
-  const tokens = options.theme?.tokens;
+  const tokens = resolvedTheme?.tokens;
+  const backgroundColor = normalizeHexColor(tokens?.["--app-panel"]) ?? fallbackBackground;
+  const symbolColor = options.hasWallpaper
+    ? normalizeHexColor(tokens?.["--app-foreground"]) ?? (effectiveIsDark ? "#e4e4e7" : "#1e293b")
+    : normalizeHexColor(tokens?.["--app-muted-foreground"]) ?? (effectiveIsDark ? TITLEBAR_DARK_SYMBOL_COLOR : TITLEBAR_LIGHT_SYMBOL_COLOR);
   return {
-    backgroundColor: normalizeHexColor(tokens?.["--app-panel"]) ?? fallbackBackground,
+    backgroundColor,
+    ...(options.hasWallpaper ? { hasWallpaper: true } : {}),
     isDark: effectiveIsDark,
-    symbolColor: normalizeHexColor(tokens?.["--app-muted-foreground"])
-      ?? normalizeHexColor(tokens?.["--app-foreground"])
-      ?? fallbackSymbol,
+    symbolColor,
   };
 }
 
@@ -71,8 +87,9 @@ export function resolveMainWindowTitleBarOverlay(
   symbolColor: string;
 } {
   const resolved = toAppearance(appearance);
+  // CSS paints the entire titlebar, including the reserved native hit area.
   return {
-    color: resolved.backgroundColor,
+    color: "#00000000",
     height: TITLEBAR_OVERLAY_HEIGHT,
     symbolColor: resolved.symbolColor,
   };
@@ -88,6 +105,21 @@ export function applyMainWindowThemeAppearance(
   if (process.platform === "win32" && typeof window.setTitleBarOverlay === "function") {
     window.setTitleBarOverlay(resolveMainWindowTitleBarOverlay(resolved));
   }
+}
+
+export function normalizeMainWindowThemeAppearance(
+  input: WindowThemeAppearanceInput,
+): MainWindowThemeAppearance {
+  const fallback = resolveMainWindowAppearance({
+    hasWallpaper: input.hasWallpaper,
+    isDark: input.isDark,
+  });
+  return {
+    backgroundColor: normalizeHexColor(input.backgroundColor) ?? fallback.backgroundColor,
+    ...(input.hasWallpaper ? { hasWallpaper: true } : {}),
+    isDark: input.isDark,
+    symbolColor: normalizeHexColor(input.symbolColor) ?? fallback.symbolColor,
+  };
 }
 
 /**
@@ -107,10 +139,12 @@ export function getAppUserModelId(): string {
 }
 
 export function createMainWindow(options: {
+  hasWallpaper?: boolean;
   isDark?: boolean;
   theme?: PluginThemeContribution | null;
 } = {}): BrowserWindow {
   const appearance = resolveMainWindowAppearance({
+    ...(options.hasWallpaper === undefined ? {} : { hasWallpaper: options.hasWallpaper }),
     isDark: options.isDark ?? true,
     theme: options.theme,
   });
@@ -125,8 +159,17 @@ export function createMainWindow(options: {
     webSecurity: true
   };
 
-  const iconPath = path.resolve(app.getAppPath(), app.isPackaged ? "renderer" : "../web/public",
-    process.platform === "win32" ? "aster-logo.ico" : "aster-logo.png");
+  const iconPath = resolveAppIconPath()
+    ?? path.resolve(app.getAppPath(), app.isPackaged ? "renderer" : "../web/public",
+      process.platform === "win32" ? "aster-logo.ico" : "aster-logo.png");
+  if (
+    process.platform === "darwin"
+    && !app.isPackaged
+    && typeof app.dock?.setIcon === "function"
+    && existsSync(iconPath)
+  ) {
+    app.dock.setIcon(iconPath);
+  }
   const browserWindowOptions: BrowserWindowConstructorOptions = {
     backgroundColor: appearance.backgroundColor,
     height: WINDOW_START_HEIGHT,
@@ -150,6 +193,15 @@ export function createMainWindow(options: {
   }
 
   const window = new BrowserWindow(browserWindowOptions);
+  if (typeof window.on === "function") {
+    const setBackgroundThrottling = (allowed: boolean): void => {
+      if (!window.isDestroyed()) window.webContents.setBackgroundThrottling?.(allowed);
+    };
+    window.on("minimize", () => setBackgroundThrottling(true));
+    window.on("hide", () => setBackgroundThrottling(true));
+    window.on("restore", () => setBackgroundThrottling(false));
+    window.on("show", () => setBackgroundThrottling(false));
+  }
   if (process.platform === "win32") {
     window.setAppDetails({ appId: getAppUserModelId(), appIconPath: app.isPackaged ? process.execPath : iconPath });
   }

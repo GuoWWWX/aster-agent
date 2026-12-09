@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { LangChainModelAdapter } from "./langchain-model-adapter.js";
-import type { CompleteTurnInput, ModelMessage } from "./model-contracts.js";
+import type { CompleteTurnInput, ModelMessage } from "@agent/core";
+import { ModelRequestError } from "@agent/core";
 
 function message(role: ModelMessage["role"], content: string): ModelMessage {
   return { role, content, attachments: [], toolCallId: null, toolCalls: [] };
@@ -149,5 +150,129 @@ describe("ChatGPT plan integration with the model adapter", () => {
     const secondBody: unknown = JSON.parse(secondRequest);
     const parsed = secondBody as { input: Array<{ type?: string; call_id?: string; output?: string }> };
     expect(parsed.input.find((item) => item.type === "function_call_output")).toMatchObject({ call_id: "call_1", output: "File contents" });
+  });
+
+  it("unwraps a non-retryable ModelRequestError from SDK connection errors during token retrieval", async () => {
+    const request = vi.fn<typeof fetch>();
+    const input: CompleteTurnInput = {
+      configuration: {
+        apiFormat: "openai-responses",
+        apiKey: "chatgpt-plan",
+        baseUrl: "https://api.openai.com/v1",
+        modelId: "example-model",
+        reasoningOptions: [],
+        authentication: {
+          type: "chatgpt-plan",
+          getAccessToken: () => Promise.reject(new ModelRequestError(401, "ChatGPT 账号未连接，请重新授权。", false)),
+        },
+      },
+      messages: [message("user", "Hello")],
+      maxOutputTokens: 128,
+      onTextDelta: () => undefined,
+      reasoning: undefined,
+      signal: AbortSignal.timeout(5_000),
+      tools: [],
+    };
+
+    const caught = await new LangChainModelAdapter("openai-responses", request)
+      .completeTurn(input)
+      .catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(ModelRequestError);
+    expect(caught).toMatchObject({
+      message: "ChatGPT 账号未连接，请重新授权。",
+      retryable: false,
+      status: 401,
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("extracts tool calls and replays statelessly when ChatGPT response.completed returns empty output", async () => {
+    const call = { id: "fc_1", type: "function_call", call_id: "call_1", name: "run_command", arguments: '{"command":"ping"}' };
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(sse([
+        JSON.stringify({ type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "" } }),
+        JSON.stringify({ type: "response.function_call_arguments.delta", item_id: "fc_1", output_index: 0, delta: '{"command":"ping"}' }),
+        JSON.stringify({ type: "response.function_call_arguments.done", item_id: "fc_1", output_index: 0, arguments: '{"command":"ping"}' }),
+        JSON.stringify({ type: "response.output_item.done", output_index: 0, item: call }),
+        JSON.stringify({
+          type: "response.completed",
+          response: { id: "resp_1", model: "example-model", status: "completed", output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } },
+        }),
+      ]))
+      .mockResolvedValueOnce(sse([
+        '{"type":"response.output_text.delta","delta":"Done"}',
+        '{"type":"response.completed","response":{"id":"resp_2","model":"example-model","status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}}',
+      ]));
+    const input: CompleteTurnInput = {
+      configuration: {
+        apiFormat: "openai-responses",
+        apiKey: "chatgpt-plan",
+        baseUrl: "https://api.openai.com/v1",
+        modelId: "example-model",
+        reasoningOptions: [],
+        authentication: { type: "chatgpt-plan", getAccessToken: () => Promise.resolve("oauth-secret") },
+      },
+      messages: [message("user", "Run ping")],
+      maxOutputTokens: 128,
+      onTextDelta: () => undefined,
+      reasoning: undefined,
+      signal: AbortSignal.timeout(5_000),
+      tools: [{ name: "run_command", description: "Run a command", parameters: { type: "object", properties: { command: { type: "string" } } } }],
+    };
+
+    const adapter = new LangChainModelAdapter("openai-responses", request);
+    const first = await adapter.completeTurn(input);
+    expect(first.toolCalls).toEqual([{ name: "run_command", id: "call_1", arguments: '{"command":"ping"}' }]);
+
+    const assistant: ModelMessage = {
+      ...message("assistant", first.content),
+      toolCalls: first.toolCalls,
+      ...(first.providerState === undefined ? {} : { providerState: first.providerState }),
+    };
+    const toolResult = { ...message("tool", "pong"), toolCallId: "call_1" };
+    const second = await adapter.completeTurn({ ...input, messages: [...input.messages, assistant, toolResult] });
+    expect(second.content).toBe("Done");
+
+    const secondRequest = request.mock.calls[1]?.[1]?.body;
+    if (typeof secondRequest !== "string") throw new Error("Expected a JSON request body.");
+    const parsed = JSON.parse(secondRequest) as {
+      input: Array<{ type?: string; id?: string; call_id?: string; name?: string; arguments?: string; output?: string }>;
+    };
+    const replayedCall = parsed.input.find((item) => item.type === "function_call");
+    expect(replayedCall).toEqual({
+      type: "function_call",
+      name: "run_command",
+      arguments: '{"command":"ping"}',
+      call_id: "call_1",
+    });
+    expect(replayedCall).not.toHaveProperty("id");
+    expect(parsed.input.find((item) => item.type === "function_call_output")).toMatchObject({ call_id: "call_1", output: "pong" });
+  });
+
+  it("falls back to streamed tool calls when response.completed has empty output and no output_item.done", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(sse([
+      JSON.stringify({ type: "response.output_item.added", output_index: 0, item: { id: "fc_stream", type: "function_call", call_id: "call_stream", name: "read_file", arguments: "" } }),
+      JSON.stringify({ type: "response.function_call_arguments.delta", item_id: "fc_stream", output_index: 0, delta: '{"path":"README.md"}' }),
+      JSON.stringify({ type: "response.completed", response: { id: "resp_stream", model: "example-model", status: "completed", output: [] } }),
+    ]));
+    const input: CompleteTurnInput = {
+      configuration: {
+        apiFormat: "openai-responses",
+        apiKey: "chatgpt-plan",
+        baseUrl: "https://api.openai.com/v1",
+        modelId: "example-model",
+        reasoningOptions: [],
+        authentication: { type: "chatgpt-plan", getAccessToken: () => Promise.resolve("oauth-secret") },
+      },
+      messages: [message("user", "Read README")],
+      maxOutputTokens: 128,
+      onTextDelta: () => undefined,
+      reasoning: undefined,
+      signal: AbortSignal.timeout(5_000),
+      tools: [{ name: "read_file", description: "Read a file", parameters: { type: "object", properties: { path: { type: "string" } } } }],
+    };
+
+    const result = await new LangChainModelAdapter("openai-responses", request).completeTurn(input);
+    expect(result.toolCalls).toEqual([{ name: "read_file", id: "call_stream", arguments: '{"path":"README.md"}' }]);
   });
 });

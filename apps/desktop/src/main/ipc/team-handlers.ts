@@ -10,13 +10,15 @@ import {
   sendTeamMessageIpcArgumentsSchema,
   setTeamCoordinatorIpcArgumentsSchema,
   setTeamInstanceArchivedIpcArgumentsSchema,
+  teamNavigationSnapshotSchema,
   teamMemberConversationViewSchema,
   teamInstanceListSchema,
   teamInstanceViewSchema,
   deleteTeamInstanceIpcArgumentsSchema,
   voidIpcResponseSchema,
 } from "@agent/protocol";
-import { getTrustedWindow, type IpcHandlerRegistrationContext } from "./ipc-handler-context.js";
+import { publishConversationAttentionEvent } from "../windows/conversation-attention.js";
+import { getTrustedWindow, parseNoArguments, type IpcHandlerRegistrationContext } from "./ipc-handler-context.js";
 import type { MainIpcDependencies } from "./main-ipc-dependencies.js";
 
 export function registerTeamHandlers(
@@ -44,6 +46,12 @@ export function registerTeamHandlers(
       );
     },
   );
+
+  ipcMain.handle(IPC_CHANNELS.teamNavigationList, (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    parseNoArguments(args);
+    return teamNavigationSnapshotSchema.parse(database.listTeamNavigation());
+  });
 
   ipcMain.handle(
     IPC_CHANNELS.teamInstanceList,
@@ -90,7 +98,9 @@ export function registerTeamHandlers(
     (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = setTeamInstanceArchivedIpcArgumentsSchema.parse(args);
-      return teamInstanceViewSchema.parse(teamWorkItems.setInstanceArchived(input));
+      const updated = teamInstanceViewSchema.parse(teamWorkItems.setInstanceArchived(input));
+      publishConversationAttentionEvent();
+      return updated;
     },
   );
 
@@ -100,6 +110,7 @@ export function registerTeamHandlers(
       getTrustedWindow(event, getMainWindow);
       const [input] = deleteTeamInstanceIpcArgumentsSchema.parse(args);
       teamWorkItems.deleteInstance(input.teamInstanceId);
+      publishConversationAttentionEvent();
       return voidIpcResponseSchema.parse(undefined);
     },
   );

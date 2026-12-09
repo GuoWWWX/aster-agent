@@ -12,9 +12,11 @@ import {
   type ConversationToolItem,
 } from "@agent/protocol";
 
-import type { ModelProviderState, ModelToolCall } from "../model/model-contracts.js";
+import type { ModelProviderState, ModelToolCall } from "@agent/core";
 import type { CompleteRunInput, StoredModelMessage } from "./conversation-storage-contracts.js";
+import { LEGACY_INTERRUPTED_TOOL_RESULT, unfinishedToolResult } from "./unfinished-tool-result.js";
 import { asString, parseJson, type DatabaseRow } from "./database-row.js";
+import { prepareThreadLogStatement } from "./database/thread-log-statement-cache.js";
 
 export const RUN_STATUS_TRANSITIONS: Readonly<Record<
   ConversationRunStatus,
@@ -321,13 +323,11 @@ export class ConversationRunEventRepository {
 
   public insertThreadLogTimeline(item: ConversationTimelineItem): void {
     const validated = conversationTimelineItemSchema.parse(item);
-    this.database
-      .prepare(
-        `INSERT OR IGNORE INTO conversation_timeline
+    prepareThreadLogStatement(this.database,
+      `INSERT OR IGNORE INTO conversation_timeline
            (id, conversation_id, run_id, kind, payload_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+    ).run(
         validated.id,
         validated.conversationId,
         validated.runId,
@@ -349,14 +349,12 @@ export class ConversationRunEventRepository {
     toolCallId: string | null;
     toolCalls: ModelToolCall[];
   }): void {
-    this.database
-      .prepare(
-        `INSERT OR IGNORE INTO model_messages
+    prepareThreadLogStatement(this.database,
+      `INSERT OR IGNORE INTO model_messages
            (id, conversation_id, run_id, role, content, tool_calls_json,
             tool_call_id, attachment_ids_json, provider_state_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+    ).run(
         input.eventId,
         input.conversationId,
         input.runId,
@@ -371,8 +369,7 @@ export class ConversationRunEventRepository {
   }
 
   public touchConversation(conversationId: string, timestamp: string): void {
-    this.database
-      .prepare("UPDATE conversations SET updated_at = ? WHERE id = ?")
+    prepareThreadLogStatement(this.database, "UPDATE conversations SET updated_at = ? WHERE id = ?")
       .run(timestamp, conversationId);
   }
 
@@ -508,8 +505,10 @@ export class ConversationRunEventRepository {
   public expirePendingToolApprovalsForRunInTransaction(runId: string): ConversationToolItem[] {
     const rows = this.database.prepare(
       `SELECT payload_json FROM conversation_timeline
-       WHERE kind = 'tool'`,
-    ).all() as DatabaseRow[];
+       WHERE run_id = ? AND kind = 'tool'
+         AND json_extract(payload_json, '$.status') = 'awaiting_approval'
+       ORDER BY sequence`,
+    ).all(runId) as DatabaseRow[];
     const expired = rows.flatMap((row) => {
       const current = conversationToolItemSchema.parse(
         parseJson(asString(row, "payload_json"), "tool"),
@@ -555,18 +554,17 @@ export class ConversationRunEventRepository {
 
   public interruptRunningToolsForTerminalRunsInTransaction(): void {
     const rows = this.database.prepare(
-      `SELECT timeline.payload_json FROM conversation_timeline AS timeline
+      `SELECT timeline.payload_json, runs.status AS run_status FROM conversation_timeline AS timeline
        JOIN runs ON runs.id = timeline.run_id
        WHERE timeline.kind = 'tool'
          AND runs.status IN ('completed', 'failed', 'cancelled')
-         AND json_extract(timeline.payload_json, '$.status') = 'running'`,
-    ).all() as DatabaseRow[];
+         AND (json_extract(timeline.payload_json, '$.status') = 'running'
+           OR (runs.status = 'cancelled' AND json_extract(timeline.payload_json, '$.status') = 'failed'
+             AND json_extract(timeline.payload_json, '$.result') = ?))`,
+    ).all(LEGACY_INTERRUPTED_TOOL_RESULT) as DatabaseRow[];
     for (const row of rows) {
       const current = conversationToolItemSchema.parse(parseJson(asString(row, "payload_json"), "tool"));
-      const tool = conversationToolItemSchema.parse({
-        ...current, status: "failed",
-        result: JSON.stringify({ ok: false, error: "执行已中断：所属运行已结束，未收到完成结果。不会在重启后自动重放。" }),
-      });
+      const tool = conversationToolItemSchema.parse({ ...current, ...unfinishedToolResult(asString(row, "run_status")) });
       this.updateTool(tool);
     }
   }

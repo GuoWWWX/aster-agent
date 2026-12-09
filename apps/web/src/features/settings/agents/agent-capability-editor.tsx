@@ -1,5 +1,5 @@
 import { Boxes, Layers3, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
-import { useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import type { AgentCapabilityScope, AgentProfile, IntegrationConfiguration } from "@agent/protocol";
 
 import {
@@ -10,7 +10,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@agent/ui";
-import type { AgentClient } from "../../../runtime/index.js";
+import type { AgentClient } from "@agent/client";
+import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";
 import { errorMessage } from "../configuration-state.js";
@@ -24,6 +25,7 @@ function useCapabilityDirectory(agentClient: AgentClient, enabled: boolean) {
   const [retryRevision, setRetryRevision] = useState(0);
   const [directory, setDirectory] = useState<{ configuration: IntegrationConfiguration; mcp: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hasLoadError, setHasLoadError] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -34,12 +36,19 @@ function useCapabilityDirectory(agentClient: AgentClient, enabled: boolean) {
       const currentRequest = ++requestId;
       setLoading(true);
       setError(null);
+      setHasLoadError(false);
       void Promise.all([agentClient.getIntegrationConfiguration(), agentClient.getCapabilities()]).then(
         ([configuration, capabilities]) => {
-          if (active && currentRequest === requestId) setDirectory({ configuration, mcp: capabilities.mcp });
+          if (active && currentRequest === requestId) {
+            setHasLoadError(false);
+            setDirectory({ configuration, mcp: capabilities.mcp });
+          }
         },
         (reason: unknown) => {
-          if (active && currentRequest === requestId) setError(errorMessage(reason));
+          if (active && currentRequest === requestId) {
+            setHasLoadError(true);
+            setError(errorMessage(reason));
+          }
         },
       ).finally(() => {
         if (active && currentRequest === requestId) setLoading(false);
@@ -53,7 +62,8 @@ function useCapabilityDirectory(agentClient: AgentClient, enabled: boolean) {
     };
   }, [agentClient, enabled, configurationRevision, retryRevision]);
 
-  return { directory, error, loading, retry: () => setRetryRevision(value => value + 1) };
+  const clearError = useCallback(() => setError(null), []);
+  return { clearError, directory, error, hasLoadError, loading, retry: () => setRetryRevision(value => value + 1) };
 }
 
 export function AgentCapabilityEditor({ agent, agentClient, onUpdate }: {
@@ -62,6 +72,7 @@ export function AgentCapabilityEditor({ agent, agentClient, onUpdate }: {
   onUpdate: (patch: Partial<AgentProfile>) => void;
 }): ReactElement {
   const state = useCapabilityDirectory(agentClient, agent.capabilityScope === "custom");
+  useErrorMessageToast(state.error, state.clearError, "agent-capability");
   const skills: CapabilityItem[] = (state.directory?.configuration.skills ?? []).map(skill => ({
     id: skill.id, name: skill.name, enabled: skill.enabled, description: skill.entryPath,
     detail: `${skill.origin === "system" ? "系统" : SCOPE_LABELS[skill.scope]}${skill.enabled ? "" : " · 已停用"}`,
@@ -95,12 +106,12 @@ export function AgentCapabilityEditor({ agent, agentClient, onUpdate }: {
       ) : (
         <>
           {state.loading ? <p className="m-0 text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]" role="status">正在读取能力目录…</p> : null}
-          {state.error === null ? null : (
-            <div className="flex min-w-0 items-center gap-[5px]">
-              <p className="settings-operation-error min-w-0" role="alert">{state.error}</p>
+          {!state.loading && state.directory === null && state.hasLoadError ? (
+            <div className="flex min-w-0 items-center gap-[5px] text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
+              <span className="min-w-0">无法读取能力目录，请重试</span>
               <IconButton label="重新读取能力目录" size="compact" onClick={state.retry}><RefreshCw aria-hidden="true" size={14} /></IconButton>
             </div>
-          )}
+          ) : null}
           {state.directory === null ? null : (
             <div className="capability-picker-grid">
               <CapabilityGroup icon={Sparkles} items={skills} kind="Skill" label="Skills" selectedIds={agent.skillIds} onToggle={id => toggleId("skillIds", id)} />

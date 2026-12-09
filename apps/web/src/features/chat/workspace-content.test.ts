@@ -8,7 +8,7 @@ import type {
   ConversationToolItem,
   ModelRuntimeStatus,
 } from "@agent/protocol";
-import { formatConversationRunMarkdown } from "./conversation-copy.js";
+import { formatConversationRunMarkdown } from "./timeline/conversation-copy.js";
 
 import {
   createRestoredRunProgresses,

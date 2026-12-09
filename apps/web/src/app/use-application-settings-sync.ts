@@ -1,9 +1,139 @@
 import { useEffect, useRef } from "react";
 import type { ApplicationSettings } from "@agent/protocol";
-import type { AgentClient } from "../runtime/index.js";
+import type { AgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../stores/application-settings-store.js";
 import { useWorkbenchUiStore } from "../stores/workbench-ui-store.js";
+
+const SELF_SAVE_ECHO_GRACE_MS = 1000;
+
+function appearanceSyncKey(
+  appearance: Pick<ApplicationSettings["appearance"], "themeMode" | "themeId" | "wallpaper">,
+): string {
+  return `${appearance.themeMode}|${appearance.themeId ?? ""}|${appearance.wallpaper.kind}`;
+}
+
+type PersistedInputs = {
+  agents: ReturnType<typeof useAgentDirectoryStore.getState>["agents"];
+  teams: ReturnType<typeof useAgentDirectoryStore.getState>["teams"];
+  iconThemeId: ReturnType<typeof useWorkbenchUiStore.getState>["iconThemeId"];
+  mermaidThemes: ReturnType<typeof useWorkbenchUiStore.getState>["mermaidThemes"];
+  uiFontSize: number;
+  chatFontSize: number;
+  codeFontSize: number;
+  filePanelOpen: boolean;
+  filePanelWidth: number;
+  projectNavigatorOpen: boolean;
+  projectNavigatorWidth: number;
+  settingsNavigationWidth: number;
+  themeId: string | null;
+  themeMode: ReturnType<typeof useWorkbenchUiStore.getState>["themeMode"];
+  wallpaper: ReturnType<typeof useWorkbenchUiStore.getState>["wallpaper"];
+  approvalReviewer: ApplicationSettings["general"]["approvalReviewer"];
+  closeBehavior: ApplicationSettings["general"]["closeBehavior"];
+  defaultPermissionMode: ApplicationSettings["general"]["defaultPermissionMode"];
+  defaultMessageDeliveryMode: ApplicationSettings["general"]["defaultMessageDeliveryMode"];
+  language: ApplicationSettings["general"]["language"];
+  localControlEnabled: boolean;
+  sendShortcut: ApplicationSettings["general"]["sendShortcut"];
+  showContextUsage: boolean;
+  soundEffects: ApplicationSettings["general"]["soundEffects"];
+  permissionPolicies: ReturnType<typeof useApplicationSettingsStore.getState>["permissionPolicies"];
+};
+
+function readPersistedInputs(): PersistedInputs {
+  const workbench = useWorkbenchUiStore.getState();
+  const directory = useAgentDirectoryStore.getState();
+  const applicationSettings = useApplicationSettingsStore.getState();
+  return {
+    agents: directory.agents,
+    teams: directory.teams,
+    iconThemeId: workbench.iconThemeId,
+    mermaidThemes: workbench.mermaidThemes,
+    uiFontSize: workbench.uiFontSize,
+    chatFontSize: workbench.chatFontSize,
+    codeFontSize: workbench.codeFontSize,
+    filePanelOpen: workbench.isFilePanelOpen,
+    filePanelWidth: workbench.filePanelWidth,
+    projectNavigatorOpen: workbench.isProjectNavigatorOpen,
+    projectNavigatorWidth: workbench.projectNavigatorWidth,
+    settingsNavigationWidth: workbench.settingsNavigationWidth,
+    themeId: workbench.themeId,
+    themeMode: workbench.themeMode,
+    wallpaper: workbench.wallpaper,
+    approvalReviewer: applicationSettings.approvalReviewer,
+    closeBehavior: applicationSettings.closeBehavior,
+    defaultPermissionMode: applicationSettings.defaultPermissionMode,
+    defaultMessageDeliveryMode: applicationSettings.defaultMessageDeliveryMode,
+    language: applicationSettings.language,
+    localControlEnabled: applicationSettings.localControlEnabled,
+    sendShortcut: applicationSettings.sendShortcut,
+    showContextUsage: applicationSettings.showContextUsage,
+    soundEffects: applicationSettings.soundEffects,
+    permissionPolicies: applicationSettings.permissionPolicies,
+  };
+}
+
+function samePersistedInputs(left: PersistedInputs, right: PersistedInputs): boolean {
+  return (
+    left.agents === right.agents
+    && left.teams === right.teams
+    && left.iconThemeId === right.iconThemeId
+    && left.mermaidThemes === right.mermaidThemes
+    && left.uiFontSize === right.uiFontSize
+    && left.chatFontSize === right.chatFontSize
+    && left.codeFontSize === right.codeFontSize
+    && left.filePanelOpen === right.filePanelOpen
+    && left.filePanelWidth === right.filePanelWidth
+    && left.projectNavigatorOpen === right.projectNavigatorOpen
+    && left.projectNavigatorWidth === right.projectNavigatorWidth
+    && left.settingsNavigationWidth === right.settingsNavigationWidth
+    && left.themeId === right.themeId
+    && left.themeMode === right.themeMode
+    && left.wallpaper.blur === right.wallpaper.blur
+    && left.wallpaper.customWallpaperId === right.wallpaper.customWallpaperId
+    && left.wallpaper.kind === right.wallpaper.kind
+    && left.wallpaper.opacity === right.wallpaper.opacity
+    && left.wallpaper.presetId === right.wallpaper.presetId
+    && left.wallpaper.reduceMotion === right.wallpaper.reduceMotion
+    && left.wallpaper.surfaceOpacity === right.wallpaper.surfaceOpacity
+    && left.approvalReviewer === right.approvalReviewer
+    && left.closeBehavior === right.closeBehavior
+    && left.defaultPermissionMode === right.defaultPermissionMode
+    && left.defaultMessageDeliveryMode === right.defaultMessageDeliveryMode
+    && left.language === right.language
+    && left.localControlEnabled === right.localControlEnabled
+    && left.sendShortcut === right.sendShortcut
+    && left.showContextUsage === right.showContextUsage
+    && left.soundEffects.approvalRequired === right.soundEffects.approvalRequired
+    && left.soundEffects.enabled === right.soundEffects.enabled
+    && left.soundEffects.messageCompleted === right.soundEffects.messageCompleted
+    && left.soundEffects.onlyWhenUnfocused === right.soundEffects.onlyWhenUnfocused
+    && left.soundEffects.theme === right.soundEffects.theme
+    && left.soundEffects.userQuestion === right.soundEffects.userQuestion
+    && left.soundEffects.voiceCallLifecycle === right.soundEffects.voiceCallLifecycle
+    && left.soundEffects.voiceMuteToggle === right.soundEffects.voiceMuteToggle
+    && left.soundEffects.volume === right.soundEffects.volume
+    && left.permissionPolicies === right.permissionPolicies
+  );
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const entries = Object.keys(record)
+      .sort()
+      .flatMap((key) => {
+        const entry = record[key];
+        return entry === undefined ? [] : [`${JSON.stringify(key)}:${canonicalJson(entry)}`];
+      });
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
 
 function applicationSettingsSnapshot(): ApplicationSettings {
   const workbench = useWorkbenchUiStore.getState();
@@ -16,6 +146,7 @@ function applicationSettingsSnapshot(): ApplicationSettings {
       teams: structuredClone(directory.teams),
     },
     appearance: {
+      iconThemeId: workbench.iconThemeId,
       mermaidThemes: structuredClone(workbench.mermaidThemes),
       uiFontSize: workbench.uiFontSize,
       chatFontSize: workbench.chatFontSize,
@@ -27,15 +158,18 @@ function applicationSettingsSnapshot(): ApplicationSettings {
       settingsNavigationWidth: workbench.settingsNavigationWidth,
       themeId: workbench.themeId,
       themeMode: workbench.themeMode,
+      wallpaper: structuredClone(workbench.wallpaper),
     },
     general: {
       approvalReviewer: applicationSettings.approvalReviewer,
       closeBehavior: applicationSettings.closeBehavior,
       defaultPermissionMode: applicationSettings.defaultPermissionMode,
       defaultMessageDeliveryMode: applicationSettings.defaultMessageDeliveryMode,
+      language: applicationSettings.language,
       localControlEnabled: applicationSettings.localControlEnabled,
       sendShortcut: applicationSettings.sendShortcut,
       showContextUsage: applicationSettings.showContextUsage,
+      soundEffects: structuredClone(applicationSettings.soundEffects),
     },
     permissionPolicies: structuredClone(applicationSettings.permissionPolicies),
     version: 1,
@@ -44,10 +178,17 @@ function applicationSettingsSnapshot(): ApplicationSettings {
 
 /** Keeps desktop terminal defaults and debounced application settings in sync with the three stores. */
 export function useApplicationSettingsSync(agentClient: AgentClient): void {
+  const language = useApplicationSettingsStore((state) => state.language);
   const setTerminalConfiguration = useWorkbenchUiStore(
     (state) => state.setTerminalConfiguration,
   );
   const applicationSettingsSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = language;
+    }
+  }, [language]);
 
   useEffect(() => {
     let disposed = false;
@@ -70,8 +211,32 @@ export function useApplicationSettingsSync(agentClient: AgentClient): void {
     let saveTimer: number | undefined;
     let lastSavedSnapshot = "";
     let lastSavedCloseBehavior: ApplicationSettings["general"]["closeBehavior"] | undefined;
+    let lastSavedAppearanceKey: string | undefined;
+    let lastObservedInputs: PersistedInputs | null = null;
     let applyingRemoteSettings = false;
     const unsubscribe: (() => void)[] = [];
+    const inFlightSelfSaves = new Map<string, number>();
+    const cleanupTimers = new Set<number>();
+
+    function trackInFlightSave(canonical: string): () => void {
+      inFlightSelfSaves.set(canonical, (inFlightSelfSaves.get(canonical) ?? 0) + 1);
+      let consumed = false;
+      return () => {
+        if (consumed) return;
+        consumed = true;
+        const remaining = (inFlightSelfSaves.get(canonical) ?? 0) - 1;
+        if (remaining <= 0) inFlightSelfSaves.delete(canonical);
+        else inFlightSelfSaves.set(canonical, remaining);
+      };
+    }
+
+    function consumeSelfSaveEcho(canonical: string): boolean {
+      const count = inFlightSelfSaves.get(canonical) ?? 0;
+      if (count <= 0) return false;
+      if (count === 1) inFlightSelfSaves.delete(canonical);
+      else inFlightSelfSaves.set(canonical, count - 1);
+      return true;
+    }
 
     function hydrateApplicationSettings(settings: ApplicationSettings): void {
       applyingRemoteSettings = true;
@@ -80,36 +245,71 @@ export function useApplicationSettingsSync(agentClient: AgentClient): void {
         useAgentDirectoryStore.getState().hydrate(settings.agentDirectory);
         useApplicationSettingsStore.getState().hydrateGeneralConfiguration(settings.general);
         useApplicationSettingsStore.getState().hydratePermissionPolicies(settings.permissionPolicies);
-        lastSavedSnapshot = JSON.stringify(settings);
+        lastSavedSnapshot = canonicalJson(settings);
         lastSavedCloseBehavior = settings.general.closeBehavior;
+        lastSavedAppearanceKey = appearanceSyncKey(settings.appearance);
+        lastObservedInputs = readPersistedInputs();
       } finally {
         applyingRemoteSettings = false;
       }
     }
 
-    function scheduleSave(): void {
-      if (disposed || !initialized || applyingRemoteSettings) return;
-      const snapshot = applicationSettingsSnapshot();
-      if (JSON.stringify(snapshot) === lastSavedSnapshot) return;
+    function enqueueSaveTimer(delay: number): void {
       if (saveTimer !== undefined) window.clearTimeout(saveTimer);
-      const delay = snapshot.general.closeBehavior === lastSavedCloseBehavior ? 450 : 0;
       saveTimer = window.setTimeout(() => {
         saveTimer = undefined;
         const pendingSnapshot = applicationSettingsSnapshot();
-        const pendingSerialized = JSON.stringify(pendingSnapshot);
+        const pendingSerialized = canonicalJson(pendingSnapshot);
         if (pendingSerialized === lastSavedSnapshot) return;
 
         applicationSettingsSaveQueueRef.current = applicationSettingsSaveQueueRef.current
           .catch(() => undefined)
           .then(async () => {
-            const saved = await agentClient.saveApplicationSettings(pendingSnapshot);
-            lastSavedSnapshot = JSON.stringify(saved);
-            lastSavedCloseBehavior = saved.general.closeBehavior;
-            if (!disposed && JSON.stringify(applicationSettingsSnapshot()) !== lastSavedSnapshot) {
-              scheduleSave();
+            const releaseSelfSave = trackInFlightSave(pendingSerialized);
+            try {
+              const saved = await agentClient.saveApplicationSettings(pendingSnapshot);
+              lastSavedSnapshot = canonicalJson(saved);
+              lastSavedCloseBehavior = saved.general.closeBehavior;
+              lastSavedAppearanceKey = appearanceSyncKey(saved.appearance);
+            } finally {
+              if (disposed) {
+                releaseSelfSave();
+              } else {
+                const expireTimer = window.setTimeout(() => {
+                  cleanupTimers.delete(expireTimer);
+                  releaseSelfSave();
+                }, SELF_SAVE_ECHO_GRACE_MS);
+                cleanupTimers.add(expireTimer);
+              }
+            }
+            if (
+              !disposed
+              && saveTimer === undefined
+              && canonicalJson(applicationSettingsSnapshot()) !== lastSavedSnapshot
+            ) {
+              const nextInputs = readPersistedInputs();
+              const flushImmediately =
+                nextInputs.closeBehavior !== lastSavedCloseBehavior
+                || appearanceSyncKey(nextInputs) !== lastSavedAppearanceKey;
+              enqueueSaveTimer(flushImmediately ? 0 : 450);
             }
           });
       }, delay);
+    }
+
+    function scheduleSave(): void {
+      if (disposed || !initialized || applyingRemoteSettings) return;
+      const currentInputs = readPersistedInputs();
+      if (lastObservedInputs !== null && samePersistedInputs(currentInputs, lastObservedInputs)) {
+        return;
+      }
+      lastObservedInputs = currentInputs;
+      const delay =
+        currentInputs.closeBehavior !== lastSavedCloseBehavior
+        || appearanceSyncKey(currentInputs) !== lastSavedAppearanceKey
+          ? 0
+          : 450;
+      enqueueSaveTimer(delay);
     }
 
     function subscribeToApplicationSettings(): void {
@@ -120,7 +320,15 @@ export function useApplicationSettingsSync(agentClient: AgentClient): void {
 
     unsubscribe.push(
       agentClient.onApplicationSettingsChanged((settings) => {
-        if (!disposed) hydrateApplicationSettings(settings);
+        if (disposed) return;
+        const incomingCanonical = canonicalJson(settings);
+        if (consumeSelfSaveEcho(incomingCanonical)) {
+          lastSavedSnapshot = incomingCanonical;
+          lastSavedCloseBehavior = settings.general.closeBehavior;
+          lastSavedAppearanceKey = appearanceSyncKey(settings.appearance);
+          return;
+        }
+        hydrateApplicationSettings(settings);
       }),
     );
 
@@ -135,8 +343,10 @@ export function useApplicationSettingsSync(agentClient: AgentClient): void {
         if (disposed) return;
         initialized = true;
         const fallback = applicationSettingsSnapshot();
-        lastSavedSnapshot = JSON.stringify(fallback);
+        lastSavedSnapshot = canonicalJson(fallback);
         lastSavedCloseBehavior = fallback.general.closeBehavior;
+        lastSavedAppearanceKey = appearanceSyncKey(fallback.appearance);
+        lastObservedInputs = readPersistedInputs();
         subscribeToApplicationSettings();
       },
     );
@@ -144,6 +354,9 @@ export function useApplicationSettingsSync(agentClient: AgentClient): void {
     return () => {
       disposed = true;
       if (saveTimer !== undefined) window.clearTimeout(saveTimer);
+      for (const timer of cleanupTimers) window.clearTimeout(timer);
+      cleanupTimers.clear();
+      inFlightSelfSaves.clear();
       unsubscribe.forEach((stop) => stop());
     };
   }, [agentClient]);

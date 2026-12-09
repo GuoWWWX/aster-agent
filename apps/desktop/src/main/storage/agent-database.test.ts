@@ -4210,4 +4210,37 @@ describe("AgentDatabase", () => {
     reopened.close();
   });
 
+  it("allows switching the bound Agent on a normal conversation while keeping subagents locked", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "agent-switch-binding-"));
+    temporaryDirectories.push(directory);
+    const database = new AgentDatabase(path.join(directory, "agent.sqlite"));
+    const main = database.createConversation(null);
+    const leadBinding = {
+      id: "team-lead",
+      instructions: "协调任务",
+      isDefault: false,
+      name: "Team Lead",
+      role: "负责人",
+    };
+    const developerBinding = {
+      id: "developer",
+      instructions: "编写代码",
+      isDefault: false,
+      name: "通用开发 Agent",
+      role: "开发",
+    };
+
+    database.bindConversationAgent(main.id, leadBinding);
+    const rebound = database.bindConversationAgent(main.id, developerBinding);
+    expect(rebound.agentId).toBe("developer");
+    expect(database.getConversationAgentBinding(main.id)?.id).toBe("developer");
+
+    const subagent = database.forkConversation(main.id, "subagent");
+    database.bindConversationAgent(subagent.id, leadBinding);
+    expect(() => database.bindConversationAgent(subagent.id, developerBinding)).toThrow(
+      "This conversation is already bound to another Agent.",
+    );
+    database.close();
+  });
+
 });

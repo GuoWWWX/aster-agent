@@ -3,7 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { HtmlPreview } from "@agent/protocol";
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
+import { MockAgentClient } from "@agent/client";
 import { TooltipProvider } from "@agent/ui";
 import { emitWindowResize } from "../layout/live-panel-resize.js";
 import { AgentMarkdown, renderAgentMarkdown } from "../markdown/agent-markdown.js";
@@ -424,5 +424,38 @@ describe("conversation HTML previews", () => {
       emitWindowResize({ phase: "end" });
     });
     expect(post).toHaveBeenCalledWith({ type: "html-preview.resizing", id: result.id, active: false }, "*");
+  });
+
+  it("forces iframe measurement on resize end when container width changed during active window resize", async () => {
+    let callback: ResizeObserverCallback = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(next: ResizeObserverCallback) { callback = next; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    await render(<HtmlPreviewCard source={{ kind: "file", path: "demo.html" }} />);
+    const frame = node.querySelector("iframe")!;
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    const observer: ResizeObserver = { observe() {}, unobserve() {}, disconnect };
+
+    try {
+      document.body.dataset.resizingWindow = "true";
+      act(() => {
+        emitWindowResize({ phase: "start" });
+        callback([{ contentRect: new DOMRect(0, 0, 560, 320), target: frame, borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [] }], observer);
+      });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenLastCalledWith({ type: "html-preview.resizing", id: result.id, active: true }, "*");
+
+      delete document.body.dataset.resizingWindow;
+      act(() => {
+        emitWindowResize({ phase: "end" });
+      });
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(post).toHaveBeenLastCalledWith({ type: "html-preview.resizing", id: result.id, active: false, measure: true }, "*");
+    } finally {
+      delete document.body.dataset.resizingWindow;
+    }
   });
 });

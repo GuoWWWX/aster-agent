@@ -27,8 +27,12 @@ import type {
 } from "@agent/protocol";
 
 import { AgentRuntime } from "../agent/agent-runtime.js";
+import {
+  resolveInheritedConversationModelSelection,
+  sameConversationModelSelection,
+} from "../agent/delegation-model-selection.js";
 import { ModelCredentialStore } from "../model/model-credential-store.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 
@@ -251,8 +255,16 @@ export class TeamWorkItemRuntime {
     const team = directory.teams.find((candidate) => candidate.id === instance.teamId);
     if (team === undefined) throw new Error("The selected Team template is not available.");
     const leadAgent = this.teamAgentBinding(team.leadAgentId, team, directory);
+    const inheritedSelection = instance.sourceConversationId === null
+      ? null
+      : resolveInheritedConversationModelSelection(
+          this.database,
+          instance.sourceConversationId,
+          this.credentials.getPreferredSelection?.() ?? null,
+        );
     const created = this.conversationLifecycle.createConversation(instance.projectId, {
       agent: leadAgent,
+      ...(inheritedSelection === null ? {} : { modelSelection: inheritedSelection }),
       ...(instance.sourceConversationId === null
         ? {}
         : { parentConversationId: instance.sourceConversationId }),
@@ -498,22 +510,20 @@ export class TeamWorkItemRuntime {
   }
 
   /**
-   * Delivers a user's in-flight instruction to a Team member without creating
-   * a standalone Run. The message is consumed as `steer` at the current Run's
-   * next safe model/tool boundary and always retains the WorkItem policy.
+   * Delivers a user's instruction to a Team execution tree Conversation while
+   * preserving the WorkItem policy: steers an active Run in place, starts a
+   * continuation/rework Run on an idle Team Lead Conversation, and rejects
+   * direct messages to idle delegated members.
    */
   public sendExecutionGuidance(
     input: SendConversationMessageInput,
     emit: RunEventEmitter,
   ) {
-    const workItem = this.database.getRunningTeamWorkItemByExecutionTreeConversation(
+    const runningWorkItem = this.database.getRunningTeamWorkItemByExecutionTreeConversation(
       input.conversationId,
     );
     const conversation = this.database.getConversation(input.conversationId);
-    if (workItem === null || conversation.activeRunId === null) {
-      throw new Error("This Team member is not currently running. Use the WorkItem review controls to request rework.");
-    }
-    return this.agentRuntime.sendMessage({
+    const buildGuidanceInput = (workItem: TeamWorkItemView): SendConversationMessageInput => ({
       ...(input.attachmentIds === undefined ? {} : { attachmentIds: input.attachmentIds }),
       content: input.content,
       conversationId: input.conversationId,
@@ -530,9 +540,60 @@ export class TeamWorkItemRuntime {
       ...(workItem.modelSelection.reasoning === null
         ? {}
         : { reasoning: workItem.modelSelection.reasoning }),
-    }, emit, {
-      allowManagedTeamWorkItemExecution: true,
     });
+
+    if (runningWorkItem !== null && conversation.activeRunId !== null) {
+      return this.agentRuntime.sendMessage(buildGuidanceInput(runningWorkItem), emit, {
+        allowManagedTeamWorkItemExecution: true,
+      });
+    }
+
+    const candidateWorkItem = runningWorkItem
+      ?? this.database.getLatestTeamWorkItemByExecutionConversation(input.conversationId);
+    if (
+      candidateWorkItem !== null
+      && candidateWorkItem.executionConversationId === conversation.id
+    ) {
+      if (
+        candidateWorkItem.status === "running"
+        || candidateWorkItem.status === "waiting_user"
+        || candidateWorkItem.status === "completed"
+      ) {
+        return this.agentRuntime.sendMessage(
+          buildGuidanceInput(candidateWorkItem),
+          (event) => {
+            if (
+              event.type === "run.finished"
+              && event.conversationId === candidateWorkItem.executionConversationId
+            ) {
+              this.finishRun(candidateWorkItem.id, event, emit);
+            }
+            emit(event);
+          },
+          {
+            allowManagedTeamWorkItemExecution: true,
+            titleOverride: conversation.title,
+            beforeRunScheduled: (accepted) => {
+              if (candidateWorkItem.status === "running") {
+                this.database.startTeamWorkItemGuidance(candidateWorkItem.id, accepted.runId);
+              } else {
+                this.database.startTeamWorkItemRework(
+                  candidateWorkItem.id,
+                  accepted.runId,
+                  input.content,
+                );
+              }
+            },
+          },
+        );
+      }
+      if (candidateWorkItem.status === "queued" || candidateWorkItem.status === "planned") {
+        throw new Error("当前团队任务正在排队等待启动，请稍候。");
+      }
+      throw new Error("当前团队任务已中止或阻塞，请在主对话重新发起，或在任务看板中重新发布。");
+    }
+
+    throw new Error("该团队成员当前未在运行，如需补充要求或继续推进，请向 Team Lead 或主对话发送消息。");
   }
 
   public deliverQuestionAnswer(input: SendConversationMessageInput, questionId: string, emit: RunEventEmitter): void {
@@ -637,6 +698,23 @@ export class TeamWorkItemRuntime {
       const executionTitle = `${agent.name} · ${workItem.instanceName ?? team.name}`.slice(0, 200);
       this.renameConversation(conversation.id, executionTitle);
       conversation = this.database.getConversation(conversation.id);
+    } else {
+      const previousLeadSelection = conversation.modelSelection;
+      if (!sameConversationModelSelection(previousLeadSelection, workItem.modelSelection)) {
+        conversation = this.setConversationModelSelection(
+          conversation.id,
+          workItem.modelSelection,
+        );
+      }
+      for (const member of this.database.listTeamMemberConversations(conversation.id)) {
+        if (member.isArchived) continue;
+        if (
+          member.modelSelection === null
+          || sameConversationModelSelection(member.modelSelection, previousLeadSelection)
+        ) {
+          this.setConversationModelSelection(member.id, workItem.modelSelection);
+        }
+      }
     }
     this.ensureTeamMemberConversations(workItem, team, directory, conversation);
     this.database.reserveTeamWorkItemExecution(workItem.id, conversation.id);
@@ -779,14 +857,22 @@ export class TeamWorkItemRuntime {
     const resultSummary = event.status === "completed" && workItem.executionConversationId !== null
       ? this.lastAssistantResult(workItem.executionConversationId)
       : null;
-    this.database.finishTeamWorkItemRun({
-      conversationId: event.conversationId,
-      error: event.error,
-      resultSummary,
-      runId: event.runId,
-      status: event.status,
-      workItemId,
+    const finished = this.database.finishTeamWorkItemRun({
+      conversationId: event.conversationId, error: event.error, resultSummary,
+      runId: event.runId, status: event.status, workItemId,
     });
+    if (workItem.status === "running"
+      && (finished.status === "waiting_user" || finished.status === "failed")
+      && finished.sourceConversationId !== null && finished.executionConversationId !== null
+      && typeof this.agentRuntime.deliverTeamWorkItemResult === "function") {
+      this.agentRuntime.deliverTeamWorkItemResult({
+        error: event.error, executionConversationId: finished.executionConversationId,
+        resultSummary: finished.resultSummary, runId: event.runId,
+        sourceConversationId: finished.sourceConversationId,
+        status: finished.status === "waiting_user" ? "completed" : "failed",
+        title: finished.title, workItemId: finished.id,
+      }, emit);
+    }
     void this.schedule(workItem.teamId, emit);
   }
 
@@ -811,7 +897,7 @@ export class TeamWorkItemRuntime {
       criteria,
       "",
       "执行要求：",
-      "1. 先检查当前项目事实；存在多个可观察步骤时创建并持续更新任务清单。",
+      "1. 先检查当前项目事实；存在多个可观察步骤时创建并持续更新待办清单。",
       "2. 在第一次委派前调用 list_agent_conversations 获取成员 Conversation ID，并用 set_team_collaboration_plan 发布本工作项的完整有向通信计划；至少包含 Team Lead 到执行成员及成员返回 Team Lead 的路线。计划是软约束，发布失败时说明原因并继续合法协作，不能因此阻塞任务。",
       "3. 每个工作项都必须至少通过 send_agent_message 委派一位持久团队成员，并使用 expectReply=true 等待专业结果；不能由 Team Lead 独自完成。后续路线变化时，用 set_team_collaboration_plan 发布完整的新修订。",
       "4. 简单任务走短路径：只选择一位最匹配的专业成员处理，Team Lead 验收后汇总，不强制跑完整团队流程。",
@@ -857,7 +943,7 @@ export class TeamWorkItemRuntime {
       "修改后的完整需求：",
       workItem.requirement,
       "",
-      "请以这份最新内容为准，停止尚未开始且与新需求冲突的步骤；已经发生的副作用不得假装回滚。重新核对当前进度、任务清单和成员分工，然后继续执行。",
+      "请以这份最新内容为准，停止尚未开始且与新需求冲突的步骤；已经发生的副作用不得假装回滚。重新核对当前进度、待办清单和成员分工，然后继续执行。",
     ].join("\n");
   }
 
@@ -877,6 +963,21 @@ export class TeamWorkItemRuntime {
   ): ConversationSummary {
     return this.conversationLifecycle.setConversationArchived?.(conversationId, archived)
       ?? this.database.setConversationArchived(conversationId, archived);
+  }
+
+  private setConversationModelSelection(
+    conversationId: string,
+    modelSelection: ConversationModelSelection,
+  ): ConversationSummary {
+    return this.conversationLifecycle.setConversationModelSelection?.(
+      conversationId,
+      modelSelection,
+      { allowManagedTeamOverride: true },
+    ) ?? this.database.setConversationModelSelection(
+      conversationId,
+      modelSelection,
+      { allowManagedTeamOverride: true },
+    );
   }
 
   private createWorkItemBoundary(workItem: TeamWorkItemView): string[] {

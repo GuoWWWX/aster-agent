@@ -5,17 +5,17 @@ import type { ConversationToolItem } from "@agent/protocol";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import {
   ExtensionRegistryProvider,
   WorkbenchExtensionRegistry,
   type WorkbenchExtension,
 } from "../../shared/extensions/index.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { ToolTimelineItem } from "../chat/conversation-tool-timeline-item.js";
-import { useProjectTree } from "../projects/use-project-tree.js";
+import { ToolTimelineItem } from "../chat/tools/conversation-tool-timeline-item.js";
+import { useProjectTree } from "../projects/tree/use-project-tree.js";
 import { RightSidebarWorkspace } from "./right-sidebar-workspace.js";
-import { FilePreview } from "./sidebar-project-file-preview.js";
+import { FilePreview } from "./sidebar/sidebar-project-file-preview.js";
 
 let root: Root | null = null;
 

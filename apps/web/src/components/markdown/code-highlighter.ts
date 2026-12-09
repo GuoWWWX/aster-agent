@@ -1,3 +1,4 @@
+import { escapeHtml } from "@agent/markdown";
 import hljs from "highlight.js/lib/common";
 import powershell from "highlight.js/lib/languages/powershell";
 import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
@@ -80,13 +81,4 @@ export function languageFromPath(path: string): string {
   if (name.toLowerCase() === "dockerfile") return "dockerfile";
   const extensionIndex = name.lastIndexOf(".");
   return extensionIndex === -1 ? "text" : name.slice(extensionIndex + 1);
-}
-
-function escapeHtml(source: string): string {
-  return source
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
 }

@@ -1,0 +1,208 @@
+.right-sidebar-workspace__tab-group {
+  --tab-group-accent: #1a73e8;
+  --tab-group-surface: rgba(26, 115, 232, 0.14);
+  --tab-group-fg: #174ea6;
+  display: inline-flex;
+  height: calc(var(--app-workspace-header-height) - 4px);
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  padding: 0 3px;
+  border-radius: calc(var(--app-radius) + 2px);
+  box-shadow: inset 0 -2px 0 0 var(--tab-group-accent);
+  background: rgba(148, 163, 184, 0.05);
+}
+
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group {
+  --tab-group-surface: rgba(138, 180, 248, 0.2);
+  --tab-group-fg: #aecbfa;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.right-sidebar-workspace__tab-group[data-collapsed="true"] {
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="grey"] {
+  --tab-group-accent: #5f6368;
+  --tab-group-surface: rgba(95, 99, 104, 0.16);
+  --tab-group-fg: #3c4043;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="grey"] {
+  --tab-group-accent: #9aa0a6;
+  --tab-group-surface: rgba(154, 160, 166, 0.22);
+  --tab-group-fg: #dadce0;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="blue"] {
+  --tab-group-accent: #1a73e8;
+  --tab-group-surface: rgba(26, 115, 232, 0.14);
+  --tab-group-fg: #174ea6;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="blue"] {
+  --tab-group-accent: #8ab4f8;
+  --tab-group-surface: rgba(138, 180, 248, 0.22);
+  --tab-group-fg: #d2e3fc;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="red"] {
+  --tab-group-accent: #d93025;
+  --tab-group-surface: rgba(217, 48, 37, 0.14);
+  --tab-group-fg: #a50e0e;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="red"] {
+  --tab-group-accent: #f28b82;
+  --tab-group-surface: rgba(242, 139, 130, 0.22);
+  --tab-group-fg: #fad2cf;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="yellow"] {
+  --tab-group-accent: #d97706;
+  --tab-group-surface: rgba(245, 158, 11, 0.18);
+  --tab-group-fg: #92400e;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="yellow"] {
+  --tab-group-accent: #fdd663;
+  --tab-group-surface: rgba(253, 214, 99, 0.22);
+  --tab-group-fg: #fef0c3;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="green"] {
+  --tab-group-accent: #1e8e3e;
+  --tab-group-surface: rgba(30, 142, 62, 0.14);
+  --tab-group-fg: #0d652d;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="green"] {
+  --tab-group-accent: #81c995;
+  --tab-group-surface: rgba(129, 201, 149, 0.22);
+  --tab-group-fg: #ceead6;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="pink"] {
+  --tab-group-accent: #d01884;
+  --tab-group-surface: rgba(208, 24, 132, 0.14);
+  --tab-group-fg: #9c166b;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="pink"] {
+  --tab-group-accent: #ff8bcb;
+  --tab-group-surface: rgba(255, 139, 203, 0.22);
+  --tab-group-fg: #fdcfe8;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="purple"] {
+  --tab-group-accent: #9334e6;
+  --tab-group-surface: rgba(147, 52, 230, 0.14);
+  --tab-group-fg: #681da8;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="purple"] {
+  --tab-group-accent: #c58af9;
+  --tab-group-surface: rgba(197, 138, 249, 0.22);
+  --tab-group-fg: #e9d2fd;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="cyan"] {
+  --tab-group-accent: #007b83;
+  --tab-group-surface: rgba(0, 123, 131, 0.14);
+  --tab-group-fg: #004d54;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="cyan"] {
+  --tab-group-accent: #78d9ec;
+  --tab-group-surface: rgba(120, 217, 236, 0.22);
+  --tab-group-fg: #cbf0f8;
+}
+
+.right-sidebar-workspace__tab-group[data-group-color="orange"] {
+  --tab-group-accent: #e8710a;
+  --tab-group-surface: rgba(232, 113, 10, 0.15);
+  --tab-group-fg: #b04b00;
+}
+:root[data-theme="dark"] .right-sidebar-workspace__tab-group[data-group-color="orange"] {
+  --tab-group-accent: #fcad70;
+  --tab-group-surface: rgba(252, 173, 112, 0.22);
+  --tab-group-fg: #fedfc8;
+}
+
+.right-sidebar-workspace__tab-group-header {
+  display: inline-flex;
+  height: calc(var(--app-workspace-header-height) - 8px);
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 6px;
+  border-radius: calc(var(--app-radius) + 1px);
+  background: var(--tab-group-surface);
+  color: var(--tab-group-fg);
+}
+
+.right-sidebar-workspace__tab-group[data-collapsed="true"][data-has-active="true"]
+  .right-sidebar-workspace__tab-group-header {
+  box-shadow: 0 0 0 1px var(--tab-group-accent);
+}
+
+.right-sidebar-workspace__tab-group-pill {
+  display: inline-flex;
+  height: 100%;
+  max-width: 120px;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 2px;
+  font-size: var(--app-font-size-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.right-sidebar-workspace__tab-group-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--tab-group-accent);
+}
+
+.right-sidebar-workspace__tab-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.right-sidebar-workspace__tab-group-count {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--tab-group-accent);
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.right-sidebar-workspace__tab-group-close {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--app-radius);
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.right-sidebar-workspace__tab-group-close:hover {
+  opacity: 1;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.right-sidebar-workspace__tab-group-pill:focus-visible,
+.right-sidebar-workspace__tab-group-close:focus-visible {
+  outline: 2px solid var(--app-focus-ring);
+  outline-offset: -1px;
+}

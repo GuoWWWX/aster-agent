@@ -14,14 +14,16 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Search, X } from "lucide
 import { createElement, forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { isSupportedImagePath } from "../../lib/image-files.js";
-import { parseYamlFrontmatter } from "../../lib/markdown-frontmatter.js";
-import { cn } from "../../lib/cn.js";
+import { parseYamlFrontmatter } from "@agent/markdown";
+import { cn } from "@agent/ui";
 import { frontmatterBlockExtension, getTableDisplayContext, livePreviewPlugin, markdownImageBlockExtension, markdownMathBlockExtension, mermaidBlockExtension, renderFrontmatterEffect, resetCalloutCollapsedEffect, tableBlockExtension, tableSyntaxRefreshPlugin, type TableDisplayContext } from "./cm/live-preview.js";
 import { documentTitleExtension } from "./cm/document-title.js";
 import { markdownFormattingKeymap, markdownIndentUnit } from "./cm/formatting-keymap.js";
 import { markdownLinkInteractionExtension } from "./cm/link-interactions.js";
 import { livePreviewMarkdownLanguage } from "./cm/markdown-language.js";
-import { revealHighlightExtension } from "./cm/reveal-highlight.js";
+import { revealHighlightExtension, setRevealHighlightEffect } from "./cm/reveal-highlight.js";
+import { resolveDocumentReference } from "@agent/markdown";
+import type { SidebarFileRevealRequest } from "../../features/workspace/sidebar/sidebar-workspace-types.js";
 import { resetTableDisplaySettingsEffect, setTableWidthModeEffect, tableContextChangeEvent, type TableWidthMode } from "./cm/table-display-settings.js";
 import { tableBlockPasteExtension } from "./cm/table-block-paste.js";
 import { markdownEditorTheme } from "./markdown-editor-theme.js";
@@ -33,6 +35,7 @@ export type { TableWidthMode } from "./cm/table-display-settings.js";
 export type LiveMarkdownEditorProps = {
   /** 受控换文件的判据：只有它变了才做全量替换，内容变化不触发（否则每次自己的输入都会把光标打回去）。 */
   documentKey: string;
+  revealRequest?: SidebarFileRevealRequest | null | undefined;
   /** 外部重新加载同一标签时递增；不会因用户自己的输入或保存成功而变化。 */
   contentRevision?: number;
   initialContent: string;
@@ -271,7 +274,7 @@ function initialEditorSelection(content: string) {
 }
 
 export const LiveMarkdownEditor = forwardRef<LiveMarkdownEditorHandle, LiveMarkdownEditorProps>(function LiveMarkdownEditor(
-  { documentKey, contentRevision = 0, initialContent, documentTitle, onDocumentTitleChange, markdownSourcePath, readOnly = false, isDark, placeholder, onDocChanged, onDirty, onRequestSave, onImportImage, onOpenLink, openLinksOnClick = false, tableDefaultWidthMode = "content", onTableContextChange, className },
+  { documentKey, revealRequest = null, contentRevision = 0, initialContent, documentTitle, onDocumentTitleChange, markdownSourcePath, readOnly = false, isDark, placeholder, onDocChanged, onDirty, onRequestSave, onImportImage, onOpenLink, openLinksOnClick = false, tableDefaultWidthMode = "content", onTableContextChange, className },
   ref,
 ) {
   const mermaidThemes = useWorkbenchUiStore(state => state.mermaidThemes);
@@ -316,6 +319,8 @@ export const LiveMarkdownEditor = forwardRef<LiveMarkdownEditorHandle, LiveMarkd
   const debounceRef = useRef<number | null>(null);
   // 首个 documentKey/contentRevision 已经由 initialContent 建进 state，不能在 mount 后再替换一次。
   const lastDocumentKeyRef = useRef(documentKey);
+  const lastAppliedRevealIdRef = useRef<number | null>(null);
+  const revealTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const lastContentRevisionRef = useRef(contentRevision);
   // 初始内容同理只在创建时读一次，之后的 props 变化不该反向覆盖用户正在编辑的内容。
   const initialContentRef = useRef(initialContent);
@@ -687,6 +692,48 @@ export const LiveMarkdownEditor = forwardRef<LiveMarkdownEditorHandle, LiveMarkd
     });
     reportTableContext(null);
   }, [contentRevision, documentKey]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || revealRequest === null || lastAppliedRevealIdRef.current === revealRequest.requestId) {
+      return;
+    }
+    const { reveal } = revealRequest;
+    const target = reveal.fragment
+      ?? (reveal.startLine !== undefined
+        ? `#L${reveal.startLine}${reveal.endLine !== undefined && reveal.endLine > reveal.startLine ? `-L${reveal.endLine}` : ""}`
+        : "");
+    lastAppliedRevealIdRef.current = revealRequest.requestId;
+    if (!target) return;
+
+    const range = resolveDocumentReference(view.state.doc.toString(), target);
+    if (range === undefined) return;
+
+    const clampedLine = Math.min(Math.max(1, range.startLine), view.state.doc.lines);
+    const fallbackLine = view.state.doc.line(clampedLine);
+    const from = range.to > range.from ? range.from : fallbackLine.from;
+    const to = range.to > range.from ? range.to : fallbackLine.to;
+
+    view.dispatch({
+      selection: { anchor: from },
+      effects: [
+        EditorView.scrollIntoView(from, { y: "center" }),
+        ...(to > from ? [setRevealHighlightEffect.of({ from, to })] : []),
+      ],
+    });
+    if (revealTimerRef.current !== null) globalThis.clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = globalThis.setTimeout(() => {
+      revealTimerRef.current = null;
+      viewRef.current?.dispatch({ effects: setRevealHighlightEffect.of(null) });
+    }, 2400);
+  }, [revealRequest, contentRevision, documentKey]);
+
+  useEffect(() => () => {
+    if (revealTimerRef.current !== null) {
+      globalThis.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+  }, []);
 
   return <div ref={hostRef} className={cn("mk-cm-host min-h-0 flex-1 overflow-hidden", className)} />;
 });

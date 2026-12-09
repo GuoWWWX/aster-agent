@@ -106,6 +106,42 @@ if($overlays.Count -ne 0){throw 'corners retained after stop'}
 `);
     expect(result.stderr).toBe(""); expect(result.stdout).toContain("native session verified");
   }, 30_000);
+  it.runIf(process.platform === "win32")("preserves layered overlay handles across spurious DisplayChanged events and renders hint text updates cleanly", async () => {
+    const result = await nativeSession(`
+$assembly=[AsterComputer].Assembly
+$flags=[Reflection.BindingFlags]'NonPublic,Instance'
+$session=[AsterControlSession]::Start()
+try {
+  $overlaysField=$session.GetType().GetField('overlays',$flags)
+  $initialHandles=@($overlaysField.GetValue($session) | ForEach-Object { $_.Handle })
+  $session.SetVirtualDisplayBounds(0,0,0,0)
+  $afterHandles=@($overlaysField.GetValue($session) | ForEach-Object { $_.Handle })
+  if($initialHandles.Count -ne $afterHandles.Count){throw 'overlay count changed'}
+  for($i=0;$i -lt $initialHandles.Count;$i++){
+    if($initialHandles[$i] -ne $afterHandles[$i]){throw 'spurious RebuildOverlays recreated overlay window'}
+  }
+  [Console]::Out.WriteLine('no-flicker handles verified')
+} finally {$session.Dispose()}
+$hint=[Activator]::CreateInstance($assembly.GetType('AsterControlHint'),[object[]]@([Drawing.Rectangle]::new(-20000,-20000,1200,800)))
+try {
+  $hint.Show();[Windows.Forms.Application]::DoEvents()
+  $beforeWidth=$hint.Width
+  $hint.SetText('已切换到更长的一段控制提示文本用于验证原子尺寸更新')
+  if($hint.Width -le $beforeWidth){throw 'hint width did not grow after SetText'}
+  $bmp=[Drawing.Bitmap]::new($hint.Width,$hint.Height)
+  try {
+    $hint.DrawToBitmap($bmp,[Drawing.Rectangle]::new(0,0,$bmp.Width,$bmp.Height))
+    $blue=0
+    for($y=0;$y -lt $bmp.Height;$y++){for($x=0;$x -lt $bmp.Width;$x++){$p=$bmp.GetPixel($x,$y);if($p.B -gt 180 -and $p.R -lt 130){$blue++}}}
+    if($blue -lt ($bmp.Width*$bmp.Height/2)){throw 'missing blue layered hint background after SetText'}
+  } finally {$bmp.Dispose()}
+  [Console]::Out.WriteLine('no-flicker hint verified')
+} finally {$hint.Dispose()}
+`);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("no-flicker handles verified");
+    expect(result.stdout).toContain("no-flicker hint verified");
+  }, 20_000);
   it.runIf(process.platform === "win32")("keeps the target-window image unchanged while control indicators are visible", async () => {
     const result = await nativeSession(`
 Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition 'public sealed class AsterTestSurface : System.Windows.Forms.Form { protected override bool ShowWithoutActivation {get{return true;}} }'
@@ -148,6 +184,57 @@ try {
 } finally {[Runtime.InteropServices.Marshal]::FreeHGlobal($event);$session.Dispose()}
 `);
     expect(result.stderr).toBe(""); expect(result.stdout).toContain("session ready");
+  }, 30_000);
+  it.runIf(process.platform === "win32")("clears active annotations on first Escape without exiting, then exits on the second Escape", async () => {
+    const result = await nativeSession(`
+$session=[AsterControlSession]::Start()
+$ms=[IO.MemoryStream]::new()
+$sw=[IO.StreamWriter]::new($ms,[Text.UTF8Encoding]::new($false));$sw.AutoFlush=$true
+[AsterComputer]::BindNotificationWriter($session,$sw)
+$event=[Runtime.InteropServices.Marshal]::AllocHGlobal(32)
+$fields=[Reflection.BindingFlags]'NonPublic,Instance'
+try {
+  [Runtime.InteropServices.Marshal]::WriteInt32($event,0,27)
+  [Runtime.InteropServices.Marshal]::WriteInt32($event,8,0)
+  $session.SetAnnotationCount(2)
+  $overlays=$session.GetType().GetField('overlays',$fields).GetValue($session)
+  $hints=@($overlays | Where-Object { $_.GetType().Name -eq 'AsterControlHint' })
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  while($deadline.ElapsedMilliseconds -lt 2000) {
+    $text=$hints[0].GetType().GetField('currentText',$fields).GetValue($hints[0])
+    if($text -eq '电脑控制中 · ESC 清除标记'){ break }
+    Start-Sleep -Milliseconds 20
+  }
+  if($hints[0].GetType().GetField('currentText',$fields).GetValue($hints[0]) -ne '电脑控制中 · ESC 清除标记'){ throw 'annotation hint text not updated' }
+  $callback=$session.GetType().GetMethod('OnKeyboard',$fields)
+  # First physical Escape KeyDown clears annotations and keeps session alive
+  $res1=$callback.Invoke($session,@(0,[IntPtr]256,$event))
+  if($res1.ToInt64() -ne 1){ throw 'first escape was not swallowed' }
+  if($session.AnnotationCount -ne 0){ throw 'annotationCount not reset to 0' }
+  # Repeated Escape KeyDown before KeyUp must remain swallowed and keep session alive
+  $resRepeat=$callback.Invoke($session,@(0,[IntPtr]256,$event))
+  if($resRepeat.ToInt64() -ne 1){ throw 'repeat escape was not swallowed' }
+  # Physical Escape KeyUp clears the key-repeat guard
+  $resUp=$callback.Invoke($session,@(0,[IntPtr]257,$event))
+  if($resUp.ToInt64() -ne 1){ throw 'escape keyup was not swallowed' }
+  $deadline.Restart()
+  $notified=$false
+  while($deadline.ElapsedMilliseconds -lt 2000) {
+    $hintText=$hints[0].GetType().GetField('currentText',$fields).GetValue($hints[0])
+    $written=[Text.Encoding]::UTF8.GetString($ms.ToArray())
+    if($hintText -eq '电脑控制中 · ESC 退出' -and $written -match 'annotations_cleared'){ $notified=$true; break }
+    Start-Sleep -Milliseconds 20
+  }
+  if(-not $notified){ throw 'first escape did not restore hint or write event' }
+  [Console]::Out.WriteLine('first escape cleared annotations')
+  [Console]::Out.Flush()
+  # Second physical Escape terminates the helper
+  $callback.Invoke($session,@(0,[IntPtr]256,$event))|Out-Null
+  Start-Sleep -Seconds 5
+  throw 'second escape failed to stop the helper'
+} finally {[Runtime.InteropServices.Marshal]::FreeHGlobal($event);$session.Dispose();$sw.Dispose();$ms.Dispose()}
+`);
+    expect(result.stderr).toBe(""); expect(result.stdout).toContain("first escape cleared annotations");
   }, 30_000);
   it.runIf(process.platform === "win32")("compiles actual Win32/UIAutomation driver and denies unapproved targets", async () => {
     const controller = new WindowsComputerController({ getConfiguration: () => ({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true }) });
@@ -217,7 +304,7 @@ public class TestWindow:Form {
   }, 30_000);
   it.runIf(process.platform === "win32")("has valid PowerShell syntax and a native watchdog outside a PowerShell runspace", async () => {
     // The full script is supplied through stdin to avoid the Windows command-line length limit.
-    const script = `$text=[Console]::In.ReadToEnd();$tokens=$null;$errors=$null;[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)|Out-Null;if($errors.Count){$errors|ForEach-Object Message;exit 1}`;
+    const script = `[Console]::InputEncoding=[Text.Encoding]::UTF8;$text=[Console]::In.ReadToEnd();$tokens=$null;$errors=$null;[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)|Out-Null;if($errors.Count){$errors|ForEach-Object Message;exit 1}`;
     const child = exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 15000 });
     child.child.stdin?.end(source); expect((await child).stderr).toBe("");
   }, 20_000);
@@ -358,10 +445,515 @@ try {
   try {[AsterComputer]::Press($window,80,[uint16[]]@(17));throw 'partial input was accepted'}
   catch {if(-not $_.Exception.ToString().Contains('INPUT_BLOCKED')){throw}}
   if($held.Count -ne 0 -or [AsterComputer]::Packets.Count -ne 6){throw 'partial input was not released'}
-  if([AsterComputer]::Packets[4].Data.Key.Vk -ne 80 -or [AsterComputer]::Packets[5].Data.Key.Vk -ne 17){throw 'wrong partial-input release'}
+    if([AsterComputer]::Packets[4].Data.Key.Vk -ne 80 -or [AsterComputer]::Packets[5].Data.Key.Vk -ne 17){throw 'wrong partial-input release'}
 } finally {$session.Dispose()}
 [Console]::Out.WriteLine('owned inputs released')
 `);
     expect((await child).stdout).toContain("owned inputs released");
+  }, 20_000);
+
+  it("tracks physical mouse activity cleanly while ignoring injected events and respects mouse politeness yield", async () => {
+    const result = await nativeSession(`
+$fields=[Reflection.BindingFlags]'NonPublic,Instance'
+$session=[AsterControlSession]::Start()
+try {
+  if($session.MillisecondsSincePhysicalMouse() -ne [long]::MaxValue){throw 'unexpected initial physical mouse stamp'}
+  $session.WaitForUserMouseIdle(300, 500)
+  $onMouse=$session.GetType().GetMethod('OnMouse',$fields)
+  $ev=[Runtime.InteropServices.Marshal]::AllocHGlobal(32)
+  try {
+    # Injected mouse move (LLMHF_INJECTED = 1) must be ignored
+    [Runtime.InteropServices.Marshal]::WriteInt32($ev,8,0)
+    [Runtime.InteropServices.Marshal]::WriteInt32($ev,12,1)
+    $onMouse.Invoke($session,@(0,[IntPtr]0x200,$ev))|Out-Null
+    if($session.LastPhysicalMouseStamp() -ne 0){throw 'injected mouse move updated physical stamp'}
+    # Matching coordinate-bounded restoration move must not mark physical user input
+    $session.SuppressCursorMoveTo(123, 456, 500)
+    [Runtime.InteropServices.Marshal]::WriteInt32($ev,0,123)
+    [Runtime.InteropServices.Marshal]::WriteInt32($ev,4,456)
+    [Runtime.InteropServices.Marshal]::WriteInt32($ev,12,0)
+    $onMouse.Invoke($session,@(0,[IntPtr]0x200,$ev))|Out-Null
+    if($session.LastPhysicalMouseStamp() -ne 0){throw 'suppressed cursor restoration move updated physical stamp'}
+    # Physical mouse move (Flags = 0) to another point updates stamp and triggers WaitForUserMouseIdle
+    [Runtime.InteropServices.Marshal]::WriteInt32($ev,0,500)
+    [Runtime.InteropServices.Marshal]::WriteInt32($ev,4,500)
+    [Runtime.InteropServices.Marshal]::WriteInt32($ev,12,0)
+    $onMouse.Invoke($session,@(0,[IntPtr]0x200,$ev))|Out-Null
+    if($session.LastPhysicalMouseStamp() -eq 0){throw 'physical mouse move did not update stamp'}
+    $yielded=$false
+    try { $session.WaitForUserMouseIdle(300, 60) } catch { if($_.Exception.ToString().Contains('USER_INPUT_ACTIVE')) { $yielded=$true } else { throw } }
+    if(-not $yielded){throw 'active physical mouse did not trigger USER_INPUT_ACTIVE'}
+  } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($ev) }
+  $aiCursor=$session.GetType().GetField('aiCursor',$fields).GetValue($session)
+  if($null -eq $aiCursor){throw 'missing aiCursor'}
+  $session.ShowAiCursor(-20000,-20000,$true)
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  while(-not $aiCursor.Visible -and $deadline.ElapsedMilliseconds -lt 2000){ Start-Sleep -Milliseconds 20 }
+  if(-not $aiCursor.Visible){throw 'aiCursor did not become visible'}
+  if(-not $aiCursor.CaptureExcluded){throw 'aiCursor is not excluded from capture'}
+  if([AsterComputer]::PathOf($aiCursor.Handle) -ne ''){throw 'aiCursor exposed to AI window list'}
+  $overlays=$session.GetType().GetField('overlays',$fields).GetValue($session)
+  if($overlays.Count -ne ([Windows.Forms.Screen]::AllScreens.Count*5)){throw 'aiCursor polluted overlays list'}
+  if([AsterComputer]::PackageFamilyName('Microsoft.WindowsCalculator_11.2502.2.0_x64__8wekyb3d8bbwe') -ne 'Microsoft.WindowsCalculator_8wekyb3d8bbwe'){throw 'unexpected PackageFamilyName result'}
+  [Console]::Out.WriteLine('mouse politeness and ai cursor verified')
+} finally {$session.Dispose()}
+`);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("mouse politeness and ai cursor verified");
+  }, 30_000);
+
+  it.runIf(process.platform === "win32")("docks an always-visible default AI cursor on start and renders multiple capture-excluded cursors with distinct styles", async () => {
+    const result = await nativeSession(`
+$fields=[Reflection.BindingFlags]'NonPublic,Instance'
+$session=[AsterControlSession]::Start()
+try {
+  $aiCursor=$session.GetType().GetField('aiCursor',$fields).GetValue($session)
+  $cursors=$session.GetType().GetField('aiCursors',$fields).GetValue($session)
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  while($session.VisibleCursorCount -lt 1 -and $deadline.ElapsedMilliseconds -lt 2000){ Start-Sleep -Milliseconds 20 }
+  if(-not $aiCursor.Visible -or -not $aiCursor.IsDocked -or -not $aiCursor.CaptureExcluded){ throw 'default cursor did not dock visibly on start' }
+  if($session.VisibleCursorCount -ne 1){ throw 'unexpected initial visible cursor count' }
+  Start-Sleep -Milliseconds 250
+  if(-not $aiCursor.Visible){ throw 'default cursor auto-hid prematurely' }
+
+  $session.ShowAiCursor('conv:a:primary','emerald_chevron','会话A',-20000,-20000,$true,'点击')
+  $session.ShowAiCursor('conv:b:primary','violet_spark','会话B',-19900,-19900,$true,'输入')
+  $deadline.Restart()
+  while($session.VisibleCursorCount -lt 2 -and $deadline.ElapsedMilliseconds -lt 2000){ Start-Sleep -Milliseconds 20 }
+  if($session.VisibleCursorCount -ne 2){ throw ("expected 2 visible cursors, got " + $session.VisibleCursorCount) }
+  $c1=$cursors['conv:a:primary']; $c2=$cursors['conv:b:primary']
+  if($null -eq $c1 -or $null -eq $c2){ throw 'missing multi-cursor instances' }
+  if($c1.StyleName -eq $c2.StyleName){ throw 'expected distinct cursor styles' }
+  if(-not $c1.CaptureExcluded -or -not $c2.CaptureExcluded){ throw 'multi-cursor instance leaked into capture' }
+
+  $session.RemoveAiCursor('conv:a:primary')
+  $session.RemoveAiCursor('conv:b:primary')
+  $deadline.Restart()
+  while(-not ($aiCursor.Visible -and $aiCursor.IsDocked) -and $deadline.ElapsedMilliseconds -lt 2000){ Start-Sleep -Milliseconds 20 }
+  if(-not ($aiCursor.Visible -and $aiCursor.IsDocked -and $session.VisibleCursorCount -eq 1)){ throw 'default cursor did not re-dock after multi-cursor removal' }
+
+  $f1 = [AsterCursorKeyframe]::new(); $f1.TMs=40; $f1.X=-19800; $f1.Y=-19800; $f1.Drawing=$true; $f1.Pulse=$true; $f1.Label='绘制箭头'; $f1.StrokeColor='rgb(37, 99, 235)'
+  $f2 = [AsterCursorKeyframe]::new(); $f2.TMs=120; $f2.X=-19600; $f2.Y=-19700; $f2.Drawing=$false; $f2.Pulse=$true; $f2.Label='标注完成'; $f2.StrokeColor=$null
+  $session.AnimateAiCursorPath('default','cobalt_classic','Aster AI',[AsterCursorKeyframe[]]@($f1,$f2))
+  $deadline.Restart()
+  while(($aiCursor.IsPathActive -or $aiCursor.CurrentX -ne -19600 -or $aiCursor.CurrentLabel -ne '标注完成') -and $deadline.ElapsedMilliseconds -lt 2000){ Start-Sleep -Milliseconds 20 }
+  if($aiCursor.CurrentX -ne -19600 -or $aiCursor.CurrentY -ne -19700 -or $aiCursor.CurrentLabel -ne '标注完成'){ throw ('unexpected path playback end state: ' + $aiCursor.CurrentX + ',' + $aiCursor.CurrentY + ' ' + $aiCursor.CurrentLabel) }
+  if(-not $aiCursor.CaptureExcluded){ throw 'path playback cursor leaked into capture' }
+
+  $f3 = [AsterCursorKeyframe]::new(); $f3.TMs=200; $f3.X=-19500; $f3.Y=-19600; $f3.Drawing=$true; $f3.Pulse=$false; $f3.Label='绘制圆圈'; $f3.StrokeColor='#10B981'
+  $f4 = [AsterCursorKeyframe]::new(); $f4.TMs=1200; $f4.X=-19300; $f4.Y=-19400; $f4.Drawing=$false; $f4.Pulse=$true; $f4.Label='标注完成'; $f4.StrokeColor=$null
+  $session.SetAnnotationCount(1)
+  $session.AnimateAiCursorPath('default','cobalt_classic','Aster AI',[AsterCursorKeyframe[]]@($f3,$f4))
+  $deadline.Restart()
+  while(-not $aiCursor.IsPathActive -and $deadline.ElapsedMilliseconds -lt 1000){ Start-Sleep -Milliseconds 15 }
+  if(-not $aiCursor.IsPathActive){ throw 'path playback did not become active' }
+  $session.SetAnnotationCount(0)
+  $deadline.Restart()
+  while($aiCursor.IsPathActive -and $deadline.ElapsedMilliseconds -lt 1500){ Start-Sleep -Milliseconds 20 }
+  if($aiCursor.IsPathActive){ throw 'SetAnnotationCount(0) did not cancel active annotation path' }
+
+  [Console]::Out.WriteLine('always-visible multi-cursor verified')
+} finally {$session.Dispose()}
+`);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("always-visible multi-cursor verified");
+  }, 30_000);
+
+  it("filters layout shells in observe and executes act_element via UIA without stealing focus or moving mouse", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-uia-fixture-"));
+    const executable = path.join(directory, "uia-fixture.exe");
+    const log = path.join(directory, "uia-events.txt");
+    const uiaSource = `using System;using System.IO;using System.Text;using System.Drawing;using System.Windows.Forms;
+public sealed class UiaFixture:Form {
+  protected override bool ShowWithoutActivation { get { return true; } }
+  protected override CreateParams CreateParams { get { var p=base.CreateParams;p.ExStyle|=0x08000080;return p; } }
+  [STAThread] public static void Main(string[] args) {
+    string logPath=args[0];
+    var f=new UiaFixture();
+    f.Text="Aster UIA direct action fixture";f.ShowInTaskbar=false;f.StartPosition=FormStartPosition.Manual;f.Location=new Point(-20000,-20000);f.Size=new Size(360,240);
+    var shell=new Panel{Dock=DockStyle.Fill};
+    var innerShell=new Panel{Dock=DockStyle.Fill};
+    var btn=new Button{Text="保存修改",Location=new Point(10,40),Size=new Size(90,28)};
+    btn.Click+=delegate{File.AppendAllText(logPath,"clicked\\n",Encoding.UTF8);};
+    var box=new TextBox{Name="标题输入",AccessibleName="标题输入",Text="初始值",Location=new Point(10,80),Size=new Size(180,24)};
+    box.TextChanged+=delegate{File.AppendAllText(logPath,"value:"+box.Text+"\\n",Encoding.UTF8);};
+    var chk=new CheckBox{Text="启用自动同步",Location=new Point(10,120),AutoSize=true};
+    chk.CheckedChanged+=delegate{File.AppendAllText(logPath,"checked:"+chk.Checked+"\\n",Encoding.UTF8);};
+    var label=new Label{Text="说明文案",Location=new Point(10,155),AutoSize=true};
+    innerShell.Controls.Add(btn);innerShell.Controls.Add(box);innerShell.Controls.Add(chk);innerShell.Controls.Add(label);
+    shell.Controls.Add(innerShell);f.Controls.Add(shell);
+    var stopTimer=new Timer{Interval=50};
+    stopTimer.Tick+=delegate{if(File.Exists(logPath+".stop")){f.Close();}};
+    stopTimer.Start();
+    f.Shown+=delegate{File.WriteAllText(logPath,"ready\\n",Encoding.UTF8);};
+    Application.Run(f);
+    stopTimer.Dispose();
+  }
+}`;
+    const compile = `$ErrorActionPreference='Stop';[Console]::InputEncoding=[Text.Encoding]::UTF8;Add-Type -TypeDefinition ([Console]::In.ReadToEnd()) -ReferencedAssemblies System.Drawing,System.Windows.Forms -OutputAssembly '${executable.replaceAll("'", "''")}' -OutputType WindowsApplication`;
+    const compiled = exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", compile], { windowsHide: true, timeout: 15000 });
+    compiled.child.stdin?.end(uiaSource);
+    await compiled;
+    const host = spawn(executable, [log], { windowsHide: true, stdio: "ignore" });
+    const configuration: ComputerUseConfiguration = {
+      ...DEFAULT_COMPUTER_USE_CONFIGURATION,
+      enabled: true,
+      applications: [{ id: "11111111-1111-4111-8111-111111111111", name: "UIA Fixture", executablePath: executable, enabled: true }],
+    };
+    const controller = new WindowsComputerController({ getConfiguration: () => configuration });
+    try {
+      await vi.waitFor(async () => expect(await readFile(log, "utf8")).toContain("ready"), { timeout: 5000 });
+      await controller.start();
+      const signal = new AbortController().signal;
+      let windowId = "";
+      let listedBounds: { x: number; y: number; width: number; height: number } | undefined;
+      await vi.waitFor(async () => {
+        const listed = await controller.execute({ action: "list" }, signal);
+        if (!listed.ok) throw new Error(listed.code);
+        const windows = z.object({
+          windows: z.array(z.object({
+            windowId: z.string(),
+            authorized: z.boolean(),
+            bounds: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).optional(),
+            state: z.enum(["normal", "minimized", "maximized"]).optional(),
+          })),
+        }).parse(listed.value).windows;
+        const target = windows.find((w) => w.authorized);
+        if (target === undefined) throw new Error("UIA fixture not listed");
+        windowId = target.windowId;
+        listedBounds = target.bounds;
+        expect(target.bounds?.width).toBeGreaterThanOrEqual(360);
+        expect(target.bounds?.height).toBeGreaterThanOrEqual(240);
+        expect(target.state).toBe("normal");
+      }, { timeout: 5000, interval: 100 });
+
+      const interactiveObserved = await controller.execute({
+        action: "observe",
+        windowId,
+        interactiveOnly: true,
+      }, signal);
+      if (!interactiveObserved.ok) throw new Error(interactiveObserved.code);
+      const elements = z.object({
+        elements: z.array(z.object({
+          elementId: z.string(),
+          name: z.string(),
+          type: z.string(),
+          patterns: z.array(z.string()),
+        })),
+      }).parse(interactiveObserved.value).elements;
+      expect(elements.some((el) => el.name === "说明文案")).toBe(false);
+      expect(elements.some((el) => el.type === "ControlType.Pane" && el.name === "")).toBe(false);
+
+      const saveBtn = elements.find((el) => el.name === "保存修改");
+      const editBox = elements.find((el) => el.patterns.includes("value"));
+      const checkBox = elements.find((el) => el.name === "启用自动同步");
+      expect(saveBtn?.patterns).toContain("invoke");
+      expect(editBox?.elementId).toMatch(/^e\d+$/u);
+      expect(checkBox?.patterns).toContain("toggle");
+
+      const filteredObserved = await controller.execute({
+        action: "observe",
+        windowId,
+        interactiveOnly: true,
+        query: "同步",
+      }, signal);
+      if (!filteredObserved.ok) throw new Error(filteredObserved.code);
+      const filteredElements = z.object({
+        elements: z.array(z.object({ elementId: z.string(), name: z.string() })),
+      }).parse(filteredObserved.value).elements;
+      expect(filteredElements).toHaveLength(1);
+      expect(filteredElements[0]?.name).toBe("启用自动同步");
+
+      const reObserved = await controller.execute({ action: "observe", windowId, interactiveOnly: true }, signal);
+      if (!reObserved.ok) throw new Error(reObserved.code);
+      const latestElements = z.object({
+        elements: z.array(z.object({ elementId: z.string(), name: z.string(), patterns: z.array(z.string()) })),
+      }).parse(reObserved.value).elements;
+      const latestBtn = latestElements.find((el) => el.name === "保存修改")!;
+      const latestBox = latestElements.find((el) => el.patterns.includes("value"))!;
+      const latestCheck = latestElements.find((el) => el.name === "启用自动同步")!;
+
+      const invokeRes = await controller.execute(computerUseArgumentsSchema.parse({
+        action: "act_element",
+        windowId,
+        elementId: latestBtn.elementId,
+        operation: "invoke",
+      }), signal);
+      expect(invokeRes).toMatchObject({ ok: true, value: { performed: true, mouseMoved: false } });
+      expect(["uia_invoke", "win32_bm_click"]).toContain(invokeRes.ok ? invokeRes.value.method : undefined);
+
+      const valueRes = await controller.execute(computerUseArgumentsSchema.parse({
+        action: "act_element",
+        windowId,
+        elementId: latestBox.elementId,
+        operation: "set_value",
+        value: "无鼠标写入",
+      }), signal);
+      expect(valueRes).toMatchObject({ ok: true, value: { performed: true, method: "uia_value", mouseMoved: false } });
+
+      const toggleRes = await controller.execute(computerUseArgumentsSchema.parse({
+        action: "act_element",
+        windowId,
+        elementId: latestCheck.elementId,
+        operation: "toggle",
+      }), signal);
+      expect(toggleRes).toMatchObject({ ok: true, value: { performed: true, toggleState: "On", mouseMoved: false } });
+      expect(["uia_toggle", "win32_bm_click"]).toContain(toggleRes.ok ? toggleRes.value.method : undefined);
+
+      await vi.waitFor(async () => {
+        const eventsText = await readFile(log, "utf8");
+        expect(eventsText).toContain("clicked");
+        expect(eventsText).toContain("value:无鼠标写入");
+        expect(eventsText).toContain("checked:True");
+      });
+
+      const sequenceRes = await controller.execute(computerUseArgumentsSchema.parse({
+        action: "sequence",
+        windowId,
+        screenshotAfter: true,
+        steps: [
+          { action: "act_element", elementId: latestBtn.elementId, operation: "invoke", fallbackToClick: false },
+          { action: "wait", durationMs: 120 },
+          { action: "act_element", elementId: latestCheck.elementId, operation: "toggle", fallbackToClick: false },
+        ],
+      }), signal);
+      expect(sequenceRes.ok).toBe(true);
+      if (!sequenceRes.ok) throw new Error(sequenceRes.code);
+      const parsedSeq = z.object({
+        performed: z.literal(true),
+        completedSteps: z.literal(3),
+        windowState: z.literal("normal"),
+        windowBounds: z.object({ width: z.number().positive(), height: z.number().positive() }),
+        stepResults: z.array(z.object({
+          step: z.number(),
+          elementId: z.string(),
+          mouseMoved: z.boolean(),
+          toggleState: z.string().optional(),
+        })),
+        screenshot: z.object({ data: z.string(), width: z.number().positive(), height: z.number().positive() }),
+      }).parse(sequenceRes.value);
+      expect(parsedSeq.windowBounds).toEqual(expect.objectContaining({
+        width: listedBounds?.width,
+        height: listedBounds?.height,
+      }));
+      expect(parsedSeq.screenshot.width).toBe(listedBounds?.width);
+      expect(parsedSeq.screenshot.height).toBe(listedBounds?.height);
+      expect(parsedSeq.stepResults).toEqual([
+        expect.objectContaining({ step: 1, elementId: latestBtn.elementId, mouseMoved: false }),
+        expect.objectContaining({ step: 3, elementId: latestCheck.elementId, toggleState: "Off", mouseMoved: false }),
+      ]);
+      expect(parsedSeq.screenshot.data).toMatch(/^iVBOR/u);
+    } finally {
+      controller.stop();
+      await writeFile(`${log}.stop`, "stop");
+      if (host.exitCode === null) {
+        const exited = new Promise<void>((resolve) => host.once("exit", () => resolve()));
+        await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 1500))]);
+      }
+      if (host.exitCode === null) {
+        const exited = new Promise<void>((resolve) => host.once("exit", () => resolve()));
+        host.kill();
+        await exited;
+      }
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 45_000);
+
+  it("tracks AI cursor 1:1 on TrackAt and tolerates minor DWM frame overhangs in ElementBounds", async () => {
+    const result = await nativeSession(`
+$fields=[Reflection.BindingFlags]'NonPublic,Instance'
+$session=[AsterControlSession]::Start()
+try {
+  $aiCursor=$session.GetType().GetField('aiCursor',$fields).GetValue($session)
+  $session.TrackAiCursor('default','cobalt_classic','Aster AI',-19700,-19650,'拖拽')
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  while(($aiCursor.CurrentX -ne -19700 -or $aiCursor.CurrentY -ne -19650 -or $aiCursor.CurrentLabel -ne '拖拽') -and $deadline.ElapsedMilliseconds -lt 1500){
+    Start-Sleep -Milliseconds 15
+  }
+  if($aiCursor.CurrentX -ne -19700 -or $aiCursor.CurrentY -ne -19650 -or $aiCursor.CurrentLabel -ne '拖拽' -or $aiCursor.IsPathActive){
+    throw ('TrackAiCursor mismatch: ' + $aiCursor.CurrentX + ',' + $aiCursor.CurrentY + ' ' + $aiCursor.CurrentLabel)
+  }
+  $win=[AsterComputer+Rect]::new();$win.Left=100;$win.Top=200;$win.Right=500;$win.Bottom=500
+  $clipped=[AsterComputer]::ElementBounds($win,[Windows.Rect]::new(96,198,80,40))
+  $farOut=[AsterComputer]::ElementBounds($win,[Windows.Rect]::new(50,200,100,80))
+  $payload=ConvertTo-Json -InputObject @($clipped,$farOut) -Compress
+  [Console]::Out.WriteLine('OVERHANG:' + $payload)
+} finally {$session.Dispose()}
+`);
+    expect(result.stderr).toBe("");
+    const line = result.stdout.split(/\r?\n/u).find((item) => item.startsWith("OVERHANG:"));
+    expect(line).toBeDefined();
+    expect(JSON.parse(line!.slice("OVERHANG:".length))).toEqual([
+      { x: 0, y: 0, width: 76, height: 38 },
+      null,
+    ]);
+  }, 30_000);
+
+  it("drags across negative/out-of-window waypoints along moving window bounds with 1:1 TrackAiCursor sync and safe Click packets", async () => {
+    const harnessed = source.slice(0, source.indexOf("[AsterComputer]::Init()"))
+      .replace(
+        '[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);',
+        'static bool IsWindowVisible(IntPtr h){return h==SimWindow;}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);',
+        'public static readonly IntPtr SimWindow=new IntPtr(999999);public static int SimLeft=400,SimTop=500,SimWidth=360,SimHeight=220,SimMouseX,SimMouseY,RestoredX=-1,RestoredY=-1;public static bool SimLeftDown;public static readonly List<Input> Packets=new List<Input>();static bool GetWindowRect(IntPtr h,out Rect r){if(h==SimWindow){r=new Rect{Left=SimLeft,Top=SimTop,Right=SimLeft+SimWidth,Bottom=SimTop+SimHeight};return true;}r=new Rect();return false;}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);',
+        'static bool IsWindow(IntPtr h){return h==SimWindow;}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();',
+        'static IntPtr GetForegroundWindow(){return SimWindow;}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);',
+        'static IntPtr WindowFromPoint(Point p){return (p.X>=SimLeft && p.Y>=SimTop && p.X<SimLeft+SimWidth && p.Y<SimTop+SimHeight) ? SimWindow : new IntPtr(1);}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);',
+        'static IntPtr GetAncestor(IntPtr h,uint flags){return h;}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern uint SendInput(uint n, Input[] inputs, int size);',
+        'static uint SendInput(uint n,Input[] inputs,int size){Rectangle vs=System.Windows.Forms.SystemInformation.VirtualScreen;int vw=Math.Max(2,vs.Width),vh=Math.Max(2,vs.Height);foreach(Input inp in inputs){Packets.Add(inp);if(inp.Type==0){if((inp.Data.Mouse.Flags&1u)!=0u){int nx=vs.Left+(int)Math.Round((double)inp.Data.Mouse.X*(vw-1)/65535.0);int ny=vs.Top+(int)Math.Round((double)inp.Data.Mouse.Y*(vh-1)/65535.0);if(SimLeftDown){SimLeft+=nx-SimMouseX;SimTop+=ny-SimMouseY;}SimMouseX=nx;SimMouseY=ny;}if((inp.Data.Mouse.Flags&2u)!=0u)SimLeftDown=true;if((inp.Data.Mouse.Flags&4u)!=0u)SimLeftDown=false;}}return n;}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);',
+        'static short GetAsyncKeyState(int key){return 0;}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);',
+        'static bool GetCursorPos(out Point point){Rectangle vs=System.Windows.Forms.SystemInformation.VirtualScreen;point=new Point{X=vs.Left+50,Y=vs.Top+50};return true;}',
+      )
+      .replace(
+        '[DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);',
+        'static bool SetCursorPos(int x,int y){RestoredX=x;RestoredY=y;return true;}',
+      );
+    const command = "$ErrorActionPreference='Stop';[Console]::InputEncoding=[Text.Encoding]::UTF8;try {& ([ScriptBlock]::Create([Console]::In.ReadToEnd()))}catch{[Console]::Error.WriteLine($_.Exception.ToString());exit 1}";
+    const child = exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true, timeout: 20000 });
+    child.child.stdin?.end(`${harnessed}\n
+$flags=[Reflection.BindingFlags]'NonPublic,Static'
+$instFlags=[Reflection.BindingFlags]'NonPublic,Instance'
+$held=[AsterComputer].GetField('heldInputs',$flags).GetValue($null)
+$vs=[Windows.Forms.SystemInformation]::VirtualScreen
+$initLeft=$vs.Left+[Math]::Max(320,[int]($vs.Width/2))
+$initTop=$vs.Top+[Math]::Max(280,[int]($vs.Height/2))
+[AsterComputer]::SimLeft=$initLeft
+[AsterComputer]::SimTop=$initTop
+[AsterComputer]::SimWidth=360
+[AsterComputer]::SimHeight=220
+$session=[AsterControlSession]::Start()
+[AsterComputer]::Session=$session
+try {
+  $h=[AsterComputer]::SimWindow
+  $p0=[AsterComputer+Point]::new();$p0.X=160;$p0.Y=20
+  $p1=[AsterComputer+Point]::new();$p1.X=160;$p1.Y=-140
+  $p2=[AsterComputer+Point]::new();$p2.X=-80;$p2.Y=-200
+  [AsterComputer]::Packets.Clear()
+  [AsterComputer]::Drag($h,[AsterComputer+Point[]]@($p0,$p1,$p2),'left',160)
+  if($held.Count -ne 0 -or [AsterComputer]::SimLeftDown){throw 'held state escaped Drag'}
+  $movePkts=@([AsterComputer]::Packets | Where-Object { $_.Type -eq 0 -and ($_.Data.Mouse.Flags -band 1) -ne 0 })
+  $downIdx=-1;$upIdx=-1
+  for($i=0;$i -lt [AsterComputer]::Packets.Count;$i++){
+    $f=[AsterComputer]::Packets[$i].Data.Mouse.Flags
+    if($downIdx -lt 0 -and ($f -band 2) -ne 0){$downIdx=$i}
+    if(($f -band 4) -ne 0){$upIdx=$i}
+  }
+  if($movePkts.Count -lt 4 -or $downIdx -le 0 -or $upIdx -le $downIdx){throw 'unexpected Drag SendInput sequence'}
+  if([Math]::Abs([AsterComputer]::SimLeft - ($initLeft - 240)) -gt 3 -or [Math]::Abs([AsterComputer]::SimTop - ($initTop - 220)) -gt 3){
+    throw ('window drag shifted wrong amount: ' + [AsterComputer]::SimLeft + ',' + [AsterComputer]::SimTop)
+  }
+  $expCurX=$initLeft - 80; $expCurY=$initTop - 200
+  $aiCursor=$session.GetType().GetField('aiCursor',$instFlags).GetValue($session)
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  while(($aiCursor.CurrentLabel -ne '拖拽' -or [Math]::Abs($aiCursor.CurrentX - $expCurX) -gt 2 -or [Math]::Abs($aiCursor.CurrentY - $expCurY) -gt 2) -and $deadline.ElapsedMilliseconds -lt 1500){
+    Start-Sleep -Milliseconds 15
+  }
+  if($aiCursor.IsPathActive -or $aiCursor.CurrentLabel -ne '拖拽' -or [Math]::Abs($aiCursor.CurrentX - $expCurX) -gt 2 -or [Math]::Abs($aiCursor.CurrentY - $expCurY) -gt 2){
+    throw ('AI cursor did not track Drag end 1:1: ' + $aiCursor.CurrentX + ',' + $aiCursor.CurrentY + ' label=' + $aiCursor.CurrentLabel)
+  }
+  if([AsterComputer]::RestoredX -ne ($vs.Left + 50) -or [AsterComputer]::RestoredY -ne ($vs.Top + 50)){throw 'physical cursor not restored after Drag'}
+
+  $badStart=$false
+  $neg0=[AsterComputer+Point]::new();$neg0.X=-1;$neg0.Y=20
+  try { [AsterComputer]::Drag($h,[AsterComputer+Point[]]@($neg0,$p1),'left',120) } catch {
+    if($_.Exception.ToString().Contains('POINT_OUTSIDE_WINDOW')){ $badStart=$true } else { throw }
+  }
+  if(-not $badStart){throw 'negative drag start was not rejected'}
+
+  [AsterComputer]::Packets.Clear()
+  [AsterComputer]::RestoredX=-1;[AsterComputer]::RestoredY=-1
+  [AsterComputer]::Click($h,100,90,'left',1)
+  if($held.Count -ne 0){throw 'held state escaped Click'}
+  $clickDown=@([AsterComputer]::Packets | Where-Object { ($_.Data.Mouse.Flags -band 2) -ne 0 }).Count
+  $clickUp=@([AsterComputer]::Packets | Where-Object { ($_.Data.Mouse.Flags -band 4) -ne 0 }).Count
+  if($clickDown -ne 1 -or $clickUp -ne 1 -or [Math]::Abs([AsterComputer]::SimMouseX - ([AsterComputer]::SimLeft + 100)) -gt 2 -or [Math]::Abs([AsterComputer]::SimMouseY - ([AsterComputer]::SimTop + 90)) -gt 2){
+    throw 'unexpected Click packet or cursor position'
+  }
+  if([AsterComputer]::RestoredX -ne ($vs.Left + 50)){throw 'physical cursor not restored after Click'}
+  [Console]::Out.WriteLine('drag harness verified')
+} finally {
+  [AsterComputer]::Session=$null
+  $session.Dispose()
+}
+`);
+    const result = await child;
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("drag harness verified");
+  }, 30_000);
+
+  it.runIf(process.platform === "win32")("hides stale ready primary cursors once a scoped working slot becomes active", async () => {
+    const result = await nativeSession(`
+$sessionType=[AsterControlSession]
+$session=[Runtime.Serialization.FormatterServices]::GetUninitializedObject($sessionType)
+$flags=[Reflection.BindingFlags]'Instance,NonPublic'
+$cursorMapField=$sessionType.GetField('aiCursors',$flags)
+$cursorMap=[Activator]::CreateInstance($cursorMapField.FieldType)
+$cursorMapField.SetValue($session,$cursorMap)
+$orderField=$sessionType.GetField('aiCursorOrder',$flags)
+$orderField.SetValue($session,[Activator]::CreateInstance($orderField.FieldType))
+$dispatcher=[Windows.Forms.Control]::new()
+$null=$dispatcher.Handle
+$sessionType.GetField('dispatcher',$flags).SetValue($session,$dispatcher)
+$sessionType.GetField('active',$flags).SetValue($session,[int]1)
+$sessionType.GetField('showAiCursor',$flags).SetValue($session,[int]1)
+$sessionType.GetField('hasVirtualDisplay',$flags).SetValue($session,$true)
+$sessionType.GetField('virtualDisplayBounds',$flags).SetValue($session,[Drawing.Rectangle]::new(-45000,-45000,1600,900))
+function Flush { for($i=0;$i -lt 6;$i++){ [Windows.Forms.Application]::DoEvents(); [Threading.Thread]::Sleep(5) } }
+$ready='就绪'; $style='cobalt_classic'; $p='conv:fixture-left:primary'; $w='conv:fixture-left:slot:work'; $other='conv:fixture-right:primary'
+try {
+  $session.DockAiCursor('default',$style,'default',$ready,$false); Flush
+  $session.DockAiCursor($p,$style,'left',$ready,$false)
+  $session.DockAiCursor($other,$style,'right',$ready,$false); Flush
+  if($session.VisibleCursorCount -ne 2){ throw 'expected two ready cursors' }
+  $session.ShowAiCursor($w,$style,'left',-44800,-44750,$false,'observe'); Flush
+  if($cursorMap[$p].IsShown -or $session.VisibleCursorCount -ne 2 -or -not $cursorMap[$other].IsShown){ throw 'ready primary not hidden properly' }
+  $session.DockAiCursor($p,$style,'left',$ready,$false); Flush
+  if($cursorMap[$p].IsShown -or $session.VisibleCursorCount -ne 2){ throw 'repeated ready dock resurrected primary' }
+  $session.ShowAiCursor($p,$style,'left',-44810,-44780,$false,'click')
+  $session.TrackAiCursor('conv:fixture-left:slot:drag',$style,'left',-44820,-44790,'drag'); Flush
+  if(-not $cursorMap[$p].IsShown -or $session.VisibleCursorCount -ne 4){ throw 'working primary or slot hidden' }
+  $dp='conv:fixture-dock:primary'; $dw='conv:fixture-dock:win:123'
+  $session.DockAiCursor($dp,$style,'dock',$ready,$false)
+  $session.DockAiCursor($dw,$style,'dock','background read',$false); Flush
+  if($cursorMap[$dp].IsShown -or -not $cursorMap[$dw].IsShown){ throw 'docked win did not hide ready cursor' }
+  $session.DockAiCursor($dp,$style,'dock','background read 2',$false)
+  $session.DockAiCursor('conv:fixture-dock:slot:second',$style,'dock','background click',$false); Flush
+  if(-not $cursorMap[$dp].IsShown -or -not $cursorMap[$dp].IsDocked){ throw 'non-placeholder docked primary hidden' }
+  $ap='conv:fixture-path:primary'; $as='conv:fixture-path:slot:trace'
+  $session.DockAiCursor($ap,$style,'animation',$ready,$false); Flush
+  $kf=[AsterCursorKeyframe]::new(); $kf.X=-44800; $kf.Y=-44820; $kf.Label='annotation'
+  $session.AnimateAiCursorPath($as,$style,'animation',[AsterCursorKeyframe[]]@($kf)); Flush
+  if($cursorMap[$ap].IsShown -or -not $cursorMap[$as].IsShown){ throw 'animation did not hide ready cursor' }
+  [Console]::Out.WriteLine('stale ready cursor verified')
+} finally {
+  foreach($c in $cursorMap.Values){ $c.Dispose() }
+  $dispatcher.Dispose()
+}
+`);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("stale ready cursor verified");
   }, 20_000);
 });

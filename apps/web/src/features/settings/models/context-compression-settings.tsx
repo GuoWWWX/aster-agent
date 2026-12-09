@@ -7,10 +7,11 @@ import {
   type ModelProfile,
 } from "@agent/protocol";
 import { Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
-import { type AgentClient } from "../../../runtime/index.js";
+import { type AgentClient } from "@agent/client";
 import { ModelProfilePicker } from "../model-profile-picker.js";
 import { ProviderLogo } from "../provider-logo.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
 
 function contextCompressionThresholdLabel(configuration: ContextCompressionThreshold): string {
   return configuration.mode === "percentage"
@@ -187,7 +188,11 @@ export function GlobalDefaultModelPicker({
             className="settings-global-model__trigger"
             data-empty={selectedModel === undefined}
             disabled={disabled || models.length === 0}
-            title={selectedModel === undefined ? "请先配置供应商模型" : "选择默认模型"}
+            title={
+              selectedModel === undefined
+                ? "请先配置供应商模型"
+                : `${selectedModel.providerName} · ${selectedModel.displayName} (${selectedModel.modelId})`
+            }
             type="button"
           >
             {selectedModel === undefined ? (
@@ -205,7 +210,6 @@ export function GlobalDefaultModelPicker({
                   ? "选择默认模型"
                   : `${selectedModel.providerName} · ${selectedModel.displayName}`}
               </strong>
-              <small>{selectedModel?.modelId ?? "先配置供应商模型"}</small>
             </span>
             <ChevronDown aria-hidden="true" size={16} />
           </button>
@@ -223,13 +227,20 @@ function ContextCompressionSettings({
   agentClient: AgentClient;
   onConfigurationChange: (configuration: ContextCompressionConfiguration) => void;
 }): ReactElement {
+  const cachedConfiguration = getSettingsSnapshot(agentClient).contextCompression;
   const [configuration, setConfiguration] = useState<ContextCompressionConfiguration>(
-    DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION,
+    cachedConfiguration ?? DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION,
   );
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(cachedConfiguration !== undefined);
   const [saveRevision, setSaveRevision] = useState(0);
   const [saveState, setSaveState] = useState<"idle" | "pending" | "saving" | "saved" | "failed">("idle");
-  const [thresholdInput, setThresholdInput] = useState("80");
+  const [thresholdInput, setThresholdInput] = useState(() => String(
+    cachedConfiguration === undefined
+      ? 80
+      : cachedConfiguration.mode === "percentage"
+        ? cachedConfiguration.percentageThreshold
+        : cachedConfiguration.tokenThreshold,
+  ));
   const configurationRef = useRef(configuration);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const latestSaveRevisionRef = useRef(0);
@@ -243,6 +254,11 @@ function ContextCompressionSettings({
     void agentClient.getContextCompressionConfiguration().then(
       (nextConfiguration) => {
         if (disposed) return;
+        patchSettingsSnapshot(agentClient, { contextCompression: nextConfiguration });
+        if (latestSaveRevisionRef.current !== 0) {
+          setIsLoaded(true);
+          return;
+        }
         setConfiguration(nextConfiguration);
         onConfigurationChange(nextConfiguration);
         setThresholdInput(String(
@@ -274,6 +290,7 @@ function ContextCompressionSettings({
         .catch(() => undefined)
         .then(async () => {
           const saved = await agentClient.saveContextCompressionConfiguration(configurationToSave);
+          patchSettingsSnapshot(agentClient, { contextCompression: saved });
           if (latestSaveRevisionRef.current === revision) {
             setConfiguration(saved);
             onConfigurationChange(saved);

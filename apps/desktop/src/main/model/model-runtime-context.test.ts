@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { ModelMessage } from "./model-contracts.js";
+import type { ModelMessage } from "@agent/core";
 import { withLatestRuntimeContextAtTail } from "./model-runtime-context.js";
 
 const message = (content: string): ModelMessage => ({ role: "user", content, attachments: [], toolCalls: [], toolCallId: null });

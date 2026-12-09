@@ -4,18 +4,21 @@ import {
   type ConversationTaskList,
 } from "@agent/protocol";
 
-import type { ModelMessage } from "../model/model-contracts.js";
+import type { ModelMessage } from "@agent/core";
 
 const MAX_CONTEXT_TASK_TITLE_CHARACTERS = 120;
 const MAX_CONTEXT_TASK_REASON_CHARACTERS = 240;
+const MAX_CONTEXT_TASK_DESCRIPTION_CHARACTERS = 500;
 
-const TASK_LIST_CONTEXT_HEADER = [
-  "[Current task list | live state]",
-  "This is the only authoritative task state for this conversation and is refreshed before every model call. Do not replace it with task state from older tool results, chat history, or compression summaries.",
-  "This list is progress metadata, not authorization to resume work. It may contain unfinished steps from a different request. Follow the current message and its assigned scope; do not add casual discussion or acknowledgements to an unrelated list, or update/close that list just to finish the current turn. Pending steps can remain while you await input or another member.",
-  "Update only when a step actually changes; repeating an identical list does not advance work. A completed public answer or internal receipt can end this turn without touching unrelated steps.",
-  "Call update_task_list once with the complete list and all currently known step changes, including completing one step and starting the next. Multiple tasks may be running at once. A blocked or failed task requires a short reason. In the final update set close=true with every step completed, avoiding a separate close_task_list call.",
-].join("\n");
+function taskListContextHeader(hasActiveNotes: boolean): string {
+  return [
+    "[Current task list | live state]",
+    "This is the only authoritative task state for this conversation and is refreshed before every model call. Do not replace it with task state from older tool results, chat history, or compression summaries.",
+    "This list is progress metadata, not authorization to resume work. It may contain unfinished steps from a different request. Follow the current message and its assigned scope; do not add casual discussion or acknowledgements to an unrelated list, or update/close that list just to finish the current turn. Pending steps can remain while you await input or another member.",
+    "Update only when a step actually changes; repeating an identical list does not advance work. A completed public answer or internal receipt can end this turn without touching unrelated steps.",
+    `Call update_task_list once with the complete list and all currently known step changes, including completing one step and starting the next. Multiple tasks may be running at once. Default to title-only steps: omit description for routine or straightforward steps and never restate the title in description; add description only in /plan execution or for genuinely complex steps carrying non-obvious constraints or multi-item acceptance criteria (mixing title-only and detailed steps is supported).${hasActiveNotes ? " Before marking a step with Notes completed, verify every requirement in its Notes." : ""} For steps you created or started for the current request, complete the actual work and close the checklist (or mark blocked/failed with a reason) before stopping with a text-only answer, unless genuinely waiting on external input or another member. A blocked or failed task requires a short reason. In the final update set close=true with every step completed, avoiding a separate close_task_list call.`,
+  ].join("\n");
+}
 
 function contextTaskTitle(title: string): string {
   if (title.length <= MAX_CONTEXT_TASK_TITLE_CHARACTERS) return title;
@@ -27,11 +30,21 @@ function contextTaskReason(reason: string): string {
   return `${reason.slice(0, MAX_CONTEXT_TASK_REASON_CHARACTERS - 1)}…`;
 }
 
+function formatContextTaskDescription(description: string): string {
+  const normalized = description.replace(/\s+/g, " ").trim();
+  if (normalized.length <= MAX_CONTEXT_TASK_DESCRIPTION_CHARACTERS) return normalized;
+  return `${normalized.slice(0, MAX_CONTEXT_TASK_DESCRIPTION_CHARACTERS - 3).trimEnd()}...`;
+}
+
 function taskListContextContent(taskList: ConversationTaskList): string {
+  const hasActiveNotes = taskList.tasks.some((task) => task.status !== "completed" && task.description !== null);
   return [
-    TASK_LIST_CONTEXT_HEADER,
+    taskListContextHeader(hasActiveNotes),
     ...taskList.tasks.map((task, index) => [
       `${index + 1}. [${task.status}] ${contextTaskTitle(task.title)}`,
+      task.status === "completed" || task.description === null
+        ? null
+        : `   Notes: ${formatContextTaskDescription(task.description)}`,
       task.status !== "blocked" && task.status !== "failed"
         ? null
         : task.reason === null ? null : `   Reason: ${contextTaskReason(task.reason)}`,

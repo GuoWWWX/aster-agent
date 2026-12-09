@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { projectAccent } from "./project-accent.js";
+import {
+  deriveProjectAccentPair,
+  hexToHsv,
+  hsvToHex,
+  normalizeProjectAccentColor,
+  PROJECT_ACCENT_PRESETS,
+  projectAccent,
+} from "./project-accent.js";
 describe("project titlebar accent", () => {
   it("is stable across reloads and leaves projectless pages neutral", () => {
     expect(projectAccent(null)).toBeNull();
@@ -26,5 +33,36 @@ describe("project titlebar accent", () => {
     expect(accents.slice(16).every((accent) => accent?.[0].startsWith("color-mix("))).toBe(true);
     expect(new Set(accents.map((accent) => JSON.stringify(accent))).size).toBe(48);
     expect(projectAccent(null, projects)).toBeNull();
+  });
+
+  it("normalizes hex inputs and uses manual project accent overrides when valid", () => {
+    expect(normalizeProjectAccentColor(" #AbC ")).toBe("#aabbcc");
+    expect(normalizeProjectAccentColor("#6095E1")).toBe("#6095e1");
+    expect(normalizeProjectAccentColor("blue")).toBeNull();
+    expect(normalizeProjectAccentColor(null)).toBeNull();
+
+    const preset = PROJECT_ACCENT_PRESETS[5]!;
+    expect(PROJECT_ACCENT_PRESETS).toHaveLength(16);
+    for (const item of PROJECT_ACCENT_PRESETS) {
+      expect(deriveProjectAccentPair(item.start)).toEqual([item.start, item.end]);
+    }
+    expect(deriveProjectAccentPair(preset.start)).toEqual([preset.start, preset.end]);
+
+    expect(hsvToHex(hexToHsv("#2288ff"))).toBe("#2288ff");
+    expect(hsvToHex(hexToHsv("#df676d"))).toBe("#df676d");
+    expect(hexToHsv("#ffffff").s).toBe(0);
+    expect(hexToHsv("#ffffff").v).toBe(1);
+
+    const customPair = deriveProjectAccentPair("#2288ff");
+    expect(customPair[0]).toBe("#2288ff");
+    expect(customPair[1]).toMatch(/^#[0-9a-f]{6}$/u);
+    expect(customPair[1]).not.toBe(customPair[0]);
+
+    const project = { id: "custom-project" };
+    const autoPair = projectAccent(project);
+    expect(projectAccent(project, [], preset.start)).toEqual([preset.start, preset.end]);
+    expect(projectAccent(project, [], { [project.id]: "#2288ff" })).toEqual(customPair);
+    expect(projectAccent(project, [], { [project.id]: "invalid" })).toEqual(autoPair);
+    expect(projectAccent(project, [], null)).toEqual(autoPair);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CompleteTurnInput, ModelConfiguration, ModelProviderAdapter } from "./model-contracts.js";
+import type { CompleteTurnInput, ModelConfiguration, ModelProviderAdapter } from "@agent/core";
 
 import { ModelGateway } from "./model-gateway.js";
 

@@ -41,8 +41,8 @@ import {
   resolveExistingPathWithinRoot,
   resolvePathWithinRoot,
   resolveWritablePathWithinRoot,
-} from "../security/workspace-path.js";
-import { readBoundedFilePreview } from "../storage/read-bounded-file-preview.js";
+} from "@agent/core";
+import { readBoundedFilePreview } from "@agent/core";
 import { IntegrationConfigurationStore } from "./integration-configuration-store.js";
 
 const MAX_DIRECTORY_ENTRIES = 500;

@@ -1,14 +1,22 @@
 import { Check, ChevronDown } from "lucide-react";
 import { useMemo, useRef, useState, type ReactElement } from "react";
-import { type DiscoveredModel } from "@agent/protocol";
+import {
+  DEFAULT_MODEL_CATALOG,
+  resolveModelCatalogClassification,
+  type DiscoveredModel,
+  type ModelCatalog,
+} from "@agent/protocol";
 import { Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
+import { ModelTagBadges } from "./model-capability-tags.js";
 
 export function ModelIdPicker({
   discoveredModels,
+  modelCatalog = DEFAULT_MODEL_CATALOG,
   modelId,
   onValueChange,
 }: {
   discoveredModels: readonly DiscoveredModel[];
+  modelCatalog?: ModelCatalog;
   modelId: string;
   onValueChange: (value: string) => void;
 }): ReactElement {
@@ -82,25 +90,33 @@ export function ModelIdPicker({
           当前供应商已获取 {discoveredModels.length} 个模型
         </div>
         <div className="settings-model-id-picker__options" role="listbox" aria-label="当前供应商的模型">
-          {filteredModels.map((model) => (
-            <button
-              key={model.modelId}
-              aria-selected={model.modelId === modelId}
-              data-selected={model.modelId === modelId}
-              role="option"
-              type="button"
-              onClick={() => {
-                onValueChange(model.modelId);
-                updateOpen(false);
-              }}
-            >
-              <span>
-                <strong>{model.modelId}</strong>
-                {model.ownedBy !== null ? <small>{model.ownedBy}</small> : null}
-              </span>
-              {model.modelId === modelId ? <Check aria-hidden="true" size={15} /> : null}
-            </button>
-          ))}
+          {filteredModels.map((model) => {
+            const inferredType = model.modelType ?? resolveModelCatalogClassification(modelCatalog, model.modelId).modelType;
+            return (
+              <button
+                key={model.modelId}
+                aria-selected={model.modelId === modelId}
+                data-selected={model.modelId === modelId}
+                role="option"
+                type="button"
+                onClick={() => {
+                  onValueChange(model.modelId);
+                  updateOpen(false);
+                }}
+              >
+                <span>
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <strong className="truncate">{model.modelId}</strong>
+                    {inferredType !== "chat" ? (
+                      <ModelTagBadges compact model={{ modelId: model.modelId, modelType: inferredType }} />
+                    ) : null}
+                  </span>
+                  {model.ownedBy !== null ? <small>{model.ownedBy}</small> : null}
+                </span>
+                {model.modelId === modelId ? <Check aria-hidden="true" size={15} /> : null}
+              </button>
+            );
+          })}
           {filteredModels.length === 0 ? (
             <p>没有匹配的模型</p>
           ) : null}

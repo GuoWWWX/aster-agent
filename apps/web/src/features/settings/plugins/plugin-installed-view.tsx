@@ -1,23 +1,23 @@
 import type { PluginCatalogEntry } from "@agent/protocol";
 import { Badge, Button, EmptyState, SearchField, Segmented, Switch } from "@agent/ui";
-import {
-  Boxes,
-  ChevronDown,
-  ChevronUp,
-  FolderOpen,
-  Puzzle,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { Boxes, FolderOpen, Puzzle, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useMemo, useState, type ReactElement } from "react";
-import type { SettingsSection } from "../../../stores/workbench-ui-store.js";
 import {
   SettingsCategoryHeading,
   SettingsConfigurationCard,
 } from "../components/settings-configuration-card.js";
 import { OfficeFormatBadges, PluginBrandIcon } from "./plugin-brand-icon.js";
-import { getBuiltinPluginMeta } from "./plugin-builtin-meta.js";
+import {
+  formatContributionSummary,
+  type PluginDetailSection,
+  resolvePluginConfigSection,
+  resolveSourceBadge,
+  shouldIgnoreCardClick,
+  type UnifiedPluginRecord,
+} from "./plugin-catalog-model.js";
 import "./plugin-center.css";
+
+export { formatContributionSummary, resolvePluginConfigSection };
 
 type InstalledStatusFilter = "all" | "enabled" | "disabled";
 
@@ -27,114 +27,193 @@ const STATUS_OPTIONS: readonly { label: string; value: InstalledStatusFilter }[]
   { label: "已停用", value: "disabled" },
 ];
 
-export function resolvePluginConfigSection(counts: {
-  readonly mcpCount?: number | undefined;
-  readonly skillCount?: number | undefined;
-  readonly themeCount?: number | undefined;
-}): SettingsSection | null {
-  if ((counts.themeCount ?? 0) > 0) return "appearance";
-  if ((counts.skillCount ?? 0) > 0) return "skills";
-  if ((counts.mcpCount ?? 0) > 0) return "mcp";
-  return null;
-}
+function InstalledPluginRow({
+  activeThemeId,
+  busy,
+  onSelectPlugin,
+  onToggleEnabled,
+  onUninstall,
+  record,
+}: {
+  activeThemeId: string | null;
+  busy: boolean;
+  onSelectPlugin: (pluginId: string, section?: PluginDetailSection) => void;
+  onToggleEnabled: (pluginId: string, enabled: boolean) => void;
+  onUninstall: (plugin: PluginCatalogEntry) => void;
+  record: UnifiedPluginRecord;
+}): ReactElement {
+  const source = resolveSourceBadge(record);
+  const contributions = formatContributionSummary(record);
+  const firstTheme = record.themes[0];
+  const isActiveTheme =
+    record.themes.length > 0 &&
+    activeThemeId !== null &&
+    activeThemeId.startsWith(`${record.id}:`);
 
-export function formatContributionSummary(counts: {
-  readonly mcpCount?: number | undefined;
-  readonly skillCount?: number | undefined;
-  readonly templateCount?: number | undefined;
-  readonly themeCount?: number | undefined;
-}): string[] {
-  const summary: string[] = [];
-  if ((counts.themeCount ?? 0) > 0) summary.push(`${counts.themeCount} 主题`);
-  if ((counts.skillCount ?? 0) > 0) summary.push(`${counts.skillCount} 技能`);
-  if ((counts.mcpCount ?? 0) > 0) summary.push(`${counts.mcpCount} MCP`);
-  if ((counts.templateCount ?? 0) > 0) summary.push(`${counts.templateCount} 模板`);
-  return summary;
-}
+  return (
+    <article
+      className="plugin-installed-row"
+      data-plugin-card="true"
+      data-plugin-id={record.id}
+      onClick={(event) => {
+        if (!shouldIgnoreCardClick(event.target)) {
+          onSelectPlugin(record.id, "overview");
+        }
+      }}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <PluginBrandIcon
+          category={record.category === "builtin" ? undefined : record.category}
+          mcpCount={record.mcpCount}
+          pluginId={record.id}
+          size="sm"
+          skillCount={record.skillCount}
+          sourceKind={record.installedEntry?.source?.kind}
+          themeAccent={firstTheme?.preview?.accent ?? firstTheme?.tokens["--app-accent"]}
+          themeCanvas={firstTheme?.preview?.canvas ?? firstTheme?.tokens["--app-canvas"]}
+        />
 
-function sourceBadgeInfo(plugin: PluginCatalogEntry): {
-  label: string;
-  tone: "info" | "neutral";
-} {
-  if (plugin.source?.kind === "marketplace") {
-    return { label: "官方市场", tone: "info" };
-  }
-  if (plugin.source?.kind === "github") {
-    return { label: "GitHub", tone: "neutral" };
-  }
-  return { label: "本地", tone: "neutral" };
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <button
+              className="block max-w-full truncate text-left text-[length:var(--app-font-size-body)] font-semibold text-[var(--app-foreground)] hover:text-[var(--app-accent)] focus-visible:outline-none focus-visible:underline"
+              title={record.name}
+              type="button"
+              onClick={() => onSelectPlugin(record.id, "overview")}
+            >
+              {record.name}
+            </button>
+            <Badge tone={source.tone}>{source.label}</Badge>
+            {!record.isBuiltin ? (
+              <span className="text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">
+                v{record.version}
+              </span>
+            ) : (
+              <Badge tone="neutral">{record.categoryLabel}</Badge>
+            )}
+            {contributions.map((chip) => (
+              <Badge key={chip} tone="neutral">
+                {chip}
+              </Badge>
+            ))}
+            {record.pendingPermissionCount > 0 ? (
+              <Badge tone="warning">待授权 {record.pendingPermissionCount} 项权限</Badge>
+            ) : null}
+            {isActiveTheme ? <Badge tone="success">使用中</Badge> : null}
+            {record.id === "builtin.office" ? <OfficeFormatBadges /> : null}
+          </div>
+
+          {record.description ? (
+            <p className="m-0 mt-0.5 truncate text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">
+              {record.description}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      <div
+        className="flex shrink-0 items-center gap-2"
+        data-card-action="true"
+        onClick={(event) => event.stopPropagation()}
+      >
+        {record.hasInlineConfig ? (
+          <Button
+            size="sm"
+            type="button"
+            variant="outline"
+            onClick={() => onSelectPlugin(record.id, "config")}
+          >
+            <SlidersHorizontal aria-hidden="true" className="mr-1 size-3.5 shrink-0" />
+            配置
+          </Button>
+        ) : null}
+        {!record.isBuiltin ? (
+          <Button
+            aria-label={`卸载插件 ${record.name}`}
+            disabled={busy}
+            size="icon-sm"
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              if (record.installedEntry) {
+                onUninstall(record.installedEntry);
+              }
+            }}
+          >
+            <Trash2 aria-hidden="true" className="size-4 shrink-0 text-[var(--app-muted-foreground)]" />
+          </Button>
+        ) : null}
+        <Switch
+          aria-label={`启用插件 ${record.name}`}
+          checked={record.enabled}
+          disabled={busy}
+          onCheckedChange={(checked) => onToggleEnabled(record.id, checked)}
+        />
+      </div>
+    </article>
+  );
 }
 
 export function PluginInstalledView({
+  activeThemeId,
   busyPluginId,
-  onOpenConfig,
   onOpenDirectory,
   onOpenMarketplace,
   onReload,
+  onSelectPlugin,
   onToggleEnabled,
   onUninstall,
-  plugins,
+  records,
   reloading,
 }: {
+  activeThemeId: string | null;
   busyPluginId: string | null;
-  onOpenConfig: (section: SettingsSection) => void;
   onOpenDirectory: () => void;
   onOpenMarketplace: () => void;
   onReload: () => void;
+  onSelectPlugin: (pluginId: string, section?: PluginDetailSection) => void;
   onToggleEnabled: (pluginId: string, enabled: boolean) => void;
   onUninstall: (plugin: PluginCatalogEntry) => void;
-  plugins: readonly PluginCatalogEntry[];
+  records: readonly UnifiedPluginRecord[];
   reloading: boolean;
 }): ReactElement {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<InstalledStatusFilter>("all");
-  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
 
-  const filteredPlugins = useMemo(() => {
+  const filteredRecords = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("zh-CN");
-    return plugins.filter((plugin) => {
-      if (statusFilter === "enabled" && !plugin.enabled) return false;
-      if (statusFilter === "disabled" && plugin.enabled) return false;
+    return records.filter((record) => {
+      if (statusFilter === "enabled" && !record.enabled) return false;
+      if (statusFilter === "disabled" && record.enabled) return false;
       if (normalizedQuery.length === 0) return true;
-      const meta = getBuiltinPluginMeta(plugin.id);
       const haystack = [
-        plugin.name,
-        plugin.id,
-        plugin.description ?? "",
-        plugin.author ?? "",
-        ...(plugin.keywords ?? []),
-        ...(meta?.capabilities ?? []),
+        record.name,
+        record.id,
+        record.description,
+        record.author,
+        record.categoryLabel,
+        ...record.keywords,
+        ...record.capabilities,
+        ...record.highlights,
       ]
         .join(" ")
         .toLocaleLowerCase("zh-CN");
       return haystack.includes(normalizedQuery);
     });
-  }, [plugins, query, statusFilter]);
+  }, [query, records, statusFilter]);
 
-  const builtinPlugins = useMemo(
-    () => filteredPlugins.filter((plugin) => plugin.trustTier === "builtin"),
-    [filteredPlugins],
+  const builtinRecords = useMemo(
+    () => filteredRecords.filter((record) => record.isBuiltin),
+    [filteredRecords],
   );
-  const extensionPlugins = useMemo(
-    () => filteredPlugins.filter((plugin) => plugin.trustTier !== "builtin"),
-    [filteredPlugins],
+  const extensionRecords = useMemo(
+    () => filteredRecords.filter((record) => !record.isBuiltin),
+    [filteredRecords],
   );
   const totalExtensionCount = useMemo(
-    () => plugins.filter((plugin) => plugin.trustTier !== "builtin").length,
-    [plugins],
+    () => records.filter((record) => !record.isBuiltin).length,
+    [records],
   );
-
-  function toggleDetails(pluginId: string): void {
-    setExpandedIds((current) => {
-      const next = new Set(current);
-      if (next.has(pluginId)) {
-        next.delete(pluginId);
-      } else {
-        next.add(pluginId);
-      }
-      return next;
-    });
-  }
 
   return (
     <div className="grid gap-5">
@@ -177,7 +256,7 @@ export function PluginInstalledView({
         </div>
       </div>
 
-      {filteredPlugins.length === 0 ? (
+      {filteredRecords.length === 0 ? (
         <SettingsConfigurationCard className="py-2">
           <EmptyState
             action={
@@ -201,117 +280,21 @@ export function PluginInstalledView({
         </SettingsConfigurationCard>
       ) : (
         <>
-          {builtinPlugins.length > 0 ? (
+          {builtinRecords.length > 0 ? (
             <section className="grid gap-2.5" aria-label="核心功能插件">
               <SettingsCategoryHeading icon={Boxes}>核心功能插件</SettingsCategoryHeading>
-              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-                {builtinPlugins.map((plugin) => {
-                  const meta = getBuiltinPluginMeta(plugin.id);
-                  const isBusy = busyPluginId === plugin.id;
-                  const expanded = expandedIds.has(plugin.id);
-
-                  return (
-                    <article key={plugin.id} className="plugin-card">
-                      <div className="plugin-card__body">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <PluginBrandIcon pluginId={plugin.id} />
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-[length:var(--app-font-size-body)] font-semibold text-[var(--app-foreground)]">
-                                {plugin.name}
-                              </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                <Badge tone="info">官方内置</Badge>
-                                {meta ? (
-                                  <>
-                                    <Badge tone="neutral">{meta.categoryLabel}</Badge>
-                                    <span className="text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">
-                                      {meta.menuHint}
-                                    </span>
-                                  </>
-                                ) : null}
-                              </div>
-                            </div>
-                          </div>
-
-                          <Switch
-                            aria-label={`启用插件 ${plugin.name}`}
-                            checked={plugin.enabled}
-                            disabled={isBusy}
-                            onCheckedChange={(checked) => onToggleEnabled(plugin.id, checked)}
-                          />
-                        </div>
-
-                        {plugin.description ? (
-                          <p className="m-0 text-[length:var(--app-font-size-control)] leading-relaxed text-[var(--app-muted-foreground)]">
-                            {plugin.description}
-                          </p>
-                        ) : null}
-
-                        {plugin.id === "builtin.office" ? <OfficeFormatBadges /> : null}
-
-                        {expanded && meta ? (
-                          <div className="grid gap-1.5 rounded-[var(--app-radius-lg)] border border-[var(--app-border)] bg-[var(--app-panel-subtle)] p-3 text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">
-                            <div className="font-medium text-[var(--app-foreground)]">
-                              包含能力与入口说明
-                            </div>
-                            <ul className="m-0 grid list-disc gap-1 pl-4">
-                              {meta.capabilities.map((capability) => (
-                                <li key={capability}>{capability}</li>
-                              ))}
-                            </ul>
-                            <div className="pt-0.5">
-                              插件 ID：<code className="font-mono text-[var(--app-foreground)]">{plugin.id}</code>
-                            </div>
-                          </div>
-                        ) : null}
-                      </div>
-
-                      <div className="plugin-card__footer">
-                        <span className="flex items-center gap-1.5 text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">
-                          <span
-                            aria-hidden="true"
-                            className={`size-2 shrink-0 rounded-full ${
-                              plugin.enabled ? "bg-emerald-500" : "bg-[var(--app-border)]"
-                            }`}
-                          />
-                          {plugin.enabled ? "运行中" : "已停用"}
-                        </span>
-
-                        <div className="flex items-center gap-1.5">
-                          {meta && meta.settingsSection !== null ? (
-                            <Button
-                              size="sm"
-                              type="button"
-                              variant="outline"
-                              onClick={() => {
-                                if (meta.settingsSection !== null) {
-                                  onOpenConfig(meta.settingsSection);
-                                }
-                              }}
-                            >
-                              前往设置
-                            </Button>
-                          ) : null}
-                          <Button
-                            aria-expanded={expanded}
-                            size="sm"
-                            type="button"
-                            variant="ghost"
-                            onClick={() => toggleDetails(plugin.id)}
-                          >
-                            查看能力
-                            {expanded ? (
-                              <ChevronUp aria-hidden="true" className="ml-1 size-4 shrink-0" />
-                            ) : (
-                              <ChevronDown aria-hidden="true" className="ml-1 size-4 shrink-0" />
-                            )}
-                          </Button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
+              <div className="plugin-installed-list">
+                {builtinRecords.map((record) => (
+                  <InstalledPluginRow
+                    key={record.id}
+                    activeThemeId={activeThemeId}
+                    busy={busyPluginId === record.id}
+                    record={record}
+                    onSelectPlugin={onSelectPlugin}
+                    onToggleEnabled={onToggleEnabled}
+                    onUninstall={onUninstall}
+                  />
+                ))}
               </div>
             </section>
           ) : null}
@@ -327,143 +310,28 @@ export function PluginInstalledView({
                     </Button>
                   }
                   compact
-                  description="还没有安装第三方或市场扩展插件。可以到插件市场一键安装外观主题、编程技能、MCP 连接器与工作流。"
+                  description="还没有安装第三方或市场扩展插件。可以到插件市场一键安装外观主题、编程技能、MCP 连接器与代码工具。"
                   icon={<Puzzle aria-hidden="true" className="size-4" />}
                   title="暂无扩展插件"
                 />
               </SettingsConfigurationCard>
-            ) : extensionPlugins.length === 0 ? (
+            ) : extensionRecords.length === 0 ? (
               <SettingsConfigurationCard className="px-4 py-3 text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">
                 当前搜索或状态筛选下没有匹配的扩展插件。
               </SettingsConfigurationCard>
             ) : (
-              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-                {extensionPlugins.map((plugin) => {
-                  const isBusy = busyPluginId === plugin.id;
-                  const expanded = expandedIds.has(plugin.id);
-                  const source = sourceBadgeInfo(plugin);
-                  const configSection = resolvePluginConfigSection(plugin);
-                  const contributions = formatContributionSummary(plugin);
-                  const firstTheme = plugin.themes?.[0];
-
-                  return (
-                    <article key={plugin.id} className="plugin-card">
-                      <div className="plugin-card__body">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <PluginBrandIcon
-                              mcpCount={plugin.mcpCount}
-                              pluginId={plugin.id}
-                              skillCount={plugin.skillCount}
-                              sourceKind={plugin.source?.kind}
-                              themeAccent={firstTheme?.preview?.accent ?? firstTheme?.tokens["--app-accent"]}
-                              themeCanvas={firstTheme?.preview?.canvas ?? firstTheme?.tokens["--app-canvas"]}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-[length:var(--app-font-size-body)] font-semibold text-[var(--app-foreground)]">
-                                  {plugin.name}
-                                </span>
-                                <span className="text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">
-                                  v{plugin.version}
-                                </span>
-                              </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                <Badge tone={source.tone}>{source.label}</Badge>
-                                {contributions.map((chip) => (
-                                  <Badge key={chip} tone="neutral">
-                                    {chip}
-                                  </Badge>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-
-                          <Switch
-                            aria-label={`启用插件 ${plugin.name}`}
-                            checked={plugin.enabled}
-                            disabled={isBusy}
-                            onCheckedChange={(checked) => onToggleEnabled(plugin.id, checked)}
-                          />
-                        </div>
-
-                        {plugin.description ? (
-                          <p className="m-0 text-[length:var(--app-font-size-control)] leading-relaxed text-[var(--app-muted-foreground)]">
-                            {plugin.description}
-                          </p>
-                        ) : null}
-
-                        {expanded ? (
-                          <div className="grid gap-1.5 rounded-[var(--app-radius-lg)] border border-[var(--app-border)] bg-[var(--app-panel-subtle)] p-3 text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                              <span>
-                                插件 ID：<code className="font-mono text-[var(--app-foreground)]">{plugin.id}</code>
-                              </span>
-                              {plugin.author ? <span>作者：{plugin.author}</span> : null}
-                              <span>摘要：{plugin.contentHash.slice(0, 12)}</span>
-                            </div>
-                            {plugin.source?.kind === "github" ? (
-                              <div>
-                                来源仓库：{plugin.source.repository}
-                                {plugin.source.ref ? ` @ ${plugin.source.ref}` : ""}
-                                {plugin.source.subPath ? ` (${plugin.source.subPath})` : ""}
-                              </div>
-                            ) : null}
-                            {plugin.themes && plugin.themes.length > 0 ? (
-                              <div>
-                                包含主题：{plugin.themes.map((theme) => theme.name).join("、")}
-                              </div>
-                            ) : null}
-                            <div>更新时间：{plugin.updatedAt}</div>
-                          </div>
-                        ) : null}
-                      </div>
-
-                      <div className="plugin-card__footer">
-                        <div className="flex items-center gap-1">
-                          <Button
-                            aria-label={`卸载插件 ${plugin.name}`}
-                            disabled={isBusy}
-                            size="sm"
-                            type="button"
-                            variant="ghost"
-                            onClick={() => onUninstall(plugin)}
-                          >
-                            <Trash2 aria-hidden="true" className="mr-1 size-4 shrink-0" />
-                            卸载
-                          </Button>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <Button
-                            aria-expanded={expanded}
-                            size="sm"
-                            type="button"
-                            variant="ghost"
-                            onClick={() => toggleDetails(plugin.id)}
-                          >
-                            详情
-                            {expanded ? (
-                              <ChevronUp aria-hidden="true" className="ml-1 size-4 shrink-0" />
-                            ) : (
-                              <ChevronDown aria-hidden="true" className="ml-1 size-4 shrink-0" />
-                            )}
-                          </Button>
-                          {configSection !== null ? (
-                            <Button
-                              size="sm"
-                              type="button"
-                              variant="outline"
-                              onClick={() => onOpenConfig(configSection)}
-                            >
-                              配置
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
+              <div className="plugin-installed-list">
+                {extensionRecords.map((record) => (
+                  <InstalledPluginRow
+                    key={record.id}
+                    activeThemeId={activeThemeId}
+                    busy={busyPluginId === record.id}
+                    record={record}
+                    onSelectPlugin={onSelectPlugin}
+                    onToggleEnabled={onToggleEnabled}
+                    onUninstall={onUninstall}
+                  />
+                ))}
               </div>
             )}
           </section>

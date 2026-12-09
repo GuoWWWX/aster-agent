@@ -1,7 +1,7 @@
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
 import { describe, expect, it } from "vitest";
-import type { CompleteTurnInput, ModelMessage, ModelMessageAttachment } from "./model-contracts.js";
-import { toLangChainMessages } from "./langchain-model-messages.js";
+import type { CompleteTurnInput, ModelMessage, ModelMessageAttachment } from "@agent/core";
+import { TOOL_SCREENSHOT_CACHE_EPOCH, toLangChainMessages } from "./langchain-model-messages.js";
 
 function message(role: ModelMessage["role"], content: string): ModelMessage {
   return { attachments: [], content, role, toolCallId: null, toolCalls: [] };
@@ -85,22 +85,51 @@ describe("LangChain model message conversion", () => {
     expect(toLangChainMessages(messages, input(apiFormat)).map(item => item.content)).toEqual(["dispatch", "steer", "evidence"]);
   });
 
-  it("replaces only older browser/computer screenshot bytes while keeping latest and user images", () => {
-    const messages = [
-      { ...message("user", "old browser"), attachments: [image("old-browser", "browser", "OLD_BROWSER_BYTES")] },
-      { ...message("user", "old computer"), attachments: [image("old-computer", "computer", "OLD_COMPUTER_BYTES")] },
-      { ...message("user", "uploaded"), attachments: [image("uploaded", "upload", "KEEP_UPLOADED_BYTES")] },
-      { ...message("user", "new browser"), attachments: [image("new-browser-1", "browser", "NEW_BROWSER_ONE"), image("new-browser-2", "browser", "NEW_BROWSER_TWO")] },
-      { ...message("user", "new computer"), attachments: [image("new-computer", "computer", "NEW_COMPUTER_BYTES")] },
-    ];
-    const original = structuredClone(messages);
-    const content = JSON.stringify(toLangChainMessages(messages, input()).map(item => item.content));
-    expect(content).not.toContain("OLD_BROWSER_BYTES");
-    expect(content).not.toContain("OLD_COMPUTER_BYTES");
-    for (const bytes of ["KEEP_UPLOADED_BYTES", "NEW_BROWSER_ONE", "NEW_BROWSER_TWO", "NEW_COMPUTER_BYTES"]) expect(content).toContain(bytes);
+  it("keeps snapshots inside the current cache epoch and evicts earlier screenshots only at epoch boundaries", () => {
+    const browserBatch = Array.from({ length: TOOL_SCREENSHOT_CACHE_EPOCH }, (_, index) => ({
+      ...message("user", `browser-${index}`),
+      attachments: [image(`browser-${index}`, "browser", `BROWSER_${index}_BYTES`)],
+    }));
+    const computerMessage = {
+      ...message("user", "old computer"),
+      attachments: [image("old-computer", "computer", "OLD_COMPUTER_BYTES")],
+    };
+    const uploadedMessage = {
+      ...message("user", "uploaded"),
+      attachments: [image("uploaded", "upload", "KEEP_UPLOADED_BYTES")],
+    };
+
+    // Up to TOOL_SCREENSHOT_CACHE_EPOCH (5) browser captures, none are superseded yet.
+    const withinEpoch = [...browserBatch, uploadedMessage, computerMessage];
+    const withinContent = JSON.stringify(toLangChainMessages(withinEpoch, input()).map(item => item.content));
+    for (let index = 0; index < TOOL_SCREENSHOT_CACHE_EPOCH; index += 1) {
+      expect(withinContent).toContain(`BROWSER_${index}_BYTES`);
+    }
+    expect(withinContent).toContain("KEEP_UPLOADED_BYTES");
+    expect(withinContent).toContain("OLD_COMPUTER_BYTES");
+
+    // On capture #6 (first of the next epoch), the entire prior epoch 0..4 is evicted together.
+    const nextEpochFirst = {
+      ...message("user", "browser-next"),
+      attachments: [image("browser-next", "browser", "BROWSER_NEXT_BYTES")],
+    };
+    const nextComputer = {
+      ...message("user", "computer-1"),
+      attachments: [image("computer-1", "computer", "COMPUTER_1_BYTES")],
+    };
+    const source = [...withinEpoch, nextEpochFirst, nextComputer];
+    const original = structuredClone(source);
+    const content = JSON.stringify(toLangChainMessages(source, input()).map(item => item.content));
+    for (let index = 0; index < TOOL_SCREENSHOT_CACHE_EPOCH; index += 1) {
+      expect(content).not.toContain(`BROWSER_${index}_BYTES`);
+    }
     expect(content).toContain("Earlier browser screenshot superseded");
-    expect(content).toContain("Earlier computer screenshot superseded");
-    expect(messages).toEqual(original);
+    expect(content).toContain("BROWSER_NEXT_BYTES");
+    expect(content).toContain("KEEP_UPLOADED_BYTES");
+    // Only 2 computer captures total -> both still belong to epoch 0 and are kept.
+    expect(content).toContain("OLD_COMPUTER_BYTES");
+    expect(content).toContain("COMPUTER_1_BYTES");
+    expect(source).toEqual(original);
   });
 
   it("uses matching provider blocks while retaining visible content for a foreign snapshot", () => {
@@ -124,5 +153,23 @@ describe("LangChain model message conversion", () => {
     const assistant = message("assistant", "checking");
     assistant.toolCalls = [{ id: "call", name: "read_file", arguments: argumentsText }];
     expect(() => toLangChainMessages([assistant], input())).toThrow();
+  });
+
+  it("injects CompleteTurnInput.permissionMode as tail runtime context without mutating system message", () => {
+    const sys = message("system", "Static system instructions");
+    const user = message("user", "Inspect workspace");
+    const textOf = (content: unknown): string =>
+      typeof content === "string" ? content : JSON.stringify(content);
+    const askConverted = toLangChainMessages([sys, user], { ...input("openai-responses"), permissionMode: "request_approval" });
+    const fullConverted = toLangChainMessages([sys, user], { ...input("openai-responses"), permissionMode: "full_access" });
+    expect(askConverted[0]).toEqual(fullConverted[0]);
+    expect(askConverted[1]).toEqual(fullConverted[1]);
+    expect(askConverted.at(-1)).toBeInstanceOf(AIMessage);
+    expect(textOf(askConverted.at(-1)?.content)).toContain("Permission mode selected for this task: request_approval");
+    expect(textOf(fullConverted.at(-1)?.content)).toContain("Permission mode selected for this task: full_access");
+
+    const anthropicConverted = toLangChainMessages([sys, user], { ...input("anthropic-messages"), permissionMode: "read_only" });
+    expect(anthropicConverted.at(-1)).toBeInstanceOf(HumanMessage);
+    expect(textOf(anthropicConverted.at(-1)?.content)).toContain("Permission mode selected for this task: read_only");
   });
 });

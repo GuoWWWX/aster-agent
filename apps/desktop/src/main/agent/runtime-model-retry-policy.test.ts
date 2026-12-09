@@ -1,7 +1,7 @@
 import type { ConversationModelRetryItem, ConversationRunEvent } from "@agent/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ModelRequestError } from "../model/model-request-error.js";
+import { ModelRequestError } from "@agent/core";
 import { createRuntimeModelRetryPolicy } from "./runtime-model-retry-policy.js";
 
 afterEach(() => vi.useRealTimers());
@@ -81,6 +81,12 @@ describe("Runtime model retry observations", () => {
     expect(policy.shouldRetry(new ModelRequestError(429, "limited"))).toBe(true);
     expect(policy.shouldRetry(new ModelRequestError(429, "plan limit", false))).toBe(false);
     expect(policy.shouldRetry(new ModelRequestError(401, "denied"))).toBe(false);
+    expect(policy.shouldRetry(new Error("Connection error.", {
+      cause: new ModelRequestError(401, "ChatGPT 账号未连接，请重新授权。", false),
+    }))).toBe(false);
+    expect(policy.shouldRetry(new Error("Connection error.", {
+      cause: new DOMException("aborted", "AbortError"),
+    }))).toBe(false);
     expect(policy.shouldFailEmptyResponse?.()).toBe(true);
     input.hasSuccessfulToolExecution.mockReturnValue(true);
     expect(policy.shouldFailEmptyResponse?.()).toBe(false);

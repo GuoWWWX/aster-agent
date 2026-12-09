@@ -11,7 +11,7 @@ import {
   type PluginCatalogEntry,
   type PluginSource,
 } from "@agent/protocol";
-import { isPathInsideRoot } from "../security/workspace-path.js";
+import { isPathInsideRoot } from "@agent/core";
 import { pluginManifestSchema, type PluginCatalog } from "./plugin-catalog.js";
 
 const GITHUB_TIMEOUT_MS = 20_000;
@@ -166,12 +166,16 @@ export async function createPluginTemplate(
       ? "自定义界面主题插件"
       : input.template === "skill-mcp"
         ? "自定义 Skill 与 MCP 工具插件"
-        : "包含主题、Skill 与 MCP 扩展点的全栈插件模板"
+        : input.template === "code-tool"
+          ? "注册原生 JS 工具、可配置表单与图文介绍的代码插件模板"
+          : "包含主题、Skill、MCP、原生工具与工作区扩展视图的全栈插件模板"
   );
 
   try {
     await mkdir(stagingDir, { recursive: true });
     const contributions: Record<string, unknown> = {};
+    const permissions = new Set<string>();
+    const hasCodeTool = input.template === "code-tool" || input.template === "fullstack";
 
     if (input.template === "theme" || input.template === "fullstack") {
       await mkdir(path.join(stagingDir, "themes"), { recursive: true });
@@ -181,6 +185,7 @@ export async function createPluginTemplate(
         "utf8",
       );
       contributions.themes = ["themes/theme.json"];
+      permissions.add("themes");
     }
 
     if (input.template === "skill-mcp" || input.template === "fullstack") {
@@ -198,16 +203,141 @@ export async function createPluginTemplate(
       );
       contributions.skills = ["skills"];
       contributions.mcpServers = ["mcp/servers.json"];
+      permissions.add("skills");
     }
+
+    if (hasCodeTool) {
+      await mkdir(path.join(stagingDir, "assets"), { recursive: true });
+      await writeFile(
+        path.join(stagingDir, "assets", "preview.svg"),
+        [
+          '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450">',
+          '  <rect width="800" height="450" rx="18" fill="#0f172a"/>',
+          '  <rect x="32" y="32" width="736" height="386" rx="12" fill="#1e293b" stroke="#334155"/>',
+          `  <text x="64" y="106" fill="#38bdf8" font-family="sans-serif" font-size="28" font-weight="bold">${input.name}</text>`,
+          `  <text x="64" y="148" fill="#cbd5e1" font-family="sans-serif" font-size="16">${input.id} · Native Code Tool Plugin</text>`,
+          '  <rect x="64" y="186" width="672" height="190" rx="10" fill="#0f172a" stroke="#1e293b"/>',
+          '  <text x="88" y="232" fill="#a5f3fc" font-family="monospace" font-size="15">export function activate(ctx) { ctx.registerTool(...) }</text>',
+          '  <text x="88" y="268" fill="#94a3b8" font-family="monospace" font-size="14">- Reads live config from ctx.getConfig()</text>',
+          '  <text x="88" y="298" fill="#94a3b8" font-family="monospace" font-size="14">- Returns structured text or multimodal images directly to AI</text>',
+          '</svg>',
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      await writeFile(
+        path.join(stagingDir, "main.mjs"),
+        [
+          "export function activate(ctx) {",
+          "  ctx.setPromptSummary(() => `Loaded helper tool from ${ctx.pluginId}`);",
+          "  ctx.registerTool({",
+          '    name: "echo_status",',
+          `    description: "Inspect text and return plugin configuration from ${input.name}.",`,
+          '    permissionCategory: "read",',
+          "    parameters: {",
+          '      type: "object",',
+          "      properties: {",
+          '        text: { type: "string", description: "Optional input text to inspect." },',
+          "      },",
+          "    },",
+          "    async execute(args, execCtx) {",
+          "      const config = ctx.getConfig();",
+          '      const prefix = typeof config.greetingPrefix === "string" ? config.greetingPrefix : "Hello";',
+          "      const includeTimestamp = Boolean(config.includeTimestamp);",
+          "      return {",
+          "        prefix,",
+          '        text: typeof args.text === "string" ? args.text : "",',
+          "        workspaceRoot: execCtx.workspaceRoot,",
+          "        ...(includeTimestamp ? { timestamp: new Date().toISOString() } : {}),",
+          "      };",
+          "    },",
+          "  });",
+          "}",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      permissions.add("code:tools");
+    }
+
+    if (input.template === "fullstack") {
+      await mkdir(path.join(stagingDir, "views"), { recursive: true });
+      await writeFile(
+        path.join(stagingDir, "views", "panel.html"),
+        [
+          "<!doctype html>",
+          '<html lang="zh-CN">',
+          "<head>",
+          '<meta charset="utf-8">',
+          "<style>",
+          "  body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; color: var(--app-foreground, #e2e8f0); background: transparent; }",
+          "  .card { border: 1px solid var(--app-border, #334155); border-radius: 10px; padding: 14px; background: var(--app-panel, #111827); }",
+          "  pre { margin: 8px 0 0; font-size: 12px; opacity: 0.85; white-space: pre-wrap; }",
+          "</style>",
+          "</head>",
+          "<body>",
+          `  <div class="card"><strong>${input.name}</strong><pre id="ctx">等待宿主上下文…</pre></div>`,
+          "  <script>",
+          '    window.addEventListener("message", (event) => {',
+          '      if (event.data && event.data.type === "aster:context") {',
+          '        document.getElementById("ctx").textContent = JSON.stringify(event.data.payload, null, 2);',
+          "      }",
+          "    });",
+          "  </script>",
+          "</body>",
+          "</html>",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      contributions.workspaceTabs = [
+        {
+          entry: "views/panel.html",
+          id: `${skillSlug}.tab`,
+          singleton: true,
+          title: input.name,
+        },
+      ];
+      permissions.add("ui:workspace-tab");
+    }
+
+    const configSchema = hasCodeTool
+      ? [
+          {
+            default: "Hello",
+            description: "示例原生工具返回结果时附带的问候前缀，保存配置后会立即热重载生效。",
+            key: "greetingPrefix",
+            label: "输出前缀",
+            placeholder: "Hello",
+            type: "string",
+          },
+          {
+            default: true,
+            description: "启用后工具返回值将附带当前 ISO 时间戳。",
+            key: "includeTimestamp",
+            label: "附带时间戳",
+            type: "boolean",
+          },
+        ]
+      : undefined;
 
     const manifest = {
       author: "Local Developer",
+      ...(configSchema === undefined ? {} : { configSchema }),
       contributions,
       description,
       id: input.id,
       keywords: [input.template],
+      ...(hasCodeTool ? { main: "main.mjs" } : {}),
       manifestVersion: 2,
       name: input.name,
+      permissions: [...permissions],
+      ...(hasCodeTool
+        ? {
+            readme: "README.md",
+            screenshots: [{ caption: "插件运行架构与原生工具能力概览", path: "assets/preview.svg" }],
+          }
+        : {}),
       targets: ["desktop", "web"],
       trustTier: "local",
       version: "0.1.0",
@@ -215,7 +345,18 @@ export async function createPluginTemplate(
     await writeFile(path.join(stagingDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
     await writeFile(
       path.join(stagingDir, "README.md"),
-      `# ${input.name} (${input.id})\n\n${description}\n\n编辑完成后，在 Aster「插件」页面点击「重新扫描」即可热更新。\n`,
+      [
+        `# ${input.name} (${input.id})`,
+        "",
+        description,
+        "",
+        hasCodeTool
+          ? "## 原生代码工具开发说明\n- 编辑 `main.mjs` 导出 `activate(ctx)` 即可通过 `ctx.registerTool(...)` 注册直接进入模型上下文的原生工具。\n- 通过 `ctx.getConfig()` 读取用户在插件详情页保存的配置，保存配置后无需重启应用即可热重载。\n"
+          : "## 权限声明\n- 支持在 `plugin.json` 的 `permissions` 字段声明 `themes`、`skills`、`mcp:stdio`、`mcp:http`、`code:tools`。\n- 当在 `mcp/servers.json` 中加入 MCP 服务时，宿主也会自动识别所需的 `mcp:stdio` / `mcp:http` 权限并在插件详情页展示。",
+        "",
+        "编辑完成后，在 Aster「插件」页面点击「重新扫描」即可热更新。",
+        "",
+      ].join("\n"),
       "utf8",
     );
     await rename(stagingDir, targetDir);

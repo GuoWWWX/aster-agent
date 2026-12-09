@@ -4,9 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationMessageItem, type ConversationRunEvent, type ConversationTimelineItem, type ConversationToolItem } from "@agent/protocol";
 import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/index.js";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
-import type { ProjectSession } from "../projects/project-session-model.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
+import { findComposerInput, setComposerValue } from "./composer/composer-test-utils.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
 const conversationId = "00000000-0000-4000-8000-000000000001";
@@ -26,6 +27,13 @@ let container: HTMLDivElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const createRange = document.createRange.bind(document);
+  vi.spyOn(document, "createRange").mockImplementation(() => {
+    const range = createRange();
+    range.getClientRects = () => Object.assign([], { item: () => null });
+    range.getBoundingClientRect = () => new DOMRect();
+    return range;
+  });
   useAgentDirectoryStore.getState().hydrate(structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
@@ -50,6 +58,52 @@ it("keeps cached workspace background menus idle until the workspace becomes act
   await show(false); list.mockClear();
   await show(true);
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+it("loads only after activation and reconciles a hidden completed result after the Main subscription barrier", async () => {
+  const client = new MockAgentClient();
+  const listeners = new Set<(event: ConversationRunEvent) => void>();
+  vi.spyOn(client, "onConversationRunEvent").mockImplementation((callback) => {
+    listeners.add(callback);
+    return () => {
+      listeners.delete(callback);
+    };
+  });
+  const saved = { ...answer, content: "恢复自权威记录", status: "completed" } as const;
+  const captured = vi.spyOn(client, "listConversationTimelinePage").mockResolvedValue({
+    hasMore: false,
+    items: [],
+    nextBeforeSequence: null,
+    sourceWatermark: { generation: 1, sequence: 3 },
+  });
+  const show = (active: boolean) => act(async () => {
+    root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={session} active={active} /></TooltipProvider>);
+    await flush();
+  });
+  const emit = (revision: number) => act(async () => {
+    for (const listener of [...listeners]) listener({ type: "conversation.details_ready", conversationId, revision });
+    await flush();
+  });
+  await show(false);
+  expect(captured).not.toHaveBeenCalled();
+  await show(true);
+  await emit(1);
+  await show(false);
+  captured.mockClear();
+  await emit(2);
+  expect(captured).not.toHaveBeenCalled();
+  captured.mockResolvedValue({
+    hasMore: false,
+    items: [saved],
+    nextBeforeSequence: null,
+    sourceWatermark: { generation: 1, sequence: 8 },
+  });
+  await show(true);
+  await emit(3);
+  expect(container.textContent?.split(saved.content)).toHaveLength(2);
+  captured.mockClear();
+  await emit(2);
+  expect(captured).not.toHaveBeenCalled();
 });
 
 it("ticks the processing duration and freezes the completed total when the process collapses", async () => {
@@ -208,11 +262,8 @@ it("places a pending new request after cached history without animating that his
   vi.spyOn(client, "listConversationTimeline").mockResolvedValue([tool, answer]);
   vi.spyOn(client, "sendConversationMessage").mockImplementation(() => new Promise(() => {}));
   await render(client, null);
-  const composer = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入任务"]')!;
-  // React tracks the instance setter; input must go through the native setter.
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-  act(() => { setter?.call(composer, "新的请求"); composer.dispatchEvent(new InputEvent("input", { bubbles: true })); });
+  const composer = findComposerInput(container);
+  setComposerValue(composer, "新的请求");
   act(() => container.querySelector<HTMLFormElement>("form")?.requestSubmit());
   expect(container.querySelectorAll(".conversation-workspace__messages [data-model-working]")).toHaveLength(1);
   expect(container.querySelector(".conversation-run-activity [data-model-working]")).toBeNull();
@@ -329,7 +380,10 @@ it.each([true, false])("keeps a stream snapshot when history arrives afterwards 
   await show(true);
   await act(async () => {
     emit({ type: "assistant.delta", conversationId, runId, messageId: answer.id, modelId: "test-model", reset: true, delta: "complete snapshot" });
-    resolve(persisted); await flush();
+    resolve(persisted);
+    await flush();
+    await new Promise((done) => window.setTimeout(done, 180));
+    await flush();
   });
   expect(container.textContent).toContain("new question");
   expect(container.textContent).toContain("complete snapshot");

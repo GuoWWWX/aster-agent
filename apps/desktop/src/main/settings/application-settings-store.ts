@@ -7,7 +7,7 @@ import {
   type AgentTeam,
   type ApplicationSettings,
 } from "@agent/protocol";
-import { readJsonConfiguration, writeJsonConfiguration } from "./json-configuration-file.js";
+import { readJsonConfiguration, writeJsonConfiguration } from "@agent/core";
 import { SettingsJsoncFile } from "./settings-jsonc-file.js";
 
 export class ApplicationSettingsStore {

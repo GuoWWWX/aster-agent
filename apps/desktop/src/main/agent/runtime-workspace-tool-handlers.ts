@@ -1,8 +1,9 @@
-import type { ComputerUseTool } from "../computer-use/computer-use-tool.js";
+import { getComputerUseExecutionPolicy, type ComputerUseTool } from "../computer-use/computer-use-tool.js";
 import type { BrowserToolPlugin } from "../plugins/browser-tool-plugin.js";
 import type { ConversationAttachmentTool } from "../tools/conversation-attachment-tool.js";
 import type { HtmlPresentationTool } from "../tools/html-presentation-tool.js";
 import type { ProjectToolRegistry } from "../tools/project-tool-registry.js";
+import type { ToolOutputTool } from "../tools/tool-output-tool.js";
 import type { ToolHandler } from "../tools/tool-handler-registry.js";
 import type { WebSearchTool } from "../tools/web-search-tool.js";
 import type { WorkspaceTerminalTool } from "../tools/workspace-terminal-tool.js";
@@ -57,6 +58,19 @@ export function createAttachmentToolHandler(
   };
 }
 
+export function createToolOutputToolHandler(
+  toolOutputTool: Pick<ToolOutputTool, "execute" | "getDefinitions" | "getExecutionPolicy">,
+): ToolHandler<RuntimeToolContext> {
+  return {
+    execute: ({ context, rawArguments }) => Promise.resolve(
+      toolOutputTool.execute(context.conversationId, rawArguments),
+    ),
+    getDefinitions: () => toolOutputTool.getDefinitions(),
+    getExecutionPolicy: () => toolOutputTool.getExecutionPolicy(),
+    isAvailable: () => true,
+  };
+}
+
 export type WorkspaceToolDependencies = {
   browserToolPlugin: Pick<BrowserToolPlugin, "execute" | "getDefinitions"> | null;
   computerUseTool: Pick<ComputerUseTool, "execute" | "getDefinitions"> | null;
@@ -101,9 +115,12 @@ export function createWorkspaceToolHandlers(
   const computerUseTool = dependencies.computerUseTool;
   if (computerUseTool !== null) {
     handlers.push({
-      execute: ({ context, rawArguments }) => computerUseTool.execute(rawArguments, context.signal),
+      execute: ({ context, rawArguments }) => computerUseTool.execute(rawArguments, context.signal, {
+        conversationId: context.conversationId,
+        runId: context.runId,
+      }),
       getDefinitions: () => computerUseTool.getDefinitions(),
-      getExecutionPolicy: () => ({ kind: "serial" }),
+      getExecutionPolicy: ({ rawArguments }) => getComputerUseExecutionPolicy(rawArguments),
       isAvailable: () => true,
     });
   }

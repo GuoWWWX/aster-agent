@@ -1,9 +1,19 @@
-import { Dialog, DialogContent, DialogDescription, DialogTitle, LoadingState } from "@agent/ui";
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  LoadingState,
+  TooltipAnchor,
+} from "@agent/ui";
 import { ImageIcon } from "lucide-react";
 import { useEffect, useRef, useState, type WheelEvent } from "react";
-import { cn } from "../../lib/cn.js";
 import { svgDataUrl } from "../../lib/svg-image.js";
-import { ImagePreviewViewer } from "./image-preview-viewer.js";
+import { ImagePreviewViewer, type ImagePreviewViewerHandle } from "./image-preview-viewer.js";
 import { useWorkbenchOverlayBounds } from "@/shared/ui/use-workbench-modal-backdrop.js";
 import { mediaPreviewRequestEvent, type MediaPreviewImage, type MediaPreviewRequest } from "./media-preview-request.js";
 export { requestMediaPreview, useMediaPreview } from "./media-preview-request.js";
@@ -86,7 +96,9 @@ export function ImageDocumentViewer({ src, alt, path }: { src?: string; alt: str
     <section className="mk-card flex h-full min-h-[360px] min-w-0 max-w-full flex-1 flex-col overflow-hidden rounded-[5px] max-[760px]:min-h-[300px]">
       <header className="flex h-8 shrink-0 min-w-0 items-center gap-1.5 border-b border-slate-200 px-3 text-xs dark:border-zinc-800">
         <ImageIcon className="size-3.5 shrink-0 text-slate-400 dark:text-zinc-500" />
-        <span className="truncate font-semibold text-slate-700 dark:text-zinc-200" title={label}>{label}</span>
+        <TooltipAnchor content={label} delay={300} interactive={Boolean(path)}>
+          <span className="truncate font-semibold text-slate-700 dark:text-zinc-200">{label}</span>
+        </TooltipAnchor>
       </header>
       {src ? <ImageViewer src={src} alt={alt} paper className="h-full flex-1" /> : (
         <div className="flex h-full min-h-0 flex-1 items-center justify-center bg-white text-slate-400 dark:bg-[#202020] dark:text-zinc-500">
@@ -106,52 +118,148 @@ export function MediaPreviewDialog({ open, onOpenChange, src, alt, title, imageK
     label: images?.find(image => image.key === imageKey)?.label ?? title ?? alt ?? "图片预览" }));
   const [gallery, setGallery] = useState<readonly MediaPreviewImage[]>(() => images ?? []);
   const [loading, setLoading] = useState(false);
-  const [findingImages, setFindingImages] = useState(Boolean(loadImages));
+  const [showLoadingBanner, setShowLoadingBanner] = useState(false);
+  const [showFindingBanner, setShowFindingBanner] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const alive = useRef(false), navigating = useRef(false);
+  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+  const alive = useRef(false), pointerDownInsideRef = useRef(false);
+  const navSeqRef = useRef(0);
+  const loadingTimerRef = useRef<number | null>(null);
+  const findingTimerRef = useRef<number | null>(null);
+  const loadedUrlsRef = useRef<Map<string, string>>(new Map(src ? [[imageKey ?? src, src]] : []));
+  const viewerRef = useRef<ImagePreviewViewerHandle | null>(null);
   const entries = gallery.some(image => image.key === selected.key) ? gallery
     : [...gallery, { key: selected.key, label: selected.label, load: () => Promise.resolve(selected.src) }];
   const index = entries.findIndex(image => image.key === selected.key);
   useEffect(() => {
     const abort = new AbortController();
     alive.current = open;
-    if (open && loadImages) void loadImages(abort.signal).then(value => { if (!abort.signal.aborted) setGallery(value); })
-      .catch(() => { if (!abort.signal.aborted) setError("部分历史图片无法读取，可关闭预览后重试。"); })
-      .finally(() => { if (!abort.signal.aborted) setFindingImages(false); });
-    return () => { alive.current = false; abort.abort(); };
+    if (open && loadImages) {
+      if (findingTimerRef.current !== null) window.clearTimeout(findingTimerRef.current);
+      findingTimerRef.current = window.setTimeout(() => {
+        findingTimerRef.current = null;
+        if (!abort.signal.aborted && alive.current) setShowFindingBanner(true);
+      }, 220);
+      void loadImages(abort.signal).then(value => { if (!abort.signal.aborted) setGallery(value); })
+        .catch(() => { if (!abort.signal.aborted) setError("部分历史图片无法读取，可关闭预览后重试。"); })
+        .finally(() => {
+          if (findingTimerRef.current !== null) {
+            window.clearTimeout(findingTimerRef.current);
+            findingTimerRef.current = null;
+          }
+          if (!abort.signal.aborted) setShowFindingBanner(false);
+        });
+    }
+    return () => {
+      alive.current = false;
+      abort.abort();
+      if (loadingTimerRef.current !== null) {
+        window.clearTimeout(loadingTimerRef.current);
+        loadingTimerRef.current = null;
+      }
+      if (findingTimerRef.current !== null) {
+        window.clearTimeout(findingTimerRef.current);
+        findingTimerRef.current = null;
+      }
+    };
   }, [open, loadImages]);
   const navigate = (next: number) => {
     const entry = entries[next];
-    if (!entry || navigating.current) return;
-    navigating.current = true; setLoading(true); setError(null);
-    void entry.load().then(url => { if (alive.current) setSelected({ key: entry.key, src: url, label: entry.label }); })
-      .catch(() => { if (alive.current) setError("图片无法读取，可能已移动或删除。可再次点击翻页重试。"); })
-      .finally(() => { navigating.current = false; if (alive.current) setLoading(false); });
+    if (!entry) return;
+    setError(null);
+    const cachedUrl = loadedUrlsRef.current.get(entry.key);
+    if (cachedUrl !== undefined) {
+      navSeqRef.current += 1;
+      if (loadingTimerRef.current !== null) {
+        window.clearTimeout(loadingTimerRef.current);
+        loadingTimerRef.current = null;
+      }
+      setLoading(false);
+      setShowLoadingBanner(false);
+      setSelected({ key: entry.key, src: cachedUrl, label: entry.label });
+      return;
+    }
+    const seq = navSeqRef.current + 1;
+    navSeqRef.current = seq;
+    setLoading(true);
+    if (loadingTimerRef.current !== null) window.clearTimeout(loadingTimerRef.current);
+    loadingTimerRef.current = window.setTimeout(() => {
+      loadingTimerRef.current = null;
+      if (alive.current && navSeqRef.current === seq) setShowLoadingBanner(true);
+    }, 180);
+    void entry.load().then(url => {
+      loadedUrlsRef.current.set(entry.key, url);
+      if (alive.current && navSeqRef.current === seq) {
+        setSelected({ key: entry.key, src: url, label: entry.label });
+      }
+    })
+      .catch(() => {
+        if (alive.current && navSeqRef.current === seq) {
+          setError("图片无法读取，可能已移动或删除。可再次点击翻页重试。");
+        }
+      })
+      .finally(() => {
+        if (navSeqRef.current === seq) {
+          if (loadingTimerRef.current !== null) {
+            window.clearTimeout(loadingTimerRef.current);
+            loadingTimerRef.current = null;
+          }
+          if (alive.current) {
+            setLoading(false);
+            setShowLoadingBanner(false);
+          }
+        }
+      });
+  };
+  const requestClose = () => {
+    if (closeConfirmOpen) return;
+    if (viewerRef.current?.hasUnsavedAnnotations()) {
+      setCloseConfirmOpen(true);
+      return;
+    }
+    onOpenChange(false);
+  };
+  const handleSaveAndClose = () => {
+    const saved = viewerRef.current?.saveAnnotations();
+    if (saved !== false) {
+      setCloseConfirmOpen(false);
+      onOpenChange(false);
+    }
   };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); else onOpenChange(true); }}>
       <DialogContent
         aria-describedby={undefined}
-        className="flex h-auto w-auto max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden rounded-none bg-transparent p-0 shadow-none sm:max-w-none [&_[data-slot=dialog-close]]:right-4 [&_[data-slot=dialog-close]]:top-4 [&_[data-slot=dialog-close]]:z-30 [&_[data-slot=dialog-close]]:size-10 [&_[data-slot=dialog-close]]:rounded-full [&_[data-slot=dialog-close]]:bg-black/60 [&_[data-slot=dialog-close]]:text-zinc-200 [&_[data-slot=dialog-close]]:backdrop-blur-md [&_[data-slot=dialog-close]]:hover:bg-black/80 [&_[data-slot=dialog-close]]:hover:text-white"
+        className="flex h-auto w-auto max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden rounded-none border-0 bg-transparent p-0 shadow-none sm:max-w-none [&_[data-slot=dialog-close]]:right-4 [&_[data-slot=dialog-close]]:top-4 [&_[data-slot=dialog-close]]:z-30 [&_[data-slot=dialog-close]]:size-10 [&_[data-slot=dialog-close]]:rounded-full [&_[data-slot=dialog-close]]:bg-black/60 [&_[data-slot=dialog-close]]:text-zinc-200 [&_[data-slot=dialog-close]]:backdrop-blur-md [&_[data-slot=dialog-close]]:hover:bg-black/80 [&_[data-slot=dialog-close]]:hover:text-white"
         style={bounds}
         onKeyDown={event => {
-          if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+          if (closeConfirmOpen || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+          const target = event.target as HTMLElement | null;
+          if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)) return;
           if (event.key === "ArrowLeft" && index > 0) { event.preventDefault(); navigate(index - 1); }
           if (event.key === "ArrowRight" && index < entries.length - 1) { event.preventDefault(); navigate(index + 1); }
         }}
-        onClickCapture={event => {
+        onPointerDownCapture={event => {
           const target = event.target as Element;
-          if (typeof target.closest === "function" && target.closest("img, button, input, select, textarea") === null) onOpenChange(false);
+          pointerDownInsideRef.current = typeof target.closest === "function"
+            && target.closest('img, canvas, svg, button, input, select, textarea, [data-annotation-ui="true"]') !== null;
+        }}
+        onClickCapture={event => {
+          if (pointerDownInsideRef.current) {
+            pointerDownInsideRef.current = false;
+            return;
+          }
+          const target = event.target as Element;
+          if (typeof target.closest === "function" && target.closest('img, canvas, svg, button, input, select, textarea, [data-annotation-ui="true"]') === null) requestClose();
         }}
       >
         <DialogTitle className="sr-only">{selected.label}</DialogTitle>
         <DialogDescription className="sr-only">滚轮上下移动，Shift 加滚轮左右移动，Ctrl 加滚轮缩放，左右箭头切换图片</DialogDescription>
-        {loading || findingImages || error ? <div className="pointer-events-none absolute inset-x-14 top-4 z-30 text-center text-[length:var(--app-font-size-body)]" role={error ? "alert" : "status"}>
-          <span className="inline-block rounded-[var(--app-radius)] bg-[var(--app-panel)] px-3 py-2 text-[var(--app-foreground)] shadow-sm">{error ?? (loading ? "正在读取图片…" : "正在查找对话图片…")}</span>
+        {showLoadingBanner || showFindingBanner || error ? <div className="pointer-events-none absolute inset-x-14 top-16 z-30 text-center text-[length:var(--app-font-size-body)]" role={error ? "alert" : "status"}>
+          <span className="inline-block rounded-[var(--app-radius)] bg-[var(--app-panel)] px-3 py-2 text-[var(--app-foreground)] shadow-sm">{error ?? (showLoadingBanner ? "正在读取图片…" : "正在查找对话图片…")}</span>
         </div> : null}
         {src ? (
           <ImagePreviewViewer
-            key={selected.key}
             appearance="overlay"
             currentIndex={index}
             dataUrl={selected.src}
@@ -159,11 +267,37 @@ export function MediaPreviewDialog({ open, onOpenChange, src, alt, title, imageK
             hasNext={index < entries.length - 1}
             hasPrevious={index > 0}
             navigationPending={loading}
+            persistenceKey={selected.key}
             total={entries.length}
+            viewerRef={viewerRef}
             onNext={() => navigate(index + 1)}
             onPrevious={() => navigate(index - 1)}
+            onSentToComposer={() => onOpenChange(false)}
           />
         ) : null}
+        <Dialog open={closeConfirmOpen} onOpenChange={setCloseConfirmOpen}>
+          <DialogContent
+            aria-describedby={undefined}
+            className="w-auto min-w-[320px] max-w-[420px] gap-4 border border-[var(--app-border)] p-5"
+            showCloseButton={false}
+          >
+            <DialogHeader>
+              <DialogTitle>是否保存当前标注？</DialogTitle>
+              <DialogDescription>您有尚未保存的图片标注，是否保存当前编辑并关闭预览？</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="ghost" size="sm" onClick={() => setCloseConfirmOpen(false)}>
+                继续编辑
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => { setCloseConfirmOpen(false); onOpenChange(false); }}>
+                不保存关闭
+              </Button>
+              <Button variant="primary" size="sm" onClick={handleSaveAndClose}>
+                保存并关闭
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </DialogContent>
     </Dialog>
   );

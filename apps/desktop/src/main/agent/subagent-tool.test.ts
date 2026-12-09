@@ -218,6 +218,45 @@ describe("SubagentTool", () => {
     expect(JSON.parse(spawnResult.content)).toMatchObject({
       value: { task: { avatarIcon: "bug", name: "缺陷侦探" } },
     });
+
+    let reasoningOnlyOverride: unknown;
+    const reasoningOnlyResult = await tool.execute({
+      arguments: JSON.stringify({
+        name: "仅调推理",
+        reasoning: { kind: "effort", value: "low" },
+        task: "继承当前模型但使用低推理",
+      }),
+      conversationId: parent.id,
+      end: () => {
+        throw new Error("End is not used while spawning.");
+      },
+      signal: new AbortController().signal,
+      spawn: (_task, name, _icon, _agentId, modelOverride) => {
+        reasoningOnlyOverride = modelOverride;
+        return {
+          childConversationId: child.id,
+          completedAt: null,
+          createdAt: "2026-08-27T00:00:00.000Z",
+          error: null,
+          id: crypto.randomUUID(),
+          parentConversationId: parent.id,
+          result: null,
+          resultMessageId: null,
+          sourceRunId: crypto.randomUUID(),
+          status: "queued",
+          targetRunId: null,
+          task: "继承当前模型但使用低推理",
+          title: name ?? "仅调推理",
+          updatedAt: "2026-08-27T00:00:00.000Z",
+        };
+      },
+      toolName: "spawn_subagent",
+    });
+    expect(reasoningOnlyResult.isError).toBe(false);
+    expect(reasoningOnlyOverride).toEqual({
+      hasReasoningOverride: true,
+      reasoning: { kind: "effort", value: "low" },
+    });
     database.close();
   });
 

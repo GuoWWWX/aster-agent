@@ -1,17 +1,22 @@
 import { z } from "zod";
 import {
   agentAvatarIconSchema,
+  isChatModel,
   isReasoningOptionEnabled,
-  isImageGenerationModel,
-  modelReasoningOptionSchema,
+  isRecord,
   type AgentAvatarIcon,
-  type ConversationModelSelection,
   type ModelRuntimeStatus,
 } from "@agent/protocol";
+import {
+  delegationModelSelectionFields,
+  extractDelegationModelOverride,
+  validateDelegationModelSelection,
+  type DelegationModelOverride,
+} from "./delegation-model-selection.js";
 
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import { toolErrorContent } from "@agent/core";
+import type { ModelToolDefinition } from "@agent/core";
+import { modelToolParameters, parseToolArguments } from "@agent/core";
 import {
   AgentDatabase,
   type SubagentTask,
@@ -36,32 +41,14 @@ const spawnArgumentsSchema = z.object({
     .describe("Optional configured Agent or current team-member ID."),
   icon: agentAvatarIconSchema.optional()
     .describe("Optional dedicated avatar icon. Use only a stable icon ID declared by this schema."),
-  modelId: z.string().trim().min(1).max(200).optional()
-    .describe("Optional configured model ID. It must be supplied together with providerId."),
+  ...delegationModelSelectionFields,
   name: z.string().trim().min(1).max(80).optional()
     .describe("Optional short Subagent name shown in the conversation tree and tool results."),
-  providerId: z.string().uuid().optional()
-    .describe("Optional model-provider UUID. It must be supplied together with modelId."),
-  reasoning: modelReasoningOptionSchema.optional()
-    .describe("Optional enabled reasoning option. Use it only when providerId and modelId are selected explicitly."),
+  projectId: z.string().uuid().optional()
+    .describe("Optional local project UUID when delegating work to a specific local project from a global companion conversation."),
   task: z.string().trim().min(1).max(20_000)
     .describe("Independent, bounded, and verifiable task. The child does not inherit parent history: include relevant user constraints, environment facts, file ownership, dependencies, and acceptance criteria."),
-}).strict().superRefine((value, context) => {
-  if ((value.providerId === undefined) !== (value.modelId === undefined)) {
-    context.addIssue({
-      code: "custom",
-      message: "providerId and modelId must be provided together.",
-      path: value.providerId === undefined ? ["providerId"] : ["modelId"],
-    });
-  }
-  if (value.reasoning !== undefined && value.modelId === undefined) {
-    context.addIssue({
-      code: "custom",
-      message: "reasoning requires an explicit providerId and modelId.",
-      path: ["reasoning"],
-    });
-  }
-});
+}).strict().superRefine(validateDelegationModelSelection);
 const emptyArgumentsSchema = z.object({}).strict();
 const endArgumentsSchema = z.object({
   conversationId: z.string().uuid()
@@ -76,10 +63,6 @@ const waitArgumentsSchema = z.object({
   waitFor: z.enum(["any", "all"]).default("any")
     .describe("Use any to wait for one task to finish, or all to wait for every task."),
 }).strict();
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function omitUnsupportedSpawnIcon(value: unknown): unknown {
   if (!isRecord(value) || value.icon === undefined) return value;
@@ -166,17 +149,20 @@ export class SubagentTool {
     private readonly isRunActive?: (runId: string) => boolean,
   ) {}
 
-  public getDefinitions(): ModelToolDefinition[] {
+  public getListModelsDefinition(): ModelToolDefinition {
+    return {
+      description: "List configured model providers, models, enabled reasoning options, and recent health timestamps. Results prefer models that succeeded most recently. Use this before explicitly selecting another model or reasoning option for spawn_subagent, send_agent_message, post_team_message, or submit_team_work_item.",
+      name: LIST_MODELS_TOOL_NAME,
+      parameters: modelToolParameters(emptyArgumentsSchema),
+    };
+  }
+
+  public getSubagentDefinitions(): ModelToolDefinition[] {
     return [
       {
-        description: "Start an independent reusable Subagent with one bounded first task. Give it a short name. Usually omit icon so the app generates a stable identity; only pass an exact value from the declared enum when a specific icon matters. An unsupported optional icon is ignored instead of blocking creation. You may also select a configured Agent or team member with agentId. The tool returns immediately; use wait_for_subagents only when the current work depends on its result. After a run completes, use send_agent_message with its childConversationId for follow-up work in the same context, or end_subagent when no follow-up is needed. Its concise completion receipt is delivered privately and automatically for the parent to synthesize; supporting detail remains in the child conversation. Do not list or read the child merely to retrieve a normal completion result.",
+        description: "Start an independent reusable Subagent with one bounded first task. By default it inherits the parent conversation's model and reasoning; pass reasoning alone to adjust reasoning on the inherited model, or call list_models and pass providerId, modelId, and optional reasoning to pick another model. Give it a short name. Usually omit icon so the app generates a stable identity; only pass an exact value from the declared enum when a specific icon matters. An unsupported optional icon is ignored instead of blocking creation. You may also select a configured Agent or team member with agentId. The tool returns immediately; use wait_for_subagents only when the current work depends on its result. When delegating multiple independent subtasks, emit all spawn_subagent calls together in one single turn so they start concurrently, then call wait_for_subagents once with all taskIds if you need their results. After a run completes, use send_agent_message with its childConversationId for follow-up work in the same context, or end_subagent when no follow-up is needed. Its concise completion receipt is delivered privately and automatically for the parent to synthesize; supporting detail remains in the child conversation. Do not list or read the child merely to retrieve a normal completion result.",
         name: SPAWN_SUBAGENT_TOOL_NAME,
         parameters: modelToolParameters(spawnArgumentsSchema),
-      },
-      {
-        description: "List configured model providers, models, enabled reasoning options, and recent health timestamps. Results prefer models that succeeded most recently. Use this before explicitly selecting a different model for spawn_subagent.",
-        name: LIST_MODELS_TOOL_NAME,
-        parameters: modelToolParameters(emptyArgumentsSchema),
       },
       {
         description: "List Subagents created by this conversation and inspect their lifecycle status: working, completed and reusable, or explicitly ended. Normal completion already delivers the final result automatically, so do not poll this tool merely to retrieve it.",
@@ -194,6 +180,11 @@ export class SubagentTool {
         parameters: modelToolParameters(endArgumentsSchema),
       },
     ];
+  }
+
+  public getDefinitions(): ModelToolDefinition[] {
+    const [spawnDefinition, ...rest] = this.getSubagentDefinitions();
+    return [spawnDefinition!, this.getListModelsDefinition(), ...rest];
   }
 
   public getExecutionPolicy(toolName: string): ToolExecutionPolicy {
@@ -221,8 +212,9 @@ export class SubagentTool {
       name: string | undefined,
       icon: AgentAvatarIcon | undefined,
       agentId: string | undefined,
-      modelSelection: ConversationModelSelection | undefined,
-    ) => SubagentTask;
+      modelOverride: DelegationModelOverride | undefined,
+      projectId: string | undefined,
+    ) => SubagentTask | Promise<SubagentTask>;
     toolName: string;
   }): Promise<SubagentToolExecution> {
     try {
@@ -231,18 +223,13 @@ export class SubagentTool {
         case SPAWN_SUBAGENT_TOOL_NAME: {
           const parsed = spawnArgumentsSchema.parse(omitUnsupportedSpawnIcon(argumentsValue));
           return success({
-            task: toToolTask(this.database, input.spawn(
+            task: toToolTask(this.database, await input.spawn(
               parsed.task,
               parsed.name,
               parsed.icon,
               parsed.agentId,
-              parsed.providerId === undefined || parsed.modelId === undefined
-                ? undefined
-                : {
-                    modelId: parsed.modelId,
-                    providerId: parsed.providerId,
-                    reasoning: parsed.reasoning ?? null,
-                  },
+              extractDelegationModelOverride(parsed),
+              parsed.projectId,
             )),
           });
         }
@@ -250,7 +237,7 @@ export class SubagentTool {
           emptyArgumentsSchema.parse(argumentsValue);
           const status = this.getModelStatus?.();
           if (status === undefined) throw new Error("The model catalog is unavailable.");
-          const models = status.models.filter(model => !isImageGenerationModel(model)).sort((left, right) => {
+          const models = status.models.filter(isChatModel).sort((left, right) => {
             const statusOrder = { healthy: 0, unknown: 1, error: 2 } as const;
             const byStatus = statusOrder[left.connectionStatus] - statusOrder[right.connectionStatus];
             if (byStatus !== 0) return byStatus;

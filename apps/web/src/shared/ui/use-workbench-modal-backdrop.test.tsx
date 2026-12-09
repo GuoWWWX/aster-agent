@@ -78,3 +78,56 @@ it("blurs only host work surfaces for native dialogs and restores them after the
   expect(main.style.filter).toBe("contrast(1.1)");
   expect(sidebar.style.filter).toBe("");
 });
+
+it("spans the full workbench width over the left sidebar while keeping the top titlebar uncovered", () => {
+  const frame = document.createElement("iframe");
+  document.body.innerHTML = `
+    <div class="app-shell">
+      <aside class="workbench-sidebar--left">
+        <div class="workbench-sidebar__surface">
+          <div class="workbench-sidebar__header">Aster</div>
+          <div class="workbench-sidebar__body">Sessions</div>
+          <nav class="activity-bar" data-slot="activity-bar"></nav>
+        </div>
+      </aside>
+      <div class="workbench-column">
+        <header class="app-titlebar"></header>
+        <div class="workbench-grid">
+          <main class="workbench-main"></main>
+          <aside class="workbench-sidebar"></aside>
+        </div>
+      </div>
+    </div>
+    <div id="mount"></div>
+  `;
+  document.body.append(frame);
+  const portalContainer = frame.contentDocument!.body;
+  const shell = document.querySelector<HTMLElement>(".app-shell")!;
+  const titlebar = document.querySelector<HTMLElement>(".app-titlebar")!;
+  const grid = document.querySelector<HTMLElement>(".workbench-grid")!;
+  const leftHeader = document.querySelector<HTMLElement>(".workbench-sidebar__header")!;
+  const leftBody = document.querySelector<HTMLElement>(".workbench-sidebar__body")!;
+  const activityBar = document.querySelector<HTMLElement>(".activity-bar")!;
+  const main = document.querySelector<HTMLElement>(".workbench-main")!;
+
+  vi.spyOn(shell, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, window.innerWidth, window.innerHeight));
+  vi.spyOn(titlebar, "getBoundingClientRect").mockImplementation(() => new DOMRect(260, 0, window.innerWidth - 260, 36));
+  vi.spyOn(grid, "getBoundingClientRect").mockImplementation(() => new DOMRect(260, 36, window.innerWidth - 260, window.innerHeight - 36));
+
+  root = createRoot(document.getElementById("mount")!);
+  renderWithPortal(undefined, <Backdrop />);
+  const backdrop = document.querySelector<HTMLElement>("[data-backdrop]")!;
+  expect([backdrop.style.top, backdrop.style.left, backdrop.style.right, backdrop.style.bottom]).toEqual(["36px", "0px", "0px", "0px"]);
+
+  renderWithPortal(portalContainer, <Backdrop />);
+  expect(main.style.filter).toBe("blur(3px)");
+  expect(leftBody.style.filter).toBe("blur(3px)");
+  expect(activityBar.style.filter).toBe("blur(3px)");
+  expect(leftHeader.style.filter).toBe("");
+  expect(titlebar.style.filter).toBe("");
+
+  renderWithPortal(portalContainer, null);
+  expect(main.style.filter).toBe("");
+  expect(leftBody.style.filter).toBe("");
+  expect(activityBar.style.filter).toBe("");
+});

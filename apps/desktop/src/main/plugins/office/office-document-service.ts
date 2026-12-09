@@ -6,19 +6,53 @@ import type {
   ReadProjectOfficePreviewInput,
 } from "@agent/protocol";
 import { readProjectOfficePreviewInputSchema } from "@agent/protocol";
-import type { ProjectRegistry } from "../../projects/project-registry.js";
-import { MAX_OFFICE_FILE_BYTES } from "./office-xml.js";
-import { buildDocxBuffer, readDocxPreview, readDocxStructured, type DocxBlockInput } from "./ooxml-docx.js";
-import { buildXlsxBuffer, mergeXlsxSheets, readXlsxWorkbook, type XlsxSheetInput } from "./ooxml-xlsx.js";
-import { buildPptxBuffer, readPptxSlides, type PptxSlideInput } from "./ooxml-pptx.js";
+import type { ProjectRegistry } from "@agent/core";
+import type { OffscreenRenderPort } from "../../rendering/offscreen-html-renderer.js";
+import {
+  renderOfficePreviewPages,
+  type OfficePagePreviewOptions,
+} from "./office-page-preview-renderer.js";
+import type {
+  DocxBlockInput,
+  DocxPageSetupInput,
+  OfficeEditInput,
+  PptxSlideInput,
+  PptxThemeInput,
+  XlsxSheetInput,
+} from "./office-types.js";
+import {
+  imageMimeTypeForExt,
+  MAX_OFFICE_FILE_BYTES,
+  type OfficeImageResolver,
+} from "./office-xml.js";
+import {
+  appendDocxBlocksToBuffer,
+  buildDocxBuffer,
+  editDocxBuffer,
+  readDocxPreview,
+  readDocxStructured,
+} from "./ooxml-docx.js";
+import {
+  buildXlsxBuffer,
+  editXlsxBuffer,
+  mergeXlsxSheetsBuffer,
+  readXlsxWorkbook,
+} from "./ooxml-xlsx.js";
+import {
+  appendPptxSlidesToBuffer,
+  buildPptxBuffer,
+  editPptxBuffer,
+  readPptxSlides,
+} from "./ooxml-pptx.js";
+import { runBundledOfficeScript, type OfficeScriptRunResult } from "./office-script-runner.js";
 
 export type OfficeDocumentFormat = "docx" | "xlsx" | "pptx";
 
 export type OfficeWriteInput = {
-  docx?: { blocks: readonly DocxBlockInput[] };
+  docx?: { blocks: readonly DocxBlockInput[]; pageSetup?: DocxPageSetupInput | undefined };
   mode?: "overwrite" | "merge";
   path: string;
-  pptx?: { slides: readonly PptxSlideInput[] };
+  pptx?: { slides: readonly PptxSlideInput[]; theme?: PptxThemeInput | undefined };
   projectId: string;
   xlsx?: { sheets: readonly XlsxSheetInput[] };
 };
@@ -43,9 +77,39 @@ async function readBoundedOfficeBuffer(filePath: string): Promise<{ buffer: Buff
   return { buffer, byteLength: fileInfo.size };
 }
 
-/** Reads, previews, and structurally writes Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) workspace files. */
+async function atomicWriteFile(targetPath: string, buffer: Buffer): Promise<void> {
+  await mkdir(path.dirname(targetPath), { recursive: true });
+  const tempPath = path.join(path.dirname(targetPath), `.office-${randomUUID()}.tmp`);
+  try {
+    await writeFile(tempPath, buffer);
+    await rename(tempPath, targetPath);
+  } catch (error) {
+    await unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Reads, previews, structurally creates, and surgically edits Word/Excel/PowerPoint files. */
 export class OfficeDocumentService {
-  public constructor(private readonly projects: ProjectRegistry) {}
+  public constructor(
+    private readonly projects: ProjectRegistry,
+    private readonly offscreenRenderer?: Pick<OffscreenRenderPort, "renderHtmlToImages">,
+  ) {}
+
+  private createImageResolver(projectId: string): OfficeImageResolver {
+    return async (relativePath: string) => {
+      const resolved = await this.projects.resolveProjectPath(projectId, relativePath);
+      const info = await stat(resolved);
+      if (!info.isFile()) throw new Error(`图片路径不是普通文件：${relativePath}`);
+      if (info.size > MAX_OFFICE_FILE_BYTES) {
+        throw new Error(`图片文件过大（超过 ${MAX_OFFICE_FILE_BYTES / (1024 * 1024)} MB）：${relativePath}`);
+      }
+      const ext = path.extname(resolved).replace(/^\./u, "").toLowerCase();
+      const mimeType = imageMimeTypeForExt(ext);
+      if (mimeType === null) throw new Error(`不支持的图片格式：${relativePath}`);
+      return { buffer: await readFile(resolved), ext, mimeType };
+    };
+  }
 
   public async readPreview(input: ReadProjectOfficePreviewInput): Promise<OfficeDocumentPreview> {
     const validated = readProjectOfficePreviewInputSchema.parse(input);
@@ -55,12 +119,7 @@ export class OfficeDocumentService {
     const name = path.basename(filePath);
 
     if (format === "docx") {
-      return readDocxPreview(filePath, {
-        byteLength,
-        name,
-        path: validated.path,
-        projectId: validated.projectId,
-      });
+      return readDocxPreview(filePath, { byteLength, name, path: validated.path, projectId: validated.projectId });
     }
     if (format === "xlsx") {
       return {
@@ -111,23 +170,13 @@ export class OfficeDocumentService {
         maxRows: input.maxRows ?? 200,
         ...(input.sheetName === undefined ? {} : { sheetName: input.sheetName }),
       });
-      return {
-        byteLength,
-        format,
-        path: input.path,
-        sheets,
-      };
+      return { byteLength, format, path: input.path, sheets };
     }
     const slides = await readPptxSlides(buffer, {
       ...(input.endSlide === undefined ? {} : { endSlide: input.endSlide }),
       ...(input.startSlide === undefined ? {} : { startSlide: input.startSlide }),
     });
-    return {
-      byteLength,
-      format,
-      path: input.path,
-      slides,
-    };
+    return { byteLength, format, path: input.path, slides };
   }
 
   public async writeDocument(input: OfficeWriteInput): Promise<{
@@ -141,67 +190,44 @@ export class OfficeDocumentService {
     const targetPath = await this.projects.resolveWritableProjectPath(input.projectId, input.path);
     const existed = await lstat(targetPath).then(() => true, () => false);
     const mode = input.mode ?? (existed ? "merge" : "overwrite");
+    const resolveImage = this.createImageResolver(input.projectId);
 
     let buffer: Buffer;
     let summary: string;
 
     if (format === "docx") {
-      if (input.docx === undefined) {
-        throw new Error("写入 .docx 文件时必须提供 docx.blocks。");
-      }
-      let blocks = [...input.docx.blocks];
+      if (input.docx === undefined) throw new Error("写入 .docx 文件时必须提供 docx.blocks。");
       if (existed && mode === "merge") {
         const existingBuffer = (await readBoundedOfficeBuffer(targetPath)).buffer;
-        const existing = await readDocxStructured(existingBuffer);
-        const existingBlocks: DocxBlockInput[] = existing.paragraphs.map((text) => ({
-          text,
-          type: "paragraph" as const,
-        }));
-        blocks = [...existingBlocks, ...blocks];
+        buffer = await appendDocxBlocksToBuffer(existingBuffer, input.docx.blocks, resolveImage);
+        summary = `DOCX 文档（已非破坏性追加 ${input.docx.blocks.length} 个内容块）`;
+      } else {
+        buffer = await buildDocxBuffer(input.docx.blocks, input.docx.pageSetup, resolveImage);
+        summary = `DOCX 文档（共 ${input.docx.blocks.length} 个内容块）`;
       }
-      buffer = await buildDocxBuffer(blocks);
-      summary = `DOCX 文档（共 ${blocks.length} 个内容块）`;
     } else if (format === "xlsx") {
-      if (input.xlsx === undefined) {
-        throw new Error("写入 .xlsx 文件时必须提供 xlsx.sheets。");
-      }
-      let sheets = [...input.xlsx.sheets];
+      if (input.xlsx === undefined) throw new Error("写入 .xlsx 文件时必须提供 xlsx.sheets。");
       if (existed && mode === "merge") {
         const existingBuffer = (await readBoundedOfficeBuffer(targetPath)).buffer;
-        sheets = await mergeXlsxSheets(existingBuffer, sheets);
+        buffer = await mergeXlsxSheetsBuffer(existingBuffer, input.xlsx.sheets);
+        summary = `XLSX 工作簿（已合并更新 ${input.xlsx.sheets.map((s) => s.name).join("、")}）`;
+      } else {
+        buffer = await buildXlsxBuffer(input.xlsx.sheets);
+        summary = `XLSX 工作簿（${input.xlsx.sheets.map((s) => s.name).join("、")}，共 ${input.xlsx.sheets.length} 个工作表）`;
       }
-      buffer = await buildXlsxBuffer(sheets);
-      summary = `XLSX 工作簿（${sheets.map((s) => s.name).join("、")}，共 ${sheets.length} 个工作表）`;
     } else {
-      if (input.pptx === undefined) {
-        throw new Error("写入 .pptx 文件时必须提供 pptx.slides。");
-      }
-      let slides = [...input.pptx.slides];
+      if (input.pptx === undefined) throw new Error("写入 .pptx 文件时必须提供 pptx.slides。");
       if (existed && mode === "merge") {
         const existingBuffer = (await readBoundedOfficeBuffer(targetPath)).buffer;
-        const existingSlides = await readPptxSlides(existingBuffer);
-        const mappedExisting: PptxSlideInput[] = existingSlides.map((slide) => ({
-          bullets: slide.texts,
-          notes: slide.notes,
-          ...(slide.tables[0] === undefined ? {} : { table: slide.tables[0] }),
-          title: slide.title,
-        }));
-        slides = [...mappedExisting, ...slides];
+        buffer = await appendPptxSlidesToBuffer(existingBuffer, input.pptx.slides, input.pptx.theme, resolveImage);
+        summary = `PPTX 演示文稿（已追加 ${input.pptx.slides.length} 页幻灯片）`;
+      } else {
+        buffer = await buildPptxBuffer(input.pptx.slides, input.pptx.theme, resolveImage);
+        summary = `PPTX 演示文稿（共 ${input.pptx.slides.length} 页幻灯片）`;
       }
-      buffer = await buildPptxBuffer(slides);
-      summary = `PPTX 演示文稿（共 ${slides.length} 页幻灯片）`;
     }
 
-    await mkdir(path.dirname(targetPath), { recursive: true });
-    const tempPath = path.join(path.dirname(targetPath), `.office-${randomUUID()}.tmp`);
-    try {
-      await writeFile(tempPath, buffer);
-      await rename(tempPath, targetPath);
-    } catch (error) {
-      await unlink(tempPath).catch(() => undefined);
-      throw error;
-    }
-
+    await atomicWriteFile(targetPath, buffer);
     return {
       byteLength: buffer.byteLength,
       format,
@@ -209,5 +235,82 @@ export class OfficeDocumentService {
       path: input.path,
       summary,
     };
+  }
+
+  public async editDocument(input: OfficeEditInput): Promise<{
+    appliedOperations: number;
+    byteLength: number;
+    format: OfficeDocumentFormat;
+    operation: "modify";
+    path: string;
+    summary: string;
+  }> {
+    const format = detectOfficeFormat(input.path);
+    const targetPath = await this.projects.resolveWritableProjectPath(input.projectId, input.path);
+    const existing = (await readBoundedOfficeBuffer(targetPath)).buffer;
+    const resolveImage = this.createImageResolver(input.projectId);
+
+    let result: { appliedOperations: number; buffer: Buffer };
+    if (format === "docx") {
+      if (input.docx === undefined) throw new Error("编辑 .docx 文件时必须提供 docx.operations。");
+      result = await editDocxBuffer(existing, input.docx.operations, resolveImage);
+    } else if (format === "xlsx") {
+      if (input.xlsx === undefined) throw new Error("编辑 .xlsx 文件时必须提供 xlsx.operations。");
+      result = await editXlsxBuffer(existing, input.xlsx.operations);
+    } else {
+      if (input.pptx === undefined) throw new Error("编辑 .pptx 文件时必须提供 pptx.operations。");
+      result = await editPptxBuffer(existing, input.pptx.operations, resolveImage);
+    }
+
+    await atomicWriteFile(targetPath, result.buffer);
+    return {
+      appliedOperations: result.appliedOperations,
+      byteLength: result.buffer.byteLength,
+      format,
+      operation: "modify",
+      path: input.path,
+      summary: `已对 ${format.toUpperCase()} 文档执行 ${result.appliedOperations} 项局部编辑操作`,
+    };
+  }
+
+  public async previewPages(
+    input: OfficePagePreviewOptions & { path: string; projectId: string },
+    signal?: AbortSignal,
+  ) {
+    if (this.offscreenRenderer === undefined) {
+      throw new Error("当前运行环境未初始化 Office 离屏渲染服务。");
+    }
+    const format = detectOfficeFormat(input.path);
+    const preview = await this.readPreview({ path: input.path, projectId: input.projectId });
+    const rendered = await renderOfficePreviewPages(
+      preview,
+      {
+        ...(input.pages === undefined ? {} : { pages: input.pages }),
+        ...(input.startPage === undefined ? {} : { startPage: input.startPage }),
+        ...(input.endPage === undefined ? {} : { endPage: input.endPage }),
+        ...(input.sheetName === undefined ? {} : { sheetName: input.sheetName }),
+      },
+      this.offscreenRenderer,
+      signal,
+    );
+    return {
+      path: input.path,
+      format,
+      coordinateSpace: "page_preview_pixels" as const,
+      ...rendered,
+    };
+  }
+
+  public runScript(input: {
+    code: string;
+    outputs: readonly string[];
+    projectId: string;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  }): Promise<OfficeScriptRunResult> {
+    return runBundledOfficeScript({
+      ...input,
+      projects: this.projects,
+    });
   }
 }

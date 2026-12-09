@@ -6,7 +6,7 @@ import {
   upgradeModelReasoningCatalog,
   type ModelCatalog,
 } from "@agent/protocol";
-import { readJsonConfiguration, writeJsonConfiguration } from "../settings/json-configuration-file.js";
+import { readJsonConfiguration, writeJsonConfiguration } from "@agent/core";
 import { SettingsJsoncFile } from "../settings/settings-jsonc-file.js";
 
 /** Persists user-maintained model defaults separately from encrypted credentials. */

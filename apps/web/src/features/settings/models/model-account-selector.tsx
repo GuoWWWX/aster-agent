@@ -1,8 +1,10 @@
+import { KeyRound } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
 import type { AccountConnection, ModelRuntimeStatus } from "@agent/protocol";
-import type { AgentClient } from "../../../runtime/index.js";
+import type { AgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
+import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";
 import { errorMessage } from "../configuration-state.js";
 
 type Account = AccountConnection & { kind: string; providerName: string };
@@ -43,16 +45,18 @@ export function ModelAccountSelector({ agentClient, selectedProviderId, onModels
     finally { setBusy(false); }
   }
   return (
-    <div className="grid min-w-0 gap-[5px]">
-      <div className="flex min-w-0 items-center gap-[5px]">
-        <Select disabled={busy || accounts.length === 0} value={accounts.some((account) => account.providerId === selectedProviderId) ? selectedProviderId! : ""} onValueChange={(id) => void select(id)}>
-          <SelectTrigger aria-label="授权账号" className="settings-select-trigger min-w-0 flex-1"><SelectValue placeholder="选择已授权账号" /></SelectTrigger>
-          <SelectContent>{accounts.map((account) => <SelectItem key={account.providerId} value={account.providerId}>{account.providerName} · {account.email ?? account.label}</SelectItem>)}</SelectContent>
-        </Select>
-        <button className="settings-secondary-button" type="button" onClick={() => useWorkbenchUiStore.getState().setSettingsSection("accounts")}>账号管理</button>
+    <SettingsConfigurationGroup cardAriaLabel="授权账号配置" icon={KeyRound} title="授权账号">
+      <div className="grid min-w-0 gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Select disabled={busy || accounts.length === 0} value={accounts.some((account) => account.providerId === selectedProviderId) ? selectedProviderId! : ""} onValueChange={(id) => void select(id)}>
+            <SelectTrigger aria-label="授权账号" className="settings-select-trigger min-w-0 flex-1"><SelectValue placeholder="选择已授权账号" /></SelectTrigger>
+            <SelectContent>{accounts.map((account) => <SelectItem key={account.providerId} value={account.providerId}>{account.providerName} · {account.email ?? account.label}</SelectItem>)}</SelectContent>
+          </Select>
+          <button className="settings-secondary-button" type="button" onClick={() => useWorkbenchUiStore.getState().setSettingsSection("accounts")}>管理 / 添加账号</button>
+        </div>
+        {busy ? <span role="status">正在同步模型…</span> : null}
+        {error === null ? null : <p role="alert" className="text-[var(--app-destructive)]">{error}</p>}
       </div>
-      {busy ? <span role="status">正在同步模型…</span> : null}
-      {error === null ? null : <p role="alert" className="text-[var(--app-destructive)]">{error}</p>}
-    </div>
+    </SettingsConfigurationGroup>
   );
 }

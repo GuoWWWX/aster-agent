@@ -46,6 +46,18 @@ export function runFileChangesFromTool(tool: ConversationToolItem): Conversation
 
 export function agentMessageModelContent(message: ConversationAgentMessageItem): string {
   if (message.messageType === "task_result") {
+    if (message.content.startsWith(TEAM_WORK_ITEM_RESULT_PREFIX)) {
+      return [
+        "[Team WorkItem completion receipt]",
+        `Team Lead conversation: ${message.senderTitle}`,
+        `Team Lead conversationId: ${message.senderConversationId}`,
+        ...(message.runId === null ? [] : [`Run ID: ${message.runId}`]),
+        ...(message.executionStatus === undefined ? [] : [`Execution status: ${message.executionStatus}; summary: ${message.summaryStatus ?? "missing"}`]),
+        "This is a private completion receipt from a Team WorkItem previously handed off from this main conversation. Review the Team's conclusion, changes, and verification evidence against the user's original request before answering. Use get_team_work_item_status or local read tools if evidence is missing or you want to verify key facts. Then deliver a clear, direct response to the user in this main conversation covering the result, key evidence or changes, and any unresolved risks or next steps. Do not call submit_team_work_item again unless follow-up team work is clearly needed, and do not call Subagent-only tools (such as end_subagent or send_agent_message) on the Team Lead.",
+        ...agentMessageFileChangeLines(message),
+        message.content,
+      ].join("\n");
+    }
     return [
       "[Subagent task result]",
       `Subagent conversation: ${message.senderTitle}`,
@@ -114,4 +126,38 @@ export function subagentResultSummaryContent(input: {
   const contentBudget = MAX_SUBAGENT_RESULT_SUMMARY_LENGTH
     - SUBAGENT_RESULT_SUMMARY_TRUNCATION.length;
   return `${summary.slice(0, contentBudget).trimEnd()}${SUBAGENT_RESULT_SUMMARY_TRUNCATION}`;
+}
+
+export const TEAM_WORK_ITEM_RESULT_PREFIX = "[Team WorkItem result]";
+
+const MAX_TEAM_WORK_ITEM_RESULT_LENGTH = 4_000;
+
+const TEAM_WORK_ITEM_RESULT_TRUNCATION = "\n\n[团队结果已截断，可调用 get_team_work_item_status 查看更多细节]";
+
+export function teamWorkItemResultContent(input: {
+  error: string | null;
+  resultSummary: string | null;
+  status: "completed" | "failed";
+  title: string;
+  workItemId: string;
+}): string {
+  const rawSummary = input.resultSummary?.trim() ?? "";
+  let body: string;
+  if (input.status === "failed") {
+    body = `团队任务执行失败：${input.error?.trim() || "未提供错误信息。"}`;
+  } else if (rawSummary.length === 0) {
+    body = "团队本轮执行已结束，未提供文字总结；请调用 get_team_work_item_status 检查成员输出与执行状态。";
+  } else if (rawSummary.length <= MAX_TEAM_WORK_ITEM_RESULT_LENGTH) {
+    body = rawSummary;
+  } else {
+    const budget = MAX_TEAM_WORK_ITEM_RESULT_LENGTH - TEAM_WORK_ITEM_RESULT_TRUNCATION.length;
+    body = `${rawSummary.slice(0, Math.max(0, budget)).trimEnd()}${TEAM_WORK_ITEM_RESULT_TRUNCATION}`;
+  }
+  return [
+    TEAM_WORK_ITEM_RESULT_PREFIX,
+    `WorkItem ID: ${input.workItemId}`,
+    `Title: ${input.title}`,
+    `Outcome: ${input.status === "completed" ? "completed (ready for review)" : "failed"}`,
+    body,
+  ].join("\n");
 }

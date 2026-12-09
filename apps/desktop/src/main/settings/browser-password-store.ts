@@ -1,18 +1,20 @@
-import { safeStorage } from "electron";
 import { unlinkSync } from "node:fs";
 import { z } from "zod";
 import { browserCredentialSchema, type BrowserCredential, type BrowserSavedPassword } from "@agent/protocol";
-import { readJsonConfiguration, writeJsonDocument } from "./json-configuration-file.js";
+import { readJsonConfiguration, writeJsonDocument, type SecretCipher } from "@agent/core";
+import { createElectronSafeStorageCipher } from "../security/electron-secret-cipher.js";
 
 const passwordFileSchema = z.object({ version: z.literal(1), encryptedData: z.string() }).strict();
 const credentialsSchema = z.array(browserCredentialSchema).max(1000);
 
 export class BrowserPasswordStore {
-  public constructor(private readonly filePath: string) {}
+  public constructor(
+    private readonly filePath: string,
+    private readonly cipher: SecretCipher = createElectronSafeStorageCipher({ rejectBasicTextOnLinux: true }),
+  ) {}
 
   public isAvailable(): boolean {
-    return safeStorage.isEncryptionAvailable()
-      && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
+    return this.cipher.isAvailable();
   }
 
   public get(origin: string): BrowserCredential | null {
@@ -32,7 +34,7 @@ export class BrowserPasswordStore {
     ]);
     writeJsonDocument(this.filePath, {
       version: 1,
-      encryptedData: safeStorage.encryptString(JSON.stringify(credentials)).toString("base64"),
+      encryptedData: this.cipher.encrypt(JSON.stringify(credentials)),
     });
   }
 
@@ -45,6 +47,6 @@ export class BrowserPasswordStore {
   private read(): BrowserCredential[] {
     const file = readJsonConfiguration(this.filePath, passwordFileSchema, { version: 1, encryptedData: "" });
     if (file.encryptedData === "") return [];
-    return credentialsSchema.parse(JSON.parse(safeStorage.decryptString(Buffer.from(file.encryptedData, "base64"))));
+    return credentialsSchema.parse(JSON.parse(this.cipher.decrypt(file.encryptedData)));
   }
 }

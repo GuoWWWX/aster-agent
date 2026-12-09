@@ -1,4 +1,7 @@
-import { memo, useCallback, useRef, type ReactElement } from "react";
+import { Button, LoadingState, showMessage } from "@agent/ui";
+import { PanelsTopLeft, Puzzle } from "lucide-react";
+import { memo, useCallback, useDeferredValue, useRef, useState, type ReactElement, type RefObject } from "react";
+import { TextSelectionOverlay } from "../../components/selection/selection-action-popover.js";
 import {
   AgentClientError,
   parseSerializedAgentError,
@@ -9,36 +12,47 @@ import {
 } from "@agent/protocol";
 import { AgentMarkdownWorkspaceScope } from "../../components/markdown/agent-markdown.js";
 import { ChatReferenceScope } from "../../components/markdown/chat-reference-scope.js";
+import { ReferenceHoverPreview, type ReferenceHoverPreviewTarget } from "../../components/markdown/reference-hover-preview.js";
+import { loadWorkspaceFileHoverPreview, resolveWorkspaceHoverTarget } from "../../components/markdown/workspace-file-hover-loader.js";
+import type { WorkspaceFileRevealTarget } from "../../components/markdown/workspace-file-link.js";
 import { HtmlPreviewScope } from "../../components/html-preview/html-preview-card.js";
-import type { AgentClient } from "../../runtime/index.js";
+import type { AgentClient } from "@agent/client";
+import {
+  ConversationWidgetSlotRenderer,
+  useIsActivityPageEnabled,
+} from "../../shared/extensions/index.js";
+import { useResolvedThemeMode } from "../../shared/theme/use-resolved-theme.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { isManagedTeamWorkItemSession } from "../projects/conversation-mode.js";
-import type { ProjectSession } from "../projects/project-session-model.js";
+import { isManagedTeamWorkItemSession } from "../projects/sessions/conversation-mode.js";
+import { isCompanionSession, useCompanionsStore } from "../companions/use-companions-store.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
 import { ScheduledTasksWorkspace } from "../schedules/scheduled-tasks-workspace.js";
-import { SettingsWorkspace } from "../settings/settings-workspace.js";
-import { TaskListLauncher } from "../team/task-context-directory.js";
-import { TeamChatCoordinatorControl } from "../team/team-chat-coordinator-control.js";
-import { TeamChatPanel } from "../team/team-chat-panel.js";
-import { TeamChatWorkspace } from "../team/team-chat-workspace.js";
+import { LazySettingsWorkspace } from "../settings/lazy-settings-workspace.js";
+import { TaskListLauncher } from "../team/chat/task-context-directory.js";
+import { TeamChatCoordinatorControl } from "../team/chat/team-chat-coordinator-control.js";
+import { TeamChatPanel } from "../team/chat/team-chat-panel.js";
+import { TeamChatWorkspace } from "../team/chat/team-chat-workspace.js";
 import { TeamWorkspace } from "../team/team-workspace.js";
-import { ConversationComposerPanel } from "./conversation-composer-panel.js";
-import { renderConversationReferenceAvatar } from "./conversation-composer-popovers.js";
-import { ConversationHeaderControls } from "./conversation-header-controls.js";
-import { ConversationImagePreviewScope } from "./conversation-image-preview.js";
-import { EMPTY_PROJECT_SESSIONS } from "./conversation-mentions.js";
-import { ConversationPath } from "./conversation-path.js";
-import { ConversationTimelineViewport } from "./conversation-timeline-viewport.js";
-import { useConversationWorkspaceCache } from "./conversation-workspace-cache.js";
-import { ProjectConversationEmpty } from "./project-conversation-empty.js";
-import { ToolConversationContext } from "./tool-conversation-identity.js";
+import { ConversationComposerPanel } from "./composer/conversation-composer-panel.js";
+import type { ComposerInputHandle } from "./composer/composer-input-handle.js";
+import { renderConversationReferenceAvatar } from "./composer/conversation-composer-popovers.js";
+import { ConversationHeaderControls } from "./session/conversation-header-controls.js";
+import { ConversationImagePreviewScope } from "./deliveries/conversation-image-preview.js";
+import { EMPTY_PROJECT_SESSIONS } from "./composer/conversation-mentions.js";
+import { ConversationPath } from "./session/conversation-path.js";
+import { ConversationTopCompanion } from "./session/conversation-top-companion.js";
+import { ConversationTimelineViewport } from "./timeline/conversation-timeline-viewport.js";
+import { useConversationWorkspaceCache } from "./session/conversation-workspace-cache.js";
+import { ProjectConversationEmpty } from "./session/project-conversation-empty.js";
+import { ToolConversationContext } from "./tools/tool-conversation-identity.js";
 import {
   useConversationWorkspaceState,
   type ConversationWorkspaceGroupChat,
-} from "./use-conversation-workspace-state.js";
-import { teamChatTabId } from "./workbench-tabs.js";
+} from "./session/use-conversation-workspace-state.js";
+import { teamChatTabId } from "./workbench-split/workbench-tabs.js";
 import "./workspace-content.css";
 
-export { CommandLifecycleResult } from "./command-tool-result.js";
+export { CommandLifecycleResult } from "./tools/command-tool-result.js";
 export {
   representativeToolName,
   toolBatchLabel,
@@ -46,20 +60,20 @@ export {
   toolBatchCurrentToolLabel,
   toolBatchExecutionMode,
   fileChangeSummary,
-} from "./tool-activity-presentation.js";
-export { toolHasDisplayableDetails } from "./tool-detail.js";
-export { formatToolPayload } from "./tool-result-payload.js";
-export { parseAttachmentViewResult } from "./workspace-tool-result-model.js";
-export { spawnSubagentActivity } from "./collaboration-tool-result-model.js";
+} from "./tools/tool-activity-presentation.js";
+export { toolHasDisplayableDetails } from "./tools/tool-detail.js";
+export { formatToolPayload } from "./tools/tool-result-payload.js";
+export { parseAttachmentViewResult } from "./tools/workspace-tool-result-model.js";
+export { spawnSubagentActivity } from "./tools/collaboration-tool-result-model.js";
 export {
   commandTerminalHeaderLabel,
   commandTerminalClipboardText,
-} from "./command-tool-result-model.js";
+} from "./tools/command-tool-result-model.js";
 export {
   stripLegacyErrorInstanceId,
   type ConversationErrorPresentation,
   describeConversationError,
-} from "./conversation-error.js";
+} from "./timeline/conversation-error.js";
 export {
   projectSubagentMessagesForParentTimeline,
   groupRunActivities,
@@ -72,12 +86,12 @@ export {
   getConversationRunProgressInsertIndex,
   getModelActivityInsertIndex,
   getFinalCompletedAssistantMessageIds,
-} from "./conversation-timeline-projection.js";
-export { formatConversationTime } from "./chat-message-meta.js";
+} from "./timeline/conversation-timeline-projection.js";
+export { formatConversationTime } from "./timeline/chat-message-meta.js";
 export {
   submittedTeamWorkItems,
   resolveSubmittedTeamGraphTitle,
-} from "./conversation-team-summary.js";
+} from "./session/conversation-team-summary.js";
 export {
   type SubagentPendingApproval,
   collectSubagentPendingApprovals,
@@ -85,20 +99,20 @@ export {
   scopeRunProgressToLatestInput,
   normalizeModelActivityPreview,
   formatRunDuration,
-} from "./conversation-run-progress.js";
+} from "./timeline/conversation-run-progress.js";
 export {
   reasoningEndpointColor,
   shouldShowFlagshipReasoningEnergy,
-} from "./conversation-reasoning-control.js";
-export { resolveInitialConversationModelSelection } from "./conversation-mentions.js";
-export { modelRetryStatusLabel } from "./conversation-timeline-blocks.js";
+} from "./composer/conversation-reasoning-control.js";
+export { resolveInitialConversationModelSelection } from "./composer/conversation-mentions.js";
+export { modelRetryStatusLabel } from "./timeline/conversation-timeline-blocks.js";
 export {
   contextCompactionLabel,
   isRunningContextCompaction,
   forceableContextCompactionId,
   contextCompactionDurationMs,
   contextCompactionTooltip,
-} from "./conversation-compaction-item.js";
+} from "./timeline/conversation-compaction-item.js";
 
 const EMPTY_TEAM_INSTANCES: readonly TeamInstanceView[] = [];
 const EMPTY_TEAM_CHAT_IDS: readonly string[] = [];
@@ -123,7 +137,7 @@ type WorkspaceContentProps = {
   onLocateProject: (projectId: string) => void;
   onLocateSession: (sessionId: string) => void;
   onLocateConversationItem?: (conversationId: string, itemId: string) => void;
-  onOpenProjectFile?: (projectId: string, path: string) => void;
+  onOpenProjectFile?: (projectId: string, path: string, reveal?: WorkspaceFileRevealTarget) => void;
   onOpenGitReview?: (projectId: string, path?: string) => void;
   onOpenTeamConversation: (
     conversation: ProjectSession,
@@ -169,31 +183,92 @@ export function WorkspaceContent({
   teamInstances = EMPTY_TEAM_INSTANCES,
 }: WorkspaceContentProps): ReactElement {
   const activeActivity = useWorkbenchUiStore((state) => state.activeActivity);
+  const isSettingsActive = activeActivity === "settings";
+  const [hasMountedSettings, setHasMountedSettings] = useState(isSettingsActive);
+  if (isSettingsActive && !hasMountedSettings) {
+    setHasMountedSettings(true);
+  }
+  const isTaskBoardEnabled = useIsActivityPageEnabled("team");
   const teamChatTarget = useWorkbenchUiStore((state) => state.teamChatTarget);
+  const isConversationActivity =
+    activeActivity === "conversations" && (activeSession !== null || teamChatTarget !== null);
+  const targetSession = activeActivity === "conversations" && teamChatTarget === null
+    ? activeSession
+    : null;
+  const targetTeamChat = activeActivity === "conversations" && teamChatTarget !== null
+    ? teamInstances.find(instance => !instance.isArchived && instance.id === teamChatTarget.instanceId) ?? null
+    : null;
+  const deferredSessionId = useDeferredValue(targetSession?.id ?? null);
+  const deferredTeamChatId = useDeferredValue(targetTeamChat?.id ?? null);
+  const deferredSession = deferredSessionId === null
+    ? null
+    : (targetSession?.id === deferredSessionId
+        ? targetSession
+        : sessions.find((session) => session.id === deferredSessionId && !session.isArchived) ?? null);
+  const deferredTeamChat = deferredTeamChatId === null
+    ? null
+    : (targetTeamChat?.id === deferredTeamChatId
+        ? targetTeamChat
+        : teamInstances.find((instance) => instance.id === deferredTeamChatId && !instance.isArchived) ?? null);
   const retainedSessions = useConversationWorkspaceCache(
-    activeActivity === "conversations" && teamChatTarget === null ? activeSession : null,
+    deferredSession,
     sessions,
     protectedSessionIds,
   );
   const retainedTeamChats = useConversationWorkspaceCache(
-    activeActivity === "conversations"
-      ? teamInstances.find(instance => !instance.isArchived && instance.id === teamChatTarget?.instanceId) ?? null
-      : null,
+    deferredTeamChat,
     teamInstances,
     openTeamChatInstanceIds,
+  );
+  const isTargetTeamChatRetained = targetTeamChat !== null
+    && retainedTeamChats.some(instance => instance.id === targetTeamChat.id);
+  const isTargetSessionRetained = targetSession !== null
+    && retainedSessions.some(session => session.id === targetSession.id);
+  const isSwitchingSession = targetSession !== null && !isTargetSessionRetained && deferredSession?.id !== targetSession.id;
+  const isSwitchingTeamChat = targetTeamChat !== null && !isTargetTeamChatRetained && deferredTeamChat?.id !== targetTeamChat.id;
+  const isSwitchingConversation = isSwitchingSession || isSwitchingTeamChat;
+  const renderedTeamChat = isTargetTeamChatRetained ? targetTeamChat : deferredTeamChat;
+  const renderedSession = renderedTeamChat !== null
+    ? null
+    : (targetTeamChat === null && isTargetSessionRetained ? targetSession : deferredSession);
+  const hasRenderedConversation = renderedTeamChat !== null || renderedSession !== null;
+  const orderedRetainedTeamChats = [...retainedTeamChats].sort((left, right) =>
+    left.id.localeCompare(right.id)
+  );
+  const orderedRetainedSessions = [...retainedSessions].sort((left, right) =>
+    left.id.localeCompare(right.id)
   );
 
   return (
     <>
       {activeActivity === "team" || activeActivity === "tasks" ? (
-        <TeamWorkspace
-          agentClient={agentClient}
-          projects={projects}
-          onOpenConversation={onOpenTeamConversation}
-          {...(onNavigateToTeamConversation === undefined ? {} : {
-            onNavigateToConversation: onNavigateToTeamConversation,
-          })}
-        />
+        isTaskBoardEnabled ? (
+          <TeamWorkspace
+            agentClient={agentClient}
+            projects={projects}
+            onOpenConversation={onOpenTeamConversation}
+            {...(onNavigateToTeamConversation === undefined ? {} : {
+              onNavigateToConversation: onNavigateToTeamConversation,
+            })}
+          />
+        ) : (
+          <section className="team-workspace team-workspace--empty" aria-label="任务看板插件未启用">
+            <PanelsTopLeft aria-hidden="true" size={26} />
+            <h1>任务看板插件未启用</h1>
+            <p>「任务看板」现已作为独立工作流插件提供，可在插件市场随时安装或启停，不影响团队群聊使用。</p>
+            <Button
+              size="sm"
+              type="button"
+              onClick={() => {
+                useWorkbenchUiStore.getState().setSettingsSection("plugins");
+                useWorkbenchUiStore.getState().setSettings();
+              }}
+            >
+              <Puzzle aria-hidden="true" className="mr-1 size-4 shrink-0" />
+              前往插件中心
+            </Button>
+          </section>
+        )
       ) : activeActivity === "schedules" ? (
         <ScheduledTasksWorkspace
           agentClient={agentClient}
@@ -206,8 +281,6 @@ export function WorkspaceContent({
             });
           }}
         />
-      ) : activeActivity === "settings" ? (
-        <SettingsWorkspace agentClient={agentClient} />
       ) : activeSession === null && teamChatTarget === null ? (
         <ProjectConversationEmpty
           activeProject={activeProject}
@@ -215,11 +288,37 @@ export function WorkspaceContent({
           onCreateProjectSession={onCreateProjectSession}
           onCreateTemporarySession={onCreateTemporarySession}
         />
+      ) : isConversationActivity && isSwitchingConversation && !hasRenderedConversation ? (
+        <section className="conversation-workspace" aria-busy="true">
+          <LoadingState
+            label="正在加载对话"
+            className="conversation-workspace__deferred-loading flex-1 self-stretch"
+          />
+        </section>
+      ) : isConversationActivity && isSwitchingConversation && hasRenderedConversation ? (
+        <div
+          aria-label="正在切换对话"
+          className="conversation-workspace__switch-progress"
+          role="progressbar"
+        />
       ) : null}
-      {retainedTeamChats.map(instance => {
-        const active = activeActivity === "conversations" && teamChatTarget?.instanceId === instance.id;
+      {hasMountedSettings ? (
+        <div
+          aria-hidden={!isSettingsActive}
+          className={isSettingsActive ? "flex min-h-0 min-w-0 flex-1 overflow-hidden" : "hidden"}
+        >
+          <LazySettingsWorkspace active={isSettingsActive} agentClient={agentClient} />
+        </div>
+      ) : null}
+      {orderedRetainedTeamChats.map(instance => {
+        const active = isConversationActivity && renderedTeamChat?.id === instance.id;
         return (
-          <div key={instance.id} className={active ? "flex min-h-0 min-w-0 flex-1 overflow-hidden workbench-view-enter" : "hidden"} aria-hidden={!active}>
+          <div
+            aria-busy={active && isSwitchingConversation ? true : undefined}
+            aria-hidden={!active}
+            className={active ? "flex min-h-0 min-w-0 flex-1 overflow-hidden" : "hidden"}
+            key={instance.id}
+          >
             <TeamChatWorkspace
               agentClient={agentClient}
               instance={instance}
@@ -228,9 +327,13 @@ export function WorkspaceContent({
               projects={projects}
               onSessionUpdated={onSessionUpdated}
               {...(onOpenProjectFile === undefined ? {} : {
-                onOpenFile: (conversationId: string, path: string) => onOpenProjectFile(instance.projectId ?? conversationId, path),
+                onOpenFile: (conversationId: string, path: string, reveal?: WorkspaceFileRevealTarget) => {
+                  const targetProjectId = instance.projectId ?? conversationId;
+                  if (reveal === undefined) onOpenProjectFile(targetProjectId, path);
+                  else onOpenProjectFile(targetProjectId, path, reveal);
+                },
               })}
-              {...(active && teamChatTarget?.messageId !== undefined ? { focusMessageId: teamChatTarget.messageId } : {})}
+              {...(active && !isSwitchingConversation && teamChatTarget?.messageId !== undefined ? { focusMessageId: teamChatTarget.messageId } : {})}
               onOpenConversation={(conversation, messageId) => {
                 onOpenTeamConversation({ ...conversation, pinOrder: conversation.pinOrder ?? null }, teamChatTabId(instance.id), messageId);
               }}
@@ -238,17 +341,21 @@ export function WorkspaceContent({
           </div>
         );
       })}
-      <div className={activeActivity === "conversations" && teamChatTarget === null && activeSession !== null ? "flex min-h-0 min-w-0 flex-1 overflow-hidden" : "hidden"}>
-        {retainedSessions.map((session) => {
-          const isActive = activeActivity === "conversations" && teamChatTarget === null && session.id === activeSession?.id;
+      <div
+        aria-busy={isConversationActivity && isSwitchingConversation && renderedSession !== null ? true : undefined}
+        className={isConversationActivity && renderedSession !== null ? "flex min-h-0 min-w-0 flex-1 overflow-hidden" : "hidden"}
+      >
+        {orderedRetainedSessions.map((session) => {
+          const isActive = isConversationActivity && renderedSession?.id === session.id;
           const conversationProject = session.projectId === null
             ? null
             : projects.find((project) => project.id === session.projectId) ?? null;
           const projectId = session.projectId;
+          const fileProjectId = session.projectId ?? (session.workspaceRootPath ? session.id : null);
           return (
             <div
               aria-hidden={!isActive}
-              className={isActive ? "flex min-h-0 min-w-0 flex-1 overflow-hidden workbench-view-enter" : "hidden"}
+              className={isActive ? "flex min-h-0 min-w-0 flex-1 overflow-hidden" : "hidden"}
               key={session.id}
             >
               <ConversationWorkspace
@@ -262,10 +369,11 @@ export function WorkspaceContent({
                 onLocateProject={onLocateProject}
                 onLocateSession={onLocateSession}
                 {...(onLocateConversationItem === undefined ? {} : { onLocateConversationItem })}
-                onOpenProjectFile={projectId === null || onOpenProjectFile === undefined
+                onOpenProjectFile={fileProjectId === null || onOpenProjectFile === undefined
                   ? undefined
-                  : (path) => {
-                      onOpenProjectFile?.(projectId, path);
+                  : (path, reveal) => {
+                      if (reveal === undefined) onOpenProjectFile(fileProjectId, path);
+                      else onOpenProjectFile(fileProjectId, path, reveal);
                     }}
                 onOpenGitReview={projectId === null || onOpenGitReview === undefined
                   ? undefined
@@ -307,7 +415,7 @@ type ConversationWorkspaceProps = {
   onLocateProject?: (projectId: string) => void;
   onLocateSession?: (sessionId: string) => void;
   onLocateConversationItem?: (conversationId: string, itemId: string) => void;
-  onOpenProjectFile?: ((path: string) => void) | undefined;
+  onOpenProjectFile?: ((path: string, reveal?: WorkspaceFileRevealTarget) => void) | undefined;
   onOpenGitReview?: ((path?: string) => void) | undefined;
   onOpenTeamConversation?: (
     conversation: ProjectSession,
@@ -323,6 +431,7 @@ type ConversationWorkspaceProps = {
   onViewed?: () => void;
   project: ProjectSummary | null;
   projects?: readonly ProjectSummary[];
+  receiveExternalQuotes?: boolean;
   relatedSessions?: readonly ProjectSession[];
   session: ProjectSession;
   teamInstances?: readonly TeamInstanceView[];
@@ -373,6 +482,7 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
   onViewed,
   project,
   projects = [],
+  receiveExternalQuotes,
   relatedSessions = EMPTY_PROJECT_SESSIONS,
   session,
   teamInstances = [],
@@ -380,8 +490,9 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
   groupChat = null,
 }: ConversationWorkspaceProps): ReactElement {
   const composerOverlayRef = useRef<HTMLDivElement | null>(null);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerRef = useRef<ComposerInputHandle | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
 
   const state = useConversationWorkspaceState({
     active,
@@ -402,6 +513,7 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
     onSessionUpdated,
     onViewed,
     project,
+    ...(receiveExternalQuotes === undefined ? {} : { receiveExternalQuotes }),
     relatedSessions,
     session,
     teamInstances,
@@ -413,6 +525,9 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
       renderConversationReferenceAvatar(state.conversationAgentAvatars, reference),
     [state.conversationAgentAvatars],
   );
+  const isCompanionChat = useCompanionsStore((store) => isCompanionSession(store.companions, session));
+  const hasFloatingTopCompanion = !compact && (groupChat !== null || isCompanionChat);
+  const resolvedWorkspaceProjectId = project?.id ?? session.projectId ?? (session.workspaceRootPath ? session.id : null);
 
   return (
     <ChatReferenceScope
@@ -422,13 +537,20 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
       renderMessageAvatar={renderReferenceAvatar}
     >
       <ConversationImagePreviewScope client={agentClient} conversationId={session.id} timeline={state.paging.timeline} rootPath={project?.rootPath ?? session.workspaceRootPath}>
-        <AgentMarkdownWorkspaceScope onOpenFile={onOpenProjectFile}>
+        <AgentMarkdownWorkspaceScope
+          agentClient={agentClient}
+          onOpenFile={onOpenProjectFile}
+          projectId={resolvedWorkspaceProjectId}
+          projectRootPath={project?.rootPath ?? session.workspaceRootPath ?? null}
+        >
           <HtmlPreviewScope client={agentClient} conversationId={session.id}>
             <ToolConversationContext.Provider value={state.toolConversations}>
               <section
                 className="conversation-workspace"
                 aria-labelledby={state.headingId}
                 data-compact={String(compact)}
+                data-companion-bubbles={isCompanionChat ? "true" : undefined}
+                data-floating-companion={hasFloatingTopCompanion ? "true" : undefined}
                 onInputCapture={state.scrollAnchor.markVisibleResult}
                 onKeyDownCapture={state.scrollAnchor.markVisibleResult}
                 onPointerDownCapture={state.scrollAnchor.markVisibleResult}
@@ -447,36 +569,123 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
                       onLocateProject={onLocateProject}
                       onLocateSession={onLocateSession}
                     />
-                    <TaskListLauncher agentClient={agentClient} scope={{ conversationId: session.id }} workspaceId={session.id} active={active} />
-                    {compact ? null : (
-                      <ConversationHeaderControls
-                        active={active}
-                        agentClient={agentClient}
-                        conversationId={session.id}
-                        project={project}
-                        subagents={state.timelineSession.subagentSessions}
-                        onDeleteSubagent={async (subagent) => {
-                          try {
-                            await agentClient.deleteConversation({ conversationId: subagent.id });
-                            await onRefreshSessions?.();
-                          } catch (error) {
-                            const errorCode = error instanceof AgentClientError
-                              ? error.code
-                              : parseSerializedAgentError(error)?.code;
-                            if (errorCode !== "ARTIFACT_NOT_FOUND") {
-                              throw error;
-                            }
-                            await onRefreshSessions?.();
-                          }
+                    <div className="conversation-workspace__header-actions">
+                      <ConversationWidgetSlotRenderer
+                        slot="conversation-header"
+                        context={{
+                          active,
+                          contextWindowTokens: state.modelState.activeModel?.contextWindow ?? 0,
+                          conversationId: session.id,
+                          isGroupChat: false,
+                          modelName: state.modelState.activeModel?.displayName ?? null,
+                          providerUsage:
+                            state.usage.lastProviderUsage?.conversationId === state.usage.usageConversationId
+                              ? state.usage.lastProviderUsage.usage
+                              : null,
+                          showContextUsage: state.modelState.showContextUsage,
+                          usage: state.usage.contextUsage,
                         }}
-                        {...(onOpenGitReview === undefined ? {} : { onOpenGitReview })}
-                        onOpenSubagent={(subagent) => onOpenTeamConversation?.(subagent, session.id)}
+                        renderWrapper={(nodes) => (
+                          <>
+                            {nodes}
+                            <span aria-hidden="true" className="conversation-header-divider" />
+                          </>
+                        )}
                       />
-                    )}
+                      <TaskListLauncher agentClient={agentClient} scope={{ conversationId: session.id }} workspaceId={session.id} active={active} />
+                      {compact ? null : (
+                        <ConversationHeaderControls
+                          active={active}
+                          agentClient={agentClient}
+                          conversationId={session.id}
+                          project={project}
+                          subagents={state.timelineSession.subagentSessions}
+                          onDeleteSubagent={async (subagent) => {
+                            try {
+                              await agentClient.deleteConversation({ conversationId: subagent.id });
+                              await onRefreshSessions?.();
+                            } catch (error) {
+                              const errorCode = error instanceof AgentClientError
+                                ? error.code
+                                : parseSerializedAgentError(error)?.code;
+                              if (errorCode !== "ARTIFACT_NOT_FOUND") {
+                                throw error;
+                              }
+                              await onRefreshSessions?.();
+                            }
+                          }}
+                          {...(onOpenGitReview === undefined ? {} : { onOpenGitReview })}
+                          onOpenSubagent={(subagent) => onOpenTeamConversation?.(subagent, session.id)}
+                        />
+                      )}
+                    </div>
                   </header>
                 )}
 
-                <div className="conversation-workspace__surface">
+                <div className="conversation-workspace__surface" ref={surfaceRef}>
+                  <ConversationFileHoverPreview
+                    active={active}
+                    agentClient={agentClient}
+                    containerRef={surfaceRef}
+                    onOpenFile={onOpenProjectFile ?? (groupChat?.onOpenFile === undefined ? undefined : (path, reveal) => {
+                      const targetConversationId = resolvedWorkspaceProjectId ?? groupChat.instanceId;
+                      if (reveal === undefined) groupChat.onOpenFile?.(targetConversationId, path);
+                      else groupChat.onOpenFile?.(targetConversationId, path, reveal);
+                    })}
+                    projectId={resolvedWorkspaceProjectId}
+                    projectRootPath={project?.rootPath ?? session.workspaceRootPath ?? null}
+                    sessionId={session.id}
+                  />
+                  <TextSelectionOverlay
+                    canSideAsk={!compact && groupChat === null}
+                    containerRef={surfaceRef}
+                    enabled={active}
+                    onCopy={async (text) => {
+                      try {
+                        await agentClient.writeClipboardText(text);
+                        showMessage({ id: "selection-copy", title: "已复制到剪贴板", type: "success" });
+                      } catch {
+                        showMessage({ id: "selection-copy", title: "无法复制到剪贴板", type: "error" });
+                      }
+                    }}
+                    onQuote={(text, _sourceLabel, meta) => {
+                      const roleTag =
+                        meta?.chatRole === "assistant"
+                          ? "AI 回复"
+                          : meta?.chatRole === "user"
+                            ? "我的消息"
+                            : undefined;
+                      const label = groupChat !== null
+                        ? roleTag === undefined
+                          ? "群聊"
+                          : `群聊 · ${roleTag}`
+                        : roleTag === undefined
+                          ? `对话 · ${session.title}`
+                          : `对话 · ${roleTag}`;
+                      useWorkbenchUiStore.getState().quoteTextToComposer({
+                        conversationId: session.id,
+                        sourceDetail: session.title,
+                        sourceKind: "chat",
+                        sourceLabel: label,
+                        text,
+                      });
+                    }}
+                    onSideAsk={(text, _sourceLabel, meta) => {
+                      const roleTag =
+                        meta?.chatRole === "assistant"
+                          ? " · AI 回复"
+                          : meta?.chatRole === "user"
+                            ? " · 我的消息"
+                            : "";
+                      useWorkbenchUiStore.getState().openSideChatWithQuote({
+                        sourceConversationId: session.id,
+                        sourceDetail: `${session.title}${roleTag}`,
+                        sourceKind: "chat",
+                        sourceLabel: session.title,
+                        text,
+                      });
+                    }}
+                  />
                   {groupChat !== null ? (
                     <>
                       {state.modelState.selectedAgent === undefined ? null : (
@@ -497,6 +706,8 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
                         onActivityLoaded={state.composer.setGroupActivity}
                         editingMessageId={state.editingMessageId}
                         {...(groupChat.onOpenFile === undefined ? {} : { onOpenFile: groupChat.onOpenFile })}
+                        projectId={resolvedWorkspaceProjectId}
+                        projectRootPath={project?.rootPath ?? session.workspaceRootPath ?? null}
                         onReplyMessage={state.composer.handleReplyGroupMessage}
                         onEditMessage={state.composer.handleEditGroupMessage}
                         {...(groupChat.focusMessageId === undefined ? {} : { focusMessageId: groupChat.focusMessageId })}
@@ -506,23 +717,37 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
                       />
                     </>
                   ) : (
-                    <ConversationTimelineViewport
-                      active={active}
-                      agentClient={agentClient}
-                      compact={compact}
-                      locateTimelineItem={locateTimelineItem}
-                      messagesRef={messagesRef}
-                      onForkConversation={onForkConversation}
-                      onNavigateToTeamConversation={onNavigateToTeamConversation}
-                      onOpenProjectFile={onOpenProjectFile}
-                      onOpenTeamConversation={onOpenTeamConversation}
-                      onSessionSelected={onSessionSelected}
-                      relatedSessions={relatedSessions}
-                      session={session}
-                      state={state}
-                      teamInstances={teamInstances}
-                      teamManaged={teamManaged}
-                    />
+                    <>
+                      {!compact && isCompanionChat ? (
+                        <ConversationTopCompanion
+                          active={active}
+                          activeRunId={state.timelineSession.activeRunId}
+                          activeSubagentCount={state.timelineSession.activeSubagentCount}
+                          agentClient={agentClient}
+                          modelActivity={state.timelineSession.modelActivity}
+                          runProgressCount={state.timelineSession.runProgresses.length}
+                          session={session}
+                        />
+                      ) : null}
+                      <ConversationTimelineViewport
+                        active={active}
+                        agentClient={agentClient}
+                        compact={compact}
+                        encloseAssistantMessages={isCompanionChat}
+                        locateTimelineItem={locateTimelineItem}
+                        messagesRef={messagesRef}
+                        onForkConversation={onForkConversation}
+                        onNavigateToTeamConversation={onNavigateToTeamConversation}
+                        onOpenProjectFile={onOpenProjectFile}
+                        onOpenTeamConversation={onOpenTeamConversation}
+                        onSessionSelected={onSessionSelected}
+                        relatedSessions={relatedSessions}
+                        session={session}
+                        state={state}
+                        teamInstances={teamInstances}
+                        teamManaged={teamManaged}
+                      />
+                    </>
                   )}
 
                   <ConversationComposerPanel
@@ -553,3 +778,51 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
     </ChatReferenceScope>
   );
 }, areConversationWorkspacePropsEqual);
+
+function ConversationFileHoverPreview({
+  active,
+  agentClient,
+  containerRef,
+  onOpenFile,
+  projectId,
+  projectRootPath,
+  sessionId,
+}: {
+  active: boolean;
+  agentClient: AgentClient;
+  containerRef: RefObject<HTMLDivElement | null>;
+  onOpenFile: ((path: string, reveal?: WorkspaceFileRevealTarget) => void) | undefined;
+  projectId: string | null;
+  projectRootPath: string | null | undefined;
+  sessionId: string;
+}): ReactElement {
+  const isDark = useResolvedThemeMode() === "dark";
+  const load = useCallback((target: ReferenceHoverPreviewTarget) => {
+    if (projectId === null) return Promise.resolve(null);
+    return loadWorkspaceFileHoverPreview(target, {
+      agentClient,
+      projectId,
+      projectRootPath,
+    });
+  }, [agentClient, projectId, projectRootPath]);
+
+  return (
+    <ReferenceHoverPreview
+      containerRef={containerRef}
+      enabled={active && projectId !== null}
+      isDark={isDark}
+      load={load}
+      {...(onOpenFile === undefined ? {} : {
+        onOpen: (target: ReferenceHoverPreviewTarget, loaded: Awaited<ReturnType<typeof load>>) => {
+          const resolved = resolveWorkspaceHoverTarget(target.href, projectRootPath);
+          const path = loaded?.path ?? resolved?.candidates[0];
+          if (path === undefined) return;
+          const reveal = resolved?.reveal;
+          if (reveal === undefined) onOpenFile(path);
+          else onOpenFile(path, reveal);
+        },
+      })}
+      revisionKey={`${sessionId}:${projectId ?? ""}`}
+    />
+  );
+}

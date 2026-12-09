@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
-import type { CompleteTurnInput, ModelProviderAdapter } from "../model/model-contracts.js";
+import type { CompleteTurnInput, ModelProviderAdapter } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { AgentRuntime } from "./agent-runtime.js";
 
@@ -47,7 +47,7 @@ it.each([
   { role: "ordinary", yes: ["run_command", "write_file", "spawn_subagent", "update_task_context"], no: ["post_team_message", "claim_pending_messages"] },
   { role: "quick", yes: ["spawn_subagent", "claim_pending_messages", "send_agent_message", "update_task_context", "read_file"], no: ["run_command", "write_file", "web_search"] },
   { role: "subagent", yes: ["run_command", "write_file", "link_task_context", "update_task_list"], no: ["update_task_context", "post_team_message", "claim_pending_messages", "spawn_subagent", "wait_for_subagents", "list_models"] },
-  { role: "lead", yes: ["post_team_message", "send_agent_message", "update_task_context", "read_file"], no: ["write_file", "run_command", "spawn_subagent"] },
+  { role: "lead", yes: ["post_team_message", "send_agent_message", "update_task_context", "read_file", "list_models"], no: ["write_file", "run_command", "spawn_subagent"] },
   { role: "member", yes: ["post_team_message", "send_agent_message", "write_file", "run_command"], no: ["spawn_subagent", "resize_team_workers", "select_team_chat_members"] },
   { role: "coordinator", yes: ["select_team_chat_members", "read_team_messages", "list_task_contexts", "get_task_context", "list_agent_conversations", "read_agent_conversation"], no: ["run_command", "write_file", "update_task_context", "send_agent_message", "spawn_subagent", "post_team_message"] },
 ] satisfies Array<{ role: Role; yes: string[]; no: string[] }>)('advertises tools for $role without conflicting execution instructions', async ({ role, yes, no }) => {

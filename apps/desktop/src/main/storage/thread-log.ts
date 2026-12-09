@@ -19,7 +19,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { z } from "zod";
 
-import type { ModelProviderState } from "../model/model-contracts.js";
+import type { ModelProviderState } from "@agent/core";
 
 const THREAD_LOG_READ_CHUNK_BYTES = 256 * 1_024;
 const THREAD_LOG_CONTEXT_CACHE_LIMIT = 4;
@@ -27,12 +27,14 @@ const THREAD_LOG_CONTEXT_CACHE_BYTES = 16 * 1_024 * 1_024;
 const THREAD_LOG_METADATA_CACHE_LIMIT = 64;
 
 import {
-  threadLogHeaderSchema, threadLogEventSchema,
+  threadLogHeaderSchema, threadLogEventSchema, sameThreadLogSource, threadLogSourceSignature,
   type ThreadLogEvent, type ThreadLogEventInput, type ThreadLogRead,
   type ThreadLogSourceSignature, type ThreadLogRecordLocation, type ThreadLogScanCursor,
   type ThreadLogContextMessage, type ThreadLogContext,
 } from "./thread-log-contracts.js";
 import { applyContextEvent, contextMessageForEvent, readQueuedAgentContext, readLegacyContextMessages } from "./thread-log-context-projection.js";
+import { ThreadLogJournal } from "./thread-log-journal.js";
+import { cleanAbandonedThreadLogCreation, publishInitialThreadLog } from "./thread-log-initial-write.js";
 
 export {
   threadLogHeaderSchema, threadLogEventSchema,
@@ -51,7 +53,8 @@ export { skillSnapshotFromResult, type ThreadLogSkillSnapshot } from "./thread-l
  * persist Conversation state after the one-time legacy import.
  */
 export class ThreadLog {
-  private readonly observedSources = new Map<string, { signature: string; generation: number }>();
+  private readonly observedSources = new Map<string, { signature: string; generation: number; appendTerminated?: true }>();
+  public readonly journal: ThreadLogJournal;
   private readonly lastSequenceByConversation = new Map<string, number>();
 
   private readonly uniqueEventCache = new Map<string, {
@@ -63,14 +66,57 @@ export class ThreadLog {
   private readonly contextIndexes = new Map<string, ContextIndex>();
 
   public constructor(private readonly conversationsRootPath: string, private readonly options: { readOnly?: boolean } = {}) {
-    if (!options.readOnly) this.migrateLegacyLayout();
+    this.journal = new ThreadLogJournal({
+      initializeLayout: () => this.#migrateLegacyLayout(),
+      append: (id, input) => this.#append(id, input),
+      appendIfMissing: (id, input, field) => this.#appendIfMissing(id, input, field),
+      publishNew: (id, payload, validate, project) => this.#publishNewConversation(id, payload, validate, project),
+      deleteConversations: ids => this.#deleteConversations(ids),
+      quarantine: id => this.#quarantine(id),
+      repairInterruptedTail: (descriptor, completeBytes) => ftruncateSync(descriptor, completeBytes),
+    }, options.readOnly === true);
   }
 
-  public append(conversationId: string, input: ThreadLogEventInput): ThreadLogEvent {
-    if (this.options.readOnly) throw new Error("Read-only ThreadLog cannot append events.");
+  // Compatibility for storage fixtures and existing consumers. No writable
+  // capability is exposed outside the same journal, even through these aliases.
+  public publishNewConversation<T>(id: string, payload: ThreadLogEventInput["payload"],
+    validate: () => void, project: (event: ThreadLogEvent, source: ThreadLogSourceSignature) => T): Promise<T> {
+    return this.journal.publishNewConversation(id, payload, validate, project);
+  }
+  public append(id: string, input: ThreadLogEventInput): ThreadLogEvent { return this.journal.append(id, input); }
+  public appendIfMissing(id: string, input: ThreadLogEventInput, field: string): ThreadLogEvent | null {
+    return this.journal.appendIfMissing(id, input, field);
+  }
+  public deleteConversations(ids: readonly string[]): Promise<void> { return this.journal.deleteConversations(ids); }
+  public quarantine(id: string): string | null { return this.journal.quarantine(id); }
+
+  /** Write and flush a new Conversation journal before making its ID visible. */
+  async #publishNewConversation<T>(
+    id: string,
+    payload: ThreadLogEventInput["payload"],
+    validate: () => void,
+    project: (event: ThreadLogEvent, source: ThreadLogSourceSignature) => T,
+  ): Promise<T> {
+    const conversationId = z.string().uuid().parse(id);
+    const createdAt = new Date().toISOString();
+    const header = threadLogHeaderSchema.parse({ conversationId, createdAt, type: "thread_header", version: 1 });
+    const event = threadLogEventSchema.parse({
+      conversationId, createdAt, eventId: randomUUID(), payload, sequence: 1, type: "conversation_created", version: 1,
+    });
+    return publishInitialThreadLog(conversationId, this.getPath(conversationId),
+      JSON.stringify(header) + "\n" + JSON.stringify(event) + "\n", validate, source => {
+        this.observedSources.set(conversationId, {
+          signature: [source.sizeBytes, source.modifiedAtMs, source.revision].join(":"), generation: 0, appendTerminated: true,
+        });
+        this.lastSequenceByConversation.set(conversationId, event.sequence);
+        return project(event, source);
+      });
+  }
+
+  #append(conversationId: string, input: ThreadLogEventInput): ThreadLogEvent {
     const parsedConversationId = z.string().uuid().parse(conversationId);
     this.observeSource(parsedConversationId);
-    const lastSequence = this.getLastSequence(parsedConversationId);
+    const lastSequence = this.#getLastSequence(parsedConversationId);
     const event = threadLogEventSchema.parse({
       conversationId: parsedConversationId,
       createdAt: new Date().toISOString(),
@@ -81,11 +127,12 @@ export class ThreadLog {
       version: 1,
     });
     const logPath = this.getPath(parsedConversationId);
-    const prefix = this.endsWithNewline(logPath) ? "" : "\n";
+    const prefix = this.observedSources.get(parsedConversationId)?.appendTerminated === true
+      || this.endsWithNewline(logPath) ? "" : "\n";
     appendFileSync(logPath, `${prefix}${JSON.stringify(event)}\n`, "utf8");
     const observed = this.observedSources.get(parsedConversationId);
     this.observedSources.set(parsedConversationId, {
-      signature: this.sourceKey(parsedConversationId), generation: observed?.generation ?? 0,
+      signature: this.sourceKey(parsedConversationId), generation: observed?.generation ?? 0, appendTerminated: true,
     });
     this.lastSequenceByConversation.set(parsedConversationId, event.sequence);
     const context = this.contextSnapshotCache.get(parsedConversationId);
@@ -116,7 +163,7 @@ export class ThreadLog {
    * the payload. This is intentionally narrow: it protects messages whose
    * SQLite write and ThreadLog append cannot share one filesystem transaction.
    */
-  public appendIfMissing(
+  #appendIfMissing(
     conversationId: string,
     input: ThreadLogEventInput,
     uniquePayloadField: string,
@@ -136,7 +183,7 @@ export class ThreadLog {
     }, after);
     setBoundedCacheEntry(this.uniqueEventCache, key, { cursor, values }, THREAD_LOG_METADATA_CACHE_LIMIT);
     if (values.has(uniqueValue)) return null;
-    return this.append(conversationId, input);
+    return this.#append(conversationId, input);
   }
 
   public getPath(conversationId: string): string {
@@ -155,19 +202,14 @@ export class ThreadLog {
   public getSourceSignature(conversationId: string): ThreadLogSourceSignature | null {
     const logPath = this.getPath(conversationId);
     try {
-      const metadata = statSync(logPath);
-      return {
-        modifiedAtMs: metadata.mtimeMs,
-        sizeBytes: metadata.size,
-      };
+      return threadLogSourceSignature(statSync(logPath));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
     }
   }
 
-  public async deleteConversations(conversationIds: readonly string[]): Promise<void> {
-    if (this.options.readOnly) throw new Error("Read-only ThreadLog cannot delete conversations.");
+  async #deleteConversations(conversationIds: readonly string[]): Promise<void> {
     for (const conversationId of conversationIds) {
       const parsedConversationId = z.string().uuid().parse(conversationId);
       const logPath = this.getPath(parsedConversationId);
@@ -198,8 +240,7 @@ export class ThreadLog {
    * eligible for a SQLite snapshot import. This is intentionally not a repair
    * in place: a non-terminal malformed line has no trustworthy replay point.
    */
-  public quarantine(conversationId: string): string | null {
-    if (this.options.readOnly) throw new Error("Read-only ThreadLog cannot quarantine conversations.");
+  #quarantine(conversationId: string): string | null {
     const parsedConversationId = z.string().uuid().parse(conversationId);
     const logPath = this.getPath(parsedConversationId);
     if (!existsSync(logPath)) return null;
@@ -229,6 +270,31 @@ export class ThreadLog {
       log.events.at(-1)?.sequence ?? 0,
     );
     return log;
+  }
+
+  /** Never read beyond the captured extent, even if another writer grows the file. */
+  public readBoundedVersion(conversationId: string, source: ThreadLogSourceSignature, maxEvents: number): ThreadLogRead | null {
+    const id = z.string().uuid().parse(conversationId);
+    if (!sameThreadLogSource(source, this.getSourceSignature(id))) return null;
+    const events: ThreadLogEvent[] = [];
+    let exceedsEventBudget = false;
+    const { header } = this.readExisting(id, this.getPath(id), (event) => {
+      if (events.length >= maxEvents) {
+        exceedsEventBudget = true;
+        return false;
+      }
+      events.push(event);
+    }, undefined, source.sizeBytes);
+    return !exceedsEventBudget && sameThreadLogSource(source, this.getSourceSignature(id)) ? { header, events } : null;
+  }
+
+  /** The projection reader already validated this unchanged source off the Main thread. */
+  public rememberReplaySequence(id: string, signature: ThreadLogSourceSignature, sequence: number): boolean {
+    const current = this.getSourceSignature(id);
+    if (!sameThreadLogSource(current, signature)) return false;
+    this.observeSource(id);
+    this.lastSequenceByConversation.set(id, sequence);
+    return true;
   }
 
   public readFirstEvent(conversationId: string, type?: ThreadLogEvent["type"]): ThreadLogEvent | null {
@@ -320,7 +386,7 @@ export class ThreadLog {
 
   private sourceKey(conversationId: string): string {
     const source = this.getSourceSignature(conversationId);
-    return `${source?.sizeBytes}:${source?.modifiedAtMs}`;
+    return [source?.sizeBytes, source?.modifiedAtMs, source?.revision].join(":");
   }
 
   private observeSource(conversationId: string): number {
@@ -331,7 +397,9 @@ export class ThreadLog {
       this.lastSequenceByConversation.delete(conversationId);
       this.contextSnapshotCache.delete(conversationId);
     }
-    this.observedSources.set(conversationId, { signature, generation });
+    if (previous === undefined || previous.signature !== signature) {
+      this.observedSources.set(conversationId, { signature, generation });
+    }
     return generation;
   }
 
@@ -559,16 +627,16 @@ export class ThreadLog {
     }
   }
 
-  private getLastSequence(conversationId: string): number {
+  #getLastSequence(conversationId: string): number {
     const cached = this.lastSequenceByConversation.get(conversationId);
     if (cached !== undefined) return cached;
-    if (!this.hasConversation(conversationId)) return this.readOrCreate(conversationId).events.length;
+    if (!this.hasConversation(conversationId)) return this.#readOrCreate(conversationId).events.length;
     let sequence = 0;
     this.scan(conversationId, (event) => { sequence = event.sequence; });
     return sequence;
   }
 
-  private readOrCreate(conversationId: string): ThreadLogRead {
+  #readOrCreate(conversationId: string): ThreadLogRead {
     const existing = this.read(conversationId);
     if (existing !== null) return existing;
 
@@ -589,6 +657,7 @@ export class ThreadLog {
     logPath: string,
     visit?: (event: ThreadLogEvent, location: ThreadLogRecordLocation) => void | false,
     after?: ThreadLogScanCursor,
+    endOffset = Infinity,
   ): ThreadLogRead {
     let header = after?.header;
     const events: ThreadLogEvent[] = [];
@@ -603,7 +672,7 @@ export class ThreadLog {
       } catch (error) {
         if (recoverableFinalLine && this.options.readOnly) throw new Error("THREAD_LOG_READER_INCOMPLETE", { cause: error });
         if (!recoverableFinalLine) throw error;
-        ftruncateSync(descriptor, completedByteCount);
+        this.journal.repairInterruptedTail(conversationId, descriptor, completedByteCount);
         return false;
       }
       if (lineIndex === 0) {
@@ -635,7 +704,9 @@ export class ThreadLog {
       let byteCount: number;
       let readPosition = after?.offset ?? 0;
       do {
-        byteCount = readSync(descriptor, chunk, 0, chunk.length, readPosition);
+        const readable = Math.min(chunk.length, endOffset - readPosition);
+        if (readable <= 0) break;
+        byteCount = readSync(descriptor, chunk, 0, readable, readPosition);
         readPosition += byteCount;
         if (byteCount === 0) break;
         const next = Buffer.from(chunk.subarray(0, byteCount));
@@ -686,10 +757,10 @@ export class ThreadLog {
     }
   }
 
-  private migrateLegacyLayout(): void {
+  #migrateLegacyLayout(): void {
     if (!existsSync(this.conversationsRootPath)) return;
     for (const entry of readdirSync(this.conversationsRootPath, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+      if (!entry.isFile() || cleanAbandonedThreadLogCreation(this.conversationsRootPath, entry.name) || !entry.name.endsWith(".jsonl")) continue;
       const conversationId = entry.name.slice(0, -".jsonl".length);
       if (!z.string().uuid().safeParse(conversationId).success) continue;
       const legacyPath = path.join(this.conversationsRootPath, entry.name);

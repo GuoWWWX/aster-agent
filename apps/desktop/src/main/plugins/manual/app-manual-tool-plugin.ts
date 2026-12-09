@@ -46,10 +46,12 @@ function serializeInstalledPlugin(plugin: PluginCatalogRecord) {
   return {
     ...(plugin.author === undefined ? {} : { author: plugin.author }),
     ...(plugin.description === undefined ? {} : { description: plugin.description }),
+    grantedPermissions: plugin.grantedPermissions,
     id: plugin.id,
     ...(plugin.keywords === undefined ? {} : { keywords: plugin.keywords }),
     mcpCount: plugin.mcpCount,
     name: plugin.name,
+    requestedPermissions: plugin.requestedPermissions,
     skillCount: plugin.skillCount,
     source: plugin.source,
     templateCount: plugin.templateCount,
@@ -122,6 +124,12 @@ export function createAppManualToolPlugin(options?: {
     description: "Read Aster's built-in software manual by topic or keyword query, or inspect currently enabled external plugins on demand.",
     parameters: readAppManualArgumentsSchema,
     allowedRoles: ["conversation", "quick_coordinator", "team_lead", "team_member", "subagent"],
+    disclosure: {
+      mode: "deferred",
+      summary: "查阅 Aster 软件内置手册及当前已启用的外部插件清单",
+      title: "软件手册与插件目录",
+      toolkitId: "app-manual",
+    },
     executionPolicy: { group: "read", kind: "parallel" },
     getPromptSummary: () => buildManualPromptSummary(pluginCatalog),
     execute: ({ args }) => {

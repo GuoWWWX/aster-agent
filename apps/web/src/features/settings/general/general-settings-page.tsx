@@ -1,15 +1,18 @@
-import { Spinner } from "@agent/ui";
-import { AppWindow, Database, FolderOpen, MessageSquareText, PanelRight } from "lucide-react";
+import { Spinner, TooltipAnchor } from "@agent/ui";
+import { AppWindow, Database, FolderOpen, MessageSquareText, PanelRight, SlidersHorizontal } from "lucide-react";
+import { SettingsInlineSkeleton } from "../components/settings-loading-view.js";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
 import { useEffect, useState, type ReactElement } from "react";
 import {
   APPLICATION_DISPLAY_NAME,
   APPLICATION_HOME_ENVIRONMENT_VARIABLE,
   LEGACY_APPLICATION_HOME_ENVIRONMENT_VARIABLE,
+  USAGE_TELEMETRY_PLUGIN_ID,
   type ApplicationStorageLocation,
 } from "@agent/protocol";
 import { ExternalControlCard } from "../plugins/external-control-card.js";
-import { getUserErrorMessage, type AgentClient } from "../../../runtime/index.js";
+import { getUserErrorMessage, type AgentClient } from "@agent/client";
 import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { useApplicationSettingsStore } from "../../../stores/application-settings-store.js";
@@ -25,6 +28,9 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
   const setSendShortcut = useApplicationSettingsStore((state) => state.setSendShortcut);
   const showContextUsage = useApplicationSettingsStore((state) => state.showContextUsage);
   const setShowContextUsage = useApplicationSettingsStore((state) => state.setShowContextUsage);
+  const openPluginDetail = useWorkbenchUiStore((state) => state.openPluginDetail);
+  const language = useApplicationSettingsStore((state) => state.language);
+  const setLanguage = useApplicationSettingsStore((state) => state.setLanguage);
   const closeBehavior = useApplicationSettingsStore((state) => state.closeBehavior);
   const setCloseBehavior = useApplicationSettingsStore((state) => state.setCloseBehavior);
   const filePanelOpen = useWorkbenchUiStore((state) => state.isFilePanelOpen);
@@ -35,7 +41,9 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
   const setProjectNavigatorOpen = useWorkbenchUiStore(
     (state) => state.setProjectNavigatorOpen,
   );
-  const [storageLocation, setStorageLocation] = useState<ApplicationStorageLocation | null>(null);
+  const [storageLocation, setStorageLocation] = useState<ApplicationStorageLocation | null>(
+    () => getSettingsSnapshot(agentClient).storageLocation ?? null,
+  );
   const [storageLocationBusy, setStorageLocationBusy] = useState(false);
   const [storageLocationError, setStorageLocationError] = useState<string | null>(null);
 
@@ -45,6 +53,7 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
     let disposed = false;
     void agentClient.getApplicationStorageLocation().then(
       (location) => {
+        patchSettingsSnapshot(agentClient, { storageLocation: location });
         if (!disposed) setStorageLocation(location);
       },
       (error) => {
@@ -63,7 +72,10 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
     setStorageLocationError(null);
     try {
       const location = await agentClient.chooseApplicationStorageLocation();
-      if (location !== null) setStorageLocation(location);
+      if (location !== null) {
+        patchSettingsSnapshot(agentClient, { storageLocation: location });
+        setStorageLocation(location);
+      }
     } catch (error) {
       setStorageLocationError(getUserErrorMessage(error, "无法选择软件数据目录"));
     } finally {
@@ -75,7 +87,9 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
     setStorageLocationBusy(true);
     setStorageLocationError(null);
     try {
-      setStorageLocation(await agentClient.resetApplicationStorageLocation());
+      const location = await agentClient.resetApplicationStorageLocation();
+      patchSettingsSnapshot(agentClient, { storageLocation: location });
+      setStorageLocation(location);
     } catch (error) {
       setStorageLocationError(getUserErrorMessage(error, "无法恢复默认数据目录"));
     } finally {
@@ -95,6 +109,33 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
           窗口与托盘
         </h3>
         <div className="settings-general-card">
+          <article className="settings-general-row">
+            <div>
+              <h4>{language === "en-US" ? "Display Language" : "界面语言"}</h4>
+              <p>
+                {language === "en-US"
+                  ? "Choose how tool names and labels are displayed across the workspace."
+                  : "切换工具名称与界面提示的显示语言（英文函数名在原始调用详情中仍保持可见）。"}
+              </p>
+            </div>
+            <div className="settings-segmented" role="group" aria-label={language === "en-US" ? "Display Language" : "界面语言"}>
+              <button
+                aria-pressed={language === "zh-CN"}
+                type="button"
+                onClick={() => setLanguage("zh-CN")}
+              >
+                简体中文
+              </button>
+              <button
+                aria-pressed={language === "en-US"}
+                type="button"
+                onClick={() => setLanguage("en-US")}
+              >
+                English
+              </button>
+            </div>
+          </article>
+
           <article className="settings-general-row">
             <div>
               <h4>关闭时隐藏到托盘</h4>
@@ -117,17 +158,27 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
           <article className="settings-general-row">
             <div>
               <h4>显示上下文与缓存用量</h4>
-              <p>显示当前对话的上下文估算，以及输入框下方的 Provider 缓存命中率</p>
+              <p>控制对话中的上下文环与速度/缓存遥测显示；更多显示项与展示位置可在插件中心自定义</p>
             </div>
-            <label className="settings-switch">
-              <input
-                aria-label="显示上下文与缓存用量"
-                checked={showContextUsage}
-                type="checkbox"
-                onChange={(event) => setShowContextUsage(event.target.checked)}
-              />
-              <span aria-hidden="true" />
-            </label>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                className="inline-flex h-7 items-center gap-1 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--settings-control-bg,var(--app-panel-subtle))] px-2.5 text-[length:var(--app-font-size-caption)] font-medium text-[var(--app-foreground)] shadow-[var(--app-shadow-control)] hover:bg-[var(--app-hover)]"
+                type="button"
+                onClick={() => openPluginDetail({ pluginId: USAGE_TELEMETRY_PLUGIN_ID, section: "config" })}
+              >
+                <SlidersHorizontal aria-hidden="true" size={13} />
+                插件配置
+              </button>
+              <label className="settings-switch">
+                <input
+                  aria-label="显示上下文与缓存用量"
+                  checked={showContextUsage}
+                  type="checkbox"
+                  onChange={(event) => setShowContextUsage(event.target.checked)}
+                />
+                <span aria-hidden="true" />
+              </label>
+            </div>
           </article>
 
           <article className="settings-general-row">
@@ -192,7 +243,7 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
           <article className="settings-general-row">
             <div>
               <h4>对话列表</h4>
-              <p>在对话页左侧显示项目、置顶和临时对话</p>
+              <p>在对话页左侧显示项目、置顶和所有对话</p>
             </div>
             <label className="settings-switch">
               <input
@@ -208,7 +259,7 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
           <article className="settings-general-row">
             <div>
               <h4>右侧工作区</h4>
-              <p>显示文件、终端和侧边对话标签</p>
+              <p>显示文件、终端和子对话标签</p>
             </div>
             <label className="settings-switch">
               <input
@@ -233,12 +284,21 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
             <div className="min-w-0 flex-1">
               <h4>{APPLICATION_DISPLAY_NAME} 数据目录</h4>
               <p>保存配置、对话、附件、本地数据库和无项目对话的工作文件。</p>
-              <code
-                className="mt-[5px] block truncate rounded-[var(--app-radius-small)] border border-[var(--app-border)] bg-[var(--app-panel)] px-2 py-1 font-mono text-[length:var(--app-font-size-control)] text-[var(--app-foreground)]"
-                title={storageLocation?.activePath}
-              >
-                {storageLocation?.activePath ?? "正在读取…"}
-              </code>
+              {storageLocation === null && storageLocationError === null ? (
+                <div className="mt-[5px] grid gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="app-loading-bone block h-7 w-full rounded-[var(--app-radius-small)]"
+                  />
+                  <SettingsInlineSkeleton label="正在读取数据目录…" />
+                </div>
+              ) : (
+                <TooltipAnchor content={storageLocation?.activePath} delay={300} interactive>
+                  <code className="mt-[5px] block truncate rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--settings-control-bg,var(--app-panel-subtle))] px-2.5 py-1 font-mono text-[length:var(--app-font-size-control)] text-[var(--app-foreground)]">
+                    {storageLocation?.activePath ?? "无法读取数据目录"}
+                  </code>
+                </TooltipAnchor>
+              )}
               {storageLocation?.restartRequired ? (
                 <p className="break-all text-[var(--app-status-warning-fg)]">
                   重启后使用：{storageLocation.configuredPath}。原目录内容不会被删除或自动搬迁。

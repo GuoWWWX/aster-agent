@@ -18,6 +18,7 @@ class FakeContents extends EventEmitter {
   public zoom = 1;
   public getZoomFactor = vi.fn(() => this.zoom);
   public setZoomFactor = vi.fn((zoom: number) => { this.zoom = zoom; });
+  public setBackgroundThrottling = vi.fn();
   public setWindowOpenHandler = vi.fn();
   public send = vi.fn();
 }
@@ -262,8 +263,12 @@ describe("native overlay host", () => {
     parent.minimized = true;
     update(input);
     expect(child.hide).toHaveBeenCalledTimes(3);
+    expect(child.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
     parent.minimized = false; parent.shown = false; parent.emit("hide");
     expect(child.hide).toHaveBeenCalledTimes(4);
+    expect(child.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+    parent.shown = true; parent.emit("show");
+    expect(child.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
   });
 
   it("denies host navigation, redirects, nested frames and additional windows", () => {

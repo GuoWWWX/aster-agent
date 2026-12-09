@@ -6,14 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RightSidebarWorkspace, RightSidebarEmptyState } from "./right-sidebar-workspace.js";
 
-import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationRunEvent, type ConversationTimelineItem, type TeamInstanceView } from "@agent/protocol";
+import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationRunEvent, type ConversationSummary, type ConversationTimelineItem, type TeamInstanceView } from "@agent/protocol";
 import { AppShell } from "../../components/layout/app-shell.js";
 import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
-import { useProjectTree } from "../projects/use-project-tree.js";
-import { teamChatTabId } from "../chat/workbench-tabs.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
+import { useProjectTree } from "../projects/tree/use-project-tree.js";
+import { teamChatTabId } from "../chat/workbench-split/workbench-tabs.js";
+import type { TeamMemberOpenRequest } from "./sidebar/sidebar-workspace-types.js";
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -203,4 +205,306 @@ it("opens task details as one ordinary sidebar tab without replacing the primary
   await f.show(null); await f.show();
   expect(f.container.querySelector('.right-sidebar-workspace')).toBe(shell);
   expect(shell?.querySelector('[aria-label="任务详情"]')?.textContent).toContain("侧边任务定位");
+});
+
+it("places borderless add menu on the left, rotates the right overview chevron when opened, and switches/closes tabs from cards", async () => {
+  const f = await coordinationFixture();
+  const task = await f.client.updateTaskContext({ conversationId: f.owner.id, title: "概览测试任务", goal: "测试多标签", requestId: crypto.randomUUID() });
+  await f.show();
+  await act(async () => {
+    useWorkbenchUiStore.getState().openTaskList({ workspaceId: teamChatTabId(f.instance.id), scope: { teamInstanceId: f.instance.id }, taskId: task.id });
+    for (let turn = 0; turn < 15; turn++) await Promise.resolve();
+  });
+  await f.open();
+
+  const tabsRow = f.container.querySelector(".right-sidebar-workspace__tabs-row")!;
+  const addButton = tabsRow.querySelector<HTMLButtonElement>('[aria-label="打开项目"]')!;
+  const tabList = tabsRow.querySelector<HTMLElement>('[role="tablist"]')!;
+  const overviewTrigger = tabsRow.querySelector<HTMLButtonElement>('[aria-label="查看已打开侧边标签"]')!;
+
+  expect(Boolean(addButton.compareDocumentPosition(tabList) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(Boolean(tabList.compareDocumentPosition(overviewTrigger) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(overviewTrigger.dataset.open).toBe("false");
+  expect(overviewTrigger.querySelector("svg")?.getAttribute("class") ?? "").not.toContain("-rotate-90");
+
+  await act(async () => {
+    overviewTrigger.click();
+    await Promise.resolve();
+  });
+
+  expect(overviewTrigger.dataset.open).toBe("true");
+  expect(overviewTrigger.querySelector("svg")?.getAttribute("class") ?? "").toContain("-rotate-90");
+  const popover = document.querySelector<HTMLElement>('[aria-label="已打开侧边标签"]')!;
+  expect(popover).not.toBeNull();
+  const cards = popover.querySelectorAll<HTMLElement>(".right-sidebar-workspace__tab-card");
+  expect(cards).toHaveLength(2);
+  expect(Array.from(popover.querySelectorAll<HTMLElement>(".right-sidebar-workspace__tab-card-tag")).map((tag) => tag.textContent))
+    .toEqual(expect.arrayContaining(["子对话", "任务"]));
+  expect(popover.querySelector(".right-sidebar-workspace__tab-card-subtitle")).toBeNull();
+
+  const taskCardSelect = Array.from(cards)
+    .find((card) => card.textContent?.includes("任务列表"))!
+    .querySelector<HTMLButtonElement>(".right-sidebar-workspace__tab-card-select")!;
+  await act(async () => {
+    taskCardSelect.click();
+    await Promise.resolve();
+  });
+
+  expect(document.querySelector('[aria-label="已打开侧边标签"]')).toBeNull();
+  expect(f.container.querySelector('[role="tab"][aria-label="任务列表"]')?.getAttribute("aria-selected")).toBe("true");
+
+  await act(async () => {
+    overviewTrigger.click();
+    await Promise.resolve();
+  });
+  const reopenedPopover = document.querySelector<HTMLElement>('[aria-label="已打开侧边标签"]')!;
+  const coordinatorClose = reopenedPopover.querySelector<HTMLButtonElement>('[aria-label="关闭 默认 Agent · 后台协调"]')!;
+  await act(async () => {
+    coordinatorClose.click();
+    await Promise.resolve();
+  });
+
+  expect(sidebarTab(f.container)).toBeNull();
+  expect(f.container.querySelector('[role="tab"][aria-label="任务列表"]')?.getAttribute("aria-selected")).toBe("true");
+});
+
+it("toggles right-sidebar maximize and restore button with 16px uniform toolbar icon and AppShell grid expansion", async () => {
+  const f = await coordinationFixture();
+  await f.show();
+  await f.open();
+
+  const maximizeButton = f.container.querySelector<HTMLButtonElement>(".right-sidebar-workspace__maximize")!;
+  expect(maximizeButton).not.toBeNull();
+  expect(maximizeButton.getAttribute("aria-label")).toBe("放大右侧工作区");
+  expect(maximizeButton.getAttribute("aria-pressed")).toBe("false");
+  expect(maximizeButton.querySelector("svg")?.getAttribute("width")).toBe("16");
+
+  const grid = f.container.querySelector<HTMLElement>(".workbench-grid")!;
+  const rightSidebar = f.container.querySelector<HTMLElement>(".workbench-sidebar--right")!;
+  expect(grid.dataset.rightMaximized).toBeUndefined();
+  expect(rightSidebar.dataset.maximized).toBeUndefined();
+
+  await act(async () => {
+    maximizeButton.click();
+    await Promise.resolve();
+  });
+
+  expect(useWorkbenchUiStore.getState().isRightSidebarMaximized).toBe(true);
+  expect(maximizeButton.getAttribute("aria-label")).toBe("还原右侧工作区");
+  expect(maximizeButton.getAttribute("aria-pressed")).toBe("true");
+  expect(grid.dataset.rightMaximized).toBe("true");
+  expect(rightSidebar.dataset.maximized).toBe("true");
+  expect(f.container.querySelector(".workbench-resizable-divider--right")).toBeNull();
+
+  await act(async () => {
+    maximizeButton.click();
+    await Promise.resolve();
+  });
+
+  expect(useWorkbenchUiStore.getState().isRightSidebarMaximized).toBe(false);
+  expect(maximizeButton.getAttribute("aria-label")).toBe("放大右侧工作区");
+  expect(grid.dataset.rightMaximized).toBeUndefined();
+  expect(f.container.querySelector(".workbench-resizable-divider--right")).not.toBeNull();
+});
+
+it("keeps side Team Lead idle after run.finished even when activeSession refreshes with a stale teamMemberOpenRequest snapshot", async () => {
+  const client = new MockAgentClient();
+  const baseSource = await client.createConversation({ projectId: null });
+  const workItemId = crypto.randomUUID();
+  const activeRunId = crypto.randomUUID();
+  const ownerBase: ProjectSession = {
+    ...baseSource,
+    pinOrder: baseSource.pinOrder ?? null,
+    updatedAt: "2026-12-06T18:10:00.000Z",
+  };
+  const leadConversation: ConversationSummary = {
+    activeRunId,
+    activeSubagentCount: 0,
+    agentId: "team-lead",
+    archivedAt: null,
+    avatarIcon: "sparkles",
+    createdAt: "2026-12-06T18:09:55.000Z",
+    hasUnreadResult: false,
+    id: crypto.randomUUID(),
+    isArchived: false,
+    isPinned: false,
+    lastRunStatus: "running",
+    modelSelection: null,
+    parentConversationId: ownerBase.id,
+    projectId: ownerBase.projectId,
+    subagentTaskStatus: null,
+    teamId: "default-team",
+    teamWorkItemId: workItemId,
+    threadKind: "team_lead",
+    title: "Team Lead · 默认团队",
+    updatedAt: "2026-12-06T18:10:01.000Z",
+    workspaceRootPath: ownerBase.workspaceRootPath,
+  };
+  const staleLeadSnapshot: ProjectSession = { ...leadConversation, pinOrder: null };
+  const finishedLeadSnapshot: ProjectSession = {
+    ...staleLeadSnapshot,
+    activeRunId: null,
+    lastRunStatus: "completed",
+    updatedAt: "2026-12-06T18:13:15.000Z",
+  };
+
+  vi.spyOn(client, "listConversationForks").mockResolvedValue([]);
+  vi.spyOn(client, "listConversationTimelinePage").mockResolvedValue({
+    hasMore: false,
+    items: [
+      {
+        attachments: [],
+        content: "请检查快速排序",
+        conversationId: leadConversation.id,
+        createdAt: "2026-12-06T18:10:02.000Z",
+        id: crypto.randomUUID(),
+        kind: "message",
+        modelId: null,
+        role: "user",
+        runId: activeRunId,
+        status: "completed",
+      },
+      {
+        attachments: [],
+        content: "审查结论已完成。",
+        conversationId: leadConversation.id,
+        createdAt: "2026-12-06T18:13:14.000Z",
+        id: crypto.randomUUID(),
+        kind: "message",
+        modelId: "fixture",
+        role: "assistant",
+        runId: activeRunId,
+        status: "completed",
+      },
+    ],
+    nextAfterSequence: null,
+    nextBeforeSequence: null,
+  });
+
+  const listeners = new Set<(event: ConversationRunEvent) => void>();
+  vi.spyOn(client, "onConversationRunEvent").mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  });
+
+  const openRequest: TeamMemberOpenRequest = {
+    conversation: staleLeadSnapshot,
+    requestId: 1,
+    sourceConversationId: ownerBase.id,
+    timelineItemId: null,
+  };
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  function Harness({
+    activeSession,
+    sessions,
+    teamMemberOpenRequest,
+  }: {
+    activeSession: ProjectSession;
+    sessions: ProjectSession[];
+    teamMemberOpenRequest: TeamMemberOpenRequest | null;
+  }) {
+    const tree = useProjectTree(client);
+    return (
+      <TooltipProvider>
+        <AppShell
+          activeConversationId={activeSession.id}
+          agentClient={client}
+          mainContent={<div>主对话</div>}
+          projectNavigator={null}
+          filePanel={(
+            <RightSidebarWorkspace
+              activeProject={null}
+              activeSession={activeSession}
+              agentClient={client}
+              fileOpenRequest={null}
+              sessions={sessions}
+              teamChat={null}
+              teamMemberOpenRequest={teamMemberOpenRequest}
+              tree={tree}
+              onLocateProject={() => {}}
+              onLocateSession={() => {}}
+              onSessionUpdated={() => {}}
+              onSessionViewed={() => {}}
+            />
+          )}
+        />
+      </TooltipProvider>
+    );
+  }
+
+  const flushUi = async (): Promise<void> => {
+    for (let turn = 0; turn < 15; turn += 1) await Promise.resolve();
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 20));
+    for (let turn = 0; turn < 15; turn += 1) await Promise.resolve();
+  };
+
+  await act(async () => {
+    useWorkbenchUiStore.getState().setFilePanelOpenForConversation(ownerBase.id, true);
+    root?.render(
+      <Harness
+        activeSession={ownerBase}
+        sessions={[ownerBase, staleLeadSnapshot]}
+        teamMemberOpenRequest={null}
+      />,
+    );
+    await flushUi();
+  });
+
+  await act(async () => {
+    root?.render(
+      <Harness
+        activeSession={ownerBase}
+        sessions={[ownerBase, staleLeadSnapshot]}
+        teamMemberOpenRequest={openRequest}
+      />,
+    );
+    await flushUi();
+  });
+
+  expect(container.querySelector(".right-sidebar-workspace .conversation-run-progress")).not.toBeNull();
+
+  await act(async () => {
+    const updatedLead: ConversationSummary = {
+      ...leadConversation,
+      activeRunId: null,
+      lastRunStatus: "completed",
+      updatedAt: "2026-12-06T18:13:15.000Z",
+    };
+    for (const listener of listeners) {
+      listener({ conversation: updatedLead, type: "conversation.updated" });
+      listener({
+        agentError: null,
+        conversationId: leadConversation.id,
+        error: null,
+        runId: activeRunId,
+        status: "completed",
+        type: "run.finished",
+      });
+    }
+    await flushUi();
+  });
+
+  expect(container.querySelector(".right-sidebar-workspace .conversation-run-progress")).toBeNull();
+
+  await act(async () => {
+    root?.render(
+      <Harness
+        activeSession={{ ...ownerBase, updatedAt: "2026-12-06T18:13:20.000Z" }}
+        sessions={[
+          { ...ownerBase, updatedAt: "2026-12-06T18:13:20.000Z" },
+          finishedLeadSnapshot,
+        ]}
+        teamMemberOpenRequest={openRequest}
+      />,
+    );
+    await flushUi();
+  });
+
+  expect(container.querySelector(".right-sidebar-workspace .conversation-run-progress")).toBeNull();
 });

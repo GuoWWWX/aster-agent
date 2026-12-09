@@ -10,10 +10,11 @@ import type {
   ModelMessageAttachment,
   ModelMessage,
   ModelToolDefinition,
-} from "../model/model-contracts.js";
+} from "@agent/core";
 import { AgentDatabase, type StoredContextMessage } from "../storage/agent-database.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
 import { ThreadLog } from "../storage/thread-log.js";
+import type { ToolOutputStore } from "../storage/tool-output-store.js";
 import { buildManagedContext, type ManagedContextSourceMessage } from "./context-manager.js";
 
 export type CompiledContext = {
@@ -60,6 +61,7 @@ export class ContextCompiler {
     private readonly database: AgentDatabase,
     private readonly attachments: ConversationAttachmentStore | null,
     private readonly threadLog: ThreadLog | null = null,
+    private readonly toolOutputStore: ToolOutputStore | null = null,
   ) {}
 
   public compile(input: ContextCompilerInput): CompiledContext {
@@ -142,6 +144,14 @@ export class ContextCompiler {
         : { reservedTaskListTokens: input.reservedTaskListTokens }),
       sourceMessages: storedMessages,
       transientMessages,
+      ...(this.toolOutputStore === null
+        ? {}
+        : {
+            toolOutputSpill: {
+              conversationId: input.conversationId,
+              store: this.toolOutputStore,
+            },
+          }),
     });
     return {
       compactionCandidates: managed.compactionCandidates,

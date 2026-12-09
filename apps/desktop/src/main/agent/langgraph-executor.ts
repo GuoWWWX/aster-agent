@@ -12,6 +12,7 @@ import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { ChatGeneration, ChatResult } from "@langchain/core/outputs";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { DynamicStructuredTool } from "@langchain/core/tools";
+import { isRecord } from "@agent/protocol";
 import {
   Command,
   isGraphInterrupt,
@@ -35,8 +36,9 @@ import type {
   ModelToolCall,
   ModelToolDefinition,
   ModelTurnResult,
-} from "../model/model-contracts.js";
+} from "@agent/core";
 import { normalizeModelFacingToolOutputs } from "./context-manager.js";
+import { isContextOverflowError } from "./runtime-model-retry.js";
 import type { SkillSnapshotRef } from "./skill-runtime.js";
 import { compactProviderReplayState } from "../model/provider-replay-state.js";
 
@@ -52,6 +54,7 @@ export type AgentGraphState = {
 };
 
 export type AgentGraphModelPreparation = {
+  activeSkills?: SkillSnapshotRef[];
   contextMessages?: ModelMessage[];
   messages: ModelMessage[];
   hasFollowUpInput: boolean;
@@ -89,6 +92,11 @@ export type AgentGraphModelRetry = {
   }): Promise<void> | void;
   shouldFailEmptyResponse?(): boolean;
   createEmptyResponseError?(): Error;
+  onContextOverflow?(input: {
+    attempt: 1 | 2;
+    error: unknown;
+    messages: readonly ModelMessage[];
+  }): Promise<ModelMessage[] | null>;
 };
 
 export type AgentGraphToolExecution = {
@@ -120,6 +128,7 @@ export type LangGraphExecutorInput = {
   maxSteps: number;
   modelRetry?: AgentGraphModelRetry;
   onInterrupt?(interrupts: readonly LangGraphInterrupt[]): Promise<unknown>;
+  prepareModelMessages?(messages: readonly ModelMessage[]): ModelMessage[];
   signal: AbortSignal;
   threadId: string;
   toolDefinitions?: readonly ModelToolDefinition[];
@@ -158,10 +167,6 @@ type RuntimeToolBatch = {
   successful: boolean;
   finishRun: boolean;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function normalizeInterrupts(entries: readonly unknown[]): LangGraphInterrupt[] {
   return entries.map((entry) => {
@@ -220,7 +225,7 @@ function isModelMessage(value: unknown): value is ModelMessage {
     && Array.isArray(value.toolCalls)
     && value.toolCalls.every(isModelToolCall)
     && (value.runtimeContext === undefined || (typeof value.runtimeContext === "string"
-      && ["queue", "skills", "checklist", "directory"].includes(value.runtimeContext)))
+      && ["permission", "queue", "skills", "checklist", "directory"].includes(value.runtimeContext)))
     && (value.providerState === undefined || isModelProviderState(value.providerState));
 }
 
@@ -622,7 +627,7 @@ export class LangGraphExecutor {
         contextMessages = prepared.contextMessages ?? [];
         return {
           finishAfterTools: false,
-          activeSkills: state.activeSkills,
+          activeSkills: prepared.activeSkills ?? state.activeSkills,
           hasFollowUpInput: prepared.hasFollowUpInput,
           messages: prepared.replaceMessages === undefined
             ? prepared.messages.map(toLangChainMessage)
@@ -646,11 +651,14 @@ export class LangGraphExecutor {
         },
       },
       wrapModelCall: async (request, handler) => {
-        const messages = normalizeModelFacingToolOutputs(
-          modelMessagesFromState(addContextMessages(request.messages, contextMessages)),
-        ).map(toLangChainMessage);
+        const rawModelMessages = modelMessagesFromState(addContextMessages(request.messages, contextMessages));
+        let currentModelMessages = input.prepareModelMessages !== undefined
+          ? input.prepareModelMessages(rawModelMessages)
+          : normalizeModelFacingToolOutputs(rawModelMessages);
+        let messages = currentModelMessages.map(toLangChainMessage);
         const requestId = crypto.randomUUID();
         let retryAttempt = 0;
+        let overflowAttempt = 0;
         while (true) {
           input.signal.throwIfAborted();
           const modelCallState = { receivedTextDelta: false };
@@ -701,12 +709,35 @@ export class LangGraphExecutor {
           } catch (error) {
             const retry = input.modelRetry;
             if (
-              retry === undefined
+              !input.signal.aborted
+              && !modelCallState.receivedTextDelta
+              && overflowAttempt < 2
+              && isContextOverflowError(error)
+              && retry?.onContextOverflow !== undefined
+            ) {
+              const nextAttempt = (overflowAttempt + 1) as 1 | 2;
+              const recovered = await retry.onContextOverflow({
+                attempt: nextAttempt,
+                error,
+                messages: currentModelMessages,
+              });
+              if (recovered !== null) {
+                overflowAttempt = nextAttempt;
+                currentModelMessages = recovered;
+                messages = recovered.map(toLangChainMessage);
+                continue;
+              }
+            }
+            if (
+              input.signal.aborted
+              || retry === undefined
               || modelCallState.receivedTextDelta
               || !retry.shouldRetry(error)
               || retryAttempt >= retry.maxRetries
             ) {
-              await retry?.onFailure?.({ attempt: retryAttempt, error, requestId });
+              if (!input.signal.aborted) {
+                await retry?.onFailure?.({ attempt: retryAttempt, error, requestId });
+              }
               throw error;
             }
             retryAttempt += 1;

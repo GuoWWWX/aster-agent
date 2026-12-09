@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-// The protocol barrel pulls Node-only YAML code into this sandboxed preload.
+// Use the dedicated YAML-free protocol subpath inside this sandboxed preload.
 import {
   NATIVE_OVERLAY_CHANNEL,
   NATIVE_OVERLAY_BLUR_CHANNEL,
@@ -11,7 +11,7 @@ import {
   type NativeOverlayRegionsInput,
   type NativeOverlayResizePointer,
   type NativeOverlayTooltipPointer,
-} from "../../../../packages/protocol/src/native-overlay.js";
+} from "@agent/protocol/native-overlay";
 
 // The overlay host receives no application or raw IPC bridge.
 contextBridge.exposeInMainWorld("nativeOverlay", {

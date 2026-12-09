@@ -1,14 +1,16 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { Check, Copy, Terminal } from "lucide-react";
 import type { LocalControlStatus } from "@agent/protocol";
-import { Badge, Button, Switch } from "@agent/ui";
-import { type AgentClient } from "../../../runtime/index.js";
+import { Badge, Button, Spinner, Switch } from "@agent/ui";
+import { type AgentClient } from "@agent/client";
+import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import { useApplicationSettingsStore } from "../../../stores/application-settings-store.js";
 import {
   SettingsCategoryHeading,
   SettingsConfigurationCard,
 } from "../components/settings-configuration-card.js";
 import { errorMessage } from "../configuration-state.js";
+import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
 
 type SnippetEntry = {
   id: string;
@@ -53,16 +55,21 @@ function buildIntegrationSnippets(connectionPath: string | null): readonly Snipp
 }
 
 export function ExternalControlCard({ agentClient }: { agentClient: AgentClient }): ReactElement {
-  const [status, setStatus] = useState<LocalControlStatus | null>(null);
+  const [status, setStatus] = useState<LocalControlStatus | null>(
+    () => getSettingsSnapshot(agentClient).localControlStatus ?? null,
+  );
   const [isToggling, setIsToggling] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const clearError = useCallback(() => setError(null), []);
+  useErrorMessageToast(error, clearError, "external-control");
 
   useEffect(() => {
     let cancelled = false;
     const refreshStatus = (): void => {
       void agentClient.getLocalControlStatus().then(
         (next) => {
+          patchSettingsSnapshot(agentClient, { localControlStatus: next });
           if (!cancelled) setStatus(next);
         },
         (reason: unknown) => {
@@ -94,6 +101,7 @@ export function ExternalControlCard({ agentClient }: { agentClient: AgentClient 
       });
       useApplicationSettingsStore.getState().setLocalControlEnabled(checked);
       const nextStatus = await agentClient.getLocalControlStatus();
+      patchSettingsSnapshot(agentClient, { localControlStatus: nextStatus });
       setStatus(nextStatus);
     } catch (reason) {
       setError(errorMessage(reason));
@@ -128,9 +136,16 @@ export function ExternalControlCard({ agentClient }: { agentClient: AgentClient 
                 <span className="font-medium text-[var(--app-foreground)]">
                   允许本机外部 Agent 控制 Aster
                 </span>
-                <Badge tone={running ? "success" : "neutral"}>
-                  {running ? "运行中" : "已关闭"}
-                </Badge>
+                {status === null ? (
+                  <Badge tone="neutral" className="inline-flex items-center gap-1">
+                    <Spinner size={11} />
+                    读取中…
+                  </Badge>
+                ) : (
+                  <Badge tone={running ? "success" : "neutral"}>
+                    {running ? "运行中" : "已关闭"}
+                  </Badge>
+                )}
                 {status?.envForced ? (
                   <Badge tone="info">环境变量强制启用</Badge>
                 ) : null}
@@ -149,17 +164,8 @@ export function ExternalControlCard({ agentClient }: { agentClient: AgentClient 
             </div>
           </div>
 
-          {error !== null ? (
-            <p
-              role="alert"
-              className="m-0 rounded-[var(--app-radius-small)] border border-[var(--app-danger)]/30 bg-[var(--app-danger)]/10 px-3 py-2 text-[length:var(--app-font-size-control)] text-[var(--app-danger)]"
-            >
-              {error}
-            </p>
-          ) : null}
-
           {status?.connectionPath ? (
-            <div className="grid gap-1 rounded-[var(--app-radius-small)] border border-[var(--app-border)] bg-[var(--app-panel-subtle)] px-3 py-2 text-[length:var(--app-font-size-auxiliary)]">
+            <div className="grid gap-1 rounded-[var(--app-radius-large)] border border-[var(--app-border)] bg-[var(--app-panel-subtle)] px-3 py-2 text-[length:var(--app-font-size-auxiliary)]">
               <span className="text-[var(--app-muted-foreground)]">本机连接文件</span>
               <code className="break-all font-mono text-[var(--app-foreground)]">
                 {status.connectionPath}
@@ -171,7 +177,7 @@ export function ExternalControlCard({ agentClient }: { agentClient: AgentClient 
             {snippets.map((snippet) => (
               <div
                 key={snippet.id}
-                className="grid gap-1.5 rounded-[var(--app-radius-small)] border border-[var(--app-border)] px-3 py-2.5"
+                className="grid gap-1.5 rounded-[var(--app-radius-large)] border border-[var(--app-border)] bg-[color-mix(in_srgb,var(--app-panel-subtle)_45%,transparent)] px-3 py-2.5 shadow-[var(--app-shadow-control)]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0 grid gap-0.5">

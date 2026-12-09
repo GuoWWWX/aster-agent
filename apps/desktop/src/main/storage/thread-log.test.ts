@@ -517,3 +517,22 @@ describe("ThreadLog", () => {
     ]);
   });
 });
+
+it("limits a versioned read to its captured bytes and events even when the file grows mid-read", async () => {
+  const log = await createThreadLog();
+  for (let index = 0; index < 3; index += 1) {
+    log.append(conversationId, { type: "user_message", payload: { content: "fixture " + index } });
+  }
+  const captured = log.getSourceSignature(conversationId)!;
+  expect(log.readBoundedVersion(conversationId, captured, 2)).toBeNull();
+  expect(log.readBoundedVersion(conversationId, captured, 3)?.events).toHaveLength(3);
+  vi.spyOn(log, "getSourceSignature").mockImplementationOnce(() => {
+    // A malformed line after the captured extent would throw if parsed.
+    fs.appendFileSync(log.getPath(conversationId), "unexpected growth\n");
+    return captured;
+  });
+  const read = vi.spyOn(fs, "readSync");
+  expect(log.readBoundedVersion(conversationId, captured, 10)).toBeNull();
+  const rawCalls: readonly (readonly unknown[])[] = read.mock.calls;
+  expect(rawCalls.map(([, , , length, position]) => [length, position])).toEqual([[captured.sizeBytes, 0]]);
+});

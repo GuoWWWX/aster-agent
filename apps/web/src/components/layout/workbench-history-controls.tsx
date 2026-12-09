@@ -16,7 +16,8 @@ export type WorkbenchNavigationControls = {
 export function useWorkbenchHistoryShortcuts(navigation?: WorkbenchNavigationControls): void {
   useEffect(() => {
     const onFocus = (event: FocusEvent): void => {
-      if (event.target !== useUndoStore.getState().editor?.element) {
+      const editorElement = useUndoStore.getState().editor?.element;
+      if (editorElement !== undefined && !(event.target instanceof Node && editorElement.contains(event.target))) {
         useUndoStore.getState().setEditor(null);
       }
     };
@@ -81,7 +82,7 @@ export function WorkbenchHistoryControls({
       <IconButton
         iconMotion="nudge-left"
         label="返回"
-        tooltip="返回上一个页面"
+        tooltip="返回"
         size={buttonSize}
         variant={buttonVariant}
         disabled={!navigation?.canGoBack}
@@ -92,7 +93,7 @@ export function WorkbenchHistoryControls({
       <IconButton
         iconMotion="nudge-right"
         label="前进"
-        tooltip="前进到下一个页面"
+        tooltip="前进"
         size={buttonSize}
         variant={buttonVariant}
         disabled={!navigation?.canGoForward}
@@ -113,7 +114,7 @@ export function WorkbenchHistoryControls({
         label="撤销"
         tooltip={
           undoState.editor !== null
-            ? "撤销输入（Ctrl+Z）"
+            ? "撤销（Ctrl+Z）"
             : `撤销${undoState.past.at(-1)?.label ?? ""}（Ctrl+Z）`
         }
         size={buttonSize}
@@ -129,7 +130,7 @@ export function WorkbenchHistoryControls({
         label="重做"
         tooltip={
           undoState.editor !== null
-            ? "重做输入（Ctrl+Shift+Z）"
+            ? "重做（Ctrl+Shift+Z）"
             : `重做${undoState.future.at(-1)?.label ?? ""}（Ctrl+Shift+Z）`
         }
         size={buttonSize}

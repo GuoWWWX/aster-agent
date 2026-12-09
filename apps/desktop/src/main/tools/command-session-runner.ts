@@ -2,13 +2,16 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { TextDecoder, stripVTControlCharacters } from "node:util";
 import { backgroundCommandSchema, DEFAULT_TERMINAL_CONFIGURATION, type BackgroundCommand, type BackgroundCommandOutput, type TerminalConfiguration, type TerminalOutputEncoding, type TerminalShell } from "@agent/protocol";
-import { sanitizeSensitiveText } from "../errors/agent-error.js";
+import { sanitizeSensitiveText, throwIfAborted } from "@agent/core";
 import { rgPath } from "./bundled-ripgrep.js";
 import { resolveTerminalExecutable } from "./terminal-executable-resolver.js";
 import { terminateProcessTree } from "./terminate-process-tree.js";
+import type { ToolOutputStore, ToolOutputStreamWriter } from "../storage/tool-output-store.js";
 import type { ToolExecutionResult } from "./tool-execution-result.js";
 
 const MAX_COMMAND_OUTPUT_LENGTH = 200_000;
+const COMMAND_HEAD_RETENTION_BYTES = 40_000;
+const COMMAND_TAIL_RETENTION_BYTES = 160_000;
 const MAX_SERVICE_NAME_LENGTH = 120;
 
 export type TerminalConfigurationProvider = {
@@ -51,6 +54,18 @@ export type CommandOutputEvent = {
 
 export type CommandOutputListener = (event: CommandOutputEvent) => void;
 
+type CommandStreamBuffer = {
+  headChunks: Buffer[];
+  headBytes: number;
+  tailChunks: Buffer[];
+  tailBytes: number;
+  totalBytes: number;
+  overflowed: boolean;
+  spillWriter: ToolOutputStreamWriter | null;
+  spillOutputId: string | null;
+  spillTruncated: boolean;
+};
+
 type CommandSession = {
   command: string;
   commandId: string;
@@ -65,10 +80,8 @@ type CommandSession = {
   serviceName: string;
   startedAt: string;
   status: CommandSessionStatus;
-  stderrChunks: Buffer[];
-  stderrByteLength: number;
-  stdoutChunks: Buffer[];
-  stdoutByteLength: number;
+  stderr: CommandStreamBuffer;
+  stdout: CommandStreamBuffer;
   terminal: TerminalLaunch;
   terminate: (cancelled: boolean) => void;
   termination: Promise<void> | null;
@@ -107,6 +120,7 @@ export class CommandSessionRunner {
 
   public constructor(
     private readonly terminalConfiguration: TerminalConfigurationProvider = DEFAULT_TERMINAL_CONFIGURATION_PROVIDER,
+    private readonly toolOutputStore: ToolOutputStore | null = null,
   ) {}
 
   public prepareLaunch(command: string): PreparedCommandLaunch {
@@ -253,10 +267,8 @@ export class CommandSessionRunner {
       serviceName: command.serviceName ?? this.defaultServiceName(command.command),
       startedAt: new Date().toISOString(),
       status: "running",
-      stderrByteLength: 0,
-      stderrChunks: [],
-      stdoutByteLength: 0,
-      stdoutChunks: [],
+      stderr: createCommandStreamBuffer(),
+      stdout: createCommandStreamBuffer(),
       terminal,
       terminate: (cancelled) => {
         if (session.status !== "running" || child.pid === undefined || session.termination !== null) return;
@@ -305,18 +317,56 @@ export class CommandSessionRunner {
       }
     };
     const appendOutput = (target: "stderr" | "stdout", chunk: Buffer): void => {
-      const byteLengthKey = target === "stderr" ? "stderrByteLength" : "stdoutByteLength";
-      const chunks = target === "stderr" ? session.stderrChunks : session.stdoutChunks;
-      const remaining = MAX_COMMAND_OUTPUT_LENGTH - session[byteLengthKey];
-      if (remaining <= 0) {
-        session.truncated = true;
+      if (chunk.length === 0) return;
+      const streamBuffer = target === "stderr" ? session.stderr : session.stdout;
+      if (!streamBuffer.overflowed && streamBuffer.totalBytes + chunk.length <= MAX_COMMAND_OUTPUT_LENGTH) {
+        streamBuffer.headChunks.push(chunk);
+        streamBuffer.headBytes += chunk.length;
+        streamBuffer.totalBytes += chunk.length;
+        emitOutput(target, decoders[target].push(chunk), false, session.status);
         return;
       }
-      const accepted = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-      chunks.push(accepted);
-      session[byteLengthKey] += accepted.length;
-      if (accepted.length < chunk.length) session.truncated = true;
-      emitOutput(target, decoders[target].push(accepted), false, session.status);
+
+      session.truncated = true;
+      if (!streamBuffer.overflowed) {
+        const liveRemaining = MAX_COMMAND_OUTPUT_LENGTH - streamBuffer.totalBytes;
+        if (liveRemaining > 0) {
+          emitOutput(target, decoders[target].push(chunk.subarray(0, liveRemaining)), false, session.status);
+        }
+        const combined = Buffer.concat([...streamBuffer.headChunks, chunk]);
+        if (this.toolOutputStore !== null) {
+          try {
+            const writer = this.toolOutputStore.createStreamWriter(
+              session.conversationId,
+              `cmd-${session.commandId}-${target}`,
+            );
+            writer.append(combined);
+            streamBuffer.spillWriter = writer;
+            streamBuffer.spillOutputId = writer.outputId;
+          } catch {
+            streamBuffer.spillWriter = null;
+            streamBuffer.spillOutputId = null;
+          }
+        }
+        const head = combined.subarray(0, COMMAND_HEAD_RETENTION_BYTES);
+        streamBuffer.headChunks = [head];
+        streamBuffer.headBytes = head.length;
+        const tailStart = Math.max(COMMAND_HEAD_RETENTION_BYTES, combined.length - COMMAND_TAIL_RETENTION_BYTES);
+        const tail = combined.subarray(tailStart);
+        streamBuffer.tailChunks = tail.length > 0 ? [tail] : [];
+        streamBuffer.tailBytes = tail.length;
+        streamBuffer.overflowed = true;
+        streamBuffer.totalBytes += chunk.length;
+        return;
+      }
+
+      streamBuffer.totalBytes += chunk.length;
+      if (streamBuffer.spillWriter !== null) {
+        streamBuffer.spillWriter.append(chunk);
+      }
+      streamBuffer.tailChunks.push(chunk);
+      streamBuffer.tailBytes += chunk.length;
+      trimStreamTail(streamBuffer, COMMAND_TAIL_RETENTION_BYTES);
     };
     const flushOutput = (): void => {
       if (outputFinished) return;
@@ -329,13 +379,22 @@ export class CommandSessionRunner {
       if (timer !== null) clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
     };
-    const finish = (
+    let finishing = false;
+    const finish = async (
       status: Exclude<CommandSessionStatus, "running">,
       exitCode: number | null,
       error: string | null,
-    ): void => {
-      if (session.completedAt !== null) return;
+    ): Promise<void> => {
+      if (finishing) return;
+      finishing = true;
       cleanup();
+      await Promise.all([session.stdout, session.stderr].map(async streamBuffer => {
+        if (streamBuffer.spillWriter === null) return;
+        const summary = await streamBuffer.spillWriter.finish();
+        streamBuffer.spillTruncated = summary.truncatedAtSpillCap;
+        if (summary.totalBytes === 0) streamBuffer.spillOutputId = null;
+        streamBuffer.spillWriter = null;
+      }));
       session.completedAt = new Date().toISOString();
       session.error = error;
       session.exitCode = exitCode;
@@ -355,10 +414,10 @@ export class CommandSessionRunner {
     child.stdout.on("data", (chunk: Buffer) => appendOutput("stdout", chunk));
     child.stderr.on("data", (chunk: Buffer) => appendOutput("stderr", chunk));
     child.once("error", (error) => {
-      finish("failed", null, `无法启动 ${terminal.displayName}：${error.message}`);
+      void finish("failed", null, `无法启动 ${terminal.displayName}：${error.message}`);
     });
     child.once("close", (exitCode) => {
-      finish(
+      void finish(
         exitCode === 0 && !session.timedOut ? "completed" : "failed",
         exitCode,
         null,
@@ -405,8 +464,8 @@ export class CommandSessionRunner {
   public readConversationCommand(commandId: string, conversationIds: readonly string[], maxChars = 24000): BackgroundCommandOutput {
     const session = this.commandSessions.get(commandId);
     if (session === undefined || !conversationIds.includes(session.conversationId)) throw new Error("找不到当前对话的后台程序。");
-    const stdout = stripVTControlCharacters(sanitizeSensitiveText(decodeTerminalOutput(Buffer.concat(session.stdoutChunks), session.outputEncoding)));
-    const stderr = stripVTControlCharacters(sanitizeSensitiveText(decodeTerminalOutput(Buffer.concat(session.stderrChunks), session.outputEncoding)));
+    const stdout = stripVTControlCharacters(sanitizeSensitiveText(decodeStreamBuffer(session.stdout, session.outputEncoding, "stdout")));
+    const stderr = stripVTControlCharacters(sanitizeSensitiveText(decodeStreamBuffer(session.stderr, session.outputEncoding, "stderr")));
     return { command: this.backgroundCommandSummary(session), stdout: stdout.slice(-maxChars), stderr: stderr.slice(-maxChars),
       error: session.error === null ? null : sanitizeSensitiveText(session.error), timedOut: session.timedOut,
       truncated: session.truncated || stdout.length > maxChars || stderr.length > maxChars };
@@ -444,9 +503,20 @@ export class CommandSessionRunner {
       }));
   }
 
+  private commandOutputFiles(session: CommandSession): { stdout?: string; stderr?: string } | undefined {
+    const stdout = session.stdout.spillOutputId;
+    const stderr = session.stderr.spillOutputId;
+    if (stdout === null && stderr === null) return undefined;
+    return {
+      ...(stdout === null ? {} : { stdout }),
+      ...(stderr === null ? {} : { stderr }),
+    };
+  }
+
   private commandSessionSnapshot(session: CommandSession): unknown {
-    const stdout = decodeTerminalOutput(Buffer.concat(session.stdoutChunks), session.outputEncoding);
-    const stderr = decodeTerminalOutput(Buffer.concat(session.stderrChunks), session.outputEncoding);
+    const stdout = decodeStreamBuffer(session.stdout, session.outputEncoding, "stdout");
+    const stderr = decodeStreamBuffer(session.stderr, session.outputEncoding, "stderr");
+    const outputFiles = this.commandOutputFiles(session);
     return {
       command: session.command,
       commandId: session.commandId,
@@ -456,6 +526,7 @@ export class CommandSessionRunner {
       mode: session.mode,
       nextStdoutOffset: stdout.length,
       nextStderrOffset: stderr.length,
+      ...(outputFiles === undefined ? {} : { outputFiles }),
       serviceName: session.serviceName,
       startedAt: session.startedAt,
       status: session.status,
@@ -487,12 +558,13 @@ export class CommandSessionRunner {
       await waitForBoundedCompletion(session.completion, input.yieldTimeMs, signal);
     }
     throwIfAborted(signal);
-    const stdout = decodeTerminalOutput(Buffer.concat(session.stdoutChunks), session.outputEncoding);
-    const stderr = decodeTerminalOutput(Buffer.concat(session.stderrChunks), session.outputEncoding);
+    const stdout = decodeStreamBuffer(session.stdout, session.outputEncoding, "stdout");
+    const stderr = decodeStreamBuffer(session.stderr, session.outputEncoding, "stderr");
     const stdoutStart = Math.min(input.stdoutOffset, stdout.length);
     const stderrStart = Math.min(input.stderrOffset, stderr.length);
     const nextStdoutOffset = Math.min(stdoutStart + input.maxChars, stdout.length);
     const nextStderrOffset = Math.min(stderrStart + input.maxChars, stderr.length);
+    const outputFiles = this.commandOutputFiles(session);
     return this.success({
       commandId: session.commandId,
       completedAt: session.completedAt,
@@ -502,6 +574,7 @@ export class CommandSessionRunner {
       mode: session.mode,
       nextStdoutOffset,
       nextStderrOffset,
+      ...(outputFiles === undefined ? {} : { outputFiles }),
       startedAt: session.startedAt,
       status: session.status,
       stdout: stdout.slice(stdoutStart, nextStdoutOffset),
@@ -677,6 +750,54 @@ function waitForBoundedCompletion(
   });
 }
 
+function createCommandStreamBuffer(): CommandStreamBuffer {
+  return {
+    headChunks: [],
+    headBytes: 0,
+    tailChunks: [],
+    tailBytes: 0,
+    totalBytes: 0,
+    overflowed: false,
+    spillWriter: null,
+    spillOutputId: null,
+    spillTruncated: false,
+  };
+}
+
+function trimStreamTail(buffer: CommandStreamBuffer, maxTailBytes: number): void {
+  let trimStart = 0;
+  while (trimStart < buffer.tailChunks.length && buffer.tailBytes > maxTailBytes) {
+    const excess = buffer.tailBytes - maxTailBytes;
+    const first = buffer.tailChunks[trimStart]!;
+    if (first.length <= excess) {
+      buffer.tailBytes -= first.length;
+      trimStart += 1;
+    } else {
+      buffer.tailChunks[trimStart] = first.subarray(excess);
+      buffer.tailBytes -= excess;
+    }
+  }
+  if (trimStart > 0) buffer.tailChunks.splice(0, trimStart);
+}
+
+function decodeStreamBuffer(
+  buffer: CommandStreamBuffer,
+  encoding: TerminalOutputEncoding,
+  streamName: "stdout" | "stderr",
+): string {
+  if (!buffer.overflowed) {
+    return decodeTerminalOutput(Buffer.concat(buffer.headChunks), encoding);
+  }
+  const headText = decodeTerminalOutput(Buffer.concat(buffer.headChunks), encoding);
+  const tailText = decodeTerminalOutput(Buffer.concat(buffer.tailChunks), encoding);
+  const omittedBytes = Math.max(0, buffer.totalBytes - buffer.headBytes - buffer.tailBytes);
+  const spillNote = buffer.spillOutputId === null
+    ? ""
+    : `; full ${streamName} saved to outputId="${buffer.spillOutputId}" — call read_tool_output(outputId="${buffer.spillOutputId}") to read or search`;
+  const marker = `\n[... ${omittedBytes} bytes of ${streamName} omitted in memory (kept head ${buffer.headBytes}B + tail ${buffer.tailBytes}B; total ${buffer.totalBytes}B)${spillNote} ...]\n`;
+  return `${headText}${marker}${tailText}`;
+}
+
 export function decodeTerminalOutput(
   output: Buffer,
   encoding: TerminalOutputEncoding,
@@ -756,13 +877,5 @@ class StreamingTerminalOutputDecoder {
     const pending = this.pendingAutoOutput;
     this.pendingAutoOutput = Buffer.alloc(0);
     return pending.length === 0 ? "" : decodeAutoTerminalLine(pending);
-  }
-}
-
-function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) {
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new DOMException("The operation was aborted.", "AbortError");
   }
 }

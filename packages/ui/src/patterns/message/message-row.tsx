@@ -120,7 +120,8 @@ export function MessageRow({
 }: MessageRowProps): ReactElement {
   const Icon = MESSAGE_ICONS[item.type];
   const stacked = index > 0 && !expanded;
-  const remainingRef = useRef(0);
+  const initialDuration = item.duration ?? defaultDurationMs(item.type);
+  const remainingRef = useRef(initialDuration);
   const cardRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
   const suppressClickRef = useRef(false);
@@ -138,8 +139,8 @@ export function MessageRow({
   const dragStateRef = useRef<DragGestureState | null>(null);
 
   useEffect(() => {
-    remainingRef.current = item.duration ?? defaultDurationMs(item.type);
-  }, [item]);
+    remainingRef.current = initialDuration;
+  }, [item, initialDuration]);
 
   useLayoutEffect(() => {
     if (widened || stacked) return;
@@ -159,14 +160,17 @@ export function MessageRow({
   const canInteractClick = hasDetails || hasStack || widened;
 
   useEffect(() => {
-    if (paused || dragging || remainingRef.current <= 0) return;
+    if (paused || dragging || initialDuration <= 0) return;
     const startedAt = performance.now();
-    const timer = window.setTimeout(() => dismissMessage(item.id), Math.max(200, remainingRef.current));
+    const timer = window.setTimeout(
+      () => dismissMessage(item.id),
+      Math.max(200, remainingRef.current),
+    );
     return () => {
       window.clearTimeout(timer);
       remainingRef.current = Math.max(0, remainingRef.current - (performance.now() - startedAt));
     };
-  }, [item, paused, dragging]);
+  }, [item, initialDuration, paused, dragging]);
 
   useEffect(() => () => {
     if (dragStateRef.current !== null) {
@@ -191,13 +195,8 @@ export function MessageRow({
     if (event.pointerType === "mouse" && event.button !== 0) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest(".ui-message-close") !== null) return;
-    if (widened) {
-      const text = event.currentTarget.querySelector(".ui-message-text");
-      if (text !== null && target !== null && text.contains(target) && text.scrollHeight > text.clientHeight + 2) {
-        if (event.pointerType !== "mouse") return;
-        const rect = text.getBoundingClientRect();
-        if (event.clientX >= rect.right - 14) return;
-      }
+    if (widened && target !== null && target.closest(".ui-message-text") !== null) {
+      return;
     }
 
     try {
@@ -310,7 +309,8 @@ export function MessageRow({
 
   return (
     <m.div
-      layout="position"
+      layout={hasStack ? "position" : false}
+      layoutDependency={`${index}:${stacked ? 1 : 0}`}
       className="ui-message-slot"
       data-stacked={stacked ? "true" : undefined}
       style={{ "--ui-message-index": index, zIndex: 20 - index } as MotionStyle}

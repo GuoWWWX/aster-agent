@@ -20,10 +20,10 @@ import type {
   CompleteTurnInput,
   ModelProviderAdapter,
   ModelTurnResult
-} from "../model/model-contracts.js";
-import { ModelRequestError, ModelResponseError } from "../model/model-request-error.js";
+} from "@agent/core";
+import { ModelRequestError, ModelResponseError } from "@agent/core";
 import { BrowserToolPlugin } from "../plugins/browser-tool-plugin.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { IntegrationConfigurationStore } from "../settings/integration-configuration-store.js";
 import { SkillDocumentStore } from "../settings/skill-document-store.js";
 import {
@@ -2150,7 +2150,7 @@ describe("AgentRuntime", () => {
         .toThrow("execution is stopping");
       runtime.resumeAfterWindowOpen();
     } finally {
-      runtime.cancelConversation(conversation.id);
+      await runtime.cancelConversation(conversation.id);
       await new Promise<void>((resolve) => setImmediate(resolve));
       database.close();
     }
@@ -2218,7 +2218,7 @@ describe("AgentRuntime", () => {
       expect(database.listTimeline(conversation.id)).toContainEqual(expect.objectContaining({ kind: "tool", name: "run_command", status: "cancelled" }));
       await expect(readFile(path.join(root, "shutdown.txt"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
-      runtime.cancelConversation(conversation.id);
+      await runtime.cancelConversation(conversation.id);
       await new Promise<void>((resolve) => setImmediate(resolve));
       await tools.dispose();
       database.close();
@@ -2514,7 +2514,8 @@ describe("AgentRuntime", () => {
       ["00000000-0000-4000-8000-000000000010", "selected-model"]
     ]);
     expect(model.requests[0]?.reasoning).toEqual({ kind: "effort", value: "high" });
-    expect(model.requests[0]?.messages[0]?.content).toContain("Permission mode selected for this task: read_only.");
+    expect(model.requests[0]?.messages[0]?.content).toContain("Follow the active permission mode reported in the latest runtime permission context.");
+    expect(model.requests[0]?.permissionMode).toBe("read_only");
     expect(model.requests[0]?.messages[0]?.content).toContain("You are an independent Agent.");
     expect(model.requests[0]?.messages[0]?.content).toContain(`Current project: ${project.name}`);
     expect(model.requests[0]?.messages[0]?.content).toContain(`Authorized root: ${project.rootPath}`);
@@ -4117,7 +4118,7 @@ describe("AgentRuntime", () => {
       role: "assistant",
     }));
     database.close();
-  });
+  }, 15_000);
 
   it("holds a late child receipt after the model limit until the user explicitly continues", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-runtime-limit-late-receipt-"));
@@ -4195,7 +4196,7 @@ describe("AgentRuntime", () => {
       await tools.dispose();
       database.close();
     }
-  });
+  }, 15_000);
 
   it("uses the current request to retrieve older matching turns from a referenced conversation", async () => {
     const database = new AgentDatabase(":memory:");

@@ -463,3 +463,20 @@ it("activates on-demand when a browser surface becomes visible, keeps open overl
     dormantStyle.remove();
   }
 });
+
+it("mirrors data-has-wallpaper onto the native overlay child document root when toggled", async () => {
+  try {
+    await ready();
+    expect(host.document.documentElement.hasAttribute("data-has-wallpaper")).toBe(false);
+
+    document.documentElement.dataset.hasWallpaper = "true";
+    await flush();
+    expect(host.document.documentElement.dataset.hasWallpaper).toBe("true");
+
+    delete document.documentElement.dataset.hasWallpaper;
+    await flush();
+    expect(host.document.documentElement.hasAttribute("data-has-wallpaper")).toBe(false);
+  } finally {
+    delete document.documentElement.dataset.hasWallpaper;
+  }
+});

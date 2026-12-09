@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parseSkillMarkdown, type SkillConfiguration, type SkillDocument } from "@agent/protocol";
-import { isPathInsideRoot } from "../security/workspace-path.js";
+import { isPathInsideRoot, normalizePathKey } from "@agent/core";
 
 const IGNORED_DIRECTORIES = new Set([".git", "node_modules"]);
 const MAX_PLUGIN_SKILLS = 300;
@@ -11,11 +11,6 @@ const MAX_SKILL_BYTES = 800_000;
 export type PluginSkillDirectoryProvider = {
   listEnabledSkillDirectories(): readonly string[];
 };
-
-function pathKey(value: string): string {
-  const resolved = path.resolve(value);
-  return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-}
 
 function nextUniqueId(name: string, usedIds: Set<string>): string {
   const base = name.slice(0, 80);
@@ -47,7 +42,7 @@ export class PluginSkillSource {
   }
 
   public readSkillDocument(entryPath: string): SkillDocument | null {
-    return this.ensureScanned().documentsByPath.get(pathKey(entryPath)) ?? null;
+    return this.ensureScanned().documentsByPath.get(normalizePathKey(entryPath)) ?? null;
   }
 
   private ensureScanned(): {
@@ -61,7 +56,7 @@ export class PluginSkillSource {
 
     for (const rootDirectory of this.provider.listEnabledSkillDirectories()) {
       for (const document of this.scanSkillDirectory(rootDirectory)) {
-        const key = pathKey(document.entryPath);
+        const key = normalizePathKey(document.entryPath);
         if (documentsByPath.has(key)) continue;
         documentsByPath.set(key, document);
         skills.push({

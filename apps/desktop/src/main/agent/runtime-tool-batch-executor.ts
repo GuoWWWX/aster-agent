@@ -1,11 +1,36 @@
 import { isGraphInterrupt } from "@langchain/langgraph";
 import type { ConversationToolExecutionMode } from "@agent/protocol";
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelMessage, ModelMessageAttachment, ModelToolCall } from "../model/model-contracts.js";
+import {
+  isAbortError,
+  toolErrorContent,
+  type ModelMessage,
+  type ModelMessageAttachment,
+  type ModelToolCall,
+} from "@agent/core";
 import { MAX_PARALLEL_COMMAND_TOOL_CALLS, MAX_PARALLEL_READ_TOOL_CALLS, type ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
-import { isAbortError } from "./runtime-model-retry.js";
 import type { RuntimeToolCallLedger } from "./runtime-tool-call-ledger.js";
-import { chunkToolCalls, type LangChainToolResultEnvelope } from "./runtime-tool-results.js";
+import { type LangChainToolResultEnvelope } from "./runtime-tool-results.js";
+
+function chunkResourceAwareCalls(
+  entries: readonly { call: ModelToolCall; resourceKey?: string | undefined; resultIndex: number }[],
+  maxConcurrency: number,
+): Array<typeof entries> {
+  const chunks: Array<Array<{ call: ModelToolCall; resourceKey?: string | undefined; resultIndex: number }>> = [];
+  let current: Array<{ call: ModelToolCall; resourceKey?: string | undefined; resultIndex: number }> = [];
+  let usedKeys = new Set<string>();
+  for (const entry of entries) {
+    const keyConflict = entry.resourceKey !== undefined && usedKeys.has(entry.resourceKey);
+    if (current.length >= maxConcurrency || keyConflict) {
+      chunks.push(current);
+      current = [];
+      usedKeys = new Set<string>();
+    }
+    if (entry.resourceKey !== undefined) usedKeys.add(entry.resourceKey);
+    current.push(entry);
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
 
 export type RuntimeToolBatchOperations = {
   getPolicy(toolCall: ModelToolCall): ToolExecutionPolicy;
@@ -88,54 +113,76 @@ export async function executeRuntimeToolBatch(
       continue;
     }
     const policy = policies.get(index) ?? { kind: "serial" as const };
-    const group: ModelToolCall[] = [toolCall];
-    let nextIndex = index + 1;
-    if (policy.kind === "parallel") {
-      while (nextIndex < input.toolCalls.length) {
-        const nextCall = input.toolCalls[nextIndex];
-        const nextPolicy = policies.get(nextIndex);
-        if (
-          nextCall === undefined
-          || input.ledger.getCompleted({ runId: input.runId, callId: nextCall.id }) !== undefined
-          || nextPolicy?.kind !== "parallel"
-          || nextPolicy.group !== policy.group
-        ) {
-          break;
-        }
-        group.push(nextCall);
-        nextIndex += 1;
-      }
-    }
-
-    const maxConcurrency = policy.kind === "parallel"
-      ? policy.group === "read"
-        ? MAX_PARALLEL_READ_TOOL_CALLS
-        : MAX_PARALLEL_COMMAND_TOOL_CALLS
-      : 1;
-    const envelopes = new Map<string, LangChainToolResultEnvelope>();
-    for (const chunk of chunkToolCalls(group, maxConcurrency)) {
-      const chunkResults = await input.operations.invokeToolNode(chunk, policy.kind === "parallel" ? "parallel" : "serial", toolBatchId);
-      for (const [callId, result] of chunkResults) envelopes.set(callId, result);
-    }
-    for (const [offset, call] of group.entries()) {
-      const result = envelopes.get(call.id);
+    if (policy.kind !== "parallel") {
+      const envelopes = await input.operations.invokeToolNode([toolCall], "serial", toolBatchId);
+      const result = envelopes.get(toolCall.id);
       if (result === undefined) {
-        throw new Error(`ToolNode did not return a result for ${call.name}.`);
+        throw new Error(`ToolNode did not return a result for ${toolCall.name}.`);
       }
-      const resultIndex = index + offset;
       const message: ModelMessage = {
         attachments: [],
         content: result.content,
         role: "tool",
-        toolCallId: call.id,
+        toolCallId: toolCall.id,
         toolCalls: [],
       };
-      messages[resultIndex] = message;
+      messages[index] = message;
       modelAttachments.push(...(result.modelAttachments ?? []));
       hasSuccessfulToolExecution ||= result.successful;
-      input.ledger.rememberCompleted({ runId: input.runId, callId: call.id }, { envelope: result, message });
+      input.ledger.rememberCompleted(identity, { envelope: result, message });
+      index += 1;
+      continue;
     }
-    index = nextIndex;
+
+    // Coalesce contiguous parallel tool calls only within the same policy group so command barriers stay ordered.
+    let spanEnd = index;
+    const entries: Array<{ call: ModelToolCall; resourceKey?: string | undefined; resultIndex: number }> = [];
+    while (spanEnd < input.toolCalls.length) {
+      const nextCall = input.toolCalls[spanEnd];
+      const nextPolicy = policies.get(spanEnd);
+      if (
+        nextCall === undefined
+        || input.ledger.getCompleted({ runId: input.runId, callId: nextCall.id }) !== undefined
+        || nextPolicy?.kind !== "parallel"
+        || nextPolicy.group !== policy.group
+      ) {
+        break;
+      }
+      entries.push({ call: nextCall, resourceKey: nextPolicy.resourceKey, resultIndex: spanEnd });
+      spanEnd += 1;
+    }
+
+    const maxConcurrency = policy.group === "read"
+      ? MAX_PARALLEL_READ_TOOL_CALLS
+      : MAX_PARALLEL_COMMAND_TOOL_CALLS;
+    const envelopes = new Map<string, LangChainToolResultEnvelope>();
+    for (const chunk of chunkResourceAwareCalls(entries, maxConcurrency)) {
+      input.signal.throwIfAborted();
+      const chunkResults = await input.operations.invokeToolNode(
+        chunk.map((entry) => entry.call),
+        "parallel",
+        toolBatchId,
+      );
+      for (const [callId, result] of chunkResults) envelopes.set(callId, result);
+    }
+    for (const entry of entries) {
+      const result = envelopes.get(entry.call.id);
+      if (result === undefined) {
+        throw new Error(`ToolNode did not return a result for ${entry.call.name}.`);
+      }
+      const message: ModelMessage = {
+        attachments: [],
+        content: result.content,
+        role: "tool",
+        toolCallId: entry.call.id,
+        toolCalls: [],
+      };
+      messages[entry.resultIndex] = message;
+      modelAttachments.push(...(result.modelAttachments ?? []));
+      hasSuccessfulToolExecution ||= result.successful;
+      input.ledger.rememberCompleted({ runId: input.runId, callId: entry.call.id }, { envelope: result, message });
+    }
+    index = spanEnd;
   }
 
   input.ledger.releaseBatch(input.runId, batchCallIds);
@@ -151,9 +198,12 @@ export async function executeRuntimeToolBatch(
                 ? "Rendered page screenshots. Use screenshot pixel coordinates for pointer actions."
                 : null,
               modelAttachments.some((attachment) => attachment.source === "computer")
-                ? "Authorized application window screenshots returned by computer_use. Coordinates are physical pixels relative to that window; reobserve after UI changes."
+                ? "Screenshots returned by computer_use. Follow each tool result's coordinateSpace (window_physical_pixels for window screenshot/input, display_dip_pixels for capture_screen/annotate_screen); reobserve after UI changes."
                 : null,
-              modelAttachments.some((attachment) => attachment.source !== "browser" && attachment.source !== "computer")
+              modelAttachments.some((attachment) => attachment.source === "generated")
+                ? "Images returned by tool execution."
+                : null,
+              modelAttachments.some((attachment) => attachment.source === "project" || attachment.source === "upload")
                 ? "Images returned by view_attachments. Re-read images using their paths, not attachment IDs."
                 : null,
             ].filter((value): value is string => value !== null).join("\n"),

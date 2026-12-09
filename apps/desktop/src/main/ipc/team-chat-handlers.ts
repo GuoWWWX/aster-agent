@@ -11,6 +11,7 @@ import {
 } from "@agent/protocol";
 import { z } from "zod";
 import { conversationSummarySchema, IPC_CHANNELS } from "@agent/protocol";
+import { publishConversationAttentionEvent } from "../windows/conversation-attention.js";
 import { getTrustedWindow, type IpcHandlerRegistrationContext } from "./ipc-handler-context.js";
 import type { MainIpcDependencies } from "./main-ipc-dependencies.js";
 
@@ -47,9 +48,12 @@ export function registerTeamChatHandlers(
     const [input] = z.tuple([markTeamChatReadInputSchema]).parse(args);
     const instance = database.getTeamInstance(input.teamInstanceId);
     const changed = database.collaboration.markRead(input, null);
-    if (changed && instance.rootConversationId !== null) emitConversationRunEvent({
-      type: "collaboration.changed", conversationId: instance.rootConversationId, teamInstanceId: instance.id, reason: "read",
-    });
+    if (changed) {
+      if (instance.rootConversationId !== null) emitConversationRunEvent({
+        type: "collaboration.changed", conversationId: instance.rootConversationId, teamInstanceId: instance.id, reason: "read",
+      });
+      else publishConversationAttentionEvent();
+    }
     return undefined;
   });
   ipcMain.handle(IPC_CHANNELS.teamChatResume, (event, ...args: unknown[]) => {

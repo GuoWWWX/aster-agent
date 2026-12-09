@@ -2,8 +2,14 @@ import { useRef, useState, type DragEvent } from "react";
 
 import "./tab-reorder.css";
 
+export type TabReorderOptions = {
+  onDragEnd?: (() => void) | undefined;
+  onDragStart?: ((id: string, event: DragEvent<HTMLElement>) => void) | undefined;
+};
+
 export function useTabReorder(
   onMove: (source: string, target: string, side: "before" | "after") => void,
+  options?: TabReorderOptions,
 ) {
   const sourceRef = useRef<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
@@ -12,6 +18,7 @@ export function useTabReorder(
     sourceRef.current = null;
     setSource(null);
     setDrop(null);
+    options?.onDragEnd?.();
   }
   function sideAt(event: DragEvent<HTMLElement>): "before" | "after" {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -25,8 +32,9 @@ export function useTabReorder(
     onDragStart(event: DragEvent<HTMLElement>) {
       sourceRef.current = id;
       setSource(id);
-      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.effectAllowed = "copyMove";
       event.dataTransfer.setData("text/plain", id);
+      options?.onDragStart?.(id, event);
       event.stopPropagation();
     },
     onDragOver(event: DragEvent<HTMLElement>) {

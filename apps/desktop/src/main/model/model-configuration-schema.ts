@@ -3,9 +3,11 @@ import {
   contextCompressionThresholdSchema,
   isReasoningOptionSupportedByApiFormat,
   modelApiFormatSchema,
+  modelCapabilitiesSchema,
   modelConnectionStatusSchema,
   modelProviderIconSchema,
   modelReasoningOptionSchema,
+  modelTypeSchema,
   type ModelApiFormat,
   type ModelReasoningOption,
 } from "@agent/protocol";
@@ -15,7 +17,8 @@ import {
 
 const storedModelBaseSchema = z
   .object({
-    modelType: z.enum(["chat", "image"]).optional(),
+    capabilities: modelCapabilitiesSchema.optional(),
+    modelType: modelTypeSchema.optional(),
     contextCompression: contextCompressionThresholdSchema.optional(),
     contextWindow: z.number().int().min(0).max(10_000_000),
     displayName: z.string().min(1).max(200).optional(),
@@ -55,6 +58,7 @@ const storedProviderV4Schema = storedProviderV3Schema.extend({
 export const storedProviderSchema = z.object({
   authentication: z.literal("chatgpt").optional(),
   apiFormat: modelApiFormatSchema,
+  apiKeyRef: z.string().min(1).optional(),
   baseUrl: z.string().url(),
   encryptedApiKey: z.string(),
   id: z.string().uuid(),
@@ -66,7 +70,7 @@ export const storedProviderSchema = z.object({
 }).strict();
 
 const settingsProviderSchema = storedProviderSchema.omit({ encryptedApiKey: true }).extend({
-  apiKey: z.string(),
+  apiKey: z.string().optional(),
 }).strict();
 
 const storedConfigurationV1Schema = z

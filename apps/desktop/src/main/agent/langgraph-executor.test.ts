@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { interrupt } from "@langchain/langgraph";
 
-import type { ModelMessage, ModelTurnResult } from "../model/model-contracts.js";
+import type { ModelMessage, ModelTurnResult } from "@agent/core";
 import { NodeSqliteCheckpointSaver } from "../storage/node-sqlite-checkpoint-saver.js";
 import { LangGraphExecutor, type AgentGraphCallbacks } from "./langgraph-executor.js";
 

@@ -1,10 +1,17 @@
 import type { z } from "zod";
+import type { ConversationPermissionMode } from "@agent/protocol";
 import type { AgentToolRole } from "../agent/agent-tool-scope.js";
 import type { RuntimeToolPermissionCategory } from "../agent/runtime-permission-policy.js";
 import type { RuntimeToolContext } from "../agent/runtime-tool-context.js";
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import {
+  isAbortError,
+  modelToolParameters,
+  parseToolArguments,
+  parseValidatedToolArguments,
+  toolErrorContent,
+  type ModelToolDefinition,
+} from "@agent/core";
+import { getToolValidationOptions } from "../tools/tool-manual-catalog.js";
 import type { ToolExecution } from "../tools/project-tool-registry.js";
 import type { ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
 import type {
@@ -20,6 +27,8 @@ export const BUILTIN_TOOL_PLUGIN_IDS = {
   computerUse: "builtin.computer-use",
   mcp: "builtin.mcp",
   office: "builtin.office",
+  terminal: "builtin.terminal",
+  voiceCall: "builtin.voice-call",
 } as const;
 
 const MAX_PLUGIN_PROMPT_SUMMARY_CHARS = 4_000;
@@ -32,10 +41,6 @@ const TOOL_EXECUTION_KINDS = new Set([
   "external_read",
 ]);
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
-
 function isToolExecution(value: unknown): value is ToolExecution {
   return (
     value !== null
@@ -46,20 +51,43 @@ function isToolExecution(value: unknown): value is ToolExecution {
   );
 }
 
+export type ToolDisclosureMode = "core" | "deferred";
+
+export type DeferredToolkitDescriptor = {
+  readonly eagerForRoles?: readonly AgentToolRole[];
+  readonly linkedSkillIds?: readonly string[];
+  readonly summary: string;
+  readonly title: string;
+  readonly toolNames: readonly string[];
+  readonly toolkitId: string;
+};
+
+export type ToolPluginDisclosure = Omit<DeferredToolkitDescriptor, "toolNames"> & {
+  readonly mode: ToolDisclosureMode;
+};
+
 /** First-party or integrated tool module hosted uniformly by AgentRuntime. */
 export type AgentToolPlugin<TContext extends ToolHandlerExecutionContext = RuntimeToolContext> = {
   readonly id: string;
   readonly allowedRoles?: readonly AgentToolRole[];
+  readonly disclosure?: ToolPluginDisclosure;
   readonly permissionCategory?:
     | RuntimeToolPermissionCategory
     | ((toolName: string) => RuntimeToolPermissionCategory);
   readonly requiredSkill?: (toolName: string, rawArguments: string) => string | null;
   readonly matchesToolName?: (toolName: string) => boolean;
+  getDeferredToolkits?(context: ToolAvailabilityContext): readonly DeferredToolkitDescriptor[];
   getDefinitions(context: ToolAvailabilityContext): readonly ModelToolDefinition[];
   execute(input: ToolHandlerInput<TContext>): Promise<ToolExecution>;
   getExecutionPolicy?(input: ToolHandlerInput<TContext>): ToolExecutionPolicy;
   getPromptSummary?(context: ToolAvailabilityContext): string | null;
   isAvailable?(context: ToolAvailabilityContext): boolean;
+  onToolkitActivated?(input: {
+    context: ToolAvailabilityContext;
+    permissionMode?: ConversationPermissionMode;
+    signal: AbortSignal;
+    toolkitId: string;
+  }): Promise<void>;
   onRunFinished?(input: { conversationId: string; runId: string; signal: AbortSignal }): void | Promise<void>;
   disposeConversation?(conversationId: string): void | Promise<void>;
 };
@@ -73,6 +101,7 @@ export type DefineToolPluginConfig<
   readonly description: string;
   readonly parameters: TSchema;
   readonly allowedRoles?: readonly AgentToolRole[];
+  readonly disclosure?: ToolPluginDisclosure;
   readonly permissionCategory?:
     | RuntimeToolPermissionCategory
     | ((toolName: string) => RuntimeToolPermissionCategory);
@@ -104,6 +133,7 @@ export function defineToolPlugin<
   return {
     id: config.id,
     ...(config.allowedRoles === undefined ? {} : { allowedRoles: config.allowedRoles }),
+    ...(config.disclosure === undefined ? {} : { disclosure: config.disclosure }),
     ...(config.permissionCategory === undefined ? {} : { permissionCategory: config.permissionCategory }),
     ...(config.requiredSkill === undefined
       ? {}
@@ -134,7 +164,11 @@ export function defineToolPlugin<
     execute: async (input) => {
       try {
         input.context.signal.throwIfAborted();
-        const parsedArgs = config.parameters.parse(parseToolArguments(input.rawArguments));
+        const parsedArgs = parseValidatedToolArguments(
+          config.parameters,
+          input.rawArguments,
+          getToolValidationOptions(input.toolName),
+        );
         const outcome = await config.execute({
           args: parsedArgs,
           context: input.context,
@@ -173,6 +207,7 @@ export function toToolHandler<TContext extends ToolHandlerExecutionContext>(
 export type ToolPluginIndex<TContext extends ToolHandlerExecutionContext = RuntimeToolContext> = {
   hasPlugin(id: string): boolean;
   allowedToolNamesForRole(role: AgentToolRole, context: ToolAvailabilityContext): ReadonlySet<string>;
+  listDeferredToolkits(role: AgentToolRole, context: ToolAvailabilityContext): readonly DeferredToolkitDescriptor[];
   promptSummariesFor(
     role: AgentToolRole,
     context: ToolAvailabilityContext,
@@ -180,6 +215,12 @@ export type ToolPluginIndex<TContext extends ToolHandlerExecutionContext = Runti
   ): string[];
   permissionCategoryFor(toolName: string): RuntimeToolPermissionCategory;
   requiredSkillFor(toolName: string, rawArguments: string): string | null;
+  activatePluginToolkits(input: {
+    context: ToolAvailabilityContext;
+    permissionMode?: ConversationPermissionMode;
+    signal: AbortSignal;
+    toolkitIds: readonly string[];
+  }): Promise<void>;
   list(): readonly AgentToolPlugin<TContext>[];
 };
 
@@ -210,6 +251,34 @@ export function createToolPluginIndex<TContext extends ToolHandlerExecutionConte
         }
       }
       return allowed;
+    },
+    listDeferredToolkits: (role, context) => {
+      const descriptors: DeferredToolkitDescriptor[] = [];
+      for (const plugin of plugins) {
+        if (plugin.allowedRoles !== undefined && !plugin.allowedRoles.includes(role)) continue;
+        if (!(plugin.isAvailable?.(context) ?? true)) continue;
+        if (plugin.getDeferredToolkits !== undefined) {
+          for (const descriptor of plugin.getDeferredToolkits(context)) {
+            if (descriptor.toolNames.length > 0) descriptors.push(descriptor);
+          }
+          continue;
+        }
+        if (plugin.disclosure?.mode !== "deferred") continue;
+        const toolNames = plugin
+          .getDefinitions(context)
+          .filter((definition) => plugin.isAvailable === undefined || plugin.isAvailable({ ...context, toolName: definition.name }))
+          .map((definition) => definition.name);
+        if (toolNames.length === 0) continue;
+        descriptors.push({
+          ...(plugin.disclosure.eagerForRoles === undefined ? {} : { eagerForRoles: plugin.disclosure.eagerForRoles }),
+          ...(plugin.disclosure.linkedSkillIds === undefined ? {} : { linkedSkillIds: plugin.disclosure.linkedSkillIds }),
+          summary: plugin.disclosure.summary,
+          title: plugin.disclosure.title,
+          toolNames,
+          toolkitId: plugin.disclosure.toolkitId,
+        });
+      }
+      return descriptors;
     },
     promptSummariesFor: (role, context, advertisedToolNames) => {
       const summaries: string[] = [];
@@ -253,6 +322,27 @@ export function createToolPluginIndex<TContext extends ToolHandlerExecutionConte
         if (skill !== null && skill !== undefined) return skill;
       }
       return null;
+    },
+    activatePluginToolkits: async (input) => {
+      const candidates = plugins.filter(
+        (plugin) => plugin.onToolkitActivated !== undefined && (plugin.isAvailable?.(input.context) ?? true),
+      );
+      if (candidates.length === 0 || input.toolkitIds.length === 0) return;
+      const tasks: Array<Promise<void>> = [];
+      for (const toolkitId of input.toolkitIds) {
+        for (const plugin of candidates) {
+          tasks.push(
+            plugin.onToolkitActivated!({
+              context: input.context,
+              ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
+              signal: input.signal,
+              toolkitId,
+            }),
+          );
+        }
+      }
+      await Promise.allSettled(tasks);
+      if (input.signal.aborted) throw input.signal.reason;
     },
   };
 }

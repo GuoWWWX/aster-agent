@@ -103,4 +103,22 @@ describe("model working particles", () => {
       expect(Math.abs(a.y - b.y)).toBeLessThan(.01);
     }
   });
+
+  it("only updates zIndex when the depth layer actually changes", () => {
+    act(() => root.render(<ModelWorkingIndicator phase="writing" />));
+    const dot = node.querySelector<HTMLElement>("[data-model-working] > span")!;
+    expect(dot.style.zIndex).toBe("1");
+
+    dot.style.zIndex = "99";
+    const beforeTransform = dot.style.transform;
+    advance(1000);
+    advance(1016);
+    advance(1032);
+    expect(dot.style.transform).not.toBe(beforeTransform);
+    expect(dot.style.zIndex).toBe("99");
+
+    act(() => root.render(<ModelWorkingIndicator phase="executing" />));
+    for (let step = 0; step < 30; step++) advance(1050 + step * 30);
+    expect(["0", "1", "2"]).toContain(dot.style.zIndex);
+  });
 });

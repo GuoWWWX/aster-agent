@@ -1,9 +1,9 @@
 import { codeBlockReferenceSchema, htmlPresentationResultSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, resolveMessageCodeBlock, type ConversationToolItem } from "@agent/protocol";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "../model/tool-arguments.js";
+import { toolErrorContent } from "@agent/core";
+import type { ModelToolDefinition } from "@agent/core";
+import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "@agent/core";
 import { HTML_PREVIEW_MAX_BYTES, readHtmlPreviewFile } from "../preview/html-preview-file.js";
 import type { ToolExecution } from "./project-tool-registry.js";
 import type { PreviewInspector } from "../preview/preview-inspector.js";

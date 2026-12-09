@@ -15,4 +15,5 @@
 - 同一水平行的图标／头像、状态点、文字、时间和操作控件必须垂直居中，优先使用 `flex`／`inline-flex` 的 `items-center` 或 Grid 的对应对齐；不能用图标上边距、位移或空格补位置。多行说明须明确图标跟随首行还是整块内容，并在浅深主题、不同字号及窄宽度下检查。
 - 同一排图标和头像使用一致的宽高，不混用尺寸；各行按其场景选择规格，不限制全项目统一为某几个档位。当前输入框整排图形为 16×16px，涵盖左侧入口、上下文环、展开箭头及发送／停止／加载态。图形尺寸与按钮点击区域分别设置；长文本和窄容器不得压窄图形，空间不足时调整布局，不通过缩放／位移凑尺寸。
 - 新增或本次重构形成的手写业务源码必须少于 1,000 行；React 约 250 行、普通 TS 约 400 行即按职责评估拆分。已有超限文件不再追加独立能力，局部修复不夹带整文件重构。不能按行机械拆成相互依赖的片段。
+- 所有面板与分屏拖动调宽高统一复用 `ResizableDivider` 或 `beginLivePanelResizeSession`（`apps/web/src/components/layout/live-panel-resize.ts`）：`pointerdown` 一次性读取容器尺寸，`pointermove` 仅更新 DOM／CSS 变量且零 React／Store 更新，`pointerup` 一次性提交，并借 `data-resizing-panel` 与 `LIVE_PANEL_RESIZE_EVENT` 暂停重型 Observer；细则见 `doc/07-界面迁移与设计系统规范.md` §18。
 - 后端先搜索并复用所属域的具名方法，保持模型、权限、存储及生命周期的统一入口；不创建万能 Utils、空壳 Package 或无实际变化点的设计模式。

@@ -19,7 +19,21 @@ module.exports = {
   asar: true,
   // The preview compiler and its browser runtimes are read by esbuild's native child process.
   // Node's conversation reader worker also needs a physical entry point.
-  asarUnpack: ["dist/main/storage/thread-log-reader-worker.cjs", "node_modules/esbuild/**", "node_modules/@esbuild/**", "node_modules/react/**", "node_modules/react-dom/**", "node_modules/scheduler/**", "node_modules/vue/**", "node_modules/@vue/**"],
+  asarUnpack: [
+    "dist/main/storage/thread-log-reader-worker.cjs",
+    "dist/main/storage/checkpoint-storage-worker.cjs",
+    "dist/main/voice-worker.cjs",
+    "node_modules/esbuild/**",
+    "node_modules/@esbuild/**",
+    "node_modules/react/**",
+    "node_modules/react-dom/**",
+    "node_modules/scheduler/**",
+    "node_modules/vue/**",
+    "node_modules/@vue/**",
+    "node_modules/piper-phonemize/**",
+    "node_modules/sherpa-onnx-node/**",
+    "node_modules/sherpa-onnx-win-x64/**",
+  ],
   // node-pty 1.1 supplies Node-API prebuilds; package scripts verify them in Electron.
   npmRebuild: false,
   win: { icon: "apps/web/public/aster-logo.ico", target: [{ target: "nsis", arch: ["x64"] }] },

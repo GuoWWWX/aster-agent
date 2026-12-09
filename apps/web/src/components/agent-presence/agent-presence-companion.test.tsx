@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentAvatar } from "@agent/protocol";
 import { AgentPresenceCompanion } from "./agent-presence-companion.js";
 import type { AgentPresenceState } from "./agent-presence-model.js";
@@ -97,5 +97,35 @@ describe("AgentPresenceCompanion", () => {
     expect(stage.dataset.presenceAnimated).toBe("false");
     expect(stage.dataset.size).toBe("regular");
     expect(container.querySelector("img")).not.toBeNull();
+  });
+
+  it("tracks global pointer gaze for frameless 3D fluffy presets and sculpted plush icons", () => {
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+
+    const container = renderCompanion({
+      avatar: { kind: "preset", preset: "cat" },
+      presence: { phase: "idle" },
+    });
+    const stage = container.querySelector<HTMLElement>("[data-agent-presence]")!;
+    expect(stage.dataset.avatarKind).toBe("preset");
+    expect(container.querySelector(".agent-presence__orb-gloss")).toBeNull();
+    expect(container.querySelector(".fluffy-avatar__eyes")).not.toBeNull();
+
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 80, 60, 60));
+    act(() => {
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 20, clientY: 160, bubbles: true }));
+    });
+    expect(Number.parseFloat(stage.style.getPropertyValue("--presence-look-x"))).toBeLessThan(0);
+    expect(Number.parseFloat(stage.style.getPropertyValue("--presence-look-y"))).toBeGreaterThan(0);
+
+    act(() => {
+      window.dispatchEvent(new Event("pointerleave"));
+    });
+    expect(stage.style.getPropertyValue("--presence-look-x")).toBe("");
+    vi.restoreAllMocks();
   });
 });

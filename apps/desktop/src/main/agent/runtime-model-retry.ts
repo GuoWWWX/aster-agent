@@ -1,23 +1,62 @@
 import { formatAgentError } from "@agent/protocol";
-import { toMainAgentError } from "../errors/agent-error.js";
-import { ModelRequestError, ModelResponseError } from "../model/model-request-error.js";
+import {
+  ModelRequestError,
+  ModelResponseError,
+  createAbortError,
+  isAbortError,
+  toMainAgentError,
+} from "@agent/core";
 
 const MODEL_RETRY_INITIAL_DELAY_MS = 1_000;
 
 const MODEL_RETRY_MAX_DELAY_MS = 16_000;
 
-export function isAbortError(error: unknown): boolean {
-  return (
-    (error instanceof DOMException && error.name === "AbortError") ||
-    (error instanceof Error && error.name === "AbortError")
-  );
+const CONTEXT_OVERFLOW_MESSAGE_PATTERN =
+  /context_length_exceeded|maximum context length|context window|input exceeds.*context|prompt is too long|too many tokens|exceeds the maximum number of tokens|token count exceeds|exceed context limit|request entity too large|payload too large|max_prompt_tokens/iu;
+
+export function isContextOverflowError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < 6 && current !== null && current !== undefined && !seen.has(current);
+    depth += 1
+  ) {
+    seen.add(current);
+    if (isAbortError(current)) return false;
+    if (current instanceof ModelRequestError) {
+      if ([401, 403, 429].includes(current.status)) return false;
+      if (current.status === 413) return true;
+      if (CONTEXT_OVERFLOW_MESSAGE_PATTERN.test(current.message)) {
+        return true;
+      }
+    } else if ((current instanceof Error || current instanceof DOMException) && CONTEXT_OVERFLOW_MESSAGE_PATTERN.test(current.message)) {
+      return true;
+    }
+    current = current instanceof Error || (typeof current === "object" && "cause" in current)
+      ? (current as { cause?: unknown }).cause
+      : undefined;
+  }
+  return false;
 }
 
 export function isRetryableModelError(error: unknown): boolean {
-  if (error instanceof ModelResponseError) return true;
-
-  if (error instanceof ModelRequestError) {
-    return error.retryable ?? ([408, 425, 429].includes(error.status) || error.status >= 500);
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < 6 && current !== null && current !== undefined && !seen.has(current);
+    depth += 1
+  ) {
+    seen.add(current);
+    if (isAbortError(current)) return false;
+    if (current instanceof ModelRequestError) {
+      return current.retryable ?? ([408, 425, 429].includes(current.status) || current.status >= 500);
+    }
+    if (current instanceof ModelResponseError) return true;
+    current = current instanceof Error || (typeof current === "object" && "cause" in current)
+      ? (current as { cause?: unknown }).cause
+      : undefined;
   }
 
   return (error instanceof Error || error instanceof DOMException)
@@ -39,15 +78,9 @@ export function modelRetryDelay(retryAttempt: number): number {
   );
 }
 
-function retryAbortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The operation was aborted.", "AbortError");
-}
-
 export function waitForRetryDelay(delayMs: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
-    return Promise.reject(retryAbortError(signal));
+    return Promise.reject(createAbortError(signal));
   }
 
   return new Promise((resolve, reject) => {
@@ -58,7 +91,7 @@ export function waitForRetryDelay(delayMs: number, signal: AbortSignal): Promise
     const onAbort = (): void => {
       clearTimeout(timeout);
       signal.removeEventListener("abort", onAbort);
-      reject(retryAbortError(signal));
+      reject(createAbortError(signal));
     };
     const timeout = setTimeout(complete, delayMs);
     signal.addEventListener("abort", onAbort, { once: true });

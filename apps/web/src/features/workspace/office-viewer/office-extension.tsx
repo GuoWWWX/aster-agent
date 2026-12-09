@@ -1,6 +1,6 @@
 import type { WorkbenchExtension } from "../../../shared/extensions/types.js";
 import { OfficeFileViewer } from "./office-file-viewer.js";
-import { OfficeToolCard } from "./office-tool-card.js";
+import { OfficeToolCard, OfficeToolTypeIcon } from "./office-tool-card.js";
 
 /** Built-in frontend extension for Office document previewing (.docx/.xlsx/.pptx) and tool cards. */
 export const BUILTIN_OFFICE_EXTENSION: WorkbenchExtension = {
@@ -20,10 +20,13 @@ export const BUILTIN_OFFICE_EXTENSION: WorkbenchExtension = {
   ],
   toolRenderers: [
     {
+      icon: ({ rawArguments, rawResult }) => (
+        <OfficeToolTypeIcon rawArguments={rawArguments} rawResult={rawResult} size={15} />
+      ),
       id: "builtin.office.tool-card",
       render: (props) => <OfficeToolCard {...props} />,
       title: "Office 文档操作卡片",
-      toolNames: ["office_read_document", "office_write_document"],
+      toolNames: ["office_read_document", "office_write_document", "office_edit_document", "office_run_script"],
     },
   ],
 };

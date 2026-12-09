@@ -11,15 +11,27 @@ export function useStreamingScroll(
 ): void {
   const positions = useRef(new Map<string, ScrollPosition>());
   const wasStreaming = useRef(false);
+  const followRef = useRef(false);
+  const synchronizeRef = useRef<(() => void) | null>(null);
+  const trackedCountRef = useRef(0);
+
+  useLayoutEffect(() => {
+    followRef.current = streaming || wasStreaming.current;
+    wasStreaming.current = streaming;
+  }, [revision, streaming]);
+
   useLayoutEffect(() => {
     const host = hostRef.current;
-    const follow = streaming || wasStreaming.current;
-    wasStreaming.current = streaming;
-    if (host === null || (!follow && positions.current.size === 0)) return;
+    if (host === null || (!streaming && !followRef.current && positions.current.size === 0)) {
+      synchronizeRef.current = null;
+      trackedCountRef.current = 0;
+      return;
+    }
     const tracked = new Map<HTMLElement, ScrollPosition>();
     let frame: number | undefined;
     const synchronize = (): void => {
       frame = undefined;
+      const follow = followRef.current;
       const elements = [...host.querySelectorAll<HTMLElement>("pre:not([hidden]), .cm-scroller")];
       // A completed HTML fence becomes a preview and loses its source scroller.
       // Count cards as well so the next fence keeps its own reading position.
@@ -46,6 +58,7 @@ export function useStreamingScroll(
         position.top = element.scrollTop;
         position.left = element.scrollLeft;
       });
+      trackedCountRef.current = tracked.size;
     };
     const schedule = (): void => { frame ??= window.requestAnimationFrame(synchronize); };
     const resize = new ResizeObserver(schedule);
@@ -60,14 +73,30 @@ export function useStreamingScroll(
       position.left = element.scrollLeft;
       position.following = element.scrollHeight - element.clientHeight - element.scrollTop <= 4;
     };
+    synchronizeRef.current = synchronize;
     host.addEventListener("scroll", onScroll, true);
     mutations.observe(host, { childList: true, subtree: true, characterData: true });
-    synchronize();
     return () => {
+      synchronizeRef.current = null;
+      trackedCountRef.current = 0;
       host.removeEventListener("scroll", onScroll, true);
       mutations.disconnect();
       resize.disconnect();
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
+  }, [hostRef, streaming]);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const synchronize = synchronizeRef.current;
+    if (host === null || synchronize === null) return;
+    if (
+      trackedCountRef.current === 0
+      && host.getElementsByTagName("pre").length === 0
+      && host.querySelector(".cm-scroller") === null
+    ) {
+      return;
+    }
+    synchronize();
   }, [hostRef, revision, streaming]);
 }

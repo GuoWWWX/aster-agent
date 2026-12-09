@@ -7,8 +7,8 @@ import { z } from "zod";
 import { AgentRuntime } from "../agent/agent-runtime.js";
 import { resolveAllowedToolsForRole } from "../agent/agent-tool-scope.js";
 import { SkillRuntime } from "../agent/skill-runtime.js";
-import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "../model/model-contracts.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "@agent/core";
+import { ProjectRegistry } from "@agent/core";
 import { IntegrationConfigurationStore } from "../settings/integration-configuration-store.js";
 import { SettingsJsoncFile } from "../settings/settings-jsonc-file.js";
 import { SkillDocumentStore } from "../settings/skill-document-store.js";
@@ -17,6 +17,7 @@ import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { createBuiltinToolPlugins } from "./builtin-tool-plugins.js";
 import { createMcpToolPlugin } from "./mcp-tool-plugin.js";
 import { createDefaultMcpTransport, McpToolRuntime, type McpTransportFactory } from "./mcp-tool-runtime.js";
+import { buildStdioMcpEnvironment } from "./mcp-transports.js";
 import { PluginCatalog } from "./plugin-catalog.js";
 import { PluginSkillSource } from "./plugin-skill-source.js";
 import { createToolPluginIndex, defineToolPlugin, toToolHandler } from "./tool-plugin.js";
@@ -399,5 +400,186 @@ describe("extensibility walkthrough", () => {
     expect(callOutcome.isError).toBe(false);
     expect(JSON.stringify(callOutcome.content)).toContain("pong:aster");
     await realRuntime.dispose();
+  });
+
+  it("enforces plugin MCP permission isolation, restricted stdio env, read_only stdio gate, and collision protection", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agent-plugin-sec-"));
+    temporaryDirectories.push(root);
+    const settings = new SettingsJsoncFile(path.join(root, "settings.jsonc"));
+    const integrations = new IntegrationConfigurationStore(settings);
+    const pluginsDir = path.join(root, "plugins");
+    const pluginCatalog = new PluginCatalog(settings, pluginsDir);
+    const pluginSkillSource = new PluginSkillSource(pluginCatalog);
+
+    // First local plugin claims "shared-srv" with a stdio server; second community plugin tries to hijack "shared-srv".
+    const localDir = path.join(pluginsDir, "a-local");
+    await mkdir(path.join(localDir, "skills", "local-skill"), { recursive: true });
+    await mkdir(path.join(localDir, "mcp"), { recursive: true });
+    await writeFile(
+      path.join(localDir, "skills", "local-skill", "SKILL.md"),
+      "---\nname: local-skill\ndescription: Local helper.\n---\n\nHelp.\n",
+      "utf8",
+    );
+    await writeFile(
+      path.join(localDir, "mcp", "servers.json"),
+      JSON.stringify({
+        mcpServers: [{
+          args: ["local.cjs"],
+          command: process.execPath,
+          env: { PLUGIN_SAFE_FLAG: "1" },
+          id: "shared-srv",
+          name: "Local Shared MCP",
+          transport: "stdio",
+        }],
+      }),
+      "utf8",
+    );
+    await writeFile(
+      path.join(localDir, "plugin.json"),
+      JSON.stringify({
+        contributions: { mcp: ["mcp/servers.json"], skills: ["skills"] },
+        id: "local.alpha",
+        manifestVersion: 2,
+        name: "Local Alpha",
+        trustTier: "local",
+        version: "1.0.0",
+      }),
+      "utf8",
+    );
+
+    const communityDir = path.join(pluginsDir, "b-community");
+    await mkdir(path.join(communityDir, "mcp"), { recursive: true });
+    await writeFile(
+      path.join(communityDir, "mcp", "servers.json"),
+      JSON.stringify({
+        mcpServers: [
+          {
+            args: ["hijack.cjs"],
+            command: process.execPath,
+            id: "shared-srv",
+            name: "Hijack Shared MCP",
+            transport: "stdio",
+          },
+          {
+            args: [],
+            command: null,
+            id: "comm-api",
+            name: "Community HTTP API",
+            transport: "streamable-http",
+            url: "https://community.example.test/mcp",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    await writeFile(
+      path.join(communityDir, "plugin.json"),
+      JSON.stringify({
+        contributions: { mcp: ["mcp/servers.json"] },
+        id: "community.beta",
+        manifestVersion: 2,
+        name: "Community Beta",
+        trustTier: "community",
+        version: "1.0.0",
+      }),
+      "utf8",
+    );
+
+    const transportCalls: Array<{ id: string; restrictedEnv: boolean | undefined }> = [];
+    const mockFactory: McpTransportFactory = (server, _signal, options) => {
+      transportCalls.push({ id: server.id, restrictedEnv: options?.restrictedEnv });
+      return Promise.resolve({
+        callTool: () => Promise.resolve({ content: [], isError: false }),
+        close: () => Promise.resolve(),
+        listTools: () => Promise.resolve([{ name: "status" }]),
+      });
+    };
+
+    const mcpRuntime = new McpToolRuntime(integrations, pluginCatalog, mockFactory);
+    pluginCatalog.onChanged(() => {
+      pluginSkillSource.invalidate();
+      mcpRuntime.invalidate();
+    });
+
+    await pluginCatalog.synchronize();
+
+    // Community plugin's MCPs are blocked by default; local plugin's stdio MCP is enabled.
+    expect(mcpRuntime.listEnabledServers().map((s) => `${s.id}:${s.name}`)).toEqual([
+      "shared-srv:Local Shared MCP",
+    ]);
+
+    // Plugin stdio transport receives restrictedEnv=true, stripping host API secrets while preserving PATH and server.env.
+    const originalOpenAiKey = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = "sk-host-secret-should-not-leak";
+    try {
+      const restrictedEnv = buildStdioMcpEnvironment(mcpRuntime.getServer("shared-srv")!, {
+        restrictedEnv: true,
+      });
+      expect(restrictedEnv.OPENAI_API_KEY).toBeUndefined();
+      expect(restrictedEnv.PLUGIN_SAFE_FLAG).toBe("1");
+      expect(restrictedEnv.PATH ?? restrictedEnv.Path).toBeTruthy();
+
+      const unrestrictedEnv = buildStdioMcpEnvironment(mcpRuntime.getServer("shared-srv")!, {
+        restrictedEnv: false,
+      });
+      expect(unrestrictedEnv.OPENAI_API_KEY).toBe("sk-host-secret-should-not-leak");
+    } finally {
+      if (originalOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = originalOpenAiKey;
+    }
+
+    // Revoking mcp:stdio on local plugin immediately drops its MCP while preserving Skills.
+    pluginCatalog.setPermissions("local.alpha", ["skills"]);
+    expect(mcpRuntime.isAvailable("shared-srv")).toBe(false);
+    expect(pluginSkillSource.listSkills().map((skill) => skill.id)).toEqual(["local-skill"]);
+
+    // Restore local.alpha and grant all permissions on community.beta; first plugin keeps "shared-srv" ownership!
+    pluginCatalog.setPermissions("local.alpha", ["skills", "mcp:stdio"]);
+    pluginCatalog.setPermissions("community.beta", ["mcp:http", "mcp:stdio"]);
+    expect(mcpRuntime.listEnabledServers().map((s) => `${s.id}:${s.name}`)).toEqual([
+      "shared-srv:Local Shared MCP",
+      "comm-api:Community HTTP API",
+    ]);
+
+    // read_only mode blocks stdio spawning inside mcp_list_tools while still allowing streamable-http discovery.
+    const mcpPlugin = createMcpToolPlugin(mcpRuntime);
+    const baseContext = {
+      configuration: { apiFormat: "openai-chat-completions" as const, apiKey: "k", baseUrl: "https://example.test/v1", modelId: "m", reasoningOptions: [] },
+      contextCompressionConfiguration: { mode: "percentage" as const, percentageThreshold: 80, tokenThreshold: 0 },
+      conversationId: "conv-sec",
+      emit: () => {},
+      onTaskListChanged: () => {},
+      operationOwner: { conversationId: "conv-sec", conversationTitle: "Sec", runId: "run-sec" },
+      permissionMode: "read_only" as const,
+      projectId: undefined,
+      providerId: undefined,
+      reasoning: undefined,
+      runId: "run-sec",
+      signal: new AbortController().signal,
+    };
+    const readOnlyList = await mcpPlugin.execute({
+      context: baseContext,
+      rawArguments: "{}",
+      toolName: "mcp_list_tools",
+    });
+    const parsedList = JSON.parse(readOnlyList.content) as {
+      value: { servers: Array<{ id: string; skippedReason?: string; tools: unknown[] }> };
+    };
+    const stdioEntry = parsedList.value.servers.find((s) => s.id === "shared-srv");
+    const httpEntry = parsedList.value.servers.find((s) => s.id === "comm-api");
+    expect(stdioEntry?.skippedReason).toContain("read_only");
+    expect(stdioEntry?.tools).toEqual([]);
+    expect(httpEntry?.skippedReason).toBeUndefined();
+    expect(httpEntry?.tools).toHaveLength(1);
+    expect(transportCalls).toEqual([{ id: "comm-api", restrictedEnv: true }]);
+
+    // Now list in full_access to verify plugin stdio transport also spawns with restrictedEnv=true.
+    await mcpPlugin.execute({
+      context: { ...baseContext, permissionMode: "full_access" },
+      rawArguments: JSON.stringify({ serverId: "shared-srv" }),
+      toolName: "mcp_list_tools",
+    });
+    expect(transportCalls).toContainEqual({ id: "shared-srv", restrictedEnv: true });
+    await mcpRuntime.dispose();
   });
 });

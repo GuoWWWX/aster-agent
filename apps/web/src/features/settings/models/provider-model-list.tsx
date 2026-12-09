@@ -1,23 +1,22 @@
-import { isImageGenerationModel } from "@agent/protocol";
+import {
+  inferDefaultChatCapabilities,
+  isReasoningOptionEnabled,
+  resolveModelCatalogClassification,
+} from "@agent/protocol";
 import {
   IconButton,
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Spinner,
 } from "@agent/ui";
-import { Bot, Check, ChevronDown, CirclePlus, RefreshCw, TestTube2, Trash2 } from "lucide-react";
+import { Bot, Check, ChevronDown, CirclePlus, Info, RefreshCw, TestTube2, Trash2 } from "lucide-react";
 import { type ReactElement } from "react";
-import { isReasoningOptionEnabled } from "@agent/protocol";
 import { ModelReasoningOptionsEditor } from "../model-reasoning-options-editor.js";
 import { parseModelContextWindow } from "../model-context-window.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";
 import { reasoningOptionLabel } from "../model-reasoning-options.js";
+import { ModelClassificationEditor, ModelTagBadges, modelUsageHint } from "./model-capability-tags.js";
 import { connectionStatusLabel } from "./model-provider-state.js";
 import { ReasoningOptionsSummary } from "./reasoning-options-summary.js";
 import { ModelContextCompressionEditor } from "./context-compression-settings.js";
@@ -37,7 +36,6 @@ export function ProviderModelList({ controller }: {
     | "editingReasoningModelId"
     | "setEditingReasoningModelId"
     | "modelTestResults"
-    | "operationError"
     | "providerSaveState"
     | "modelCatalog"
     | "selectedProviderId"
@@ -48,6 +46,8 @@ export function ProviderModelList({ controller }: {
     | "setReasoningOptions"
     | "setContextWindow"
     | "setModelContextCompression"
+    | "setModelType"
+    | "toggleModelCapability"
     | "updateModelId"
     | "updateDisplayName"
     | "addModel"
@@ -63,14 +63,12 @@ export function ProviderModelList({ controller }: {
     draft,
     isDiscovering,
     configuredModelDrafts,
-    setConfiguredModelDrafts,
     expandedModelIds,
     setExpandedModelIds,
     isGlobalContextCompressionLoaded,
     editingReasoningModelId,
     setEditingReasoningModelId,
     modelTestResults,
-    operationError,
     providerSaveState,
     modelCatalog,
     selectedProviderId,
@@ -81,11 +79,12 @@ export function ProviderModelList({ controller }: {
     setReasoningOptions,
     setContextWindow,
     setModelContextCompression,
+    setModelType,
+    toggleModelCapability,
     updateModelId,
     updateDisplayName,
     addModel,
     removeModel,
-    markProviderConfigurationChanged,
     discoverModels,
     openModelTestDialog,
     testModelConnection,
@@ -154,6 +153,13 @@ export function ProviderModelList({ controller }: {
             const reasoningSummary = enabledReasoningOptions.length === 0
               ? "自动"
               : enabledReasoningOptions.map(reasoningOptionLabel).join("，");
+            const catalogClass = resolveModelCatalogClassification(modelCatalog, model.modelId);
+            const effectiveType = model.modelType ?? catalogClass.modelType;
+            const effectiveCapabilities = effectiveType !== "chat"
+              ? []
+              : (model.capabilities ?? (catalogClass.modelType === "chat"
+                ? catalogClass.capabilities
+                : inferDefaultChatCapabilities(model.modelId)));
             return (
               <details
                 key={model.id}
@@ -184,13 +190,13 @@ export function ProviderModelList({ controller }: {
                       title={connectionStatusLabel(connectionStatus)}
                     />
                   )}
-                  <span className="min-w-0 flex-1 truncate" title={model.displayName || model.modelId || "未配置模型"}>
-                    {model.displayName || model.modelId || "未配置模型"}
-                    {isImageGenerationModel(model) ? <span className="ml-2 text-[length:var(--app-font-size-caption)] text-[var(--app-accent)]">生图</span> : null}
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5" title={model.displayName || model.modelId || "未配置模型"}>
+                    <span className="min-w-0 truncate">{model.displayName || model.modelId || "未配置模型"}</span>
+                    <ModelTagBadges model={{ ...model, modelType: effectiveType, capabilities: effectiveCapabilities }} />
                   </span>
-                  <span className="min-w-0 max-w-[40%] truncate text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
+                  <span className="min-w-0 max-w-[35%] truncate text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
                     {model.modelId || "点击配置模型参数"}
-                    {model.contextWindow === "" ? null : ` · ${model.contextWindow}`}
+                    {effectiveType !== "chat" || model.contextWindow === "" ? null : ` · ${model.contextWindow}`}
                   </span>
                   <span className="inline-flex shrink-0 items-center gap-0.5">
                     <IconButton
@@ -215,11 +221,6 @@ export function ProviderModelList({ controller }: {
                   </span>
                 </summary>
                 <div className="settings-model-option">
-                  <Select value={isImageGenerationModel(model) ? "image" : "chat"}
-                    onValueChange={value => { setConfiguredModelDrafts(current => current.map(item => item.id === model.id ? { ...item, modelType: value === "image" ? "image" : "chat" } : item)); markProviderConfigurationChanged(); }}>
-                    <SelectTrigger aria-label={`${model.modelId || "模型"}的用途`} className="w-24"><SelectValue /></SelectTrigger>
-                    <SelectContent><SelectItem value="chat">对话</SelectItem><SelectItem value="image">生图</SelectItem></SelectContent>
-                  </Select>
                   <label className="settings-model-field settings-model-field--name">
                     <input
                       aria-label={`${model.modelId || "模型"}的模型名称`}
@@ -232,67 +233,85 @@ export function ProviderModelList({ controller }: {
                   <div className="settings-model-field settings-model-field--id">
                     <ModelIdPicker
                       discoveredModels={discoveredModels}
+                      modelCatalog={modelCatalog}
                       modelId={model.modelId}
                       onValueChange={(value) => updateModelId(model.id, value)}
                     />
                   </div>
 
-                  <Popover
-                    open={isEditingReasoning}
-                    onOpenChange={(nextOpen) => {
-                      setEditingReasoningModelId((current) => (
-                        nextOpen ? model.id : current === model.id ? null : current
-                      ));
-                    }}
-                  >
-                    <PopoverTrigger render={<button
-                        aria-controls={`model-reasoning-options-${model.id}`}
-                        aria-label={`${model.modelId || "模型"}的已启用推理强度：${reasoningSummary}`}
-                        className="settings-model-reasoning-button"
-                        type="button"
+                  <ModelClassificationEditor
+                    capabilities={effectiveCapabilities}
+                    modelId={model.modelId}
+                    modelType={effectiveType}
+                    onChangeType={(nextType) => setModelType(model.id, nextType)}
+                    onToggleCapability={(tag) => toggleModelCapability(model.id, tag)}
+                  />
+
+                  {effectiveType === "chat" ? (
+                    <>
+                      <Popover
+                        open={isEditingReasoning}
+                        onOpenChange={(nextOpen) => {
+                          setEditingReasoningModelId((current) => (
+                            nextOpen ? model.id : current === model.id ? null : current
+                          ));
+                        }}
                       >
-                        <ReasoningOptionsSummary options={enabledReasoningOptions} />
-                        <ChevronDown aria-hidden="true" size={14} />
-                      </button>} />
-                    <PopoverContent
-                      align="end"
-                      className="settings-model-reasoning-popover"
-                      id={`model-reasoning-options-${model.id}`}
-                      side="bottom"
-                    >
-                      <ModelReasoningOptionsEditor
-                        catalog={modelCatalog}
-                        apiFormat={draft.apiFormat}
-                        modelId={model.modelId}
-                        modelName={model.displayName || model.modelId || "此模型"}
-                        options={model.reasoningOptions}
-                        onChange={(reasoningOptions) => setReasoningOptions(model.id, reasoningOptions)}
-                      />
-                    </PopoverContent>
-                  </Popover>
+                        <PopoverTrigger render={<button
+                            aria-controls={`model-reasoning-options-${model.id}`}
+                            aria-label={`${model.modelId || "模型"}的已启用推理强度：${reasoningSummary}`}
+                            className="settings-model-reasoning-button"
+                            type="button"
+                          >
+                            <ReasoningOptionsSummary options={enabledReasoningOptions} />
+                            <ChevronDown aria-hidden="true" size={14} />
+                          </button>} />
+                        <PopoverContent
+                          align="end"
+                          className="settings-model-reasoning-popover"
+                          id={`model-reasoning-options-${model.id}`}
+                          side="bottom"
+                        >
+                          <ModelReasoningOptionsEditor
+                            catalog={modelCatalog}
+                            apiFormat={draft.apiFormat}
+                            modelId={model.modelId}
+                            modelName={model.displayName || model.modelId || "此模型"}
+                            options={model.reasoningOptions}
+                            onChange={(reasoningOptions) => setReasoningOptions(model.id, reasoningOptions)}
+                          />
+                        </PopoverContent>
+                      </Popover>
 
-                  <div className="settings-model-context-controls">
-                    <label className="settings-model-field settings-model-field--context">
-                      <input
-                        aria-label={`${model.modelId || "模型"}的上下文窗口`}
-                        title="上下文窗口：不带单位为 Token，支持 K、M（如 128K、1.5M）"
-                        aria-invalid={parseModelContextWindow(model.contextWindow) === null || undefined}
-                        placeholder="Token / K / M"
-                        type="text"
-                        value={model.contextWindow}
-                        onChange={(event) => setContextWindow(model.id, event.target.value)}
-                      />
-                    </label>
+                      <div className="settings-model-context-controls">
+                        <label className="settings-model-field settings-model-field--context">
+                          <input
+                            aria-label={`${model.modelId || "模型"}的上下文窗口`}
+                            title="上下文窗口：不带单位为 Token，支持 K、M（如 128K、1.5M）"
+                            aria-invalid={parseModelContextWindow(model.contextWindow) === null || undefined}
+                            placeholder="Token / K / M"
+                            type="text"
+                            value={model.contextWindow}
+                            onChange={(event) => setContextWindow(model.id, event.target.value)}
+                          />
+                        </label>
 
-                    <ModelContextCompressionEditor
-                      configuration={model.contextCompression}
-                      editorId={model.id}
-                      modelName={model.displayName || model.modelId || "此模型"}
-                      onChange={(contextCompression) =>
-                        setModelContextCompression(model.id, contextCompression)
-                      }
-                    />
-                  </div>
+                        <ModelContextCompressionEditor
+                          configuration={model.contextCompression}
+                          editorId={model.id}
+                          modelName={model.displayName || model.modelId || "此模型"}
+                          onChange={(contextCompression) =>
+                            setModelContextCompression(model.id, contextCompression)
+                          }
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <p className="settings-model-usage-hint">
+                      <Info aria-hidden="true" size={13} />
+                      <span>{modelUsageHint(effectiveType)}</span>
+                    </p>
+                  )}
 
                   {testResult?.kind === "failed" ? (
                     <p className="settings-model-test-feedback" data-state="failed" role="alert">
@@ -314,7 +333,6 @@ export function ProviderModelList({ controller }: {
         <p className="settings-empty-state">添加模型后输入模型 ID；获取模型后可从右侧下拉选择。</p>
       )}
 
-      {operationError !== null ? <p className="settings-operation-error" role="alert">{operationError}</p> : null}
       {providerSaveState === "pending" || providerSaveState === "saving" || providerSaveState === "incomplete" ? (
         <footer className="settings-provider-editor__footer">
           <p>

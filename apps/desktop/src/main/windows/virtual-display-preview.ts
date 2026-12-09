@@ -1,0 +1,382 @@
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  ipcMain,
+  screen,
+  session,
+  type IpcMainEvent,
+} from "electron";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import { renderVirtualDisplayPreviewHtml } from "./virtual-display-preview-html.js";
+
+const DEFAULT_WIDTH = 560;
+const DEFAULT_HEIGHT = 360;
+const PREVIEW_STATE_CHANNEL = "virtual_display.preview.state";
+const PREVIEW_CURSOR_CHANNEL = "virtual_display.preview.cursor";
+const PREVIEW_FRAME_CHANNEL = "virtual_display.preview.frame";
+const PREVIEW_ACTION_CHANNEL = "virtual_display.preview.action";
+const PREVIEW_STREAM_STATUS_CHANNEL = "virtual_display.preview.stream_status";
+const PREVIEW_PARTITION = "aster-virtual-display-preview";
+
+const previewActionSchema = z.enum(["return_windows", "stop", "close"]);
+export type VirtualDisplayPreviewAction = z.infer<typeof previewActionSchema>;
+
+export type VirtualDisplayPreviewState = {
+  displayId: string | null;
+  source: "virtual_driver" | "secondary_monitor";
+  backendLabel?: string | null;
+  physicalBounds: { x: number; y: number; width: number; height: number };
+  relocatedWindowCount: number;
+};
+
+export type VirtualDisplayCursorEvent = {
+  cursorId?: string | undefined;
+  style?: string | undefined;
+  ownerTag?: string | null | undefined;
+  screenX: number;
+  screenY: number;
+  label?: string | null | undefined;
+  pulse: boolean;
+  visible: boolean;
+};
+
+export type VirtualDisplayPreviewPort = {
+  isOpen(): boolean;
+  show(state: VirtualDisplayPreviewState): Promise<void>;
+  updateState(state: VirtualDisplayPreviewState): void;
+  pushCursor(cursor: VirtualDisplayCursorEvent): void;
+  hide(): void;
+  dispose(): void;
+};
+
+const FALLBACK_PRELOAD_SCRIPT = `"use strict";
+const { contextBridge, ipcRenderer } = require("electron");
+function subscribe(channel, listener) {
+  const handle = (_event, value) => listener(value);
+  ipcRenderer.on(channel, handle);
+  return () => ipcRenderer.removeListener(channel, handle);
+}
+contextBridge.exposeInMainWorld("virtualDisplayPreviewBridge", {
+  onState(listener) { return subscribe("${PREVIEW_STATE_CHANNEL}", listener); },
+  onCursor(listener) { return subscribe("${PREVIEW_CURSOR_CHANNEL}", listener); },
+  onFallbackFrame(listener) { return subscribe("${PREVIEW_FRAME_CHANNEL}", listener); },
+  sendAction(action) { ipcRenderer.send("${PREVIEW_ACTION_CHANNEL}", action); },
+  reportStreamStatus(ok) { ipcRenderer.send("${PREVIEW_STREAM_STATUS_CHANNEL}", ok); },
+});
+`;
+
+function resolvePreviewPreloadPath(): string {
+  const bundledPath = path.resolve(__dirname, "../preload/virtual-display-preview.cjs");
+  if (existsSync(bundledPath)) return bundledPath;
+  const userDataDir = app.getPath("userData");
+  mkdirSync(userDataDir, { recursive: true });
+  const fallbackPath = path.join(userDataDir, "virtual-display-preview-preload.cjs");
+  writeFileSync(fallbackPath, FALLBACK_PRELOAD_SCRIPT, "utf8");
+  return fallbackPath;
+}
+
+function resolvePreviewHtmlPath(): string {
+  const userDataDir = app.getPath("userData");
+  mkdirSync(userDataDir, { recursive: true });
+  const htmlPath = path.join(userDataDir, "virtual-display-preview.html");
+  writeFileSync(htmlPath, renderVirtualDisplayPreviewHtml(), "utf8");
+  return htmlPath;
+}
+
+/**
+ * Always-on-top Picture-in-Picture window that mirrors the AI virtual secondary display
+ * and renders live AI pointer telemetry without occupying the user's primary workspace.
+ */
+export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPort {
+  private previewWindow: BrowserWindow | undefined;
+  private latestState: (VirtualDisplayPreviewState & { sourceId: string | null }) | null = null;
+  private lastBounds: { x: number; y: number; width: number; height: number } | null = null;
+  private ready = false;
+  private disposed = false;
+  private permissionHooked = false;
+  private fallbackTimer: ReturnType<typeof setInterval> | undefined;
+
+  public constructor(
+    private readonly onAction: (action: VirtualDisplayPreviewAction) => void,
+  ) {
+    ipcMain.on(PREVIEW_ACTION_CHANNEL, this.handleAction);
+    ipcMain.on(PREVIEW_STREAM_STATUS_CHANNEL, this.handleStreamStatus);
+  }
+
+  public isOpen(): boolean {
+    return (
+      !this.disposed
+      && this.previewWindow !== undefined
+      && !this.previewWindow.isDestroyed()
+      && this.previewWindow.isVisible()
+    );
+  }
+
+  public async show(state: VirtualDisplayPreviewState): Promise<void> {
+    if (this.disposed) return;
+    const sourceId = await this.resolveScreenSourceId(state.displayId);
+    if (this.disposed) return;
+    this.latestState = { ...state, sourceId };
+    const win = this.ensureWindow();
+    if (!win.isVisible()) {
+      win.showInactive();
+    }
+    this.pushStateToWindow();
+  }
+
+  public updateState(state: VirtualDisplayPreviewState): void {
+    if (this.disposed) return;
+    const prevSourceId = this.latestState?.displayId === state.displayId
+      ? (this.latestState?.sourceId ?? null)
+      : null;
+    this.latestState = { ...state, sourceId: prevSourceId };
+    if (prevSourceId === null && state.displayId !== null) {
+      void this.resolveScreenSourceId(state.displayId).then((sourceId) => {
+        if (this.disposed || this.latestState?.displayId !== state.displayId) return;
+        this.latestState = { ...this.latestState, sourceId };
+        this.pushStateToWindow();
+      });
+    } else {
+      this.pushStateToWindow();
+    }
+  }
+
+  public pushCursor(cursor: VirtualDisplayCursorEvent): void {
+    if (
+      !this.ready
+      || this.disposed
+      || this.previewWindow === undefined
+      || this.previewWindow.isDestroyed()
+      || !this.previewWindow.isVisible()
+    ) {
+      return;
+    }
+    this.previewWindow.webContents.send(PREVIEW_CURSOR_CHANNEL, cursor);
+  }
+
+  public hide(): void {
+    this.stopFallbackCapture();
+    this.latestState = null;
+    if (
+      this.previewWindow !== undefined
+      && !this.previewWindow.isDestroyed()
+      && this.previewWindow.isVisible()
+    ) {
+      this.previewWindow.hide();
+    }
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stopFallbackCapture();
+    ipcMain.removeListener(PREVIEW_ACTION_CHANNEL, this.handleAction);
+    ipcMain.removeListener(PREVIEW_STREAM_STATUS_CHANNEL, this.handleStreamStatus);
+    if (this.previewWindow !== undefined && !this.previewWindow.isDestroyed()) {
+      this.previewWindow.destroy();
+    }
+    this.previewWindow = undefined;
+  }
+
+  private async resolveScreenSourceId(displayId: string | null): Promise<string | null> {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width: 1, height: 1 },
+      });
+      if (displayId !== null) {
+        const exact = sources.find((src) => src.display_id === displayId);
+        if (exact !== undefined) return exact.id;
+      }
+      const primaryId = String(screen.getPrimaryDisplay().id);
+      const nonPrimary = sources.find((src) => src.display_id !== primaryId);
+      return nonPrimary?.id ?? sources[0]?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private readonly handleAction = (event: IpcMainEvent, rawAction: unknown): void => {
+    if (
+      this.disposed
+      || this.previewWindow === undefined
+      || this.previewWindow.isDestroyed()
+      || event.sender !== this.previewWindow.webContents
+    ) {
+      return;
+    }
+    const parsed = previewActionSchema.safeParse(rawAction);
+    if (!parsed.success) return;
+    if (parsed.data === "close") {
+      this.hide();
+      return;
+    }
+    this.onAction(parsed.data);
+  };
+
+  private readonly handleStreamStatus = (event: IpcMainEvent, rawOk: unknown): void => {
+    if (
+      this.disposed
+      || this.previewWindow === undefined
+      || this.previewWindow.isDestroyed()
+      || event.sender !== this.previewWindow.webContents
+    ) {
+      return;
+    }
+    if (rawOk === true) {
+      this.stopFallbackCapture();
+    } else if (rawOk === false) {
+      this.startFallbackCapture();
+    }
+  };
+
+  private startFallbackCapture(): void {
+    if (this.fallbackTimer !== undefined || this.disposed) return;
+    this.fallbackTimer = setInterval(() => {
+      if (
+        this.disposed
+        || !this.ready
+        || this.latestState === null
+        || this.previewWindow === undefined
+        || this.previewWindow.isDestroyed()
+        || !this.previewWindow.isVisible()
+      ) {
+        return;
+      }
+      const targetDisplayId = this.latestState.displayId;
+      void desktopCapturer
+        .getSources({ types: ["screen"], thumbnailSize: { width: 960, height: 540 } })
+        .then((sources) => {
+          if (this.disposed || this.previewWindow === undefined || this.previewWindow.isDestroyed()) {
+            return;
+          }
+          const matched = (targetDisplayId !== null
+            ? sources.find((s) => s.display_id === targetDisplayId)
+            : undefined) ?? sources.at(-1);
+          if (matched === undefined || matched.thumbnail.isEmpty()) return;
+          this.previewWindow.webContents.send(PREVIEW_FRAME_CHANNEL, {
+            dataUrl: matched.thumbnail.toDataURL(),
+          });
+        })
+        .catch(() => undefined);
+    }, 450);
+    this.fallbackTimer.unref?.();
+  }
+
+  private stopFallbackCapture(): void {
+    if (this.fallbackTimer !== undefined) {
+      clearInterval(this.fallbackTimer);
+      this.fallbackTimer = undefined;
+    }
+  }
+
+  private resolveDefaultBounds(): { x: number; y: number; width: number; height: number } {
+    const work = screen.getPrimaryDisplay().workArea;
+    if (this.lastBounds !== null) {
+      const width = Math.max(360, Math.min(work.width, this.lastBounds.width));
+      const height = Math.max(240, Math.min(work.height, this.lastBounds.height));
+      return {
+        x: Math.max(work.x, Math.min(work.x + work.width - width, this.lastBounds.x)),
+        y: Math.max(work.y, Math.min(work.y + work.height - height, this.lastBounds.y)),
+        width,
+        height,
+      };
+    }
+    return {
+      x: Math.max(work.x, work.x + work.width - DEFAULT_WIDTH - 24),
+      y: Math.max(work.y, work.y + work.height - DEFAULT_HEIGHT - 24),
+      width: DEFAULT_WIDTH,
+      height: DEFAULT_HEIGHT,
+    };
+  }
+
+  private ensureSessionPermissions(): void {
+    if (this.permissionHooked) return;
+    this.permissionHooked = true;
+    session.fromPartition(PREVIEW_PARTITION).setPermissionRequestHandler(
+      (webContents, permission, callback) => {
+        const trusted = !this.disposed
+          && this.previewWindow !== undefined
+          && !this.previewWindow.isDestroyed()
+          && webContents === this.previewWindow.webContents;
+        callback(trusted && permission === "media");
+      },
+    );
+  }
+
+  private ensureWindow(): BrowserWindow {
+    if (this.previewWindow !== undefined && !this.previewWindow.isDestroyed()) {
+      return this.previewWindow;
+    }
+    this.ready = false;
+    this.ensureSessionPermissions();
+    const bounds = this.resolveDefaultBounds();
+    const win = new BrowserWindow({
+      alwaysOnTop: true,
+      backgroundColor: "#0b101b",
+      focusable: true,
+      frame: false,
+      fullscreenable: false,
+      hasShadow: true,
+      height: bounds.height,
+      maximizable: false,
+      minHeight: 240,
+      minimizable: true,
+      minWidth: 360,
+      resizable: true,
+      show: false,
+      skipTaskbar: false,
+      title: "AI 虚拟副屏预览",
+      width: bounds.width,
+      x: bounds.x,
+      y: bounds.y,
+      webPreferences: {
+        backgroundThrottling: false,
+        contextIsolation: true,
+        nodeIntegration: false,
+        partition: PREVIEW_PARTITION,
+        preload: resolvePreviewPreloadPath(),
+        sandbox: true,
+        webSecurity: true,
+        webviewTag: false,
+      },
+    });
+    win.setAlwaysOnTop(true, "floating");
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (event) => event.preventDefault());
+    const recordBounds = (): void => {
+      if (!win.isDestroyed()) this.lastBounds = win.getBounds();
+    };
+    win.on("moved", recordBounds);
+    win.on("resized", recordBounds);
+    win.on("closed", () => {
+      this.stopFallbackCapture();
+      if (this.previewWindow === win) {
+        this.previewWindow = undefined;
+        this.ready = false;
+      }
+    });
+    win.webContents.once("did-finish-load", () => {
+      this.ready = true;
+      this.pushStateToWindow();
+    });
+    this.previewWindow = win;
+    void win.loadFile(resolvePreviewHtmlPath());
+    return win;
+  }
+
+  private pushStateToWindow(): void {
+    if (
+      !this.ready
+      || this.latestState === null
+      || this.previewWindow === undefined
+      || this.previewWindow.isDestroyed()
+    ) {
+      return;
+    }
+    this.previewWindow.webContents.send(PREVIEW_STATE_CHANNEL, this.latestState);
+  }
+}

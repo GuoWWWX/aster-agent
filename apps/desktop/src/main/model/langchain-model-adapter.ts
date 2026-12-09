@@ -5,37 +5,44 @@ import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
 import {
   isGptReasoningSummaryModel,
+  isRecord,
+  modelSupportsTools,
+  modelSupportsVision,
   type ModelApiFormat,
 } from "@agent/protocol";
 
-import type {
-  CompleteTurnInput,
-  ModelConfiguration,
-  ModelMessage,
-  ModelProviderAdapter,
-  ModelProviderState,
-  ModelProviderTokenUsage,
-  ModelToolCall,
-  ModelToolDefinition,
-  ModelTurnResult,
-} from "./model-contracts.js";
-import { modelImageAttachmentCaption } from "./model-contracts.js";
 import {
   ModelRequestError,
   ModelResponseError,
+  compileToolSchemaForProvider,
+  isAbortError,
+  modelImageAttachmentCaption,
+  parseToolArguments,
   summarizeModelErrorText,
-} from "./model-request-error.js";
-import { parseToolArguments } from "./tool-arguments.js";
+  type CompleteTurnInput,
+  type ModelMessage,
+  type ModelProviderAdapter,
+  type ModelProviderState,
+  type ModelProviderTokenUsage,
+  type ModelToolCall,
+  type ModelToolDefinition,
+  type ModelTurnResult,
+} from "@agent/core";
 import { requestFingerprint, type RequestFingerprint } from "./request-fingerprint.js";
 import { compactProviderReplayState } from "./provider-replay-state.js";
 import { openAiChatReasoningByAssistant } from "./langchain-provider-replay.js";
 import { toLangChainMessages } from "./langchain-model-messages.js";
-import { createChatGptPlanFetch } from "./chatgpt-plan-fetch.js";
+import { createChatGptPlanFetch, type ChatGptPlanWebSocketSender } from "./chatgpt-plan-fetch.js";
 
 const LANGCHAIN_PROVIDER_STATE_VERSION = 2;
 
 type LangChainModel = BaseChatModel;
 type LangChainAssistantMessage = BaseMessage;
+
+type FactoryContext = {
+  chatGptWebSocketPool?: ChatGptPlanWebSocketSender;
+  onChatGptRequestBody?: (body: string) => void;
+};
 
 export type LangChainModelFactory = (
   input: CompleteTurnInput,
@@ -45,10 +52,6 @@ export type LangChainModelFactory = (
 type JsonRecord = Record<string, unknown>;
 
 const GEMINI_API_VERSION_SEGMENT = /^v\d+(?:alpha|beta)?$/iu;
-
-function isRecord(value: unknown): value is JsonRecord {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function stringValue(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -158,19 +161,125 @@ function normalizeResponsesPayload(value: unknown): unknown {
   return normalized;
 }
 
+function countLeadingNewlines(text: string): number {
+  let count = 0;
+  let index = 0;
+  while (index < text.length && count < 2) {
+    if (text[index] === "\r" && text[index + 1] === "\n") {
+      count += 1;
+      index += 2;
+    } else if (text[index] === "\n") {
+      count += 1;
+      index += 1;
+    } else {
+      break;
+    }
+  }
+  return count;
+}
+
+function countTrailingNewlines(text: string): number {
+  let count = 0;
+  let index = text.length - 1;
+  while (index >= 0 && count < 2 && text[index] === "\n") {
+    count += 1;
+    index -= index > 0 && text[index - 1] === "\r" ? 2 : 1;
+  }
+  return count;
+}
+
 // OpenAI-compatible Responses gateways may omit the optional annotations array;
 // LangChain's Responses converter currently assumes it is always present.
-function normalizeResponsesSseLine(line: string): string {
-  const match = /^(\s*data:\s*)(.*?)(\r?)$/u.exec(line);
-  if (match === null || match[2] === "[DONE]" || !match[2]?.trim().startsWith("{")) {
-    return line;
-  }
-  try {
-    const payload = JSON.parse(match[2]) as unknown;
-    return `${match[1]}${JSON.stringify(normalizeResponsesPayload(payload))}${match[3]}`;
-  } catch {
-    return line;
-  }
+// Multi-item Responses turns (e.g. commentary followed by final_answer) also emit
+// separate message items whose deltas concatenate without separators unless separated here.
+function createResponsesSseLineNormalizer(): (line: string) => string {
+  let lastTextBoundaryKey: string | null = null;
+  let trailingNewlines = 0;
+  const doneItemsByIndex = new Map<number, JsonRecord>();
+  const doneArgumentsByItemId = new Map<string, string>();
+  const doneArgumentsByIndex = new Map<number, string>();
+  let nextFallbackOutputIndex = 0;
+
+  return (line: string): string => {
+    const match = /^(\s*data:\s*)(.*?)(\r?)$/u.exec(line);
+    if (match === null || match[2] === "[DONE]" || !match[2]?.trim().startsWith("{")) {
+      return line;
+    }
+    try {
+      const payload = JSON.parse(match[2]) as unknown;
+      const normalized = normalizeResponsesPayload(payload);
+      if (isRecord(normalized)) {
+        if (
+          normalized.type === "response.function_call_arguments.done"
+          && typeof normalized.arguments === "string"
+        ) {
+          if (typeof normalized.item_id === "string" && normalized.item_id.length > 0) {
+            doneArgumentsByItemId.set(normalized.item_id, normalized.arguments);
+          }
+          if (
+            typeof normalized.output_index === "number"
+            && Number.isInteger(normalized.output_index)
+            && normalized.output_index >= 0
+          ) {
+            doneArgumentsByIndex.set(normalized.output_index, normalized.arguments);
+          }
+        } else if (normalized.type === "response.output_item.done" && isRecord(normalized.item)) {
+          const index = typeof normalized.output_index === "number"
+            && Number.isInteger(normalized.output_index)
+            && normalized.output_index >= 0
+            ? normalized.output_index
+            : nextFallbackOutputIndex;
+          nextFallbackOutputIndex = Math.max(nextFallbackOutputIndex, index + 1);
+          const item: JsonRecord = { ...normalized.item };
+          if (item.type === "function_call" && typeof item.arguments !== "string") {
+            const resolvedArguments = (typeof item.id === "string" ? doneArgumentsByItemId.get(item.id) : undefined)
+              ?? doneArgumentsByIndex.get(index);
+            if (resolvedArguments !== undefined) {
+              item.arguments = resolvedArguments;
+            }
+          }
+          doneItemsByIndex.set(index, item);
+        } else if (
+          (normalized.type === "response.completed" || normalized.type === "response.incomplete")
+          && isRecord(normalized.response)
+          && (!Array.isArray(normalized.response.output) || normalized.response.output.length === 0)
+          && doneItemsByIndex.size > 0
+        ) {
+          normalized.response.output = [...doneItemsByIndex.entries()]
+            .sort(([a], [b]) => a - b)
+            .map(([, item]) => item);
+        }
+      }
+      if (
+        isRecord(normalized)
+        && normalized.type === "response.output_text.delta"
+        && typeof normalized.delta === "string"
+        && normalized.delta.length > 0
+      ) {
+        const itemId = stringValue(normalized.item_id);
+        const outputIndex = typeof normalized.output_index === "number" ? String(normalized.output_index) : "";
+        const contentIndex = typeof normalized.content_index === "number" ? String(normalized.content_index) : "0";
+        const boundaryKey = `${itemId ?? outputIndex}:${contentIndex}`;
+        let nextDelta = normalized.delta;
+        if (lastTextBoundaryKey !== null && lastTextBoundaryKey !== boundaryKey) {
+          const leadingNewlines = countLeadingNewlines(nextDelta);
+          const needed = Math.max(0, 2 - trailingNewlines - leadingNewlines);
+          if (needed > 0) {
+            nextDelta = `${"\n".repeat(needed)}${nextDelta}`;
+            normalized.delta = nextDelta;
+          }
+        }
+        lastTextBoundaryKey = boundaryKey;
+        const endedNewlines = countTrailingNewlines(nextDelta);
+        trailingNewlines = /^(?:\r?\n)+$/u.test(nextDelta)
+          ? Math.min(2, trailingNewlines + endedNewlines)
+          : endedNewlines;
+      }
+      return `${match[1]}${JSON.stringify(normalized)}${match[3]}`;
+    } catch {
+      return line;
+    }
+  };
 }
 
 function openAiResponsesCompatibilityFetch(request: typeof fetch): typeof fetch {
@@ -180,6 +289,7 @@ function openAiResponsesCompatibilityFetch(request: typeof fetch): typeof fetch 
 
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
+    const normalizeResponsesSseLine = createResponsesSseLineNormalizer();
     let pending = "";
     const normalizePendingLines = (
       controller: TransformStreamDefaultController<Uint8Array>,
@@ -215,19 +325,25 @@ function openAiResponsesCompatibilityFetch(request: typeof fetch): typeof fetch 
 
 export function toolDefinitions(
   tools: readonly ModelToolDefinition[],
+  apiFormat?: ModelApiFormat,
 ): Array<Record<string, unknown>> {
-  return tools.map((definition) => ({
-    type: "function",
-    function: {
-      description: definition.description,
-      name: definition.name,
-      parameters: definition.parameters,
-    },
-  }));
+  return tools.map((definition) => {
+    const compiled = apiFormat === undefined
+      ? definition
+      : compileToolSchemaForProvider(definition, apiFormat);
+    return {
+      type: "function",
+      function: {
+        description: compiled.description,
+        name: compiled.name,
+        parameters: compiled.parameters,
+      },
+    };
+  });
 }
 
 function bindModelTools(model: LangChainModel, input: CompleteTurnInput) {
-  const definitions = toolDefinitions(input.tools);
+  const definitions = toolDefinitions(input.tools, input.configuration.apiFormat);
   if (model.bindTools === undefined) return model;
   if (
     input.configuration.apiFormat === "openai-chat-completions"
@@ -309,17 +425,33 @@ function anthropicSdkBaseUrl(baseUrl: string): string {
   return parsed.toString().replace(/\/$/u, "");
 }
 
-function authenticatedModelRequest(configuration: ModelConfiguration, request: typeof fetch): typeof fetch {
-  const authentication = configuration.authentication;
+function chatGptSessionId(cacheKey: string | undefined): string | undefined {
+  return cacheKey !== undefined && !cacheKey.startsWith("aster:title:") ? cacheKey : undefined;
+}
+
+function authenticatedModelRequest(
+  input: CompleteTurnInput,
+  request: typeof fetch,
+  context?: FactoryContext,
+): typeof fetch {
+  const authentication = input.configuration.authentication;
   if (authentication === undefined) return request;
   switch (authentication.type) {
     case "api-key":
       return request;
-    case "chatgpt-plan":
-      if (configuration.apiFormat !== "openai-responses" || configuration.baseUrl !== "https://api.openai.com/v1") {
+    case "chatgpt-plan": {
+      if (input.configuration.apiFormat !== "openai-responses" || input.configuration.baseUrl !== "https://api.openai.com/v1") {
         throw new Error("ChatGPT 套餐只能用于官方 Responses API。");
       }
-      return createChatGptPlanFetch(authentication.getAccessToken, request);
+      const sessionId = chatGptSessionId(input.cacheKey);
+      return createChatGptPlanFetch(authentication.getAccessToken, request, {
+        ...(sessionId === undefined ? {} : { sessionId }),
+        ...(sessionId !== undefined && context?.chatGptWebSocketPool !== undefined
+          ? { webSocketPool: context.chatGptWebSocketPool }
+          : {}),
+        ...(context?.onChatGptRequestBody === undefined ? {} : { onRequestBody: context.onChatGptRequestBody }),
+      });
+    }
     default: {
       const unsupported: never = authentication;
       throw new Error("不支持的模型认证方式。", { cause: typeof unsupported });
@@ -327,9 +459,13 @@ function authenticatedModelRequest(configuration: ModelConfiguration, request: t
   }
 }
 
-function defaultFactory(input: CompleteTurnInput, request: typeof fetch): LangChainModel {
+function defaultFactory(
+  input: CompleteTurnInput,
+  request: typeof fetch,
+  context?: FactoryContext,
+): LangChainModel {
   const { apiFormat, apiKey, baseUrl, modelId } = input.configuration;
-  const authenticatedRequest = authenticatedModelRequest(input.configuration, request);
+  const authenticatedRequest = authenticatedModelRequest(input, request, context);
   const common = {
     maxRetries: 0,
     streaming: true,
@@ -355,6 +491,7 @@ function defaultFactory(input: CompleteTurnInput, request: typeof fetch): LangCh
       model: modelId,
       maxTokens: input.maxOutputTokens,
       useResponsesApi: true,
+      ...(input.configuration.authentication?.type === "chatgpt-plan" ? { zdrEnabled: true } : {}),
     });
   }
   if (apiFormat === "anthropic-messages") {
@@ -395,6 +532,12 @@ function toolCallArguments(value: unknown): string {
 function readFinishReason(message: LangChainAssistantMessage): string | null {
   const metadata = message.response_metadata;
   if (!isRecord(metadata)) return null;
+  if (metadata.status === "incomplete" && isRecord(metadata.incomplete_details)) {
+    const incompleteReason = stringValue(metadata.incomplete_details.reason);
+    if (incompleteReason !== null && incompleteReason.length > 0) {
+      return incompleteReason;
+    }
+  }
   return stringValue(metadata.finish_reason)
     ?? stringValue(metadata.stop_reason)
     ?? stringValue(metadata.status);
@@ -488,7 +631,8 @@ function mergeMessageChunks(
 function assistantToolCalls(message: BaseMessage, apiFormat: ModelApiFormat): unknown[] {
   const metadata = message.response_metadata;
   if (apiFormat === "openai-responses" && isRecord(metadata)
-    && metadata.status === "completed" && Array.isArray(metadata.output)) {
+    && metadata.status === "completed" && Array.isArray(metadata.output)
+    && metadata.output.length > 0) {
     // The SDK's streamed calls can retain partial/empty args even though the
     // completed response contains the full arguments. Use that final snapshot.
     return metadata.output.flatMap((item: unknown) => isRecord(item) && item.type === "function_call"
@@ -512,8 +656,24 @@ function normalizeToolCall(value: unknown): ModelToolCall {
   };
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
+function findInCauseChain<T>(
+  error: unknown,
+  match: (value: unknown) => value is T,
+): T | null {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < 6 && current !== null && current !== undefined && !seen.has(current);
+    depth += 1
+  ) {
+    if (match(current)) return current;
+    seen.add(current);
+    current = current instanceof Error || (typeof current === "object" && "cause" in current)
+      ? (current as { cause?: unknown }).cause
+      : undefined;
+  }
+  return null;
 }
 
 function providerErrorStatus(error: unknown): number | null {
@@ -550,6 +710,41 @@ function rejectsImageInput(error: unknown): boolean {
   return mentionsImage && rejectsCapability;
 }
 
+function imageToTextAttachment(
+  attachment: Extract<ModelMessage["attachments"][number], { kind: "image" }>,
+  prefix: string,
+): Extract<ModelMessage["attachments"][number], { kind: "text" }> {
+  return {
+    content: `${prefix}\n${modelImageAttachmentCaption(attachment)}`,
+    contextTokens: attachment.contextTokens,
+    id: attachment.id,
+    kind: "text" as const,
+    mimeType: attachment.mimeType,
+    name: attachment.name,
+    projectPath: attachment.projectPath,
+    readState: attachment.readState,
+    source: attachment.source,
+    truncated: attachment.truncated,
+  };
+}
+
+function withoutImageDataForTextOnlyModel(messages: ModelMessage[]): ModelMessage[] {
+  let changed = false;
+  const result = messages.map((message) => {
+    if (!message.attachments.some((attachment) => attachment.kind === "image")) return message;
+    changed = true;
+    return {
+      ...message,
+      attachments: message.attachments.map((attachment) =>
+        attachment.kind === "image"
+          ? imageToTextAttachment(attachment, "[当前模型未启用识图能力，未发送图片像素]")
+          : attachment,
+      ),
+    };
+  });
+  return changed ? result : messages;
+}
+
 function withoutHistoricalImageData(messages: ModelMessage[]): ModelMessage[] | null {
   let latestUserIndex = -1;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -577,21 +772,12 @@ function withoutHistoricalImageData(messages: ModelMessage[]): ModelMessage[] | 
         attachment.kind !== "image"
         || (messageIndex >= latestUserIndex && attachment.source !== "browser" && attachment.source !== "computer")
       ) return attachment;
-      return {
-        content: `${attachment.source === "browser"
-          ? "[当前模型不支持视觉输入，浏览器截图字节已省略]"
-          : attachment.source === "computer" ? "[当前模型不支持视觉输入，窗口截图字节已省略；请使用 observe 读取控件]"
-          : "[历史图片未发送给当前模型]"}\n${modelImageAttachmentCaption(attachment)}`,
-        contextTokens: attachment.contextTokens,
-        id: attachment.id,
-        kind: "text" as const,
-        mimeType: attachment.mimeType,
-        name: attachment.name,
-        projectPath: attachment.projectPath,
-        readState: attachment.readState,
-        source: attachment.source,
-        truncated: attachment.truncated,
-      };
+      const prefix = attachment.source === "browser"
+        ? "[当前模型不支持视觉输入，浏览器截图字节已省略]"
+        : attachment.source === "computer"
+          ? "[当前模型不支持视觉输入，窗口截图字节已省略；请使用 observe 读取控件]"
+          : "[历史图片未发送给当前模型]";
+      return imageToTextAttachment(attachment, prefix);
     });
     return { ...message, attachments };
   });
@@ -603,6 +789,7 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
     private readonly apiFormat: ModelApiFormat,
     private readonly request: typeof fetch = fetch,
     private readonly factory: LangChainModelFactory = defaultFactory,
+    private readonly chatGptWebSocketPool?: ChatGptPlanWebSocketSender,
   ) {}
 
   public async completeTurn(input: CompleteTurnInput): Promise<ModelTurnResult> {
@@ -630,19 +817,36 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
     input: CompleteTurnInput,
     onProviderOutput: () => void = () => undefined,
   ): Promise<ModelTurnResult> {
+    const effectiveMessages = modelSupportsVision(input.configuration)
+      ? input.messages
+      : withoutImageDataForTextOnlyModel(input.messages);
+    const effectiveTools = modelSupportsTools(input.configuration) ? input.tools : [];
+    const effectiveInput = effectiveMessages === input.messages && effectiveTools === input.tools
+      ? input
+      : { ...input, messages: effectiveMessages, tools: effectiveTools };
+
     let fingerprint: RequestFingerprint | undefined;
     let requestStartedAt: number | undefined;
     let firstTokenLatencyMs: number | undefined;
     let firstTokenReceivedAt: number | undefined;
-    const model = this.factory(input, (url, options) => {
+    const wrappedRequest: typeof fetch = (url, options) => {
       fingerprint = requestFingerprint(options?.body);
       requestStartedAt = performance.now();
       return this.request(url, options);
-    });
-    const boundModel = input.tools.length === 0 || model.bindTools === undefined
+    };
+    const model = this.factory === defaultFactory
+      ? defaultFactory(effectiveInput, wrappedRequest, {
+          ...(this.chatGptWebSocketPool === undefined ? {} : { chatGptWebSocketPool: this.chatGptWebSocketPool }),
+          onChatGptRequestBody: (body) => {
+            fingerprint = requestFingerprint(body);
+            requestStartedAt = performance.now();
+          },
+        })
+      : this.factory(effectiveInput, wrappedRequest);
+    const boundModel = effectiveTools.length === 0 || model.bindTools === undefined
       ? model
-      : bindModelTools(model, input);
-    const messages = toLangChainMessages(input.messages, input);
+      : bindModelTools(model, effectiveInput);
+    const messages = toLangChainMessages(effectiveMessages, effectiveInput);
     let content = "";
     let latest: LangChainAssistantMessage | null = null;
     let reasoningContent = "";
@@ -711,8 +915,22 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
         toolCalls,
       };
     } catch (error) {
-      if (input.signal.aborted || isAbortError(error)) throw error;
-      if (error instanceof ModelRequestError && error.retryable === false) throw error;
+      const abortedInCause = findInCauseChain(error, isAbortError);
+      if (input.signal.aborted || abortedInCause !== null) {
+        throw input.signal.aborted && input.signal.reason instanceof Error
+          ? input.signal.reason
+          : abortedInCause ?? error;
+      }
+      const requestError = findInCauseChain(
+        error,
+        (candidate): candidate is ModelRequestError => candidate instanceof ModelRequestError,
+      );
+      if (requestError !== null) throw requestError;
+      const responseError = findInCauseChain(
+        error,
+        (candidate): candidate is ModelResponseError => candidate instanceof ModelResponseError,
+      );
+      if (responseError !== null) throw responseError;
       const status = providerErrorStatus(error);
       if (status !== null) {
         const usageHint = status === 429 && input.configuration.authentication?.type === "chatgpt-plan"

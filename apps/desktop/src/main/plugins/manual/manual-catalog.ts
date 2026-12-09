@@ -61,9 +61,9 @@ export const APP_MANUAL_TOPICS: readonly AppManualTopic[] = [
   {
     content: officeDocumentsDoc.trim(),
     id: "office-documents",
-    keywords: ["office", "docx", "xlsx", "pptx", "word", "excel", "ppt", "formula", "merge", "预览"],
-    summary: "office_read_document / office_write_document 参数规范（公式/表格/多工作表/幻灯片）与右侧栏实时预览。",
-    title: "Office 文档（Word / Excel / PPT）读写与预览",
+    keywords: ["office", "docx", "xlsx", "pptx", "word", "excel", "ppt", "formula", "merge", "edit", "样式", "预览"],
+    summary: "office_read_document / office_write_document / office_edit_document 参数规范（样式/合并单元格/公式/主题版式/局部编辑）与高保真预览。",
+    title: "Office 文档（Word / Excel / PPT）读写、排版与编辑",
   },
   {
     content: mcpAndSkillsDoc.trim(),

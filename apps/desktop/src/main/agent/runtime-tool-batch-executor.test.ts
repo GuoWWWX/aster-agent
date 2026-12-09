@@ -1,6 +1,6 @@
 import { GraphInterrupt } from "@langchain/langgraph";
 import { describe, expect, it, vi } from "vitest";
-import type { ModelMessageAttachment, ModelToolCall } from "../model/model-contracts.js";
+import type { ModelMessageAttachment, ModelToolCall } from "@agent/core";
 import type { LangChainToolResultEnvelope } from "./runtime-tool-results.js";
 import { RuntimeToolCallLedger } from "./runtime-tool-call-ledger.js";
 import { executeRuntimeToolBatch, type RuntimeToolBatchOperations } from "./runtime-tool-batch-executor.js";
@@ -80,6 +80,28 @@ describe("Runtime Tool Call batch execution", () => {
     expect(f.invokeToolNode.mock.calls.map(([chunk, mode]) => [chunk.map(call => call.id), mode])).toEqual([
       [["read-1", "read-2"], "parallel"], [["command-1", "command-2"], "parallel"], [["serial"], "serial"], [["read-3"], "parallel"],
     ]);
+  });
+
+  it("batches independent browser reads and separates repeated targets and navigation", async () => {
+    const ids = ["observe-a", "observe-b", "screenshot-a", "observe-c", "navigate-a", "observe-a-again"];
+    const f = fixture(ids.map(id => toolCall(id, "browser_control")));
+    const tabByCall = new Map([
+      ["observe-a", "a"], ["observe-b", "b"], ["screenshot-a", "a"],
+      ["observe-c", "c"], ["observe-a-again", "a"],
+    ]);
+    f.getPolicy.mockImplementation(call => {
+      const tab = tabByCall.get(call.id);
+      return tab === undefined ? { kind: "serial" }
+        : { kind: "parallel", group: "read", resourceKey: "browser:" + tab };
+    });
+    const output = await f.execute();
+    expect(f.invokeToolNode.mock.calls.map(([calls, mode]) => [calls.map(call => call.id), mode])).toEqual([
+      [["observe-a", "observe-b"], "parallel"],
+      [["screenshot-a", "observe-c"], "parallel"],
+      [["navigate-a"], "serial"],
+      [["observe-a-again"], "parallel"],
+    ]);
+    expect(output.messages.map(message => message.toolCallId)).toEqual(ids);
   });
 
   it("skips cached calls without recomputing policy or preparing another snapshot", async () => {
@@ -175,7 +197,72 @@ describe("Runtime Tool Call batch execution", () => {
     expect(output.messages).toHaveLength(3);
     expect(output.messages[2]?.attachments).toEqual(images.slice(-4));
     expect(output.messages[2]?.content).toContain("Rendered page screenshots");
-    expect(output.messages[2]?.content).toContain("Authorized application window screenshots");
+    expect(output.messages[2]?.content).toContain("Screenshots returned by computer_use");
     expect(output.messages[2]?.content).toContain("Images returned by view_attachments");
+  });
+
+  it("keeps interleaved read and command groups ordered across barriers while separating repeated resource keys", async () => {
+    const separatedCalls = [
+      toolCall("read-1"),
+      toolCall("command-1"),
+      toolCall("read-2"),
+      toolCall("command-2"),
+      toolCall("serial"),
+      toolCall("read-3"),
+      toolCall("command-3"),
+      toolCall("read-4"),
+    ];
+    const separatedFixture = fixture(separatedCalls);
+    separatedFixture.getPolicy.mockImplementation((call) =>
+      call.id === "serial"
+        ? { kind: "serial" }
+        : { kind: "parallel", group: call.id.startsWith("read") ? "read" : "command" },
+    );
+    const separatedOutput = await separatedFixture.execute();
+    expect(
+      separatedFixture.invokeToolNode.mock.calls.map(([chunk, mode]) => [chunk.map((call) => call.id), mode]),
+    ).toEqual([
+      [["read-1"], "parallel"],
+      [["command-1"], "parallel"],
+      [["read-2"], "parallel"],
+      [["command-2"], "parallel"],
+      [["serial"], "serial"],
+      [["read-3"], "parallel"],
+      [["command-3"], "parallel"],
+      [["read-4"], "parallel"],
+    ]);
+    expect(separatedOutput.messages.map((message) => [message.toolCallId, message.content])).toEqual(
+      separatedCalls.map((call) => [call.id, call.id]),
+    );
+
+    const mixedReadCalls = [
+      toolCall("read-1"),
+      toolCall("observe-a", "browser_control"),
+      toolCall("observe-b", "browser_control"),
+      toolCall("screenshot-a", "browser_control"),
+      toolCall("read-2"),
+    ];
+    const mixedReadFixture = fixture(mixedReadCalls);
+    const tabByCall = new Map([
+      ["observe-a", "a"],
+      ["observe-b", "b"],
+      ["screenshot-a", "a"],
+    ]);
+    mixedReadFixture.getPolicy.mockImplementation((call) => {
+      const tab = tabByCall.get(call.id);
+      return tab === undefined
+        ? { kind: "parallel", group: "read" }
+        : { kind: "parallel", group: "read", resourceKey: "browser:" + tab };
+    });
+    const mixedReadOutput = await mixedReadFixture.execute();
+    expect(
+      mixedReadFixture.invokeToolNode.mock.calls.map(([chunk, mode]) => [chunk.map((call) => call.id), mode]),
+    ).toEqual([
+      [["read-1", "observe-a", "observe-b"], "parallel"],
+      [["screenshot-a", "read-2"], "parallel"],
+    ]);
+    expect(mixedReadOutput.messages.map((message) => [message.toolCallId, message.content])).toEqual(
+      mixedReadCalls.map((call) => [call.id, call.id]),
+    );
   });
 });

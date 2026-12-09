@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { userQuestionPromptSchema, type ConversationRunEvent } from "@agent/protocol";
-import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "../model/tool-arguments.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
+import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "@agent/core";
+import type { ModelToolDefinition } from "@agent/core";
 import { UserQuestionService } from "./user-question-service.js";
 
 const optionSchema = z.object({
