@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationToolItem } from "@agent/protocol";
 import type { ToolExecution } from "../tools/project-tool-registry.js";
-import type { CachedGraphToolResult, LangChainToolResultEnvelope } from "./runtime-tool-results.js";
+import type { CachedToolResult, ToolCallResult } from "./runtime-tool-results.js";
 import { RuntimeToolCallLedger } from "./runtime-tool-call-ledger.js";
 
 const call = { runId: "run-1", callId: "call-1" };
-const envelope: LangChainToolResultEnvelope = {
-  activeSkills: [], content: "done", isError: false, marker: "agent-tool-result-v1", successful: true,
+const envelope: ToolCallResult = {
+  content: "done", isError: false, successful: true,
 };
-const completed: CachedGraphToolResult = {
+const completed: CachedToolResult = {
   envelope, message: { attachments: [], content: "done", role: "tool", toolCallId: call.callId, toolCalls: [] },
 };
 const started: ConversationToolItem = {
@@ -26,7 +26,7 @@ function deferred<T>() {
 describe("Runtime Tool Call replay ledger", () => {
   it("shares an in-flight execution between simultaneous replays", async () => {
     const ledger = new RuntimeToolCallLedger();
-    const work = deferred<LangChainToolResultEnvelope>();
+    const work = deferred<ToolCallResult>();
     const execute = vi.fn(() => work.promise);
     const first = ledger.executeOnce(call, execute);
     const replay = ledger.executeOnce(call, execute);
@@ -63,7 +63,7 @@ describe("Runtime Tool Call replay ledger", () => {
   it("releases in-flight failures so a subsequent resume can execute", async () => {
     const ledger = new RuntimeToolCallLedger();
     const failure = new Error("execution failed");
-    const execute = vi.fn<() => Promise<LangChainToolResultEnvelope>>()
+    const execute = vi.fn<() => Promise<ToolCallResult>>()
       .mockRejectedValueOnce(failure).mockResolvedValue(envelope);
     await expect(ledger.executeOnce(call, execute)).rejects.toBe(failure);
     await expect(ledger.executeOnce(call, execute)).resolves.toBe(envelope);
@@ -132,8 +132,8 @@ describe("Runtime Tool Call replay ledger", () => {
 
   it("does not let an old settled promise clear a newer in-flight execution after disposal", async () => {
     const ledger = new RuntimeToolCallLedger();
-    const old = deferred<LangChainToolResultEnvelope>();
-    const current = deferred<LangChainToolResultEnvelope>();
+    const old = deferred<ToolCallResult>();
+    const current = deferred<ToolCallResult>();
     const first = ledger.executeOnce(call, () => old.promise);
     ledger.disposeRun(call.runId);
     const second = ledger.executeOnce(call, () => current.promise);

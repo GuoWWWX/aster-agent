@@ -1,4 +1,3 @@
-import { isGraphInterrupt } from "@langchain/langgraph";
 import type { ConversationToolExecutionMode } from "@agent/protocol";
 import {
   isAbortError,
@@ -9,7 +8,7 @@ import {
 } from "@agent/core";
 import { MAX_PARALLEL_COMMAND_TOOL_CALLS, MAX_PARALLEL_READ_TOOL_CALLS, type ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
 import type { RuntimeToolCallLedger } from "./runtime-tool-call-ledger.js";
-import { type LangChainToolResultEnvelope } from "./runtime-tool-results.js";
+import { type ToolCallResult } from "./runtime-tool-results.js";
 
 function chunkResourceAwareCalls(
   entries: readonly { call: ModelToolCall; resourceKey?: string | undefined; resultIndex: number }[],
@@ -35,7 +34,7 @@ function chunkResourceAwareCalls(
 export type RuntimeToolBatchOperations = {
   getPolicy(toolCall: ModelToolCall): ToolExecutionPolicy;
   prepare(toolCall: ModelToolCall, toolBatchId: string): Promise<void>;
-  invokeToolNode(toolCalls: readonly ModelToolCall[], executionMode: ConversationToolExecutionMode, toolBatchId: string): Promise<Map<string, LangChainToolResultEnvelope>>;
+  executeWindow(toolCalls: readonly ModelToolCall[], executionMode: ConversationToolExecutionMode, toolBatchId: string): Promise<Map<string, ToolCallResult>>;
 };
 
 type RuntimeToolBatchInput = {
@@ -46,7 +45,7 @@ type RuntimeToolBatchInput = {
   toolCalls: readonly ModelToolCall[];
 };
 
-/** Schedules one ToolNode batch; approval, execution and persistence stay behind the Runtime actions. */
+/** Schedules bounded groups. Runtime owns approval, execution and persistence. */
 export async function executeRuntimeToolBatch(
   input: RuntimeToolBatchInput,
 ): Promise<{ messages: ModelMessage[]; successful: boolean }> {
@@ -72,7 +71,7 @@ export async function executeRuntimeToolBatch(
     try {
       policies.set(index, input.operations.getPolicy(toolCall));
     } catch (error) {
-      if (input.signal.aborted || isAbortError(error) || isGraphInterrupt(error)) {
+      if (input.signal.aborted || isAbortError(error)) {
         throw error;
       }
       input.ledger.rememberPrepared(identity, {
@@ -114,10 +113,10 @@ export async function executeRuntimeToolBatch(
     }
     const policy = policies.get(index) ?? { kind: "serial" as const };
     if (policy.kind !== "parallel") {
-      const envelopes = await input.operations.invokeToolNode([toolCall], "serial", toolBatchId);
+      const envelopes = await input.operations.executeWindow([toolCall], "serial", toolBatchId);
       const result = envelopes.get(toolCall.id);
       if (result === undefined) {
-        throw new Error(`ToolNode did not return a result for ${toolCall.name}.`);
+        throw new Error(`tool window did not return a result for ${toolCall.name}.`);
       }
       const message: ModelMessage = {
         attachments: [],
@@ -155,10 +154,10 @@ export async function executeRuntimeToolBatch(
     const maxConcurrency = policy.group === "read"
       ? MAX_PARALLEL_READ_TOOL_CALLS
       : MAX_PARALLEL_COMMAND_TOOL_CALLS;
-    const envelopes = new Map<string, LangChainToolResultEnvelope>();
+    const envelopes = new Map<string, ToolCallResult>();
     for (const chunk of chunkResourceAwareCalls(entries, maxConcurrency)) {
       input.signal.throwIfAborted();
-      const chunkResults = await input.operations.invokeToolNode(
+      const chunkResults = await input.operations.executeWindow(
         chunk.map((entry) => entry.call),
         "parallel",
         toolBatchId,
@@ -168,7 +167,7 @@ export async function executeRuntimeToolBatch(
     for (const entry of entries) {
       const result = envelopes.get(entry.call.id);
       if (result === undefined) {
-        throw new Error(`ToolNode did not return a result for ${entry.call.name}.`);
+        throw new Error(`tool window did not return a result for ${entry.call.name}.`);
       }
       const message: ModelMessage = {
         attachments: [],

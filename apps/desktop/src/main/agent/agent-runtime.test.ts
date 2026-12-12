@@ -8667,7 +8667,7 @@ describe("AgentRuntime", () => {
     database.close();
   });
 
-  it("keeps a larger approval batch below the LangGraph recursion guard", async () => {
+  it("approves each call once in a larger batch without replaying earlier writes", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-runtime-many-approval-"));
     temporaryDirectories.push(root);
     const database = new AgentDatabase(":memory:");
