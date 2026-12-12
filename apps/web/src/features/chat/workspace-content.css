@@ -5039,7 +5039,7 @@ button.tool-file-change__path:hover {
 
 @keyframes conversation-switch-progress-sweep {
   from {
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(65%, 0, 0);
   }
 
   to {
@@ -5048,7 +5048,7 @@ button.tool-file-change__path:hover {
 }
 
 .conversation-workspace__deferred-loading {
-  animation: conversation-deferred-loading-in 140ms ease 150ms both;
+  animation: conversation-deferred-loading-in 90ms ease both;
 }
 
 .conversation-workspace__switch-progress {
@@ -5060,7 +5060,7 @@ button.tool-file-change__path:hover {
   overflow: hidden;
   pointer-events: none;
   background: color-mix(in srgb, var(--app-accent) 14%, transparent);
-  animation: conversation-deferred-loading-in 140ms ease 150ms both;
+  animation: conversation-deferred-loading-in 90ms ease both;
 }
 
 .conversation-workspace__switch-progress::after {

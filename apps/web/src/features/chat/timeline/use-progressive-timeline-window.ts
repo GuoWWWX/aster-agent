@@ -11,8 +11,8 @@ import {
 import type { TimelineDisplayItem } from "./conversation-timeline-projection.js";
 import { TIMELINE_LOCATE_MOUNT_LIMIT } from "./conversation-timeline-cache.js";
 
-export const INITIAL_VISIBLE_DISPLAY_ITEMS = 8;
-export const BACKGROUND_BUFFER_STEP = 6;
+export const INITIAL_VISIBLE_DISPLAY_ITEMS = 4;
+export const BACKGROUND_BUFFER_STEP = 2;
 export const BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS = 18;
 export const SCROLL_REVEAL_STEP = 16;
 
@@ -188,13 +188,10 @@ export function useProgressiveTimelineWindow({
       if (targetVisibleCount <= nextState.visibleCount) return;
       const runBufferStep = (): void => {
         const messages = messagesRef.current;
-        if (messages !== null && !shouldStickToBottomRef.current) {
-          pendingScrollCompensationRef.current = {
-            messages,
-            previousScrollHeight: messages.scrollHeight,
-            previousScrollTop: messages.scrollTop,
-          };
-        }
+        // Keep a short scroll margin. Do not mount older Markdown in the
+        // background once the viewport is covered or the user is reading.
+        if (!messages || !shouldStickToBottomRef.current || messages.clientHeight <= 0
+          || messages.scrollHeight >= messages.clientHeight * 1.25) return;
         startTransition(() => {
           setState((current) => {
             if (current.sessionId !== sessionId || current.expandedForSearch) return current;
@@ -216,14 +213,6 @@ export function useProgressiveTimelineWindow({
       && timelineHasMore
       && didBackgroundTopUpSessionRef.current !== sessionId
     ) {
-      const messages = messagesRef.current;
-      if (
-        messages === null
-        || messages.clientHeight <= 0
-        || messages.scrollHeight >= messages.clientHeight * 1.25
-      ) {
-        return;
-      }
       const runUnderfillTopUp = (): void => {
         if (didBackgroundTopUpSessionRef.current === sessionId) return;
         const currentMessages = messagesRef.current;

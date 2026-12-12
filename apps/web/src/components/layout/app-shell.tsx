@@ -539,7 +539,7 @@ export function AppShell({
         canToggleProjectNavigator
       />}
     >
-      <main className="workbench-main" aria-label="主要工作区">
+      <main className="workbench-main relative" aria-label="主要工作区">
         {mainContent}
       </main>
       {canShowFileWorkspace && !effectiveRightMaximized && (activeFilePanelOpen || isFilePanelResizing) ? <ResizableDivider

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION,
   isChatModel,
@@ -152,7 +152,7 @@ export function useConversationModelAndPermissions({
     }
   }, [session.modelSelection]);
 
-  const modelOptions: readonly ModelProfile[] =
+  const modelOptions = useMemo<readonly ModelProfile[]>(() =>
     modelStatus?.models.length
       ? modelStatus.models.filter(isChatModel)
       : isMockRuntime
@@ -169,8 +169,13 @@ export function useConversationModelAndPermissions({
           providerName: "浏览器预览",
           reasoningOptions: [],
         }]
-        : [];
-  const enabledAgentProfiles = agentProfiles.filter((agent) => agent.enabled);
+        : [],
+    [isMockRuntime, modelStatus],
+  );
+  const enabledAgentProfiles = useMemo(
+    () => agentProfiles.filter((agent) => agent.enabled),
+    [agentProfiles],
+  );
   const selectedAgent = groupChat === null && session.agentId !== null && effectiveAgentId === session.agentId
     ? agentProfiles.find((agent) => agent.id === effectiveAgentId)
       ?? enabledAgentProfiles.find((agent) => agent.id === effectiveAgentId)
@@ -192,8 +197,10 @@ export function useConversationModelAndPermissions({
     (model) => modelKey(model) === selectedModelKey,
   ) ?? defaultModel;
   const activeModelKey = activeModel === undefined ? "" : modelKey(activeModel);
-  const activeReasoningOptions = (activeModel?.reasoningOptions ?? [])
-    .filter(isReasoningOptionEnabled);
+  const activeReasoningOptions = useMemo(
+    () => (activeModel?.reasoningOptions ?? []).filter(isReasoningOptionEnabled),
+    [activeModel?.reasoningOptions],
+  );
   const selectedReasoningOption = activeReasoningOptions.find(
     (option) => modelReasoningOptionKey(option) === selectedReasoningOptionKey,
   );

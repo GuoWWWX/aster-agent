@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { memo, useState, type ReactElement } from "react";
 import { AgentPresenceCompanion } from "@/components/agent-presence/agent-presence-companion.js";
 import type { AgentPresenceState } from "@/components/agent-presence/agent-presence-model.js";
 import type { AgentClient } from "@agent/client";
@@ -12,7 +12,7 @@ import type { ProjectSession } from "../../projects/sessions/project-session-mod
 import type { ModelActivity } from "../timeline/conversation-run-progress.js";
 
 /** Standalone top-center floating 3D fluffy companion inside dedicated companion conversations. */
-export function ConversationTopCompanion({
+export const ConversationTopCompanion = memo(function ConversationTopCompanion({
   active,
   activeRunId,
   activeSubagentCount,
@@ -96,4 +96,4 @@ export function ConversationTopCompanion({
       ) : null}
     </div>
   );
-}
+});

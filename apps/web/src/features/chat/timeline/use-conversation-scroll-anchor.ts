@@ -230,7 +230,20 @@ export function useConversationScrollAnchor({
 
   useLayoutEffect(() => {
     const overlay = composerOverlayRef.current;
-    if (overlay === null) return;
+    if (!active || overlay === null) return;
+
+    // Border-box notifications include padding and arrive after layout. A
+    // hidden retained editor must not invalidate layout on every DOM mutation.
+    if (typeof ResizeObserver !== "undefined") {
+      let disposed = false;
+      const observer = new ResizeObserver(([entry]) => {
+        if (disposed || !entry) return;
+        const height = Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? measureOverlayHeight(overlay));
+        if (height > 0) setComposerOverlayHeight(current => current === height ? current : height);
+      });
+      observer.observe(overlay, { box: "border-box" });
+      return () => { disposed = true; observer.disconnect(); };
+    }
 
     let measureFrame: number | null = null;
     const updateHeight = (): void => {
@@ -248,41 +261,15 @@ export function useConversationScrollAnchor({
     };
     updateHeight();
 
-    const observedTargets = new WeakSet<Element>();
-    const observer = typeof ResizeObserver === "undefined"
-      ? null
-      : new ResizeObserver(() => {
-          updateHeight();
-        });
-    const observeTarget = (target: Element): void => {
-      if (observer === null || observedTargets.has(target)) return;
-      observedTargets.add(target);
-      observer.observe(target);
-    };
-    observeTarget(overlay);
-    for (const child of Array.from(overlay.children)) {
-      observeTarget(child);
-    }
-
     const mutationObserver = typeof MutationObserver === "undefined"
       ? null
-      : new MutationObserver((records) => {
-          for (const record of records) {
-            if (record.target === overlay) {
-              for (const node of Array.from(record.addedNodes)) {
-                if (node instanceof Element) observeTarget(node);
-              }
-            }
-          }
-          scheduleMeasure();
-        });
+      : new MutationObserver(scheduleMeasure);
     mutationObserver?.observe(overlay, { childList: true, subtree: true, characterData: true });
     overlay.addEventListener("animationend", scheduleMeasure);
     overlay.addEventListener("transitionend", scheduleMeasure);
     const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(scheduleMeasure);
     return () => {
       if (measureFrame !== null) window.cancelAnimationFrame(measureFrame);
-      observer?.disconnect();
       mutationObserver?.disconnect();
       overlay.removeEventListener("animationend", scheduleMeasure);
       overlay.removeEventListener("transitionend", scheduleMeasure);
@@ -309,11 +296,21 @@ export function useConversationScrollAnchor({
       shouldStickToBottomRef.current = isAtBottom;
       setIsScrolledAwayFromBottom(!isAtBottom);
     };
+    if (typeof ResizeObserver !== "undefined") {
+      let disposed = false;
+      const observer = new ResizeObserver(() => {
+        if (disposed || messages.clientHeight === 0) return;
+        observer.disconnect();
+        restoreScrollPosition();
+        disposed = true;
+      });
+      observer.observe(messages);
+      return () => { disposed = true; observer.disconnect(); };
+    }
     if (messages.clientHeight > 0) {
       restoreScrollPosition();
-      return undefined;
+      return;
     }
-    // Defer geometry reads only until layout assigns a non-zero viewport height.
     const animationFrame = window.requestAnimationFrame(restoreScrollPosition);
     return () => window.cancelAnimationFrame(animationFrame);
   }, [active, isLoadingTimeline, messagesRef, shouldStickToBottomRef, snapScrollToBottom, syncScrollMetrics]);
@@ -441,7 +438,8 @@ export function useConversationScrollAnchor({
             if (node instanceof Element) observeLayoutElement(node);
           }
         }
-        stickIfFollowing();
+        // New children are observed above. Let ResizeObserver align them
+        // after layout instead of forcing layout from this mutation microtask.
       });
     }
     observeLayoutElement(messages);

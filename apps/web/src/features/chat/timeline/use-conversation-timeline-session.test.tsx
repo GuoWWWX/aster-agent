@@ -190,6 +190,46 @@ describe("useConversationTimelineSession", () => {
     expect(latestHandle.subagentApprovals[0]?.childConversationId).toBe("sub-1");
   });
 
+  it("keeps tool output off the workspace render path and releases it when the run changes", async () => {
+    const client = new MockAgentClient();
+    let listener!: (event: ConversationRunEvent) => void;
+    const unsubscribe = vi.fn();
+    vi.spyOn(client, "onConversationRunEvent").mockImplementation(callback => {
+      listener = callback;
+      return unsubscribe;
+    });
+    const ready = vi.fn<(handle: SessionHookHandle) => void>();
+    const render = async (activeRunId: string | null) => {
+      await act(async () => {
+        root?.render(<SessionHarness agentClient={client} relatedSessions={[]}
+          session={makeSession({ id: "main-1", activeRunId })} onReady={ready} />);
+        await flushMicrotasks();
+      });
+    };
+    await render("run-1");
+    const outputs = ready.mock.calls.at(-1)![0].liveToolOutputs;
+    const chunk = "output line\n".repeat(30);
+    const append = (stream: "stdout" | "stderr", delta: string, reset = false) => {
+      act(() => listener({
+        type: "tool.output_delta", conversationId: "main-1", runId: "run-1", toolId: "command",
+        commandId: "command", delta, stream, reset, done: false, status: "running",
+        timedOut: false, truncated: false, exitCode: null,
+      }));
+    };
+    ready.mockClear();
+    for (let index = 0; index < 80; index++) append("stdout", chunk);
+    append("stderr", "warning");
+    expect(ready).not.toHaveBeenCalled();
+    expect(outputs.getState().command).toMatchObject({ stdout: chunk.repeat(80), stderr: "warning" });
+    append("stdout", "replayed", true);
+    expect(outputs.getState().command).toMatchObject({ stdout: "replayed", stderr: "warning" });
+    await render(null);
+    expect(outputs.getState()).toEqual({});
+    act(() => root?.unmount());
+    root = null;
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it("keeps a stable empty subagentSessions reference across unrelated renders", async () => {
     const client = new MockAgentClient();
     vi.spyOn(client, "getConversationTaskList").mockResolvedValue(null);

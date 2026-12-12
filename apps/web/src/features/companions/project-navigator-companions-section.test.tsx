@@ -102,6 +102,26 @@ describe("ProjectNavigatorCompanionsSection", () => {
     const createdSession = onUpsertSession.mock.calls[0]?.[0];
     expect(createdSession?.coordinationMode).toBe("parallel_queue");
 
+    const ensure = vi.spyOn(client, "ensureCompanionConversation");
+    const snapshotRead = vi.spyOn(client, "getCompanionState");
+    const bound: ProjectSession = { ...createdSession!, agentId: "global-companion", pinOrder: null };
+    const renderBound = (session: ProjectSession) => act(() => {
+      root?.render(<TooltipProvider>
+        <ProjectNavigatorCompanionsSection activeSessionId={null} agentClient={client} normalizedQuery=""
+          sessionsById={new Map([[session.id, session]])} onSelectSession={onSelectSession}
+          onUpsertSession={onUpsertSession} />
+      </TooltipProvider>);
+    });
+    renderBound(bound);
+    act(() => defaultBtn.click());
+    expect(onSelectSession).toHaveBeenCalledTimes(2);
+    expect(onSelectSession).toHaveBeenLastCalledWith(bound.id);
+    expect(ensure).not.toHaveBeenCalled();
+    expect(snapshotRead).not.toHaveBeenCalled();
+    renderBound({ ...bound, isArchived: true });
+    await act(async () => { defaultBtn.click(); await Promise.resolve(); });
+    expect(ensure).toHaveBeenCalledOnce();
+
     await act(async () => {
       await useCompanionsStore.getState().triggerWatcher(client, {
         payload: "请帮我检查最新邮箱通知",

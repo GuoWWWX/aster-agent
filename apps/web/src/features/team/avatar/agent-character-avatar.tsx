@@ -8,7 +8,7 @@ import {
   TOOLBAR_FRAMES,
   type FluffyPresetVisual,
 } from "./agent-character-presets.js";
-import { getBakedPlushAvatarUrl } from "./plush-fur-baker.js";
+import { usePlushAvatar } from "./use-plush-avatar.js";
 
 export { AGENT_AVATAR_PRESET_OPTIONS };
 
@@ -146,7 +146,7 @@ export function AgentCharacterAvatar({
 }): ReactElement {
   const uid = useId().replace(/:/gu, "");
   const visual = FLUFFY_PRESET_VISUALS[preset];
-  const bakedUrl = getBakedPlushAvatarUrl(preset, visual, toolbar);
+  const bakedUrl = usePlushAvatar(preset, toolbar);
 
   return (
     <svg

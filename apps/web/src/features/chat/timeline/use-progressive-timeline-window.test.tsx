@@ -118,6 +118,8 @@ describe("useProgressiveTimelineWindow", () => {
     act(() => {
       root?.render(
         <Harness
+          clientHeight={800}
+          scrollHeight={600}
           displayTimeline={items}
           loadOlderTimeline={loadOlderTimeline}
           onSnapshot={(snapshot) => { latest = snapshot; }}
@@ -157,6 +159,30 @@ describe("useProgressiveTimelineWindow", () => {
       await latest.loadOlderOrRevealBuffered();
     });
     expect(loadOlderTimeline).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops mounting history when the viewport is full and cancels queued work on hide", () => {
+    const idle: IdleRequestCallback[] = [];
+    const cancel = vi.fn();
+    vi.stubGlobal("requestIdleCallback", (fn: IdleRequestCallback) => idle.push(fn));
+    vi.stubGlobal("cancelIdleCallback", cancel);
+    const items = makeMessages(24);
+    const loadOlder = vi.fn(() => Promise.resolve());
+    let windowState!: ReturnType<typeof useProgressiveTimelineWindow>;
+    root = createRoot(document.createElement("div"));
+    const render = (active: boolean, sessionId: string) => act(() => {
+      root?.render(<Harness active={active} clientHeight={700} scrollHeight={1500}
+        sessionId={sessionId} displayTimeline={items} loadOlderTimeline={loadOlder}
+        onSnapshot={next => { windowState = next; }} />);
+    });
+    render(true, "full");
+    act(() => idle[0]!({ didTimeout: false, timeRemaining: () => 50 }));
+    expect(windowState.visibleDisplayTimeline).toHaveLength(INITIAL_VISIBLE_DISPLAY_ITEMS);
+    expect(idle).toHaveLength(1);
+    render(true, "next");
+    render(false, "next");
+    expect(cancel).toHaveBeenCalledWith(2);
+    expect(loadOlder).not.toHaveBeenCalled();
   });
 
   it("performs at most one gentle top-up when viewport is visibly underfilled, and skips when clientHeight is zero", async () => {

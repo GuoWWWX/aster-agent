@@ -23,6 +23,41 @@ afterEach(() => {
 });
 
 describe("useProjectSessions", () => {
+  it("guards rapid new-chat clicks before paint and releases the guard after failure", async () => {
+    const created = createConversation();
+    const create = vi.fn<() => Promise<ConversationSummary>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(created);
+    const fork = vi.fn();
+    const client = {
+      createConversation: create,
+      forkConversation: fork,
+      listConversationHierarchy: () => Promise.resolve([]),
+      onConversationRunEvent: () => () => {},
+    } as unknown as AgentClient;
+    let controller!: ReturnType<typeof useProjectSessions>;
+    function Harness(): null { controller = useProjectSessions(client, null); return null; }
+    root = createRoot(document.createElement("div"));
+    await act(async () => {
+      root?.render(<Harness />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.all([
+        controller.createTemporarySession(), controller.createTemporarySession(),
+        controller.createSideSession("parent"),
+      ]);
+    });
+    expect(create).toHaveBeenCalledOnce();
+    expect(fork).not.toHaveBeenCalled();
+    expect(controller.operationError).toBe("无法创建会话");
+    expect(controller.isCreatingSession).toBe(false);
+    await act(async () => { await controller.createTemporarySession(); });
+    expect(controller.activeSessionId).toBe(created.id);
+    expect(controller.operationError).toBeNull();
+    expect(controller.isCreatingSession).toBe(false);
+  });
+
   it("keeps the group's actual coordinator out of ordinary navigator roots across loads, live events and callbacks", async () => {
     const ordinary = createConversation();
     const coordinator = { ...createConversation(crypto.randomUUID()), coordinationTeamInstanceId: crypto.randomUUID() };

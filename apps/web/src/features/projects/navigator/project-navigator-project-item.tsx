@@ -5,7 +5,7 @@ import {
   MoreHorizontal,
   SquarePen,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useState, type CSSProperties, type MouseEvent, type ReactElement } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from "react";
 import type { ProjectSummary, TeamInstanceScope } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import { projectAccent } from "../../../components/layout/project-accent.js";
@@ -209,7 +209,74 @@ export const ProjectNavigatorProjectItem = memo(function ProjectNavigatorProject
     sortOption,
   ]);
   const customAccentColor = useProjectAccentStore((state) => state.overrides[project.id]);
-  const folderAccent = projectAccent(project, allProjects, customAccentColor);
+  const located = locateRequest?.kind === "project" && locateRequest.id === project.id;
+  const handlers = useRef({ onToggleProjectExpansion, onOpenContextMenu, onOpenProjectActionsMenu, onCreateProjectSession });
+  useLayoutEffect(() => {
+    handlers.current = { onToggleProjectExpansion, onOpenContextMenu, onOpenProjectActionsMenu, onCreateProjectSession };
+  });
+  const projectHeader = useMemo(() => {
+    const folderAccent = projectAccent(project, allProjects, customAccentColor);
+    return <>
+      <TooltipAnchor content={isExpanded ? "收起会话" : "展开会话"} delay={260}>
+        <button
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? `收起 ${project.name}` : `展开 ${project.name}`}
+          className="project-navigator__project-toggle"
+          type="button"
+          onClick={() => handlers.current.onToggleProjectExpansion(project.id)}
+        >
+          <ChevronRight aria-hidden="true" size={14} />
+        </button>
+      </TooltipAnchor>
+      <TooltipAnchor content={project.rootPath} delay={320} interactive side="bottom">
+        <button
+          className="project-navigator__project-button"
+          data-located={located}
+          data-navigator-key={`project:${project.id}`}
+          type="button"
+          onClick={() => handlers.current.onToggleProjectExpansion(project.id)}
+          onContextMenu={(event) =>
+            handlers.current.onOpenContextMenu(event, { kind: "project", project })
+          }
+        >
+          <span
+            className="project-navigator__folder-icon"
+            aria-hidden="true"
+            style={{
+              "--project-folder-accent-start": folderAccent?.[0],
+              "--project-folder-accent-end": folderAccent?.[1],
+            } as CSSProperties}
+          >
+            <FolderIcon name={project.name} open={isExpanded} size={16} />
+            {folderAccent === null ? null : (
+              <span className="project-navigator__folder-badge">
+                <ProjectAccentMark end={folderAccent[1]} size={8} start={folderAccent[0]} />
+              </span>
+            )}
+          </span>
+          <span>{project.name}</span>
+        </button>
+      </TooltipAnchor>
+      <div className="project-navigator__project-actions">
+        <TooltipAnchor content="新建对话" delay={260} disabled={isCreatingSession}>
+          <button
+            aria-label={`在 ${project.name} 中新建对话`}
+            disabled={isCreatingSession}
+            type="button"
+            onClick={() => handlers.current.onCreateProjectSession(project.id)}
+          >
+            <SquarePen aria-hidden="true" size={15} />
+          </button>
+        </TooltipAnchor>
+        <IconButton
+          label={`更多 ${project.name}`}
+          onClick={(event) => handlers.current.onOpenProjectActionsMenu(event, project)}
+        >
+          <MoreHorizontal aria-hidden="true" size={15} />
+        </IconButton>
+      </div>
+    </>;
+  }, [allProjects, customAccentColor, isCreatingSession, isExpanded, located, project]);
 
   return (
     <li className="project-navigator__project" data-pinned={project.isPinned === true}>
@@ -217,66 +284,7 @@ export const ProjectNavigatorProjectItem = memo(function ProjectNavigatorProject
         className="project-navigator__project-row"
         {...dnd.getProjectRowDragProps(project, projectGroupIds)}
       >
-        <TooltipAnchor content={isExpanded ? "收起会话" : "展开会话"} delay={260}>
-          <button
-            aria-expanded={isExpanded}
-            aria-label={isExpanded ? `收起 ${project.name}` : `展开 ${project.name}`}
-            className="project-navigator__project-toggle"
-            type="button"
-            onClick={() => onToggleProjectExpansion(project.id)}
-          >
-            <ChevronRight aria-hidden="true" size={14} />
-          </button>
-        </TooltipAnchor>
-        <TooltipAnchor content={project.rootPath} delay={320} interactive side="bottom">
-          <button
-            className="project-navigator__project-button"
-            data-located={
-              locateRequest?.kind === "project" && locateRequest.id === project.id
-            }
-            data-navigator-key={`project:${project.id}`}
-            type="button"
-            onClick={() => onToggleProjectExpansion(project.id)}
-            onContextMenu={(event) =>
-              onOpenContextMenu(event, { kind: "project", project })
-            }
-          >
-            <span
-              className="project-navigator__folder-icon"
-              aria-hidden="true"
-              style={{
-                "--project-folder-accent-start": folderAccent?.[0],
-                "--project-folder-accent-end": folderAccent?.[1],
-              } as CSSProperties}
-            >
-              <FolderIcon name={project.name} open={isExpanded} size={16} />
-              {folderAccent === null ? null : (
-                <span className="project-navigator__folder-badge">
-                  <ProjectAccentMark end={folderAccent[1]} size={8} start={folderAccent[0]} />
-                </span>
-              )}
-            </span>
-            <span>{project.name}</span>
-          </button>
-        </TooltipAnchor>
-        <div className="project-navigator__project-actions">
-          <TooltipAnchor content="新建对话" delay={260} disabled={isCreatingSession}>
-            <button
-              aria-label={`在 ${project.name} 中新建对话`}
-              disabled={isCreatingSession}
-              type="button"
-              onClick={() => onCreateProjectSession(project.id)}
-            >
-              <SquarePen aria-hidden="true" size={15} />
-            </button>
-          </TooltipAnchor>
-          <IconButton
-            label={`更多 ${project.name}`}
-            onClick={(event) => onOpenProjectActionsMenu(event, project)}
-          >
-            <MoreHorizontal aria-hidden="true" size={15} />
-          </IconButton>
-        </div>
+        {projectHeader}
       </div>
 
       <CollapsibleSection open={isExpanded}>

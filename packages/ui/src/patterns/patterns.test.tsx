@@ -99,7 +99,13 @@ describe("patterns", () => {
   });
 
   it("renders and updates SlidingActiveIndicator inside LazyMotion strict mode", () => {
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(120);
+    const deliveries: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(notify: () => void) { deliveries.push(notify); }
+      observe(): void {}
+      disconnect(): void {}
+    });
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(120);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(32);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.dataset.navId === "b") {
@@ -161,9 +167,15 @@ describe("patterns", () => {
     const container = indicator?.parentElement;
     expect(container?.getAttribute("data-sliding-indicator")).toBe("active");
 
+    width.mockClear();
+    const previous = deliveries.at(-1)!;
     act(() => {
       mount.querySelector<HTMLButtonElement>('button[data-nav-id="b"]')?.click();
     });
+    act(previous);
+    expect(width).not.toHaveBeenCalled();
+    act(deliveries.at(-1)!);
+    expect(width).toHaveBeenCalled();
     expect(mount.querySelector('[data-slot="sliding-active-indicator"]')).not.toBeNull();
     expect(container?.getAttribute("data-sliding-indicator")).toBe("active");
 

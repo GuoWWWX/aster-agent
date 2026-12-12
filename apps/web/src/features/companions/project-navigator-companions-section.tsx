@@ -53,6 +53,13 @@ export function ProjectNavigatorCompanionsSection({
   async function handleActivateCompanion(companion: CompanionProfile): Promise<void> {
     if (agentClient === undefined) return;
     try {
+      // A bound, live conversation is already in the navigator. Opening it is
+      // ordinary selection. Only the create/rebind path needs a full snapshot.
+      const session = companion.conversationId === null ? undefined : sessionsById.get(companion.conversationId);
+      if (session && !session.isArchived && session.agentId === companion.id) {
+        onSelectSession(session.id);
+        return;
+      }
       const conversation = await openCompanion(agentClient, companion.id);
       useWorkbenchUiStore.getState().closeTeamChat();
       useWorkbenchUiStore.getState().setActiveActivity("conversations");

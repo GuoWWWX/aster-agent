@@ -113,7 +113,7 @@ export function SessionTreeItem({
           {...(onCreateTeam === undefined ? {} : { onCreateTeam })}
         />
       </div>
-      <CollapsibleSection open={subagentsExpanded && hasExpandableContent}>
+      {hasExpandableContent ? <CollapsibleSection open={subagentsExpanded}>
         <div
           className="project-navigator__subagents"
           role="group"
@@ -228,7 +228,7 @@ export function SessionTreeItem({
               />
             ))}
         </div>
-      </CollapsibleSection>
+      </CollapsibleSection> : null}
     </div>
   );
 }

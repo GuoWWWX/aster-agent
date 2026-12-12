@@ -1,6 +1,8 @@
+import { shallow } from "zustand/vanilla/shallow";
+import { useChatCallback } from "./session/use-chat-callback.js";
 import { Button, LoadingState, showMessage } from "@agent/ui";
 import { PanelsTopLeft, Puzzle } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useRef, useState, type ReactElement, type RefObject } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { TextSelectionOverlay } from "../../components/selection/selection-action-popover.js";
 import {
   AgentClientError,
@@ -364,7 +366,7 @@ export function WorkspaceContent({
                 canAddProjects={canAddProjects}
                 isAddingProject={isAddingProject}
                 locateTimelineItem={locateTimelineItem?.conversationId === session.id
-                  ? { id: locateTimelineItem.id, requestId: locateTimelineItem.requestId }
+                  ? locateTimelineItem
                   : null}
                 onLocateProject={onLocateProject}
                 onLocateSession={onLocateSession}
@@ -411,24 +413,24 @@ type ConversationWorkspaceProps = {
   compact?: boolean;
   isAddingProject?: boolean;
   locateTimelineItem?: { id: string; requestId: number } | null;
-  onAddProject?: () => Promise<ProjectSummary | null>;
-  onLocateProject?: (projectId: string) => void;
-  onLocateSession?: (sessionId: string) => void;
-  onLocateConversationItem?: (conversationId: string, itemId: string) => void;
+  onAddProject?: (() => Promise<ProjectSummary | null>) | undefined;
+  onLocateProject?: ((projectId: string) => void) | undefined;
+  onLocateSession?: ((sessionId: string) => void) | undefined;
+  onLocateConversationItem?: ((conversationId: string, itemId: string) => void) | undefined;
   onOpenProjectFile?: ((path: string, reveal?: WorkspaceFileRevealTarget) => void) | undefined;
   onOpenGitReview?: ((path?: string) => void) | undefined;
-  onOpenTeamConversation?: (
+  onOpenTeamConversation?: ((
     conversation: ProjectSession,
     sourceConversationId?: string,
     timelineItemId?: string,
-  ) => void;
-  onNavigateToTeamConversation?: (conversationId: string) => void;
-  onForkConversation?: (conversationId: string, throughMessageId: string) => Promise<void>;
-  onProjectSelected?: (projectId: string) => void;
-  onRefreshSessions?: () => Promise<void>;
-  onSessionSelected?: (sessionId: string) => void;
-  onSessionUpdated?: (conversation: ConversationSummary) => void;
-  onViewed?: () => void;
+  ) => void) | undefined;
+  onNavigateToTeamConversation?: ((conversationId: string) => void) | undefined;
+  onForkConversation?: ((conversationId: string, throughMessageId: string) => Promise<void>) | undefined;
+  onProjectSelected?: ((projectId: string) => void) | undefined;
+  onRefreshSessions?: (() => Promise<void>) | undefined;
+  onSessionSelected?: ((sessionId: string) => void) | undefined;
+  onSessionUpdated?: ((conversation: ConversationSummary) => void) | undefined;
+  onViewed?: (() => void) | undefined;
   project: ProjectSummary | null;
   projects?: readonly ProjectSummary[];
   receiveExternalQuotes?: boolean;
@@ -456,10 +458,32 @@ function areConversationWorkspacePropsEqual(
       && previous.groupChat === next.groupChat
     );
   }
-  return false;
+  return shallow(previous, next);
 }
 
-export const ConversationWorkspace = memo(function ConversationWorkspace({
+export function ConversationWorkspace(props: ConversationWorkspaceProps): ReactElement {
+  return (
+    <ConversationWorkspaceView
+      {...props}
+      onAddProject={useChatCallback(props.onAddProject)}
+      onLocateProject={useChatCallback(props.onLocateProject)}
+      onLocateSession={useChatCallback(props.onLocateSession)}
+      onLocateConversationItem={useChatCallback(props.onLocateConversationItem)}
+      onOpenProjectFile={useChatCallback(props.onOpenProjectFile)}
+      onOpenGitReview={useChatCallback(props.onOpenGitReview)}
+      onOpenTeamConversation={useChatCallback(props.onOpenTeamConversation)}
+      onNavigateToTeamConversation={useChatCallback(props.onNavigateToTeamConversation)}
+      onForkConversation={useChatCallback(props.onForkConversation)}
+      onProjectSelected={useChatCallback(props.onProjectSelected)}
+      onRefreshSessions={useChatCallback(props.onRefreshSessions)}
+      onSessionSelected={useChatCallback(props.onSessionSelected)}
+      onSessionUpdated={useChatCallback(props.onSessionUpdated)}
+      onViewed={useChatCallback(props.onViewed)}
+    />
+  );
+}
+
+const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
   active = true,
   agentClient,
   canAddProjects = false,
@@ -485,7 +509,7 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
   receiveExternalQuotes,
   relatedSessions = EMPTY_PROJECT_SESSIONS,
   session,
-  teamInstances = [],
+  teamInstances = EMPTY_TEAM_INSTANCES,
   teamManaged = false,
   groupChat = null,
 }: ConversationWorkspaceProps): ReactElement {
@@ -529,6 +553,95 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
   const hasFloatingTopCompanion = !compact && (groupChat !== null || isCompanionChat);
   const resolvedWorkspaceProjectId = project?.id ?? session.projectId ?? (session.workspaceRootPath ? session.id : null);
 
+  const header = useMemo(() => groupChat !== null ? null : (
+    <header className="conversation-workspace__header">
+      <ConversationPath
+        session={session}
+        sessions={relatedSessions}
+        project={project}
+        agents={state.modelState.agentProfiles}
+        teams={state.modelState.teams}
+        instances={teamInstances}
+        headingId={state.headingId}
+        onLocateProject={onLocateProject}
+        onLocateSession={onLocateSession}
+      />
+      <div className="conversation-workspace__header-actions">
+        <ConversationWidgetSlotRenderer
+          slot="conversation-header"
+          context={{
+            active,
+            contextWindowTokens: state.modelState.activeModel?.contextWindow ?? 0,
+            conversationId: session.id,
+            isGroupChat: false,
+            modelName: state.modelState.activeModel?.displayName ?? null,
+            providerUsage:
+              state.usage.lastProviderUsage?.conversationId === state.usage.usageConversationId
+                ? state.usage.lastProviderUsage.usage
+                : null,
+            showContextUsage: state.modelState.showContextUsage,
+            usage: state.usage.contextUsage,
+          }}
+          renderWrapper={(nodes) => (
+            <>
+              {nodes}
+              <span aria-hidden="true" className="conversation-header-divider" />
+            </>
+          )}
+        />
+        <TaskListLauncher agentClient={agentClient} scope={{ conversationId: session.id }} workspaceId={session.id} active={active} />
+        {compact ? null : (
+          <ConversationHeaderControls
+            active={active}
+            agentClient={agentClient}
+            conversationId={session.id}
+            project={project}
+            subagents={state.timelineSession.subagentSessions}
+            onDeleteSubagent={async (subagent) => {
+              try {
+                await agentClient.deleteConversation({ conversationId: subagent.id });
+                await onRefreshSessions?.();
+              } catch (error) {
+                const errorCode = error instanceof AgentClientError
+                  ? error.code
+                  : parseSerializedAgentError(error)?.code;
+                if (errorCode !== "ARTIFACT_NOT_FOUND") {
+                  throw error;
+                }
+                await onRefreshSessions?.();
+              }
+            }}
+            {...(onOpenGitReview === undefined ? {} : { onOpenGitReview })}
+            onOpenSubagent={(subagent) => onOpenTeamConversation?.(subagent, session.id)}
+          />
+        )}
+      </div>
+    </header>
+  ), [
+    active,
+    agentClient,
+    compact,
+    groupChat,
+    onLocateProject,
+    onLocateSession,
+    onOpenGitReview,
+    onOpenTeamConversation,
+    onRefreshSessions,
+    project,
+    relatedSessions,
+    session,
+    state.headingId,
+    state.modelState.activeModel,
+    state.modelState.agentProfiles,
+    state.modelState.showContextUsage,
+    state.modelState.teams,
+    state.timelineSession.subagentSessions,
+    state.usage.contextUsage,
+    state.usage.lastProviderUsage,
+    state.usage.usageConversationId,
+    teamInstances,
+  ]);
+
   return (
     <ChatReferenceScope
       scopeKey={state.richReferenceWorkspaceId}
@@ -556,71 +669,7 @@ export const ConversationWorkspace = memo(function ConversationWorkspace({
                 onPointerDownCapture={state.scrollAnchor.markVisibleResult}
                 onWheelCapture={state.scrollAnchor.markVisibleResult}
               >
-                {groupChat !== null ? null : (
-                  <header className="conversation-workspace__header">
-                    <ConversationPath
-                      session={session}
-                      sessions={relatedSessions}
-                      project={project}
-                      agents={state.modelState.agentProfiles}
-                      teams={state.modelState.teams}
-                      instances={teamInstances}
-                      headingId={state.headingId}
-                      onLocateProject={onLocateProject}
-                      onLocateSession={onLocateSession}
-                    />
-                    <div className="conversation-workspace__header-actions">
-                      <ConversationWidgetSlotRenderer
-                        slot="conversation-header"
-                        context={{
-                          active,
-                          contextWindowTokens: state.modelState.activeModel?.contextWindow ?? 0,
-                          conversationId: session.id,
-                          isGroupChat: false,
-                          modelName: state.modelState.activeModel?.displayName ?? null,
-                          providerUsage:
-                            state.usage.lastProviderUsage?.conversationId === state.usage.usageConversationId
-                              ? state.usage.lastProviderUsage.usage
-                              : null,
-                          showContextUsage: state.modelState.showContextUsage,
-                          usage: state.usage.contextUsage,
-                        }}
-                        renderWrapper={(nodes) => (
-                          <>
-                            {nodes}
-                            <span aria-hidden="true" className="conversation-header-divider" />
-                          </>
-                        )}
-                      />
-                      <TaskListLauncher agentClient={agentClient} scope={{ conversationId: session.id }} workspaceId={session.id} active={active} />
-                      {compact ? null : (
-                        <ConversationHeaderControls
-                          active={active}
-                          agentClient={agentClient}
-                          conversationId={session.id}
-                          project={project}
-                          subagents={state.timelineSession.subagentSessions}
-                          onDeleteSubagent={async (subagent) => {
-                            try {
-                              await agentClient.deleteConversation({ conversationId: subagent.id });
-                              await onRefreshSessions?.();
-                            } catch (error) {
-                              const errorCode = error instanceof AgentClientError
-                                ? error.code
-                                : parseSerializedAgentError(error)?.code;
-                              if (errorCode !== "ARTIFACT_NOT_FOUND") {
-                                throw error;
-                              }
-                              await onRefreshSessions?.();
-                            }
-                          }}
-                          {...(onOpenGitReview === undefined ? {} : { onOpenGitReview })}
-                          onOpenSubagent={(subagent) => onOpenTeamConversation?.(subagent, session.id)}
-                        />
-                      )}
-                    </div>
-                  </header>
-                )}
+                {header}
 
                 <div className="conversation-workspace__surface" ref={surfaceRef}>
                   <ConversationFileHoverPreview

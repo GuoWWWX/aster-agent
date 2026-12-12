@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject, type SetStateAction } from "react";
+import { createStore } from "zustand/vanilla";
 import type {
   ConversationPendingMessage,
   ConversationTaskList,
@@ -17,6 +18,8 @@ import {
 } from "./conversation-run-progress.js";
 import { upsertTimelineItem } from "./conversation-timeline-projection.js";
 import { completeStreamingAssistantMessages } from "./conversation-timeline-state.js";
+
+type LiveToolOutputs = Record<string, LiveToolOutput>;
 
 const EMPTY_SUBAGENT_SESSIONS: ProjectSession[] = [];
 
@@ -60,7 +63,12 @@ export function useConversationTimelineSession({
     session.activeSubagentCount ?? 0,
   );
   const [isCancelling, setIsCancelling] = useState(false);
-  const [liveToolOutputs, setLiveToolOutputs] = useState<Record<string, LiveToolOutput>>({});
+  // Keep terminal chunks local to the timeline. A replace (not merge) also
+  // drops completed command buffers when the run handler removes their keys.
+  const [liveToolOutputs] = useState(() => createStore<LiveToolOutputs>(() => ({})));
+  const setLiveToolOutputs = useCallback((next: SetStateAction<LiveToolOutputs>) => {
+    liveToolOutputs.setState(next, true);
+  }, [liveToolOutputs]);
   const [modelActivity, setModelActivity] = useState<ModelActivity | null>(null);
   const [runProgresses, setRunProgresses] = useState<RunProgress[]>(() =>
     createRestoredRunProgresses(session.activeRunId),
@@ -158,7 +166,7 @@ export function useConversationTimelineSession({
         agentClient.listConversationPendingMessages({ conversationId: session.id }),
         agentClient.getConversationPendingQueuePaused({ conversationId: session.id }),
       ]);
-      setPendingMessages(messages);
+      setPendingMessages(current => messages.length === 0 && current.length === 0 ? current : messages);
       setPendingQueuePaused(paused);
     } catch {
       setPendingMessages([]);
@@ -211,6 +219,7 @@ export function useConversationTimelineSession({
     loadTimeline,
     session.activeRunId,
     session.activeSubagentCount,
+    setLiveToolOutputs,
     setTimeline,
     timelineRef,
   ]);
@@ -224,6 +233,9 @@ export function useConversationTimelineSession({
   }, [active, loadPendingMessages]);
 
   const sessionRunSyncKey = `${session.id}:${session.activeRunId ?? ""}:${session.activeSubagentCount ?? 0}`;
+  useLayoutEffect(() => {
+    if (Object.keys(liveToolOutputs.getState()).length > 0) setLiveToolOutputs({});
+  }, [liveToolOutputs, sessionRunSyncKey, setLiveToolOutputs]);
   const [prevSessionRunSyncKey, setPrevSessionRunSyncKey] = useState(sessionRunSyncKey);
   if (prevSessionRunSyncKey !== sessionRunSyncKey) {
     setPrevSessionRunSyncKey(sessionRunSyncKey);
@@ -232,7 +244,6 @@ export function useConversationTimelineSession({
     setIsCancelling(false);
     setModelActivity((current) => current?.runId === session.activeRunId ? current : null);
     setRunProgresses(createRestoredRunProgresses(session.activeRunId));
-    setLiveToolOutputs({});
   }
 
   const syncedRunProgresses = useMemo(() => {
@@ -454,6 +465,7 @@ export function useConversationTimelineSession({
     loadTimeline,
     session.coordinationTeamInstanceId,
     session.id,
+    setLiveToolOutputs,
     setTimeline,
     timelineAfterSequenceRef,
     timelineRef,

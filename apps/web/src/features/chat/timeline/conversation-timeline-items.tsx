@@ -1,3 +1,4 @@
+import { shallow } from "zustand/vanilla/shallow";
 import { memo, type ReactElement, type ReactNode } from "react";
 import { Bot, GitFork, MessageCircleQuestion } from "lucide-react";
 import type {
@@ -146,12 +147,30 @@ function areToolStatesEqualForIds(
   return true;
 }
 
+// A page refresh or activity projection can recreate an unchanged row. Compare
+// only its flat fields and list entries, never serialize the message or tool body.
+function sameDisplayItem(a: TimelineDisplayItem, b: TimelineDisplayItem): boolean {
+  if (a === b) return true;
+  if (a.kind === "message" && b.kind === "message") {
+    const { attachments: left, ...previous } = a;
+    const { attachments: right, ...next } = b;
+    return shallow(previous, next) && shallow(left, right);
+  }
+  if (a.kind === "run_activity" && b.kind === "run_activity") {
+    return a.id === b.id && a.runId === b.runId && a.streaming === b.streaming
+      && a.durationMs === b.durationMs && shallow(a.runIds, b.runIds)
+      && a.items.length === b.items.length
+      && a.items.every((entry, index) => shallow(entry, b.items[index]));
+  }
+  return false;
+}
+
 function areTimelineItemPropsEqual(
   previous: TimelineItemProps,
   next: TimelineItemProps,
 ): boolean {
   if (
-    previous.item !== next.item
+    !sameDisplayItem(previous.item, next.item)
     || previous.agentClient !== next.agentClient
     || previous.encloseAssistantMessages !== next.encloseAssistantMessages
     || previous.teamManaged !== next.teamManaged

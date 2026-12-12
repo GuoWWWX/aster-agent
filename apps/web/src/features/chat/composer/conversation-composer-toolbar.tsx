@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { useMemo, type ReactElement } from "react";
 import {
   ArrowUp,
   Folder,
@@ -252,7 +252,10 @@ export function ConversationComposerToolbar({
     usage,
   } = state;
 
-  return (
+  const { handleClearWorkspace, handleSelectWorkspace } = actions;
+  const { setSelectedAgentId } = modelState;
+  // The workspace state changes for each stream event. Only rebuild the controls for their own inputs.
+  return useMemo(() => (
     <div className="conversation-workspace__composer-footer">
       <div className="conversation-workspace__composer-options">
         {!isCompanionChat && project === null && !modelState.isMockRuntime && onSessionUpdated !== undefined ? (
@@ -265,7 +268,7 @@ export function ConversationComposerToolbar({
               size="compact"
               type="button"
               variant="quiet"
-              onClick={() => void actions.handleSelectWorkspace()}
+              onClick={() => void handleSelectWorkspace()}
             >
               <FolderPlus aria-hidden="true" size={16} />
             </IconButton>
@@ -282,7 +285,7 @@ export function ConversationComposerToolbar({
                     className="conversation-workspace__workspace-path"
                     disabled={isRunning || isSending || actions.isChangingWorkspace || isEndedSubagent}
                     type="button"
-                    onClick={() => void actions.handleSelectWorkspace()}
+                    onClick={() => void handleSelectWorkspace()}
                   >
                     <Folder aria-hidden="true" className="shrink-0" size={16} />
                     <span>{fileNameFromPath(session.workspaceRootPath)}</span>
@@ -296,7 +299,7 @@ export function ConversationComposerToolbar({
                   size="compact"
                   type="button"
                   variant="quiet"
-                  onClick={() => void actions.handleClearWorkspace()}
+                  onClick={() => void handleClearWorkspace()}
                 >
                   <X aria-hidden="true" size={16} />
                 </IconButton>
@@ -309,7 +312,7 @@ export function ConversationComposerToolbar({
             disabled={!canChangeAgent}
             value={modelState.selectedAgent.id}
             onValueChange={(agentId) => {
-              modelState.setSelectedAgentId(agentId);
+              setSelectedAgentId(agentId);
               saveConversationAgentSelection(groupChat?.instanceId ?? session.id, agentId);
             }}
           >
@@ -422,5 +425,47 @@ export function ConversationComposerToolbar({
         </span>
       </div>
     </div>
-  );
+  ), [
+    handleClearWorkspace,
+    handleSelectWorkspace,
+    actions.isChangingWorkspace,
+    canChangeAgent,
+    groupChat,
+    isCompanionChat,
+    isEndedSubagent,
+    isRunning,
+    isSending,
+    modelState.activeModel,
+    modelState.activeModelKey,
+    modelState.activeReasoningOptions,
+    modelState.contextCompressionConfiguration,
+    modelState.effectiveReasoningOptionKey,
+    modelState.enabledAgentProfiles,
+    modelState.isMockRuntime,
+    modelState.isSavingCoordinationMode,
+    modelState.isSavingTeamPermission,
+    modelState.modelDisplayName,
+    modelState.modelOptions,
+    modelState.permissionMode,
+    modelState.selectModel,
+    modelState.selectPermissionMode,
+    modelState.selectReasoning,
+    modelState.selectedAgent,
+    setSelectedAgentId,
+    modelState.showContextUsage,
+    onSessionUpdated,
+    project,
+    session,
+    teamCollaboration.activeTeamInstance,
+    teamCollaboration.disable,
+    teamCollaboration.isProvisioning,
+    teamCollaboration.selectTeam,
+    teamCollaboration.selectableTeams,
+    teamCollaboration.toggle,
+    teamManaged,
+    timelineSession.activeRunId,
+    usage.contextUsage,
+    usage.lastProviderUsage,
+    usage.usageConversationId,
+  ]);
 }

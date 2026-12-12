@@ -722,18 +722,14 @@ export function getFinalCompletedAssistantMessageIds(
     status?: string | undefined;
   }[],
 ): ReadonlySet<string> {
-  return new Set(timeline.flatMap((item, index) => {
-    if (
-      item.kind !== "message"
-      || item.role !== "assistant"
-      || item.status !== "completed"
-      || item.runId == null
-    ) {
-      return [];
-    }
-    const hasLaterItemInRun = timeline
-      .slice(index + 1)
-      .some((candidate) => candidate.runId === item.runId);
-    return hasLaterItemInRun ? [] : [item.id];
-  }));
+  const lastByRun = new Map<string, number>();
+  timeline.forEach((item, index) => {
+    if (item.runId != null) lastByRun.set(item.runId, index);
+  });
+  const ids = new Set<string>();
+  timeline.forEach((item, index) => {
+    if (item.kind === "message" && item.role === "assistant" && item.status === "completed"
+      && item.runId != null && lastByRun.get(item.runId) === index) ids.add(item.id);
+  });
+  return ids;
 }
