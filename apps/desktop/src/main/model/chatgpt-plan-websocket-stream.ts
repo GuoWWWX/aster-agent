@@ -5,6 +5,7 @@ import { classifyChatGptFailureError } from "./chatgpt-plan-fetch.js";
 import {
   createContinuationTurnTracker,
   type ChatGptWsContinuationState,
+  type ChatGptWsInput,
 } from "./chatgpt-plan-websocket-continuation.js";
 
 export interface ChatGptWebSocketLike {
@@ -82,7 +83,7 @@ function extractWsErrorInfo(raw: unknown): ServerErrorInfo {
 
 export function sendChatGptWsTurn(input: {
   socket: ChatGptWebSocketLike;
-  fullInput: unknown[];
+  input: ChatGptWsInput;
   nonInputKey: string;
   onComplete: (continuation: ChatGptWsContinuationState | null) => void;
   onEvict: () => void;
@@ -130,7 +131,7 @@ export function sendChatGptWsTurn(input: {
       if (turnFinished) return;
       turnFinished = true;
       detachListeners();
-      input.onComplete(mode === "complete" ? tracker.finalize(input.fullInput, input.nonInputKey) : null);
+      input.onComplete(mode === "complete" ? tracker.finalize(input.input, input.nonInputKey) : null);
       try {
         if (mode === "complete") streamController?.close();
         else streamController?.error(error);

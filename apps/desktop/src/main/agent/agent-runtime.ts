@@ -1,5 +1,6 @@
 import { imageGenerationResultSchema, isChatModel, isImageGenerationModel, TASK_BOARD_PLUGIN_ID } from "@agent/protocol";
 import { ImageGenerationTool } from "../tools/image-generation-tool.js";
+import type { MemoryPromptContext } from "../memory/memory-prompt-builder.js";
 import path from "node:path";
 import type { PostTeamChatInput, TeamChatMessage } from "@agent/protocol";
 import { CollaborationTool } from "./collaboration-tool.js";
@@ -286,7 +287,7 @@ export class AgentRuntime {
   private readonly generateTurnSummaries: boolean;
   private readonly progressiveToolDisclosure: boolean;
   private readonly companionBindingFor: ((conversationId: string) => ConversationAgentBinding | undefined) | undefined;
-  private readonly memoryPromptFor: ((input: { conversationId: string; role: AgentToolRole; latestUserContent: string }) => string | null) | undefined;
+  private readonly memoryPromptFor: ((input: { conversationId: string; role: AgentToolRole; latestUserContent: string }) => MemoryPromptContext | null) | undefined;
   private readonly titleJobs = new Map<string, { controller: AbortController; finished: Promise<void> }>();
   private readonly turnSummaryJobs = new Map<string, {
     conversationId: string; controller: AbortController; finished: Promise<void>;
@@ -325,7 +326,7 @@ export class AgentRuntime {
       generateTurnSummaries?: boolean;
       progressiveToolDisclosure?: boolean;
       companionBindingFor?: (conversationId: string) => ConversationAgentBinding | undefined;
-      memoryPromptFor?: (input: { conversationId: string; role: AgentToolRole; latestUserContent: string }) => string | null;
+      memoryPromptFor?: (input: { conversationId: string; role: AgentToolRole; latestUserContent: string }) => MemoryPromptContext | null;
       toolOutputStore?: ToolOutputStore | null;
       toolPlugins?: readonly AgentToolPlugin<RuntimeToolContext>[];
     } = {},
@@ -2257,7 +2258,7 @@ export class AgentRuntime {
               emit,
             );
             preparedModelContext = preparedContext;
-            currentImageMessages = preparedContext.transientMessages;
+            currentImageMessages = preparedContext.transientMessages.filter((message) => message.runtimeContext !== "memory");
             const preparedUserMessageContents = new Map<string, number>();
             for (const message of preparedContext.messages) {
               if (message.role !== "user") continue;
@@ -2328,8 +2329,11 @@ export class AgentRuntime {
               skills: activeSkillContext, checklist: taskListContext, directory: directoryContext,
             };
             const runtimeChanges = changedRuntimeContexts([...state.messages, ...additions], runtimeContexts);
-            const contextMessages = currentImageMessages;
             const currentContext = preparedModelContext;
+            const contextMessages = [
+              ...currentImageMessages,
+              ...(currentContext?.transientMessages.filter((message) => message.runtimeContext === "memory") ?? []),
+            ];
             if (currentContext !== null && state.turns > lastRuntimeContextRefreshTurn) {
               const modelMessageBudget = modelRequestMessageBudget(currentContext);
               const requestTokens = estimateModelMessagesTokens(normalizeModelFacingToolOutputs([
@@ -2356,7 +2360,7 @@ export class AgentRuntime {
                 );
                 preparedModelContext = refreshedContext;
                 return {
-                  contextMessages,
+                  contextMessages: [...currentImageMessages, ...refreshedContext.transientMessages.filter((message) => message.runtimeContext === "memory")],
                   hasFollowUpInput: false,
                   messages: [],
                   replaceMessages: [...refreshedContext.messages, ...changedRuntimeContexts(refreshedContext.messages, runtimeContexts)],
@@ -4894,8 +4898,8 @@ export class AgentRuntime {
   ): BuiltContext {
     const conversation = this.database.getConversation(conversationId);
     const agent = this.database.getConversationAgentBinding(conversationId);
-    const { advertised, catalogPrompt } = this.advertisedToolDefinitionsForConversation(conversationId, workspace);
-    const toolNames = new Set(advertised.map(tool => tool.name));
+    const { advertised, available, catalogPrompt } = this.advertisedToolDefinitionsForConversation(conversationId, workspace);
+    const toolNames = new Set(available.map(tool => tool.name));
     const executionTools = toolNames.has("run_command");
     const skillCatalogPrompt = this.skillRuntime === null || !toolNames.has("load_skill")
       ? null
@@ -4946,7 +4950,7 @@ export class AgentRuntime {
           ]),
         ...(skillCatalogPrompt === null ? [] : [skillCatalogPrompt]),
         ...(catalogPrompt === null ? [] : [catalogPrompt]),
-        ...(memoryPrompt === null ? [] : [memoryPrompt]),
+        ...(memoryPrompt?.instructions == null ? [] : [memoryPrompt.instructions]),
         ...pluginPromptSummaries,
       ].join("\n"),
       role: "system",
@@ -4973,6 +4977,7 @@ export class AgentRuntime {
       reservedSkillTokens,
       reservedTaskListTokens,
       systemMessage,
+      memoryReferences: memoryPrompt?.references ?? null,
       toolDefinitions: [...advertised],
     });
 
@@ -5352,11 +5357,11 @@ export class AgentRuntime {
   private advertisedToolDefinitionsForConversation(
     conversationId: string,
     workspace: RuntimeWorkspace | null,
-  ): { advertised: readonly ModelToolDefinition[]; catalogPrompt: string | null } {
+  ): { advertised: readonly ModelToolDefinition[]; available: readonly ModelToolDefinition[]; catalogPrompt: string | null } {
     const context = { conversationId, projectId: workspace?.id };
     const allDefinitions = this.toolHandlers.getDefinitions(context);
     if (!this.progressiveToolDisclosure) {
-      return { advertised: allDefinitions, catalogPrompt: null };
+      return { advertised: allDefinitions, available: allDefinitions, catalogPrompt: null };
     }
     const role = this.toolRole(this.database.getConversation(conversationId));
     const selection = this.toolDisclosure.selectAdvertisedTools({
@@ -5367,6 +5372,7 @@ export class AgentRuntime {
     });
     return {
       advertised: selection.advertised,
+      available: allDefinitions,
       catalogPrompt: this.toolDisclosure.buildCatalogPrompt(selection),
     };
   }

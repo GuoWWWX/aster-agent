@@ -1,5 +1,5 @@
 import type { ConversationPermissionMode } from "@agent/protocol";
-import type { ModelMessage } from "@agent/core";
+import { MODEL_RUNTIME_CONTEXT_KINDS, type ModelMessage } from "@agent/core";
 
 export function permissionModeLabel(mode: ConversationPermissionMode): string {
   switch (mode) {
@@ -29,7 +29,7 @@ export function withLatestRuntimeContextAtTail(messages: readonly ModelMessage[]
     if (isTextRuntimeContext(message)) latest.set(message.runtimeContext, message);
     else history.push(message);
   }
-  for (const kind of ["permission", "queue", "skills", "checklist", "directory"] as const) {
+  for (const kind of MODEL_RUNTIME_CONTEXT_KINDS) {
     const message = latest.get(kind);
     if (message !== undefined) history.push(message);
   }

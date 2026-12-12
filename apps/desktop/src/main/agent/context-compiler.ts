@@ -36,6 +36,7 @@ export type ContextCompilerInput = {
   reservedTaskListTokens?: number;
   reservedSkillTokens: number;
   systemMessage: ModelMessage;
+  memoryReferences?: string | null;
   toolDefinitions: readonly ModelToolDefinition[];
 };
 
@@ -84,6 +85,16 @@ export class ContextCompiler {
     ) ?? [];
     const transientImageMessage = transientImageContextMessage(currentImageAttachments);
     const transientMessages = transientImageMessage === null ? [] : [transientImageMessage];
+    if (input.memoryReferences != null) {
+      transientMessages.push({
+        attachments: [],
+        content: input.memoryReferences,
+        role: "user",
+        runtimeContext: "memory",
+        toolCallId: null,
+        toolCalls: [],
+      });
+    }
     const coveredMatches = threadContext === null ? [] : this.threadLog?.searchCoveredContext(
       input.conversationId, sourceMessages.findLast((message) => message.role === "user")?.content ?? "",
     ) ?? [];
@@ -199,7 +210,10 @@ function sanitizeStoredModelMessages<T extends StoredContextMessage>(messages: r
       });
       if (message.content.trim().length === 0 && toolCalls.length === 0) return [];
       const sanitized = { ...message, toolCalls };
-      if (toolCalls.length === 0 || toolCalls.length !== message.toolCalls.length) {
+      if (
+        toolCalls.length !== message.toolCalls.length
+        || (toolCalls.length === 0 && message.providerState?.apiFormat !== "openai-responses")
+      ) {
         delete sanitized.providerState;
       }
       return [sanitized];

@@ -132,9 +132,9 @@ describe("MemoryStore & Markdown codec", () => {
       latestUserContent: "测试问题",
       store,
     });
-    expect(disabledPrompt).toContain("User Personalization & Response Style");
-    expect(disabledPrompt).not.toContain("不应在关闭长期记忆时被注入");
-    expect(disabledPrompt).toContain("read_agent_conversation");
+    expect(disabledPrompt.instructions).toContain("User Personalization & Response Style");
+    expect(disabledPrompt.references).toBeNull();
+    expect(disabledPrompt.instructions).toContain("read_agent_conversation");
 
     const enabledConfig = { ...config, memory: { ...config.memory, enabled: true } };
     const enabledPrompt = buildMemoryPrompt({
@@ -143,7 +143,8 @@ describe("MemoryStore & Markdown codec", () => {
       latestUserContent: "注入",
       store,
     });
-    expect(enabledPrompt).toContain("## Long-Term Memory (Markdown Store)");
-    expect(enabledPrompt).toContain("不应在关闭长期记忆时被注入");
+    expect(enabledPrompt.instructions).toContain("## Long-Term Memory (Markdown Store)");
+    expect(enabledPrompt.instructions).not.toContain("不应在关闭长期记忆时被注入");
+    expect(enabledPrompt.references).toContain("不应在关闭长期记忆时被注入");
   });
 });

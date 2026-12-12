@@ -29,13 +29,14 @@ import {
 } from "langchain";
 import { z } from "zod";
 
-import type {
-  ModelMessage,
-  ModelMessageAttachment,
-  ModelProviderState,
-  ModelToolCall,
-  ModelToolDefinition,
-  ModelTurnResult,
+import {
+  MODEL_RUNTIME_CONTEXT_KINDS,
+  type ModelMessage,
+  type ModelMessageAttachment,
+  type ModelProviderState,
+  type ModelToolCall,
+  type ModelToolDefinition,
+  type ModelTurnResult,
 } from "@agent/core";
 import { normalizeModelFacingToolOutputs } from "./context-manager.js";
 import { isContextOverflowError } from "./runtime-model-retry.js";
@@ -225,7 +226,7 @@ function isModelMessage(value: unknown): value is ModelMessage {
     && Array.isArray(value.toolCalls)
     && value.toolCalls.every(isModelToolCall)
     && (value.runtimeContext === undefined || (typeof value.runtimeContext === "string"
-      && ["permission", "queue", "skills", "checklist", "directory"].includes(value.runtimeContext)))
+      && MODEL_RUNTIME_CONTEXT_KINDS.some((kind) => kind === value.runtimeContext)))
     && (value.providerState === undefined || isModelProviderState(value.providerState));
 }
 

@@ -683,6 +683,82 @@ describe("ChatGPT plan WebSocket transport", () => {
     expect(secondWire.input).toEqual([{ type: "function_call_output", call_id: "call_ws", output: "ok" }]);
   });
 
+  it("continues ordinary turns with unchanged snapshots and replayed reasoning, and sends full input on a permission change", async () => {
+    const frames: Array<{ input: unknown[]; previous_response_id?: string }> = [];
+    const reasoning = { type: "reasoning", id: "rs_cache", encrypted_content: "fixture-encrypted", summary: [] };
+    const pool = new ChatGptPlanWebSocketPool({
+      createWebSocket: (url, headers) => {
+        const ws = new MockWebSocket(url, headers);
+        queueMicrotask(() => ws.emitOpen());
+        ws.send = (data) => {
+          const count = frames.push(JSON.parse(data) as typeof frames[number]);
+          const text = "Answer " + count;
+          queueMicrotask(() => {
+            if (count === 1) ws.emitJson({ type: "response.output_item.done", output_index: 0, item: reasoning });
+            ws.emitJson({ type: "response.output_text.delta", delta: text });
+            const message = { type: "message", id: "msg_cache_" + count, role: "assistant",
+              status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
+            ws.emitJson({ type: "response.completed", response: {
+              id: "resp_cache_" + count, model: "fixture", status: "completed",
+              output: count === 1 ? [reasoning, message] : [message],
+            } });
+          });
+        };
+        return ws;
+      },
+    });
+    poolsToDispose.push(pool);
+    const fallback = vi.fn<typeof fetch>();
+    const adapter = new LangChainModelAdapter("openai-responses", fallback, undefined, pool);
+    const base: CompleteTurnInput = {
+      cacheKey: "aster:regular-chat",
+      configuration: {
+        apiFormat: "openai-responses", apiKey: "chatgpt-plan", baseUrl: "https://api.openai.com/v1",
+        modelId: "fixture", reasoningOptions: [],
+        authentication: { type: "chatgpt-plan", getAccessToken: () => Promise.resolve("fixture-token") },
+      },
+      maxOutputTokens: 128,
+      messages: [message("system", "Stable rules."), message("user", "Initial request")],
+      onTextDelta: () => {},
+      permissionMode: "full_access",
+      reasoning: undefined,
+      signal: AbortSignal.timeout(5000),
+      tools: [{ name: "read_file", description: "Read a file", parameters: { type: "object" } }],
+    };
+    const directory: ModelMessage = { ...message("user", "Current directory facts"), runtimeContext: "directory" };
+    const first = await adapter.completeTurn({ ...base, messages: [...base.messages, directory] });
+    const previousAssistant: ModelMessage = {
+      ...message("assistant", first.content),
+      ...(first.providerState === undefined ? {} : { providerState: first.providerState }),
+    };
+    const secondMessages = [...base.messages, previousAssistant, message("user", "Follow up"), directory];
+    const second = await adapter.completeTurn({ ...base, messages: secondMessages });
+    expect(frames[1]?.previous_response_id).toBe("resp_cache_1");
+    expect(frames[1]?.input).toEqual([expect.objectContaining({ role: "user" })]);
+    expect(JSON.stringify(frames[1]?.input)).not.toContain("Current directory facts");
+    expect(JSON.stringify(frames[1]?.input)).not.toContain("Permission mode");
+
+    const fingerprint = (result: typeof first) => {
+      const payload = result.providerState?.payload as { requestFingerprint?: { systemHash: string; toolsHash: string; bodyHash: string } };
+      return payload.requestFingerprint;
+    };
+    expect(fingerprint(first)?.systemHash).toEqual(expect.any(String));
+    expect(fingerprint(first)?.toolsHash).toEqual(expect.any(String));
+    expect(fingerprint(second)?.systemHash).toBe(fingerprint(first)?.systemHash);
+    expect(fingerprint(second)?.toolsHash).toBe(fingerprint(first)?.toolsHash);
+    expect(fingerprint(second)?.bodyHash).not.toBe(fingerprint(first)?.bodyHash);
+
+    await adapter.completeTurn({
+      ...base, permissionMode: "read_only",
+      messages: [...secondMessages, message("assistant", second.content), message("user", "Continue read-only")],
+    });
+    expect(frames[2]?.previous_response_id).toBeUndefined();
+    expect(JSON.stringify(frames[2]?.input)).toContain("Permission mode selected for this task: read_only.");
+    expect(JSON.stringify(frames[2]?.input)).not.toContain("Permission mode selected for this task: full_access.");
+    expect(frames[2]?.input).toContainEqual(reasoning);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   it("connects with real globalThis.WebSocket, sends upgrade headers, and streams real RFC 6455 frames", async () => {
     const receivedHeaders: Record<string, string | string[] | undefined>[] = [];
     const activeSockets = new Set<Duplex>();

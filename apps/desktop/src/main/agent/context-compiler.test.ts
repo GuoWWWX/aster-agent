@@ -195,7 +195,8 @@ describe("ContextCompiler", () => {
     database.close();
   });
 
-  it("keeps provider replay for tool results but removes it from completed final replies", () => {
+  it.each(["openai-responses", "anthropic-messages"] as const)(
+    "replays %s tool state and retains final replay only for Responses", (apiFormat) => {
     const database = new AgentDatabase(":memory:");
     const conversation = database.createConversation(null);
     const first = database.createRunWithUserMessage(
@@ -209,7 +210,7 @@ describe("ContextCompiler", () => {
       name: "read_file",
     };
     const toolProviderState = {
-      apiFormat: "openai-responses" as const,
+      apiFormat,
       baseUrl: "https://example.test/v1",
       modelId: "test-model",
       payload: [{ id: "reasoning-tool", type: "reasoning" }],
@@ -283,7 +284,7 @@ describe("ContextCompiler", () => {
       message.role === "assistant" && message.content === "配置使用深色主题。"
     );
     expect(toolAssistant?.providerState).toEqual(toolProviderState);
-    expect(finalAssistant?.providerState).toBeUndefined();
+    expect(finalAssistant?.providerState).toEqual(apiFormat === "openai-responses" ? finalProviderState : undefined);
     database.close();
   });
 

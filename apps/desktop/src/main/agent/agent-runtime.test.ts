@@ -3857,7 +3857,7 @@ describe("AgentRuntime", () => {
       latest: { inputTokens: 500, cachedInputTokens: 500, hitRate: 1 },
       cumulative: { inputTokens: 500, cachedInputTokens: 500, requestCount: 1 },
     });
-    appendUsage(50, undefined, undefined);
+    appendUsage(50, undefined, 12);
 
     expect(runtime.getContextUsage({
       conversationId: conversation.id,
@@ -3867,7 +3867,7 @@ describe("AgentRuntime", () => {
       outputTokensPerSecond: null,
       lastReportedHitRate: 0.8,
       cumulative: {
-        cacheCreationInputTokens: 20,
+        cacheCreationInputTokens: 32,
         cachedInputTokens: 130,
         hitRate: 0.65,
         inputTokens: 200,
@@ -3875,7 +3875,7 @@ describe("AgentRuntime", () => {
         requestCount: 3,
       },
       latest: {
-        cacheCreationInputTokens: null,
+        cacheCreationInputTokens: 12,
         cachedInputTokens: null,
         hitRate: null,
         inputTokens: 50,

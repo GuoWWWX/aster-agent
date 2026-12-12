@@ -28,7 +28,9 @@ import {
   type ModelToolDefinition,
   type ModelTurnResult,
 } from "@agent/core";
-import { requestFingerprint, type RequestFingerprint } from "./request-fingerprint.js";
+import { mapModelSseLines } from "./model-sse.js";
+import { requestFingerprint, type RequestFingerprint, type RequestFingerprintContext } from "./request-fingerprint.js";
+import { captureStreamedProviderUsage, nonNegativeTokenCount, observeAnthropicUsageLine, observeGeminiStreamUsage, type StreamUsageObserver } from "./streamed-provider-usage.js";
 import { compactProviderReplayState } from "./provider-replay-state.js";
 import { openAiChatReasoningByAssistant } from "./langchain-provider-replay.js";
 import { toLangChainMessages } from "./langchain-model-messages.js";
@@ -41,7 +43,9 @@ type LangChainAssistantMessage = BaseMessage;
 
 type FactoryContext = {
   chatGptWebSocketPool?: ChatGptPlanWebSocketSender;
-  onChatGptRequestBody?: (body: string) => void;
+  onChatGptRequestBody?: (body: string, context?: RequestFingerprintContext) => void;
+  runtimeContextTail?: readonly string[];
+  observeUsage?: StreamUsageObserver;
 };
 
 export type LangChainModelFactory = (
@@ -192,7 +196,7 @@ function countTrailingNewlines(text: string): number {
 // LangChain's Responses converter currently assumes it is always present.
 // Multi-item Responses turns (e.g. commentary followed by final_answer) also emit
 // separate message items whose deltas concatenate without separators unless separated here.
-function createResponsesSseLineNormalizer(): (line: string) => string {
+function createResponsesSseLineNormalizer(observeUsage?: StreamUsageObserver): (line: string) => string {
   let lastTextBoundaryKey: string | null = null;
   let trailingNewlines = 0;
   const doneItemsByIndex = new Map<number, JsonRecord>();
@@ -206,7 +210,11 @@ function createResponsesSseLineNormalizer(): (line: string) => string {
       return line;
     }
     try {
-      const payload = JSON.parse(match[2]) as unknown;
+      const payload: unknown = JSON.parse(match[2]);
+      if (isRecord(payload) && (payload.type === "response.completed" || payload.type === "response.incomplete")
+        && isRecord(payload.response)) {
+        observeUsage?.(payload.response.usage);
+      }
       const normalized = normalizeResponsesPayload(payload);
       if (isRecord(normalized)) {
         if (
@@ -282,45 +290,9 @@ function createResponsesSseLineNormalizer(): (line: string) => string {
   };
 }
 
-function openAiResponsesCompatibilityFetch(request: typeof fetch): typeof fetch {
-  return async (requestInfo, requestInit) => {
-    const response = await request(requestInfo, requestInit);
-    if (response.body === null) return response;
-
-    const decoder = new TextDecoder();
-    const encoder = new TextEncoder();
-    const normalizeResponsesSseLine = createResponsesSseLineNormalizer();
-    let pending = "";
-    const normalizePendingLines = (
-      controller: TransformStreamDefaultController<Uint8Array>,
-      flush: boolean,
-    ): void => {
-      if (flush) pending += decoder.decode();
-      const lines = pending.split("\n");
-      if (!flush) pending = lines.pop() ?? "";
-      else pending = "";
-      if (lines.length === 0) return;
-      const serialized = lines.map(normalizeResponsesSseLine).join("\n");
-      controller.enqueue(encoder.encode(`${serialized}${flush ? "" : "\n"}`));
-    };
-    const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        pending += decoder.decode(chunk, { stream: true });
-        normalizePendingLines(controller, false);
-      },
-      flush(controller) {
-        normalizePendingLines(controller, true);
-      },
-    }));
-    const headers = new Headers(response.headers);
-    headers.delete("content-length");
-    headers.delete("content-encoding");
-    return new Response(body, {
-      headers,
-      status: response.status,
-      statusText: response.statusText,
-    });
-  };
+function openAiResponsesCompatibilityFetch(request: typeof fetch, observeUsage?: StreamUsageObserver): typeof fetch {
+  return async (requestInfo, requestInit) =>
+    mapModelSseLines(await request(requestInfo, requestInit), createResponsesSseLineNormalizer(observeUsage));
 }
 
 export function toolDefinitions(
@@ -450,6 +422,7 @@ function authenticatedModelRequest(
           ? { webSocketPool: context.chatGptWebSocketPool }
           : {}),
         ...(context?.onChatGptRequestBody === undefined ? {} : { onRequestBody: context.onChatGptRequestBody }),
+        ...(context?.runtimeContextTail === undefined ? {} : { runtimeContextTail: context.runtimeContextTail }),
       });
     }
     default: {
@@ -486,7 +459,7 @@ function defaultFactory(
     return new ChatOpenAI({
       ...common,
       apiKey,
-      configuration: { baseURL: baseUrl, fetch: openAiResponsesCompatibilityFetch(authenticatedRequest) },
+      configuration: { baseURL: baseUrl, fetch: openAiResponsesCompatibilityFetch(authenticatedRequest, context?.observeUsage) },
       ...(input.cacheKey === undefined ? {} : { promptCacheKey: input.cacheKey }),
       model: modelId,
       maxTokens: input.maxOutputTokens,
@@ -495,17 +468,20 @@ function defaultFactory(
     });
   }
   if (apiFormat === "anthropic-messages") {
+    const observeUsage = context?.observeUsage;
+    const requestWithUsage: typeof fetch = observeUsage === undefined ? authenticatedRequest
+      : async (url, init) => mapModelSseLines(await authenticatedRequest(url, init), (line) => observeAnthropicUsageLine(line, observeUsage));
     return new ChatAnthropic({
       ...common,
       anthropicApiKey: apiKey,
       anthropicApiUrl: anthropicSdkBaseUrl(baseUrl),
-      clientOptions: { fetch: authenticatedRequest },
+      clientOptions: { fetch: requestWithUsage },
       maxTokens: input.maxOutputTokens,
       model: modelId,
     });
   }
   const gemini = geminiRequestOptions(baseUrl);
-  return new ChatGoogleGenerativeAI({
+  const model = new ChatGoogleGenerativeAI({
     ...common,
     apiKey,
     baseUrl: gemini.baseUrl,
@@ -513,6 +489,8 @@ function defaultFactory(
     maxOutputTokens: input.maxOutputTokens,
     model: modelId,
   });
+  if (context?.observeUsage !== undefined) observeGeminiStreamUsage(model, context.observeUsage);
+  return model;
 }
 
 function toolCallArguments(value: unknown): string {
@@ -541,12 +519,6 @@ function readFinishReason(message: LangChainAssistantMessage): string | null {
   return stringValue(metadata.finish_reason)
     ?? stringValue(metadata.stop_reason)
     ?? stringValue(metadata.status);
-}
-
-function nonNegativeTokenCount(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? Math.trunc(value)
-    : undefined;
 }
 
 function providerTokenUsage(
@@ -587,12 +559,12 @@ function providerTokenUsage(
 function providerState(
   input: CompleteTurnInput,
   message: LangChainAssistantMessage,
+  usage: ModelProviderTokenUsage | undefined,
   fingerprint?: RequestFingerprint,
 ): ModelProviderState | undefined {
   const additionalKwargs = jsonSnapshot(message.additional_kwargs);
   const content = jsonSnapshot(message.content);
   const responseMetadata = jsonSnapshot(message.response_metadata);
-  const usage = providerTokenUsage(message, input.configuration.apiFormat);
   if (
     content === undefined
     && additionalKwargs === undefined
@@ -834,11 +806,22 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
       requestStartedAt = performance.now();
       return this.request(url, options);
     };
+    let runtimeContextTail: string[] | undefined;
+    const canContinueChatGpt = this.chatGptWebSocketPool !== undefined
+      && effectiveInput.configuration.authentication?.type === "chatgpt-plan";
+    const messages = toLangChainMessages(effectiveMessages, effectiveInput,
+      canContinueChatGpt ? (texts) => { runtimeContextTail = texts; } : undefined);
+    const apiFormat = input.configuration.apiFormat;
+    const streamUsage = this.factory === defaultFactory && apiFormat !== "openai-chat-completions"
+      ? captureStreamedProviderUsage(apiFormat)
+      : null;
     const model = this.factory === defaultFactory
       ? defaultFactory(effectiveInput, wrappedRequest, {
           ...(this.chatGptWebSocketPool === undefined ? {} : { chatGptWebSocketPool: this.chatGptWebSocketPool }),
-          onChatGptRequestBody: (body) => {
-            fingerprint = requestFingerprint(body);
+          ...(runtimeContextTail === undefined ? {} : { runtimeContextTail }),
+          ...(streamUsage === null ? {} : { observeUsage: streamUsage.observe }),
+          onChatGptRequestBody: (body, context) => {
+            fingerprint = requestFingerprint(body, context);
             requestStartedAt = performance.now();
           },
         })
@@ -846,7 +829,6 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
     const boundModel = effectiveTools.length === 0 || model.bindTools === undefined
       ? model
       : bindModelTools(model, effectiveInput);
-    const messages = toLangChainMessages(effectiveMessages, effectiveInput);
     let content = "";
     let latest: LangChainAssistantMessage | null = null;
     let reasoningContent = "";
@@ -898,7 +880,8 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
         throw new ModelResponseError("LangChain model returned no response chunks.");
       }
       const toolCalls = assistantToolCalls(latest, this.apiFormat).map(normalizeToolCall);
-      const savedProviderState = providerState(input, latest, fingerprint);
+      const usage = streamUsage === null ? providerTokenUsage(latest, apiFormat) : streamUsage.read();
+      const savedProviderState = providerState(input, latest, usage, fingerprint);
       if (savedProviderState !== undefined) {
         if (firstTokenLatencyMs !== undefined) savedProviderState.firstTokenLatencyMs = firstTokenLatencyMs;
         if (firstTokenReceivedAt !== undefined) {

@@ -106,6 +106,7 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
     accessToken: (signal?: AbortSignal) => Promise<string>;
     payload: AdaptedChatGptPlanRequest;
     sessionId: string;
+    runtimeContextTail?: readonly string[];
     signal?: AbortSignal;
     onRequestBody?: (body: string) => void;
   }): Promise<Response | null> {
@@ -145,13 +146,13 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
         entry.continuation = null;
         forceFullInput = false;
       }
-      const wire = buildWebSocketCreatePayload(entry.continuation, input.payload);
+      const wire = buildWebSocketCreatePayload(entry.continuation, input.payload, input.runtimeContextTail);
       entry.busy = true;
       entry.lastUsedAt = this.now();
 
       const outcome = await sendChatGptWsTurn({
         socket: entry.socket,
-        fullInput: input.payload.input,
+        input: wire.input,
         nonInputKey: wire.nonInputKey,
         onComplete: (continuation) => this.releaseEntry(entry, continuation),
         onEvict: () => this.evictEntry(entry),

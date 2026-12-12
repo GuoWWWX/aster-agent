@@ -52,9 +52,11 @@ export type ModelConfiguration = {
 /** Model metadata safe to use without decrypting a provider credential. */
 export type ModelContextConfiguration = Omit<ModelConfiguration, "apiKey" | "authentication">;
 
+export const MODEL_RUNTIME_CONTEXT_KINDS = ["permission", "queue", "skills", "checklist", "directory", "memory"] as const;
+
 export type ModelMessage = {
   /** Request state snapshot retained within the current execution graph, never a new user input. */
-  runtimeContext?: "permission" | "queue" | "skills" | "checklist" | "directory";
+  runtimeContext?: typeof MODEL_RUNTIME_CONTEXT_KINDS[number];
   attachments: ModelMessageAttachment[];
   content: string;
   providerState?: ModelProviderState;

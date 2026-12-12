@@ -3,8 +3,12 @@ import type { AdaptedChatGptPlanRequest } from "./chatgpt-plan-fetch.js";
 
 type JsonRecord = Record<string, unknown>;
 
-export type ChatGptWsContinuationState = {
-  fullInput: unknown[];
+export type ChatGptWsInput = {
+  history: readonly unknown[];
+  runtimeTail: readonly unknown[];
+};
+
+export type ChatGptWsContinuationState = ChatGptWsInput & {
   nonInputKey: string;
   outputItems: JsonRecord[];
   responseId: string;
@@ -12,7 +16,7 @@ export type ChatGptWsContinuationState = {
 
 export interface ContinuationTurnTracker {
   recordEvent(event: JsonRecord): void;
-  finalize(fullInput: unknown[], nonInputKey: string): ChatGptWsContinuationState | null;
+  finalize(input: ChatGptWsInput, nonInputKey: string): ChatGptWsContinuationState | null;
 }
 
 export function canonicalJson(value: unknown): string {
@@ -51,7 +55,7 @@ function extractAssistantText(item: unknown): string {
   let text = "";
   for (const part of item.content) {
     if (!isRecord(part)) continue;
-    if ((part.type === "output_text" || part.type === "text") && typeof part.text === "string") {
+    if ((part.type === "output_text" || part.type === "input_text" || part.type === "text") && typeof part.text === "string") {
       text += part.text;
     }
   }
@@ -86,24 +90,37 @@ function stripServerMeta(value: unknown): unknown {
   return result;
 }
 
+function splitInput(input: readonly unknown[], runtimeContextTail: readonly string[]): ChatGptWsInput {
+  if (runtimeContextTail.length === 0 || runtimeContextTail.length > input.length) {
+    return { history: input, runtimeTail: [] };
+  }
+  const start = input.length - runtimeContextTail.length;
+  const tail = input.slice(start);
+  // Only adapter-marked snapshots whose wire encoding still matches can be retained by the server.
+  const matches = tail.every((item, index) => isRecord(item) && item.role === "assistant"
+    && (item.type === "message" || item.type === undefined)
+    && (typeof item.content === "string" || (Array.isArray(item.content) && item.content.length === 1))
+    && extractAssistantText(item) === runtimeContextTail[index]);
+  return matches ? { history: input.slice(0, start), runtimeTail: tail } : { history: input, runtimeTail: [] };
+}
+
 function computeIncrementalInput(
   continuation: ChatGptWsContinuationState | null,
-  payload: AdaptedChatGptPlanRequest,
+  input: ChatGptWsInput,
   nonInputKey: string,
 ): unknown[] | null {
   if (continuation === null || continuation.nonInputKey !== nonInputKey) return null;
-  if (payload.input.length <= continuation.fullInput.length) return null;
+  if (input.history.length <= continuation.history.length) return null;
+  if (canonicalJson(continuation.runtimeTail) !== canonicalJson(input.runtimeTail)) return null;
 
-  for (let index = 0; index < continuation.fullInput.length; index += 1) {
-    if (canonicalJson(continuation.fullInput[index]) !== canonicalJson(payload.input[index])) {
-      return null;
-    }
+  for (let index = 0; index < continuation.history.length; index += 1) {
+    if (canonicalJson(continuation.history[index]) !== canonicalJson(input.history[index])) return null;
   }
 
-  let cursor = continuation.fullInput.length;
+  let cursor = continuation.history.length;
   for (const expected of continuation.outputItems) {
     if (expected.type === "reasoning") {
-      const current = payload.input[cursor];
+      const current = input.history[cursor];
       if (isRecord(current) && current.type === "reasoning" && canonicalJson(current) === canonicalJson(expected)) {
         cursor += 1;
         continue;
@@ -117,12 +134,12 @@ function computeIncrementalInput(
     if (expected.type === "message" && expected.role === "assistant") {
       const expectedText = extractAssistantText(expected);
       if (expectedText.length === 0) {
-        if (cursor < payload.input.length && isEmptyAssistantMessage(payload.input[cursor])) {
+        if (cursor < input.history.length && isEmptyAssistantMessage(input.history[cursor])) {
           cursor += 1;
         }
         continue;
       }
-      const current = payload.input[cursor];
+      const current = input.history[cursor];
       if (!isRecord(current) || current.role !== "assistant" || extractAssistantText(current) !== expectedText) {
         return null;
       }
@@ -131,11 +148,11 @@ function computeIncrementalInput(
     }
 
     // LangChain's Responses converter may emit an empty assistant message item before function_call items.
-    if (cursor < payload.input.length && isEmptyAssistantMessage(payload.input[cursor])) {
+    if (cursor < input.history.length && isEmptyAssistantMessage(input.history[cursor])) {
       cursor += 1;
     }
 
-    const current = payload.input[cursor];
+    const current = input.history[cursor];
     if (expected.type === "function_call") {
       if (
         !isRecord(current)
@@ -156,17 +173,19 @@ function computeIncrementalInput(
     cursor += 1;
   }
 
-  const delta = payload.input.slice(cursor);
+  const delta = input.history.slice(cursor);
   return delta.length > 0 ? delta : null;
 }
 
 export function buildWebSocketCreatePayload(
   continuation: ChatGptWsContinuationState | null,
   payload: AdaptedChatGptPlanRequest,
-): { body: JsonRecord; nonInputKey: string; usedPreviousResponseId: boolean } {
+  runtimeContextTail: readonly string[] = [],
+): { body: JsonRecord; input: ChatGptWsInput; nonInputKey: string; usedPreviousResponseId: boolean } {
   const fields = nonInputRequestFields(payload);
   const nonInputKey = canonicalJson(fields);
-  const delta = computeIncrementalInput(continuation, payload, nonInputKey);
+  const input = splitInput(payload.input, runtimeContextTail);
+  const delta = computeIncrementalInput(continuation, input, nonInputKey);
   if (delta !== null && continuation !== null) {
     return {
       body: {
@@ -175,6 +194,7 @@ export function buildWebSocketCreatePayload(
         previous_response_id: continuation.responseId,
         input: delta,
       },
+      input,
       nonInputKey,
       usedPreviousResponseId: true,
     };
@@ -185,6 +205,7 @@ export function buildWebSocketCreatePayload(
       ...fields,
       input: payload.input,
     },
+    input,
     nonInputKey,
     usedPreviousResponseId: false,
   };
@@ -235,18 +256,27 @@ export function createContinuationTurnTracker(): ContinuationTurnTracker {
         if (typeof event.response.id === "string" && event.response.id.length > 0) {
           responseId = event.response.id;
         }
-        if (doneItemsByIndex.size > 0) {
+        const terminalOutput: readonly unknown[] = Array.isArray(event.response.output) ? event.response.output : [];
+        if (terminalOutput.some(isRecord)) {
+          completedOutputItems = terminalOutput.flatMap((item, index) => {
+            if (!isRecord(item)) return [];
+            const streamed = doneItemsByIndex.get(index);
+            if (item.type === "function_call" && typeof item.arguments !== "string"
+              && streamed?.call_id === item.call_id && typeof streamed?.arguments === "string") {
+              return [{ ...item, arguments: streamed.arguments }];
+            }
+            return [item];
+          });
+        } else {
           completedOutputItems = [...doneItemsByIndex.entries()]
             .sort(([left], [right]) => left - right)
             .map(([, item]) => item);
-        } else if (Array.isArray(event.response.output)) {
-          completedOutputItems = event.response.output.filter(isRecord);
         }
       }
     },
-    finalize(fullInput, nonInputKey) {
+    finalize(input, nonInputKey) {
       if (responseId === null || completedOutputItems.length === 0) return null;
-      return { fullInput, nonInputKey, outputItems: completedOutputItems, responseId };
+      return { ...input, nonInputKey, outputItems: completedOutputItems, responseId };
     },
   };
 }

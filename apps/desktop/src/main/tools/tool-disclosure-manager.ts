@@ -57,6 +57,7 @@ export type DisclosureSelectionResult = {
   readonly advertised: readonly ModelToolDefinition[];
   readonly coreCount: number;
   readonly inactiveToolkits: readonly DeferredToolkitDescriptor[];
+  readonly availableToolkits: readonly DeferredToolkitDescriptor[];
 };
 
 export type ActivateToolkitsResult = {
@@ -262,7 +263,7 @@ export class ToolDisclosureManager {
     }
 
     const inactiveToolkits = descriptors.filter((item) => !activeIdSet.has(item.toolkitId));
-    return { activeToolkits, advertised, coreCount: tier0.length, inactiveToolkits };
+    return { activeToolkits, advertised, coreCount: tier0.length, inactiveToolkits, availableToolkits: descriptors };
   }
 
   public activateToolkits(input: {
@@ -418,16 +419,16 @@ export class ToolDisclosureManager {
   }
 
   public buildCatalogPrompt(selection: DisclosureSelectionResult): string | null {
-    if (selection.inactiveToolkits.length === 0) return null;
+    if (selection.availableToolkits.length === 0) return null;
     const header = [
       "## 可按需激活的能力包（Deferred Toolkits）",
-      "除核心工具与已加载能力外，以下能力包默认仅展示目录；需要时调用 activate_toolkit({ toolkits: [\"<toolkitId>\"] }) 加载工具，参数细节可随时查 get_tool_manual({ toolName })。",
+      "以下是可以按需启用的能力包；已出现在工具列表里的工具可直接调用。需要尚未列出的工具时，调用 activate_toolkit({ toolkits: [\"<toolkitId>\"] }) 加载工具，参数细节可随时查 get_tool_manual({ toolName })。",
     ];
     let usedChars = header.join("\n").length;
     const lines = [...header];
     let omitted = 0;
 
-    for (const item of selection.inactiveToolkits) {
+    for (const item of selection.availableToolkits) {
       const line = `- ${item.toolkitId} (${item.toolNames.length} tools): ${item.summary}`;
       if (usedChars + line.length + 1 > MAX_CATALOG_PROMPT_CHARS - 60) {
         omitted += 1;
