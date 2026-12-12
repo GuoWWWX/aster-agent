@@ -71,7 +71,7 @@ async function shutdownDesktop(): Promise<void> {
   } catch (error) {
     reportMainError(toMainAgentError(error, { operation: "thread_log.shutdown_checkpoint" }), error);
   }
-  services?.graphCheckpointer.close();
+  services?.legacyCheckpoints.close();
   services?.htmlPreviews.dispose();
   services?.screenPresentation.dispose();
   services?.virtualDisplayPreview.dispose();

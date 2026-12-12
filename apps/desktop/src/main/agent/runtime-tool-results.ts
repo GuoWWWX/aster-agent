@@ -1,9 +1,5 @@
 import { z } from "zod";
-import { agentPermissionToolSchema, type AgentPermissionTool } from "@agent/protocol";
-import type { ModelMessageAttachment } from "@agent/core";
-import { type ModelMessage, type ModelToolCall } from "@agent/core";
-import { type SkillSnapshotRef } from "./skill-runtime.js";
-import { parseToolArguments } from "@agent/core";
+import type { ModelMessage } from "@agent/core";
 
 export class ToolCallLimitError extends Error {
   public readonly code = "TOOL_CALL_LIMIT_EXCEEDED";
@@ -37,90 +33,15 @@ export class ToolApprovalExpiredError extends Error {
   }
 }
 
-export function chunkToolCalls(
-  toolCalls: readonly ModelToolCall[],
-  chunkSize: number,
-): ModelToolCall[][] {
-  const chunks: ModelToolCall[][] = [];
-  for (let start = 0; start < toolCalls.length; start += chunkSize) {
-    chunks.push([...toolCalls.slice(start, start + chunkSize)]);
-  }
-  return chunks;
-}
-
-export type ToolApprovalInterrupt = {
-  conversationId: string;
-  kind: "tool_approval";
-  pattern: string;
-  permissionTool: AgentPermissionTool;
-  runId: string;
-  toolId: string;
-};
-
-export type ToolApprovalResume = {
-  approved: boolean;
-};
-
-export type LangChainToolResultEnvelope = {
-  activeSkills: SkillSnapshotRef[];
-  content: string;
-  isError: boolean;
-  marker: "agent-tool-result-v1";
-  modelAttachments?: ModelMessageAttachment[] | undefined;
-  status?: "rejected" | undefined;
-  successful: boolean;
-};
-
-export type CachedGraphToolResult = {
-  envelope: LangChainToolResultEnvelope;
+export type CachedToolResult = {
+  envelope: ToolCallResult;
   message: ModelMessage;
 };
 
-export function isToolApprovalInterrupt(value: unknown): value is ToolApprovalInterrupt {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return record.kind === "tool_approval"
-    && typeof record.conversationId === "string"
-    && typeof record.pattern === "string"
-    && agentPermissionToolSchema.safeParse(record.permissionTool).success
-    && typeof record.runId === "string"
-    && typeof record.toolId === "string";
-}
-
-export function hasToolNodeMessages(value: unknown): value is { messages: unknown[] } {
-  return typeof value === "object"
-    && value !== null
-    && "messages" in value
-    && Array.isArray(value.messages);
-}
-
-export function toolCallIdFromConfig(value: unknown): string | undefined {
-  if (typeof value !== "object" || value === null || !("toolCall" in value)) return undefined;
-  const toolCall = value.toolCall;
-  if (typeof toolCall !== "object" || toolCall === null || !("id" in toolCall)) return undefined;
-  return typeof toolCall.id === "string" ? toolCall.id : undefined;
-}
-
-export function parseToolArgumentsOrEmpty(rawArguments: string): Record<string, unknown> {
-  try {
-    return parseToolArguments(rawArguments);
-  } catch {
-    // The project handler owns the structured malformed-JSON error. ToolNode
-    // still needs an object-shaped value to invoke that handler.
-    return {};
-  }
-}
-
-const langChainToolResultEnvelopeSchema = z
+export const toolCallResultSchema = z
   .object({
-    activeSkills: z.array(z.object({
-      contentHash: z.string().min(1),
-      id: z.string().min(1),
-      version: z.string().min(1),
-    }).strict()),
     content: z.string(),
     isError: z.boolean(),
-    marker: z.literal("agent-tool-result-v1"),
     modelAttachments: z.array(z.object({
       readPath: z.string().optional(),
       contextTokens: z.number().int().nonnegative(),
@@ -139,7 +60,4 @@ const langChainToolResultEnvelopeSchema = z
   })
   .strict();
 
-export function parseLangChainToolResult(content: unknown): LangChainToolResultEnvelope {
-  const serialized = typeof content === "string" ? content : JSON.stringify(content);
-  return langChainToolResultEnvelopeSchema.parse(JSON.parse(serialized));
-}
+export type ToolCallResult = z.infer<typeof toolCallResultSchema>;

@@ -1,12 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { interrupt } from "@langchain/langgraph";
 
 import type { ModelMessage, ModelTurnResult } from "@agent/core";
-import { NodeSqliteCheckpointSaver } from "../storage/node-sqlite-checkpoint-saver.js";
-import { LangGraphExecutor, type AgentGraphCallbacks } from "./langgraph-executor.js";
+import { runAgentLoop, type AgentLoopCallbacks } from "./agent-loop.js";
 
 const userMessage: ModelMessage = {
   attachments: [],
@@ -22,7 +17,7 @@ function result(content: string, toolCalls: ModelTurnResult["toolCalls"] = []): 
 
 function callbacksFor(
   results: ModelTurnResult[],
-  executeTools: AgentGraphCallbacks["executeTools"] = (calls) => Promise.resolve({
+  executeTools: AgentLoopCallbacks["executeTools"] = (calls) => Promise.resolve({
     messages: calls.map((call) => ({
       attachments: [],
       content: `tool:${call.name}`,
@@ -32,7 +27,7 @@ function callbacksFor(
     })),
     successful: true,
   }),
-): AgentGraphCallbacks {
+): AgentLoopCallbacks {
   let index = 0;
   return {
     beforeModel: () => Promise.resolve({ hasFollowUpInput: false, messages: [] }),
@@ -46,13 +41,13 @@ function callbacksFor(
   };
 }
 
-describe("LangGraphExecutor", () => {
+describe("runAgentLoop", () => {
   it("ends after a terminal tool batch while allowing an explicit progress batch to continue", async () => {
     for (const finishRun of [true, false]) {
       const callbacks = callbacksFor([result("", [{ arguments: "{}", id: "publish", name: "post_team_message" }]), result("remaining work")],
         calls => Promise.resolve({ messages: calls.map(call => ({ attachments: [], content: "published", role: "tool" as const, toolCallId: call.id, toolCalls: [] })), successful: true, finishRun }));
-      const state = await new LangGraphExecutor().invoke({ callbacks, initialMessages: [userMessage], maxSteps: finishRun ? 1 : 4,
-        signal: new AbortController().signal, threadId: `terminal-tool-${finishRun}` });
+      const state = await runAgentLoop({ callbacks, initialMessages: [userMessage], maxSteps: finishRun ? 1 : 4,
+        signal: new AbortController().signal });
       expect(state.turns).toBe(finishRun ? 1 : 2); expect(state.pendingToolCalls).toEqual([]);
       expect(state.messages.filter(message => message.role === "tool")).toHaveLength(1);
     }
@@ -63,20 +58,20 @@ describe("LangGraphExecutor", () => {
       calls => { pending = true; return Promise.resolve({ messages: calls.map(call => ({ attachments: [], content: "published", role: "tool" as const, toolCallId: call.id, toolCalls: [] })), successful: true, finishRun: true }); });
     callbacks.hasFollowUpInput = () => pending;
     callbacks.beforeModel = () => { const messages = pending ? [{ ...userMessage, content: "new follow-up" }] : []; pending = false; return Promise.resolve({ hasFollowUpInput: false, messages }); };
-    const state = await new LangGraphExecutor().invoke({ callbacks, initialMessages: [userMessage], maxSteps: 4,
-      signal: new AbortController().signal, threadId: "terminal-tool-follow-up" });
+    const state = await runAgentLoop({ callbacks, initialMessages: [userMessage], maxSteps: 4,
+      signal: new AbortController().signal });
     expect(state.turns).toBe(2); expect(state.lastResult?.content).toBe("follow-up handled");
     expect(state.messages.some(message => message.content === "new follow-up")).toBe(true);
   });
-  it("finishes an approved terminal tool without another model call or replaying its effect", async () => {
+  it("finishes a terminal tool without another model call or replaying its effect", async () => {
     let effects = 0;
     const callbacks = callbacksFor([result("", [{ arguments: "{}", id: "publish", name: "post_team_message" }])],
       calls => {
-        interrupt({ approval: "publish" }); effects += 1;
+        effects += 1;
         return Promise.resolve({ messages: calls.map(call => ({ attachments: [], content: "published", role: "tool" as const, toolCallId: call.id, toolCalls: [] })), successful: true, finishRun: true });
       });
-    const state = await new LangGraphExecutor().invoke({ callbacks, initialMessages: [userMessage], maxSteps: 1,
-      signal: new AbortController().signal, threadId: "terminal-tool-resume", onInterrupt: () => Promise.resolve(true) });
+    const state = await runAgentLoop({ callbacks, initialMessages: [userMessage], maxSteps: 1,
+      signal: new AbortController().signal });
     expect(effects).toBe(1); expect(state.turns).toBe(1); expect(state.pendingToolCalls).toEqual([]);
     expect(state.lastResult).toMatchObject({ content: "", toolCalls: [] });
   });
@@ -85,14 +80,11 @@ describe("LangGraphExecutor", () => {
       result("", [{ arguments: "{}", id: "call-1", name: "read_file" }]),
       result("done"),
     ]);
-    const graph = new LangGraphExecutor();
-
-    const state = await graph.invoke({
+    const state = await runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 4,
       signal: new AbortController().signal,
-      threadId: "run-1",
     });
 
     expect(state.turns).toBe(2);
@@ -131,12 +123,11 @@ describe("LangGraphExecutor", () => {
         : result("done"));
     };
 
-    await new LangGraphExecutor().invoke({
+    await runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 4,
       signal: new AbortController().signal,
-      threadId: "bounded-live-tool-output-run",
     });
 
     const toolResult = modelRequests[1]?.find((message) => message.role === "tool");
@@ -161,12 +152,11 @@ describe("LangGraphExecutor", () => {
       });
     };
 
-    const state = await new LangGraphExecutor().invoke({
+    const state = await runAgentLoop({
       callbacks,
       initialMessages: [],
       maxSteps: 4,
       signal: new AbortController().signal,
-      threadId: "before-agent-context-run",
     });
 
     expect(beforeAgentCount).toBe(1);
@@ -228,12 +218,11 @@ describe("LangGraphExecutor", () => {
         : result("done"));
     };
 
-    await new LangGraphExecutor().invoke({
+    await runAgentLoop({
       callbacks,
       initialMessages: [],
       maxSteps: 4,
       signal: new AbortController().signal,
-      threadId: "cache-stable-runtime-context-run",
     });
 
     expect(modelRequests[0]).toEqual([
@@ -252,7 +241,7 @@ describe("LangGraphExecutor", () => {
     ]);
   });
 
-  it("can replace accumulated graph messages at a safe model boundary", async () => {
+  it("can replace accumulated messages at a safe model boundary", async () => {
     const modelRequests: string[][] = [];
     let beforeModelCount = 0;
     const callbacks = callbacksFor([
@@ -290,12 +279,11 @@ describe("LangGraphExecutor", () => {
         : result("done"));
     };
 
-    const state = await new LangGraphExecutor().invoke({
+    const state = await runAgentLoop({
       callbacks,
       initialMessages: [],
       maxSteps: 4,
       signal: new AbortController().signal,
-      threadId: "replace-runtime-context-run",
     });
 
     expect(modelRequests[0]).toEqual(["original request"]);
@@ -307,7 +295,7 @@ describe("LangGraphExecutor", () => {
     ]);
   });
 
-  it("retries transient model failures inside middleware without consuming extra graph turns", async () => {
+  it("retries transient model failures without consuming extra turns", async () => {
     let calls = 0;
     const retries: Array<{ attempt: number; delayMs: number; requestId: string }> = [];
     let completedRetry: { attempt: number; requestId: string } | null = null;
@@ -318,7 +306,7 @@ describe("LangGraphExecutor", () => {
       return Promise.resolve(result("done"));
     };
 
-    const state = await new LangGraphExecutor().invoke({
+    const state = await runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 4,
@@ -335,7 +323,6 @@ describe("LangGraphExecutor", () => {
         wait: () => Promise.resolve(),
       },
       signal: new AbortController().signal,
-      threadId: "middleware-retry-run",
     });
 
     expect(calls).toBe(3);
@@ -359,7 +346,7 @@ describe("LangGraphExecutor", () => {
       return Promise.reject(new Error("stream ended"));
     };
 
-    await expect(new LangGraphExecutor().invoke({
+    await expect(runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 4,
@@ -374,7 +361,6 @@ describe("LangGraphExecutor", () => {
         wait: () => Promise.resolve(),
       },
       signal: new AbortController().signal,
-      threadId: "middleware-stream-failure-run",
     })).rejects.toThrow("stream ended");
 
     expect(calls).toBe(1);
@@ -407,12 +393,11 @@ describe("LangGraphExecutor", () => {
       },
     );
 
-    const state = await new LangGraphExecutor().invoke({
+    const state = await runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 4,
       signal: new AbortController().signal,
-      threadId: "batched-tools-run",
     });
 
     expect(executedBatches).toEqual([["call-1", "call-2", "call-3"]]);
@@ -433,12 +418,11 @@ describe("LangGraphExecutor", () => {
         : { hasFollowUpInput: false, messages: [] });
     };
 
-    const state = await new LangGraphExecutor().invoke({
+    const state = await runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 4,
       signal: new AbortController().signal,
-      threadId: "run-2",
     });
 
     expect(state.turns).toBe(2);
@@ -450,18 +434,17 @@ describe("LangGraphExecutor", () => {
     ]);
   });
 
-  it("fails at the graph boundary when the bounded step count is exhausted", async () => {
+  it("fails at the loop boundary when the bounded step count is exhausted", async () => {
     const callbacks = callbacksFor([
       result("", [{ arguments: "{}", id: "call-1", name: "read_file" }]),
       result("", [{ arguments: "{}", id: "call-2", name: "read_file" }]),
     ]);
 
-    await expect(new LangGraphExecutor().invoke({
+    await expect(runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 1,
       signal: new AbortController().signal,
-      threadId: "run-3",
     })).rejects.toThrow("Agent exceeded the 1-turn tool loop limit.");
   });
 
@@ -477,19 +460,18 @@ describe("LangGraphExecutor", () => {
       ]));
     };
 
-    await expect(new LangGraphExecutor().invoke({
+    await expect(runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 8,
       signal: new AbortController().signal,
-      threadId: "multi-tool-loop-limit-run",
     })).rejects.toMatchObject({
       code: "MODEL_CALL_LIMIT_EXCEEDED",
     });
     expect(modelCalls).toBe(8);
   });
 
-  it("keeps a successful tool result in graph state after a later tool failure", async () => {
+  it("keeps a successful tool result in loop state after a later tool failure", async () => {
     const callbacks = callbacksFor(
       [
         result("", [{ arguments: "{}", id: "call-1", name: "read_file" }]),
@@ -508,99 +490,64 @@ describe("LangGraphExecutor", () => {
       }),
     );
 
-    const state = await new LangGraphExecutor().invoke({
+    const state = await runAgentLoop({
       callbacks,
       initialMessages: [userMessage],
       maxSteps: 4,
       signal: new AbortController().signal,
-      threadId: "successful-tool-state-run",
     });
 
     expect(state.hasSuccessfulToolExecution).toBe(true);
   });
 
-  it("persists graph checkpoints with a parent chain that survives saver reopening", async () => {
-    const directory = await mkdtemp(path.join(os.tmpdir(), "agent-langgraph-checkpoint-"));
-    const databasePath = path.join(directory, "checkpoints.sqlite");
-    const saver = new NodeSqliteCheckpointSaver(databasePath);
-    try {
-      const callbacks = callbacksFor([result("first")]);
-      const state = await new LangGraphExecutor().invoke({
-        callbacks,
-        checkpointer: saver,
-        initialMessages: [userMessage],
-        maxSteps: 4,
-        signal: new AbortController().signal,
-        threadId: "checkpoint-run",
-      });
-
-      expect(state.turns).toBe(1);
-      const latest = await saver.getTuple({ configurable: { thread_id: "checkpoint-run" } });
-      expect(latest?.config.configurable?.thread_id).toBe("checkpoint-run");
-      expect(latest?.checkpoint.channel_values).toHaveProperty("messages");
-      expect(latest?.parentConfig?.configurable?.thread_id).toBe("checkpoint-run");
-      const checkpoints = [];
-      for await (const tuple of saver.list({ configurable: { thread_id: "checkpoint-run" } })) {
-        checkpoints.push(tuple);
-      }
-      expect(checkpoints.length).toBeGreaterThan(1);
-    } finally {
-      saver.close();
-    }
-
-    const reopened = new NodeSqliteCheckpointSaver(databasePath);
-    try {
-      await expect(reopened.getTuple({ configurable: { thread_id: "checkpoint-run" } }))
-        .resolves.toBeDefined();
-    } finally {
-      reopened.close();
-      await rm(directory, { force: true, recursive: true });
-    }
+  it("never runs a tool after cancellation while waiting on a provider", async () => {
+    const controller = new AbortController();
+    let effects = 0;
+    const callbacks = callbacksFor([], () => {
+      effects++;
+      throw new Error("Cancelled tool started");
+    });
+    callbacks.callModel = () => {
+      controller.abort();
+      return Promise.resolve(result("", [{ name: "write_file", id: "late", arguments: "{}" }]));
+    };
+    await expect(runAgentLoop({ callbacks, initialMessages: [], maxSteps: 1, signal: controller.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(effects).toBe(0);
   });
 
-  it("resumes sequential interrupts in one tool node without replaying the approval callback", async () => {
-    let interruptCount = 0;
-    const saver = new NodeSqliteCheckpointSaver(":memory:");
-    const callbacks = callbacksFor(
-      [
-        result("", [{ arguments: "{}", id: "call-approval", name: "write_file" }]),
-        result("approved"),
-      ],
-      (calls) => {
-        const first = interrupt<{ step: number }, boolean>({ step: 1 });
-        const second = interrupt<{ step: number }, boolean>({ step: 2 });
-        return Promise.resolve({
-          messages: calls.map((call) => ({
-            attachments: [],
-            content: `approved:${first && second}`,
-            role: "tool" as const,
-            toolCallId: call.id,
-            toolCalls: [],
-          })),
-          successful: first && second,
-        });
-      },
-    );
+  it("matches results by ID and leaves transient messages out of the next request", async () => {
+    const controller = new AbortController();
+    const calls = ["a", "b"].map(id => ({ id, name: "extension", arguments: "{}" }));
+    const requests: string[][] = [];
+    const callbacks = callbacksFor([], () => Promise.resolve({
+      messages: [...calls].reverse().map(call => ({
+        ...userMessage, role: "tool" as const, toolCallId: call.id, content: call.id,
+      })),
+      successful: true,
+    }));
+    callbacks.beforeModel = state => Promise.resolve({
+      hasFollowUpInput: false, messages: [], contextMessages: state.turns === 0 ? [userMessage] : [],
+    });
+    callbacks.callModel = messages => {
+      requests.push(messages.map(message => message.content));
+      return Promise.resolve(requests.length === 1 ? result("", calls) : result("done"));
+    };
+    await runAgentLoop({ callbacks, initialMessages: [], maxSteps: 2, signal: controller.signal });
+    expect(requests).toEqual([[userMessage.content], ["", "a", "b"]]);
+  });
 
-    try {
-      const state = await new LangGraphExecutor().invoke({
-        callbacks,
-        checkpointer: saver,
-        initialMessages: [userMessage],
-        maxSteps: 4,
-        onInterrupt: () => {
-          interruptCount += 1;
-          return Promise.resolve(true);
-        },
-        signal: new AbortController().signal,
-        threadId: "sequential-approval-run",
-      });
-
-      expect(interruptCount).toBe(2);
-      expect(state.hasSuccessfulToolExecution).toBe(true);
-      expect(state.messages.some((message) => message.content === "approved:true")).toBe(true);
-    } finally {
-      saver.close();
-    }
+  it("does not retry a failed tool batch as a model error", async () => {
+    let executed = 0;
+    const callbacks = callbacksFor([result("", [{ name: "extension", id: "x", arguments: "{}" }])], () => {
+      executed++;
+      return Promise.reject(new Error("unknown outcome"));
+    });
+    await expect(runAgentLoop({
+      callbacks, initialMessages: [], maxSteps: 2, signal: new AbortController().signal,
+      modelRetry: { maxRetries: 3, shouldRetry: () => true, getDelay: () => 0,
+        wait: () => Promise.resolve(), onRetry: () => undefined },
+    })).rejects.toThrow("unknown outcome");
+    expect(executed).toBe(1);
   });
 });

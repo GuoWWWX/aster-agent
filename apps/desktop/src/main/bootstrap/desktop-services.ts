@@ -78,7 +78,7 @@ import { ConversationAttachmentStore } from "../storage/conversation-attachment-
 import { ConversationDeletionService } from "../storage/conversation-deletion-service.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import { EventProjector } from "../storage/event-projector.js";
-import { NodeSqliteCheckpointSaver } from "../storage/node-sqlite-checkpoint-saver.js";
+import { SqliteCheckpointStorage } from "../storage/sqlite-checkpoint-storage.js";
 import { backupLegacyTeamChatDatabase, TeamChatJournal } from "../storage/team-chat-journal.js";
 import { ThreadLogLegacyImporter } from "../storage/thread-log-legacy-importer.js";
 import { ThreadLogReader } from "../storage/thread-log-reader.js";
@@ -132,7 +132,7 @@ export type DesktopServices = {
   conversationReads: ThreadLogReader;
   integrationConfiguration: IntegrationConfigurationStore;
   contextCompression: ContextCompressionConfigurationStore;
-  graphCheckpointer: NodeSqliteCheckpointSaver;
+  legacyCheckpoints: SqliteCheckpointStorage;
   gitReview: GitReviewReader;
   configurationWorkspaces: ConfigurationWorkspaceStore;
   skillDocuments: SkillDocumentStore;
@@ -193,7 +193,7 @@ export async function initializeServices({
   database.importLegacyCheckpointDatabases(agentHome.legacyCheckpointDatabasePaths);
   const pluginCatalog = new PluginCatalog(settings, agentHome.paths.pluginsPath);
   await pluginCatalog.synchronize();
-  const graphCheckpointer = new NodeSqliteCheckpointSaver(
+  const legacyCheckpoints = new SqliteCheckpointStorage(
     agentHome.paths.databasePath,
     { initializeSchema: false },
   );
@@ -281,7 +281,7 @@ export async function initializeServices({
     database,
     attachments,
     projectRegistry,
-    graphCheckpointer,
+    legacyCheckpoints,
     threadLog.journal,
     toolOutputStore,
   );
@@ -527,7 +527,7 @@ export async function initializeServices({
       getConfiguration: () => applicationSettings.getConfiguration().agentDirectory,
     },
     skillRuntime,
-    graphCheckpointer,
+    { deleteThread: id => legacyCheckpoints.deleteThreads([id]) },
     undefined,
     applicationSettings,
     threadLog,
@@ -669,7 +669,7 @@ export async function initializeServices({
     conversationLifecycle,
     credentials,
     contextCompression,
-    graphCheckpointer,
+    legacyCheckpoints,
     gitReview,
     configurationWorkspaces,
     modelCatalog,

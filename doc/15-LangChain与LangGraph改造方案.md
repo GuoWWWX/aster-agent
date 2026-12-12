@@ -1,5 +1,38 @@
 # LangChain 与 LangGraph 改造方案
 
+## 2026-12-13 当前执行流程和性能
+
+当前版本采用 `codex/aster-runtime-perf` 的执行循环。原版基准为 `fix/workbench-investigation@fcd841c` 加当时的 33 项本地修改，后文保留原有图执行方案供对照。
+
+`runAgentLoop` 只准备一次初始上下文。每轮先消费可用输入、处理预算，再请求模型。模型返回工具调用时，按原批次交给 `executeRuntimeToolBatch`。重试限于模型请求，已输出正文后不自动重试。循环保留步数上限、取消信号、工具结果顺序、终止工具与跟进输入的优先级。
+
+- 新工具在 `ToolHandlerRegistry` 或插件入口注册，声明参数、权限、所需 Skill 和并发策略。工具实现不参与模型重试。
+- 新模型协议通过 `ModelProviderAdapter` 和 `ModelAdapterRegistry` 接入。协议私有状态留在适配器侧，循环只使用项目消息类型。
+- 审批按运行和工具记录绑定，决定落盘后才继续。批准后复查取消、工具可用性和 Skill 快照，再执行原提案。应用重启只恢复排队任务，运行中任务按中断处理。
+- 新运行不写图检查点。SQLite、ThreadLog、原有上下文摘要和旧检查点清理仍保留。LangGraph 仅用于旧存储的兼容性测试，模型适配仍用 LangChain Core 与各供应商包。
+
+### 本地对照
+
+Windows、Node.js 24.14.1。两版在同一个 Vitest 进程中交替运行，各预热一次后测 12 对。每次新建临时工作区、SQLite 和日志，用模拟模型固定返回 16 个文本片段，文件工具照常读写，审批自动同意。计时从发送到运行清理完成，包括本地持久化。断言运行终态、模型轮数、已完成工具数、审批数和文本增量数。
+
+| 场景 | 原版中位耗时 | 实验版中位耗时 | CPU 时间中位数（原版 → 实验版） | 实验版较快 |
+| --- | ---: | ---: | ---: | ---: |
+| 纯文字 | 121.5 ms | 42.0 ms | 109.5 → 31.0 ms | 12/12 |
+| 分三轮各读取 8 个 16,320 字节文件 | 752.8 ms | 475.2 ms | 577.5 → 399.0 ms | 12/12 |
+| 连续审批 4 次文件写入 | 317.3 ms | 172.7 ms | 234.0 → 108.5 ms | 12/12 |
+
+跨批次会受磁盘和系统负载影响。早一次配对测试中批量读取有 2 对实验版更慢。复查修正后的最后一轮，批量读取时每次运行的最大定时器间隔中位数从 179.7 ms 降至 96.9 ms（采样周期 5 ms）。这项指标包含调度延迟，不能当成界面帧时。结果不含网络推理、会话打开或页面渲染，不能推算整体加速比例。
+
+复测时在当前工作目录运行以下命令。只把已检查、已安装依赖的原版工作树作为基准，测试会加载该目录的源代码。省略环境变量时只测当前版。
+
+```powershell
+$env:ASTER_RUNTIME_BASELINE = 'D:\path\to\baseline\Agent'
+pnpm --filter @agent/desktop exec vitest run benchmarks/runtime-loop.test.ts --maxWorkers=1 --reporter=verbose --disableConsoleIntercept
+Remove-Item Env:ASTER_RUNTIME_BASELINE
+```
+
+## 旧方案记录
+
 ChatGPT 套餐授权复用现有 Responses 适配器和 Runtime／LangGraph 工具循环。主进程在每次请求前取得当前账号令牌，套餐请求限定官方地址，移除预览不支持的参数并以 `additional_tools` 传递本地工具；服务明确报告套餐用量限制时不自动重试，普通 Responses 供应商的请求保持不变。〔FACT｜`apps/desktop/src/main/model/chatgpt-plan-fetch.ts`、`apps/desktop/src/main/model/langchain-model-adapter.ts`〕
 
 模型调用的认证在 Main 使用带类型的 `ModelAuthentication` 合同，区分普通 `api-key` 与账号套餐 `chatgpt-plan`；未设置该字段时沿用 API Key。ChatGPT 适配器在取得令牌或发起请求前校验协议和官方地址，未知类型拒绝执行；仅支持 API Key 的生图及连接测试拒绝账号认证；不将认证信息放进仅供上下文计算的模型配置。后续新增账号时，分别实现并验证该供应商的登录、权限、令牌生命周期、请求地址及套餐规则，不能仅凭 OAuth 登录成功就认定可使用订阅额度。通过厂商独立 Agent／CLI 接入时，应单独评估运行、工具权限和官方条款，不把它当作普通模型令牌。〔FACT｜`apps/desktop/src/main/model/model-contracts.ts`、`apps/desktop/src/main/model/langchain-model-adapter.ts`、`apps/desktop/src/main/model/image-generation-adapter.ts`〕
