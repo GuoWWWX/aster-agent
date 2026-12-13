@@ -87,7 +87,7 @@ export class SubagentsAndMessagesStore {
   }
 
   public listSubagentTasks(parentConversationId: string): SubagentTask[] {
-    this.ctx.getConversation(parentConversationId);
+    this.ctx.assertConversationAvailable(parentConversationId);
     const rows = this.ctx.database
       .prepare(
         `SELECT * FROM subagent_tasks
@@ -98,7 +98,7 @@ export class SubagentsAndMessagesStore {
   }
 
   public endSubagent(parentConversationId: string, childConversationId: string): SubagentTask {
-    return this.ctx.withTransaction(() => {
+    return this.ctx.withProjectionTransaction(() => {
       const task = this.ctx.database
         .prepare(
           `SELECT * FROM subagent_tasks
@@ -160,7 +160,7 @@ export class SubagentsAndMessagesStore {
   }
 
   public countActiveSubagentTasksInExecutionTree(rootConversationId: string): number {
-    this.ctx.getConversation(rootConversationId);
+    this.ctx.assertConversationAvailable(rootConversationId);
     const row = this.ctx.database.prepare(
       `WITH RECURSIVE execution_tree(conversation_id) AS (
          SELECT ?
@@ -209,11 +209,11 @@ export class SubagentsAndMessagesStore {
     status: "completed" | "failed" | "cancelled";
     targetRunId: string;
   }): SubagentTask | null {
-    return this.ctx.withTransaction(() => this.completeSubagentTaskByRunInTransaction(input));
+    return this.ctx.withProjectionTransaction(() => this.completeSubagentTaskByRunInTransaction(input));
   }
 
   public deliverSubagentTaskResult(taskId: string, autoWake = true): ConversationAgentMessageItem | null {
-    return this.ctx.withTransaction(() => this.deliverSubagentTaskResultInTransaction(taskId, autoWake));
+    return this.ctx.withProjectionTransaction(() => this.deliverSubagentTaskResultInTransaction(taskId, autoWake));
   }
 
   public deliverTeamWorkItemResult(input: {
@@ -377,7 +377,7 @@ export class SubagentsAndMessagesStore {
   }
 
   public getTimelineItem(conversationId: string, id: string): ConversationTimelineItem | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const row = this.ctx.database.prepare(`SELECT t.payload_json, r.created_at AS run_created_at,
       r.status AS run_status, r.updated_at AS run_completed_at FROM conversation_timeline t
       LEFT JOIN runs r ON r.id = t.run_id WHERE t.conversation_id = ? AND t.id = ?`).get(conversationId, id);
@@ -395,7 +395,7 @@ export class SubagentsAndMessagesStore {
   }
 
   public listTimeline(conversationId: string, runId?: string): ConversationTimelineItem[] {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const rows = this.ctx.database
       .prepare(
         `SELECT conversation_timeline.payload_json,
@@ -413,7 +413,7 @@ export class SubagentsAndMessagesStore {
   }
 
   public listTimelinePage(input: ConversationTimelinePageInput): ConversationTimelinePage {
-    this.ctx.getConversation(input.conversationId);
+    this.ctx.assertConversationAvailable(input.conversationId);
     const rows = this.ctx.database
       .prepare(
         `SELECT conversation_timeline.sequence, conversation_timeline.payload_json,
@@ -454,7 +454,7 @@ export class SubagentsAndMessagesStore {
    * Never traverse a background timeline or ship its committed tool payloads.
    */
   public listActiveToolPage(input: ConversationTimelinePageInput): ConversationTimelinePage {
-    this.ctx.getConversation(input.conversationId);
+    this.ctx.assertConversationAvailable(input.conversationId);
     const activity = input.view === "active_tools";
     const selectPayload = activity
       ? `json_object('id', timeline.id, 'conversationId', timeline.conversation_id,
@@ -518,7 +518,7 @@ export class SubagentsAndMessagesStore {
 
   public sendAgentMessages(inputs: SendAgentMessageInput[]): ConversationAgentMessageItem[] {
     const messages = inputs.map(input => this.createAgentMessage(input));
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       for (const message of messages) this.persistAgentMessage(message);
     });
     return messages;
@@ -599,7 +599,7 @@ export class SubagentsAndMessagesStore {
     conversationId: string,
     senderConversationId?: string
   ): ConversationAgentMessageItem[] {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const rows = senderConversationId === undefined
       ? this.ctx.database
           .prepare(
@@ -654,7 +654,7 @@ export class SubagentsAndMessagesStore {
   public markAgentMessagesRead(messageIds: readonly string[], consumedByRunId?: string): void {
     if (messageIds.length === 0) return;
     const now = new Date().toISOString();
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       const readStoredMessage = this.ctx.database.prepare(
         "SELECT payload_json FROM conversation_agent_messages WHERE id = ?"
       );
@@ -690,7 +690,7 @@ export class SubagentsAndMessagesStore {
   }
 
   public getTaskList(conversationId: string): ConversationTaskList | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     if (this.ctx.volatileConversationProjectionActive) {
       const taskList = this.ctx.taskLists.get(conversationId);
       return taskList === undefined || taskList.status === "closed" ? null : structuredClone(taskList);
@@ -717,7 +717,6 @@ export class SubagentsAndMessagesStore {
     conversationId: string,
     tasks: ReadonlyArray<TaskListTaskInput>
   ): ConversationTaskList {
-    this.ctx.getConversation(conversationId);
     const previous = this.getTaskList(conversationId);
     if (previous?.status === "active") {
       throw new Error("An active task list already exists for this conversation.");
@@ -729,7 +728,6 @@ export class SubagentsAndMessagesStore {
     conversationId: string,
     tasks: ReadonlyArray<TaskListTaskInput>
   ): ConversationTaskList {
-    this.ctx.getConversation(conversationId);
     const previous = this.getTaskList(conversationId);
     return this.saveActiveTaskList(conversationId, tasks, previous);
   }
@@ -739,9 +737,8 @@ export class SubagentsAndMessagesStore {
   }
 
   public deleteTaskList(conversationId: string): void {
-    this.ctx.getConversation(conversationId);
     const now = new Date().toISOString();
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       if (this.getTaskList(conversationId) === null) {
         throw new Error("Task list was not found.");
       }
@@ -779,7 +776,7 @@ export class SubagentsAndMessagesStore {
   }
 
   private persistTaskList(taskList: ConversationTaskList, now: string): void {
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       this.ctx.writeTaskListProjection(taskList.conversationId, taskList);
       this.ctx.runEvents.touchConversation(taskList.conversationId, now);
     });

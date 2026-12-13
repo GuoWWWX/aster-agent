@@ -102,12 +102,31 @@ export function startSelectedTimelineRead(agentClient: AgentClient, id: string, 
 export function fetchLatestConversationTimelinePage(
   agentClient: AgentClient,
   conversationId: string,
-  options: { forceRefresh?: boolean; sessionUpdatedAt?: string } = {},
+  options: {
+    forceRefresh?: boolean;
+    sessionUpdatedAt?: string;
+    confirmed?: ConversationTimelinePage["sourceWatermark"];
+  } = {},
 ): Promise<ConversationTimelinePage> {
   const cache = getClientTimelineCache(agentClient);
-  if (!options.forceRefresh) {
-    const existing = cache.inFlight.get(conversationId);
-    if (existing !== undefined) return existing;
+  const existing = cache.inFlight.get(conversationId);
+  if (existing && !options.forceRefresh) return existing;
+  const confirmed = options.confirmed;
+  if (existing && confirmed) {
+    // Selection and stream subscription often race. Only reuse a pending read if
+    // its actual journal cursor covers the barrier. Unversioned hosts still reread.
+    const verify = (page?: ConversationTimelinePage) => {
+      const source = page?.sourceWatermark;
+      if (page && source && source.generation === confirmed.generation && source.sequence >= confirmed.sequence) {
+        return page;
+      }
+      return fetchLatestConversationTimelinePage(agentClient, conversationId, {
+        forceRefresh: true,
+        confirmed,
+        ...(options.sessionUpdatedAt === undefined ? {} : { sessionUpdatedAt: options.sessionUpdatedAt }),
+      });
+    };
+    return existing.then(verify, () => verify());
   }
   const opening = cache.opening?.id === conversationId ? cache.opening : undefined;
   if (opening) cache.opening = undefined;

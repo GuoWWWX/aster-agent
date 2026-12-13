@@ -196,6 +196,25 @@ describe("main agent errors", () => {
     });
   });
 
+  it("recognizes a provider credit failure even if the stream loses its HTTP status", () => {
+    const error = new Error("You have no credits remaining. Add credits to continue using the API at https://example.test/billing");
+    for (const operation of ["agent.run", "model.retry"]) {
+      const result = toMainAgentError(error, { operation });
+      expect(result).toMatchObject({ code: "MODEL_RATE_LIMITED", retryable: false });
+      expect(result.message).toContain("余额不足");
+      expect(result.details).not.toHaveProperty("status");
+    }
+    for (const code of ["insufficient_quota", "billing_hard_limit_reached"]) {
+      expect(toMainAgentError(Object.assign(new Error("Request rejected"), { code }), { operation: "agent.run" }))
+        .toMatchObject({ code: "MODEL_RATE_LIMITED", retryable: false });
+    }
+    expect(toMainAgentError(error, { operation: "tool:run_command" }).code).not.toBe("MODEL_RATE_LIMITED");
+    expect(toMainAgentError(new Error("No credit details available"), { operation: "agent.run" }).code)
+      .toBe("INTERNAL_ERROR");
+    expect(toMainAgentError(new ModelRequestError(429, "Too Many Requests"), { operation: "agent.run" }))
+      .toMatchObject({ code: "MODEL_RATE_LIMITED", retryable: true });
+  });
+
   it("treats depleted model balance as a deterministic failure", () => {
     expect(toMainAgentError(
       new ModelRequestError(402, "Insufficient Balance"),

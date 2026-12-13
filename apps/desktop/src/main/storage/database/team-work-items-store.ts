@@ -75,11 +75,12 @@ export class TeamWorkItemsStore {
       if (
         instance.scope === "conversation"
         && (
-          input.executionScope !== "conversation"
+          instance.projectId !== input.projectId
+          || input.executionScope !== "conversation"
           || instance.sourceConversationId !== (input.sourceConversationId ?? null)
         )
       ) {
-        throw new Error("The selected conversation Team instance belongs to another conversation.");
+        throw new Error("The selected conversation Team instance belongs to another conversation or project.");
       }
       if (instance.scope !== "conversation" && input.executionScope === "conversation") {
         throw new Error("Conversation isolation requires a conversation Team instance.");
@@ -197,7 +198,8 @@ export class TeamWorkItemsStore {
       if (current.sourceConversationId === null) throw new Error("The conversation Team source is no longer available.");
       const source = this.ctx.getConversation(current.sourceConversationId);
       const instance = current.teamInstanceId === undefined ? null : this.ctx.getTeamInstance(current.teamInstanceId);
-      if (instance !== null && (instance.scope !== "conversation" || instance.sourceConversationId !== source.id)) {
+      if (current.projectId !== source.projectId || (instance !== null && (instance.scope !== "conversation"
+        || instance.sourceConversationId !== source.id || instance.projectId !== source.projectId))) {
         throw new Error("The conversation Team or its source is unavailable.");
       }
     }
@@ -564,7 +566,7 @@ export class TeamWorkItemsStore {
     createdAt: string,
   ): void {
     const row = this.ctx.database.prepare(
-      "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_sequence FROM team_work_item_events WHERE team_id = ?",
+      "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_sequence FROM team_work_item_events WHERE team_id = ? AND sequence IS NOT NULL",
     ).get(teamId) as DatabaseRow;
     const event = teamWorkItemEventSchema.parse({
       createdAt,
@@ -607,7 +609,7 @@ export class TeamWorkItemsStore {
        FROM (
          SELECT id, sequence, type, detail, created_at
          FROM team_work_item_events
-         WHERE work_item_id = ?
+         WHERE work_item_id = ? AND sequence IS NOT NULL
          ORDER BY sequence DESC
          LIMIT 200
        )

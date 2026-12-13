@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject, type SetStateAction } from "react";
+import { startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject, type SetStateAction } from "react";
 import { createStore } from "zustand/vanilla";
+import { createLiveReplyStore, createReplyBuffer } from "./live-reply.js";
+import { observeHiddenConversation } from "../../../shared/conversation-events.js";
 import type {
   ConversationPendingMessage,
   ConversationTaskList,
@@ -19,11 +21,12 @@ import {
 } from "./conversation-run-progress.js";
 import { scheduleConversationRead } from "../session/schedule-context-usage.js";
 import { upsertTimelineItem } from "./conversation-timeline-projection.js";
-import { completeStreamingAssistantMessages } from "./conversation-timeline-state.js";
+import { appendAssistantDelta, completeStreamingAssistantMessages } from "./conversation-timeline-state.js";
 
 type LiveToolOutputs = Record<string, LiveToolOutput>;
 
 const EMPTY_SUBAGENT_SESSIONS: ProjectSession[] = [];
+const DETAILS_CONFIRMATION_TIMEOUT_MS = 100;
 
 export function useConversationTimelineSession({
   active,
@@ -67,6 +70,7 @@ export function useConversationTimelineSession({
   const [isCancelling, setIsCancelling] = useState(false);
   // Keep terminal chunks local to the timeline. A replace (not merge) also
   // drops completed command buffers when the run handler removes their keys.
+  const [liveReply] = useState(createLiveReplyStore);
   const [liveToolOutputs] = useState(() => createStore<LiveToolOutputs>(() => ({})));
   const setLiveToolOutputs = useCallback((next: SetStateAction<LiveToolOutputs>) => {
     liveToolOutputs.setState(next, true);
@@ -182,12 +186,17 @@ export function useConversationTimelineSession({
   useEffect(() => {
     if (!active || groupInstanceId !== undefined || initialTimelineConversation.current === session.id) return;
     initialTimelineConversation.current = session.id;
-    void Promise.resolve().then(() => loadTimeline());
-  }, [active, loadTimeline, groupInstanceId, session.id]);
+    // The reactivation effect owns the read if this tab changed before its first activation.
+    if (!inactiveTimelineDirtyRef.current) void Promise.resolve().then(() => loadTimeline());
+  }, [active, loadTimeline, groupInstanceId, inactiveTimelineDirtyRef, session.id]);
 
   useEffect(() => {
     if (!active || groupInstanceId !== undefined || !inactiveTimelineDirtyRef.current) return;
-    inactiveTimelineDirtyRef.current = false;
+    // Clients without subscription confirmations still refresh immediately.
+    if (detailReadyRevision.current === 0) {
+      inactiveTimelineDirtyRef.current = false;
+      void loadTimeline();
+    }
     let cancelled = false;
     const nextActiveRunId = session.activeRunId;
     const nextActiveSubagentCount = session.activeSubagentCount ?? 0;
@@ -208,7 +217,6 @@ export function useConversationTimelineSession({
         });
       }
     });
-    void loadTimeline();
     refreshUsage();
     return () => {
       cancelled = true;
@@ -227,19 +235,31 @@ export function useConversationTimelineSession({
 
   useEffect(() => {
     if (!active || groupInstanceId !== undefined) return;
-    // Desktop sends an authoritative details_ready barrier. Hosts without
-    // this event still hydrate their controls after the first paint.
-    const cancel = scheduleConversationRead(() => {
+    // A hidden tab may have received only a status tick. Let the desktop
+    // confirm its cursor before reading the same page again. Keep it dirty
+    // across quick switches until the confirmation or fallback actually runs.
+    const hydrate = () => {
       cancelInitialDetails.current = null;
+      if (inactiveTimelineDirtyRef.current) {
+        inactiveTimelineDirtyRef.current = false;
+        void loadTimeline();
+      }
       void loadTaskList();
       void loadPendingMessages();
-    });
+    };
+    let cancel: () => void;
+    if (inactiveTimelineDirtyRef.current) {
+      const timer = setTimeout(hydrate, DETAILS_CONFIRMATION_TIMEOUT_MS);
+      cancel = () => clearTimeout(timer);
+    } else {
+      cancel = scheduleConversationRead(hydrate);
+    }
     cancelInitialDetails.current = cancel;
     return () => {
       cancel();
       cancelInitialDetails.current = null;
     };
-  }, [active, groupInstanceId, loadTaskList, loadPendingMessages]);
+  }, [active, groupInstanceId, inactiveTimelineDirtyRef, loadTaskList, loadPendingMessages, loadTimeline]);
 
   const sessionRunSyncKey = `${session.id}:${session.activeRunId ?? ""}:${session.activeSubagentCount ?? 0}`;
   useLayoutEffect(() => {
@@ -274,8 +294,9 @@ export function useConversationTimelineSession({
   const reloadDetails = useEffectEvent((confirmed: ConversationTimelinePage["sourceWatermark"]) => {
     cancelInitialDetails.current?.();
     cancelInitialDetails.current = null;
-    // Running conversations still reconcile the stored page with the live replay.
-    if (activeRunIdRef.current === null && confirmed) void loadTimeline(false, true, confirmed);
+    inactiveTimelineDirtyRef.current = false;
+    // The source cursor covers persisted items. Live output is replayed separately.
+    if (confirmed) void loadTimeline(false, true, confirmed);
     else void loadTimeline(false, true);
     void loadTaskList();
     void loadPendingMessages();
@@ -287,7 +308,15 @@ export function useConversationTimelineSession({
   });
 
   useEffect(() => {
-    if (groupInstanceId !== undefined) return;
+    if (active || groupInstanceId !== undefined) return;
+    return observeHiddenConversation(agentClient, session.id, subagentSessions, () => {
+      inactiveTimelineDirtyRef.current = true;
+      contextUsageDirtyRef.current = true;
+    });
+  }, [active, agentClient, contextUsageDirtyRef, groupInstanceId, inactiveTimelineDirtyRef, session.id, subagentSessions]);
+
+  useEffect(() => {
+    if (!active || groupInstanceId !== undefined) return;
     let disposed = false;
     let reconcileScheduled = false;
     let reconcileTaskList = false;
@@ -320,16 +349,26 @@ export function useConversationTimelineSession({
       setSubagentApprovals((current) => current.some((approval) => approval.tool.id === id)
         ? current.filter((approval) => approval.tool.id !== id) : current);
     };
+    const reply = createReplyBuffer(liveReply, event => {
+      setTimeline(current => {
+        // A history jump or an authoritative completion can replace the page
+        // while text is pending. Do not resurrect a row on the replacement page.
+        const tail = current.at(-1);
+        if (tail?.kind !== "message" || tail.status !== "streaming"
+          || tail.id !== event.messageId || tail.runId !== event.runId) return current;
+        const next = appendAssistantDelta(current, event);
+        timelineRef.current = next;
+        return next;
+      });
+    });
     const dispose = agentClient.onConversationRunEvent((event) => {
-      if (!active) {
-        if (
-          (event.type === "conversation.updated" && event.conversation.id === session.id)
-          || ("conversationId" in event && (event.conversationId === session.id || currentSubagentSessions().some(item => item.id === event.conversationId)))
-        ) {
-          inactiveTimelineDirtyRef.current = true;
-          contextUsageDirtyRef.current = true;
-        }
-        return;
+      if (event.type === "assistant.delta" && event.conversationId === session.id
+        && timelineAfterSequenceRef.current === null) {
+        if (reply.append(event, timelineRef.current.at(-1))) return;
+      } else if ((event.type === "conversation.updated" && event.conversation.id === session.id
+        && (event.conversation.activeRunId === null || event.conversation.activeRunId !== activeRunIdRef.current))
+        || ("conversationId" in event && event.conversationId === session.id && event.type !== "tool.output_delta")) {
+        reply.boundary();
       }
       if (event.type === "conversation.details_ready") {
         if (event.conversationId !== session.id || event.revision <= detailReadyRevision.current) return;
@@ -439,7 +478,7 @@ export function useConversationTimelineSession({
       if (event.type !== "assistant.delta" && event.type !== "assistant.reasoning_delta" && event.type !== "tool.output_delta") {
         timelineRevisionRef.current += 1;
       }
-      handleRunEvent(
+      const applyEvent = () => handleRunEvent(
         event,
         timelineAfterSequenceRef.current === null ? setTimeline : () => undefined,
         setActiveRunId,
@@ -449,6 +488,13 @@ export function useConversationTimelineSession({
         setRunProgresses,
         setLiveToolOutputs,
       );
+      // Text is part of the same render as the initial page. Urgent deltas can
+      // otherwise repeatedly interrupt the still-uncommitted page transition.
+      if (event.type === "assistant.delta" || event.type === "assistant.reasoning_delta") {
+        startTransition(applyEvent);
+      } else {
+        applyEvent();
+      }
       if (event.type === "run.started") {
         reconcileLatest(false);
       }
@@ -465,17 +511,18 @@ export function useConversationTimelineSession({
         contextUsageDirtyRef.current = true;
         refreshUsage();
       }
-    }, active ? [session.id] : []);
+    }, [session.id]);
     return () => {
       disposed = true;
       dispose();
+      reply.boundary();
     };
   }, [
     active,
     agentClient,
     contextUsageDirtyRef,
+    liveReply,
     groupInstanceId,
-    inactiveTimelineDirtyRef,
     session.coordinationTeamInstanceId,
     session.id,
     setLiveToolOutputs,
@@ -490,6 +537,7 @@ export function useConversationTimelineSession({
     activeSubagentCount,
     dismissedSubagentApprovalIdsRef,
     isCancelling,
+    liveReply,
     liveToolOutputs,
     modelActivity,
     pendingMessages,

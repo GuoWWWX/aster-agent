@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { withSettingsSnapshot } from "../settings/settings-jsonc-file.js";
 import type { ConversationPermissionMode } from "@agent/protocol";
 import type { AgentToolRole } from "../agent/agent-tool-scope.js";
 import type { RuntimeToolPermissionCategory } from "../agent/runtime-permission-policy.js";
@@ -253,54 +254,58 @@ export function createToolPluginIndex<TContext extends ToolHandlerExecutionConte
       return allowed;
     },
     listDeferredToolkits: (role, context) => {
-      const descriptors: DeferredToolkitDescriptor[] = [];
-      for (const plugin of plugins) {
-        if (plugin.allowedRoles !== undefined && !plugin.allowedRoles.includes(role)) continue;
-        if (!(plugin.isAvailable?.(context) ?? true)) continue;
-        if (plugin.getDeferredToolkits !== undefined) {
-          for (const descriptor of plugin.getDeferredToolkits(context)) {
-            if (descriptor.toolNames.length > 0) descriptors.push(descriptor);
+      return withSettingsSnapshot(() => {
+        const descriptors: DeferredToolkitDescriptor[] = [];
+        for (const plugin of plugins) {
+          if (plugin.allowedRoles !== undefined && !plugin.allowedRoles.includes(role)) continue;
+          if (!(plugin.isAvailable?.(context) ?? true)) continue;
+          if (plugin.getDeferredToolkits !== undefined) {
+            for (const descriptor of plugin.getDeferredToolkits(context)) {
+              if (descriptor.toolNames.length > 0) descriptors.push(descriptor);
+            }
+            continue;
           }
-          continue;
+          if (plugin.disclosure?.mode !== "deferred") continue;
+          const toolNames = plugin
+            .getDefinitions(context)
+            .filter((definition) => plugin.isAvailable === undefined || plugin.isAvailable({ ...context, toolName: definition.name }))
+            .map((definition) => definition.name);
+          if (toolNames.length === 0) continue;
+          descriptors.push({
+            ...(plugin.disclosure.eagerForRoles === undefined ? {} : { eagerForRoles: plugin.disclosure.eagerForRoles }),
+            ...(plugin.disclosure.linkedSkillIds === undefined ? {} : { linkedSkillIds: plugin.disclosure.linkedSkillIds }),
+            summary: plugin.disclosure.summary,
+            title: plugin.disclosure.title,
+            toolNames,
+            toolkitId: plugin.disclosure.toolkitId,
+          });
         }
-        if (plugin.disclosure?.mode !== "deferred") continue;
-        const toolNames = plugin
-          .getDefinitions(context)
-          .filter((definition) => plugin.isAvailable === undefined || plugin.isAvailable({ ...context, toolName: definition.name }))
-          .map((definition) => definition.name);
-        if (toolNames.length === 0) continue;
-        descriptors.push({
-          ...(plugin.disclosure.eagerForRoles === undefined ? {} : { eagerForRoles: plugin.disclosure.eagerForRoles }),
-          ...(plugin.disclosure.linkedSkillIds === undefined ? {} : { linkedSkillIds: plugin.disclosure.linkedSkillIds }),
-          summary: plugin.disclosure.summary,
-          title: plugin.disclosure.title,
-          toolNames,
-          toolkitId: plugin.disclosure.toolkitId,
-        });
-      }
-      return descriptors;
+        return descriptors;
+      });
     },
     promptSummariesFor: (role, context, advertisedToolNames) => {
-      const summaries: string[] = [];
-      for (const plugin of plugins) {
-        if (plugin.getPromptSummary === undefined) continue;
-        if (plugin.allowedRoles !== undefined && !plugin.allowedRoles.includes(role)) continue;
-        if (!(plugin.isAvailable?.(context) ?? true)) continue;
-        const exposesAdvertisedTool = plugin
-          .getDefinitions(context)
-          .some((definition) => advertisedToolNames.has(definition.name));
-        if (!exposesAdvertisedTool) continue;
-        const raw = plugin.getPromptSummary(context);
-        if (raw === null) continue;
-        const trimmed = raw.trim();
-        if (trimmed.length === 0) continue;
-        summaries.push(
-          trimmed.length > MAX_PLUGIN_PROMPT_SUMMARY_CHARS
-            ? `${trimmed.slice(0, MAX_PLUGIN_PROMPT_SUMMARY_CHARS)}\n... (truncated)`
-            : trimmed,
-        );
-      }
-      return summaries;
+      return withSettingsSnapshot(() => {
+        const summaries: string[] = [];
+        for (const plugin of plugins) {
+          if (plugin.getPromptSummary === undefined) continue;
+          if (plugin.allowedRoles !== undefined && !plugin.allowedRoles.includes(role)) continue;
+          if (!(plugin.isAvailable?.(context) ?? true)) continue;
+          const exposesAdvertisedTool = plugin
+            .getDefinitions(context)
+            .some((definition) => advertisedToolNames.has(definition.name));
+          if (!exposesAdvertisedTool) continue;
+          const raw = plugin.getPromptSummary(context);
+          if (raw === null) continue;
+          const trimmed = raw.trim();
+          if (trimmed.length === 0) continue;
+          summaries.push(
+            trimmed.length > MAX_PLUGIN_PROMPT_SUMMARY_CHARS
+              ? `${trimmed.slice(0, MAX_PLUGIN_PROMPT_SUMMARY_CHARS)}\n... (truncated)`
+              : trimmed,
+          );
+        }
+        return summaries;
+      });
     },
     permissionCategoryFor: (toolName) => {
       for (const plugin of plugins) {

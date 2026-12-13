@@ -92,12 +92,12 @@ export class RunsAndContextStore {
     modelId: string,
     executionSnapshot?: RunExecutionSnapshot,
   ): AgentMessageRunCreation {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     this.ctx.assertNoActiveRun(conversationId);
     const now = new Date().toISOString();
     const runId = randomUUID();
 
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       this.ctx.database
         .prepare(
           `INSERT INTO runs
@@ -221,9 +221,9 @@ export class RunsAndContextStore {
   public projectPreparedRunWithUserMessage(
     prepared: PreparedRunWithUserMessage,
   ): void {
-    this.ctx.getConversation(prepared.conversationId);
+    this.ctx.assertConversationAvailable(prepared.conversationId);
     this.ctx.assertNoActiveRun(prepared.conversationId);
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       this.ctx.database
         .prepare(
           `INSERT INTO runs
@@ -298,7 +298,7 @@ export class RunsAndContextStore {
     conversationId: string,
     messageId: string,
   ): LatestUserMessageReplacementSource {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const timelineRecord = this.getLatestUserTimelineRecord(conversationId);
     if (timelineRecord === null || timelineRecord.message.id !== messageId) {
       throw new Error("Only the latest sent user message can be edited.");
@@ -378,7 +378,7 @@ export class RunsAndContextStore {
     const runId = randomUUID();
     let replacement: ConversationMessageItem | null = null;
 
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       const conversation = this.ctx.getConversation(input.conversationId);
       this.ctx.assertNoActiveRun(input.conversationId);
       const timelineRecord = this.getLatestUserTimelineRecord(input.conversationId);
@@ -524,7 +524,7 @@ export class RunsAndContextStore {
       throw new Error("A partial Assistant message requires a cancelled Run.");
     }
 
-    return this.ctx.withTransaction(() => {
+    return this.ctx.withProjectionTransaction(() => {
       const runConversationId = this.ctx.runEvents.updateRunInTransaction(
         input.runId,
         input.status,
@@ -561,7 +561,7 @@ export class RunsAndContextStore {
     toolCalls: ModelToolCall[];
   }): ConversationMessageItem | null {
     const prepared = prepareAssistantTurn(input);
-    this.ctx.withTransaction(() => this.ctx.runEvents.appendAssistantTurn(prepared));
+    this.ctx.withProjectionTransaction(() => this.ctx.runEvents.appendAssistantTurn(prepared));
     return prepared.message;
   }
 
@@ -573,7 +573,7 @@ export class RunsAndContextStore {
     runId: string;
   }): ConversationMessageItem {
     const prepared = prepareAssistantFailure(input);
-    this.ctx.withTransaction(() => this.ctx.runEvents.appendAssistantFailure(prepared));
+    this.ctx.withProjectionTransaction(() => this.ctx.runEvents.appendAssistantFailure(prepared));
     return prepared.message;
   }
 
@@ -583,8 +583,8 @@ export class RunsAndContextStore {
 
   public upsertModelRetry(retry: ConversationModelRetryItem): void {
     const validated = conversationModelRetryItemSchema.parse(retry);
-    this.ctx.getConversation(validated.conversationId);
-    this.ctx.withTransaction(() => {
+    this.ctx.assertConversationAvailable(validated.conversationId);
+    this.ctx.withProjectionTransaction(() => {
       this.ctx.runEvents.upsertModelRetryInTransaction(validated);
       this.ctx.runEvents.touchConversation(validated.conversationId, validated.updatedAt);
     });
@@ -596,12 +596,12 @@ export class RunsAndContextStore {
 
   public upsertRuntimeActivity(tool: ConversationToolItem): void {
     const validated = conversationToolItemSchema.parse(tool);
-    this.ctx.getConversation(validated.conversationId);
-    this.ctx.withTransaction(() => this.ctx.runEvents.upsertRuntimeActivity(validated));
+    this.ctx.assertConversationAvailable(validated.conversationId);
+    this.ctx.withProjectionTransaction(() => this.ctx.runEvents.upsertRuntimeActivity(validated));
   }
 
   public expirePendingToolApprovalsForRun(runId: string): ConversationToolItem[] {
-    return this.ctx.withTransaction(() => this.ctx.runEvents.expirePendingToolApprovalsForRunInTransaction(runId));
+    return this.ctx.withProjectionTransaction(() => this.ctx.runEvents.expirePendingToolApprovalsForRunInTransaction(runId));
   }
 
   public completeTool(input: {
@@ -610,7 +610,7 @@ export class RunsAndContextStore {
     tool: ConversationToolItem;
   }): void {
     const tool = conversationToolItemSchema.parse(input.tool);
-    this.ctx.withTransaction(() => this.ctx.runEvents.completeTool(input, tool));
+    this.ctx.withProjectionTransaction(() => this.ctx.runEvents.completeTool(input, tool));
   }
 
   public listModelMessages(conversationId: string): StoredModelMessage[] {
@@ -629,22 +629,22 @@ export class RunsAndContextStore {
   }
 
   public listAssistantProviderStates(conversationId: string): ModelProviderState[] {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     return this.ctx.history.listAssistantProviderStates(conversationId);
   }
 
   public listContextAttachmentIds(conversationId: string): string[] {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     return this.ctx.history.listContextAttachmentIds(conversationId);
   }
 
   public getLatestConversationRequestContent(conversationId: string): string | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     return this.ctx.history.getLatestConversationRequestContent(conversationId);
   }
 
   public getLatestCompletedAssistantContent(conversationId: string): string | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     return this.ctx.history.getLatestCompletedAssistantContent(conversationId);
   }
 
@@ -654,7 +654,7 @@ export class RunsAndContextStore {
     conversationId: string;
     limit: number;
   }): StoredContextMessage[] {
-    this.ctx.getConversation(input.conversationId);
+    this.ctx.assertConversationAvailable(input.conversationId);
     return this.ctx.history.listContextMessagesPage(input);
   }
 
@@ -663,7 +663,7 @@ export class RunsAndContextStore {
     beforeSequence?: number;
     conversationId: string;
   }): number {
-    this.ctx.getConversation(input.conversationId);
+    this.ctx.assertConversationAvailable(input.conversationId);
     return this.ctx.history.countContextMessages(input);
   }
 
@@ -675,7 +675,7 @@ export class RunsAndContextStore {
     conversationId: string,
     contextSequence: number,
   ): number {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     return this.ctx.history.resolveContextCheckpointSequence(conversationId, contextSequence);
   }
 
@@ -686,7 +686,7 @@ export class RunsAndContextStore {
     limit?: number;
     query: string;
   }): StoredContextMessage[] {
-    this.ctx.getConversation(input.conversationId);
+    this.ctx.assertConversationAvailable(input.conversationId);
     return this.ctx.history.searchContextMessages(input);
   }
 
@@ -709,14 +709,14 @@ export class RunsAndContextStore {
     coveredThroughSequence: number,
     summary: string,
   ): ConversationContextCheckpoint {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     return this.ctx.contextSummaries.prepareContextCheckpoint(conversationId, coveredThroughSequence, summary);
   }
 
   public projectPreparedContextCheckpoint(
     checkpoint: ConversationContextCheckpoint,
   ): ConversationContextCheckpoint {
-    this.ctx.getConversation(checkpoint.conversationId);
+    this.ctx.assertConversationAvailable(checkpoint.conversationId);
     return this.ctx.contextSummaries.projectPreparedContextCheckpoint(checkpoint);
   }
 
@@ -729,7 +729,7 @@ export class RunsAndContextStore {
     conversationId: string,
     coveredThroughSequence: number,
   ): ConversationTurnSummary | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     return this.ctx.contextSummaries.getLatestConversationTurnSummary(conversationId, coveredThroughSequence);
   }
 
@@ -743,7 +743,7 @@ export class RunsAndContextStore {
     runId: string;
     summary: string;
   }): ConversationTurnSummary {
-    this.ctx.getConversation(input.conversationId);
+    this.ctx.assertConversationAvailable(input.conversationId);
     return this.ctx.contextSummaries.saveConversationTurnSummary(input);
   }
 

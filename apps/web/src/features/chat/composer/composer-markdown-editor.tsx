@@ -31,7 +31,6 @@ import {
 import { livePreviewMarkdownLanguage } from "../../../components/editor/cm/markdown-language.js";
 import { mermaidLanguageDescription } from "../../../components/editor/cm/mermaid-language.js";
 import { markdownEditorTheme } from "../../../components/editor/markdown-editor-theme.js";
-import { scheduleViewportWork } from "../../../shared/ui/use-viewport-activation.js";
 import { useResolvedThemeMode } from "../../../shared/theme/use-resolved-theme.js";
 import {
   composerReferencesField,
@@ -140,8 +139,8 @@ export function ComposerMarkdownEditor({
     field: composerReferencesField,
     update: setComposerReferencesEffect,
   }));
-  // A blank, unfocused composer need not create CodeMirror and its Markdown
-  // extensions in the same commit that swaps conversations. Never defer a draft.
+  // On desktop keep a blank composer lightweight until focus. Drafts, queries
+  // and references always mount the full editor immediately.
   const [initialized, setInitialized] = useState(() => typeof window.requestIdleCallback !== "function");
   const emptyInput = useRef<HTMLTextAreaElement>(null);
   const focusOnMount = useRef(false);
@@ -180,15 +179,9 @@ export function ComposerMarkdownEditor({
     const input = emptyInput.current;
     if (!input) return;
     // Keep keyboard focus, form access and imperative editor commands available
-    // immediately. Focusing the input also takes priority over idle activation.
+    // immediately. Only create CodeMirror for a focused field or a real draft.
     composerRef.current = Object.assign(input, { focusTarget: input });
-    let cancelFrame: (() => void) | undefined;
-    const idle = window.requestIdleCallback(() => {
-      cancelFrame = scheduleViewportWork(() => setInitialized(true), input);
-    });
     return () => {
-      window.cancelIdleCallback(idle);
-      cancelFrame?.();
       if (composerRef.current?.focusTarget === input) composerRef.current = null;
     };
   }, [composerRef, ready]);

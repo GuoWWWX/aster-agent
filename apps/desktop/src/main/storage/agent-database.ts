@@ -124,7 +124,6 @@ export class AgentDatabase {
       listSubagentTasks: (...args) => this.subagentsAndMessages.listSubagentTasks(...args),
       listTeamInstances: (...args) => this.teamInstances.listTeamInstances(...args),
       listTeamMemberConversations: (...args) => this.teamInstances.listTeamMemberConversations(...args),
-      listThreadLogAttachmentReferences: (...args) => this.conversationsMutation.listThreadLogAttachmentReferences(...args),
       listTimeline: (...args) => this.subagentsAndMessages.listTimeline(...args),
       listUnreadAgentMessages: (...args) => this.subagentsAndMessages.listUnreadAgentMessages(...args),
       markConversationResultViewed: (...args) => this.conversationsMutation.markConversationResultViewed(...args),
@@ -169,6 +168,10 @@ export class AgentDatabase {
     return this.runtime.userQuestions.list(conversationId).filter((question) =>
       this.hasConversation(question.displayConversationId) && this.hasConversation(question.conversationId));
   }
+  public listUnviewedQuestions(): UserQuestion[] {
+    return this.runtime.userQuestions.listUnviewed().filter(question =>
+      this.hasConversation(question.displayConversationId) && this.hasConversation(question.conversationId));
+  }
   public getUserQuestion(id: string): UserQuestion {
     const question = this.runtime.userQuestions.get(id);
     this.getConversation(question.conversationId);
@@ -184,7 +187,6 @@ export class AgentDatabase {
   public activateVolatileConversationProjection(): void { this.lifecycle.activateVolatileConversationProjection(); }
   public isJsonlConversationStorageFinalized(): boolean { return this.lifecycle.isJsonlConversationStorageFinalized(); }
   public finalizeJsonlConversationStorage(): void { this.lifecycle.finalizeJsonlConversationStorage(); }
-  public importLegacyCheckpointDatabases(databasePaths: readonly string[]): void { this.lifecycle.importLegacyCheckpointDatabases(databasePaths); }
   public interruptRecoveredThreadLogRuns(): { conversationId: string; event: ThreadLogEventInput; }[] { return this.lifecycle.interruptRecoveredThreadLogRuns(); }
   public listProjects(): ProjectSummary[] { return this.projectsRead.listProjects(); }
   public saveProject(project: ProjectSummary): void { this.projectsRead.saveProject(project); }
@@ -192,6 +194,9 @@ export class AgentDatabase {
   public deleteProject(projectId: string): void { this.projectsRead.deleteProject(projectId); }
   public listConversations(): ConversationSummary[] { return this.projectsRead.listConversations(); }
   public listConversationHierarchy(): ConversationSummary[] { return this.projectsRead.listConversationHierarchy(); }
+  public listAttentionConversations(sourceIds: readonly string[], includeUnread: boolean) {
+    return this.projectsRead.listAttentionConversations(sourceIds, includeUnread);
+  }
   public listAgentConversations(): ConversationSummary[] { return this.projectsRead.listAgentConversations(); }
   public listAllConversationIds(): string[] { return this.projectsRead.listAllConversationIds(); }
   public listProjectableConversationIds(): string[] { return this.projectsRead.listProjectableConversationIds(); }
@@ -208,7 +213,9 @@ export class AgentDatabase {
   public getTeamInstance(teamInstanceId: string): TeamInstanceView { return this.teamInstances.getTeamInstance(teamInstanceId); }
   public createTeamInstance(rawInput: CreateTeamInstanceInput): TeamInstanceView { return this.teamInstances.createTeamInstance(rawInput); }
   public setTeamInstanceRoot(teamInstanceId: string, conversationId: string): TeamInstanceView { return this.teamInstances.setTeamInstanceRoot(teamInstanceId, conversationId); }
-  public renameTeamInstance(rawInput: RenameTeamInstanceInput): TeamInstanceView { return this.teamInstances.renameTeamInstance(rawInput); }
+  public renameTeamInstance(
+    input: RenameTeamInstanceInput, journal?: (conversation: ConversationSummary) => void,
+  ): TeamInstanceView { return this.teamInstances.renameTeamInstance(input, journal); }
   public reorderTeamInstances(teamInstanceIds: readonly string[]): TeamInstanceView[] { return this.teamInstances.reorderTeamInstances(teamInstanceIds); }
   public setTeamInstanceArchived( rawInput: { archived: boolean; teamInstanceId: string }, ): TeamInstanceView { return this.teamInstances.setTeamInstanceArchived(rawInput); }
   public deleteTeamInstance(teamInstanceId: string): void { this.teamInstances.deleteTeamInstance(teamInstanceId); }
@@ -270,7 +277,11 @@ export class AgentDatabase {
   public listConversationForks(sourceConversationId: string): ConversationSummary[] { return this.conversationFork.listConversationForks(sourceConversationId); }
   public isConversationFork(conversationId: string): boolean { return this.conversationFork.isConversationFork(conversationId); }
   public renameConversation( conversationId: string, title: string ): ConversationSummary { return this.conversationsMutation.renameConversation(conversationId, title); }
-  public setConversationProject( conversationId: string, projectId: string | null ): ConversationSummary { return this.conversationsMutation.setConversationProject(conversationId, projectId); }
+  public setConversationProject(
+    id: string, projectId: string | null, journal?: (conversation: ConversationSummary) => void,
+  ): ConversationSummary {
+    return this.conversationsMutation.moveConversationProject(id, projectId, journal);
+  }
   public setConversationArchived( conversationId: string, archived: boolean ): ConversationSummary { return this.conversationsMutation.setConversationArchived(conversationId, archived); }
   public listExpiredArchivedConversationRootIds(cutoffIso: string): string[] { return this.conversationsMutation.listExpiredArchivedConversationRootIds(cutoffIso); }
   public setConversationPinned( conversationId: string, pinned: boolean ): ConversationSummary { return this.conversationsMutation.setConversationPinned(conversationId, pinned); }

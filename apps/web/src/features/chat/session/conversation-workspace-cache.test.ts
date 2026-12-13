@@ -6,6 +6,7 @@ import {
   CONVERSATION_WORKSPACE_CACHE_TTL_MS,
   conversationWorkspaceSessions,
   retainConversationWorkspace,
+  retainedTranscriptIds,
   type ConversationWorkspaceCacheEntry,
 } from "./conversation-workspace-cache.js";
 
@@ -117,6 +118,21 @@ describe("conversation workspace cache", () => {
     const retained = retainConversationWorkspace(entries, null, now);
 
     expect(retained.map((entry) => entry.session.id)).toEqual(["recent"]);
+  });
+
+  it("bounds mounted transcripts independently of retained drafts and rotates by recency", () => {
+    const tabs = Array.from({ length: 20 }, (_, index) => session(String(index)));
+    const protectedIds = new Set(tabs.map(tab => tab.id));
+    const entries = tabs.reduce<readonly ConversationWorkspaceCacheEntry[]>(
+      (current, tab, index) => retainConversationWorkspace(current, tab, index, protectedIds), [],
+    );
+    const available = conversationWorkspaceSessions(entries, tabs[0]!);
+    expect(available).toHaveLength(20);
+    const mounted = retainedTranscriptIds(available);
+    expect(mounted.size).toBe(CONVERSATION_WORKSPACE_CACHE_MAX_RETAINED);
+    expect(mounted.has("0")).toBe(true);
+    expect(mounted.has("19")).toBe(true);
+    expect(mounted.has("1")).toBe(false);
   });
 
   it("protects every conversation represented by an open titlebar tab", () => {

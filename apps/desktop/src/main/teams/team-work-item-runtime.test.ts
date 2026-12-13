@@ -178,12 +178,8 @@ describe("TeamWorkItemRuntime", () => {
     };
     database.saveProject(project);
     const lifecycle = {
-      createConversation(
-        projectId: string | null,
-        options: Parameters<AgentDatabase["createConversation"]>[1],
-      ) {
-        return database.createConversation(projectId, options);
-      },
+      createConversation: database.createConversation.bind(database),
+      renameTeamInstance: database.renameTeamInstance.bind(database),
     } as unknown as ConversationLifecycleService;
     const runtime = new TeamWorkItemRuntime(
       database,

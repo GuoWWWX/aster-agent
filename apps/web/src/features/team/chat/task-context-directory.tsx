@@ -1,3 +1,4 @@
+import { observeRunEvent } from "../../../shared/conversation-events.js";
 import { taskContextStatusSchema, type ConversationSummary, type TaskContext, type TaskContextDetail, type TaskContextPage, type TaskContextScope } from "@agent/protocol";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { ArrowLeft, ArrowUpRight, Bot, Check, CheckCircle2, ChevronLeft, ChevronRight, Circle, CircleHelp, ListTodo, LoaderCircle, MessageSquare, PanelRightOpen, Search } from "lucide-react";
@@ -67,7 +68,7 @@ function useTaskPage({ agentClient, scope, active = true }: DirectoryProps) {
   }, [agentClient, conversationId, teamInstanceId, search, cursors, active, revision]);
   useEffect(() => {
     let timer: number | undefined;
-    const unsubscribe = agentClient.onConversationRunEvent(event => {
+    const unsubscribe = observeRunEvent(agentClient, "collaboration.changed", event => {
       if (event.type !== "collaboration.changed") return;
       const ownerChanged = currentPage.current?.items.some(task => task.ownerConversationId === event.conversationId) ?? false;
       const relevant = teamInstanceId === undefined ? event.conversationId === conversationId || ownerChanged

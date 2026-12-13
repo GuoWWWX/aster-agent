@@ -1,11 +1,11 @@
 import { CalendarClock, PanelsTopLeft, Settings, UsersRound } from "lucide-react";
-import { createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createElement, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentProfile, TeamInstanceView } from "@agent/protocol";
 import type { AppTitlebarConversationTab } from "../components/layout/app-titlebar.js";
 import { useNavigationHistory } from "../components/layout/use-navigation-history.js";
 import { useArePluginsSynced, useIsActivityPageEnabled } from "../shared/extensions/index.js";
 import { startSelectedTimelineRead } from "../features/chat/timeline/conversation-timeline-cache.js";
-import { conversationIdentity, ConversationIdentityIcon } from "../features/chat/session/conversation-identity.js";
+import { conversationIdentity, ConversationIdentityIcon, defaultConversationIcon } from "../features/chat/session/conversation-identity.js";
 import {
   allOpenTabIds,
   allPanes,
@@ -228,7 +228,9 @@ export function useWorkbenchTabs({
       const identity = conversationIdentity(session, agents, teamInstances, projectSessions.sessions);
       return [{
         id: session.id,
-        icon: createElement(ConversationIdentityIcon, { session, identity }),
+        icon: identity.kind === "conversation"
+          ? defaultConversationIcon
+          : createElement(ConversationIdentityIcon, { session, identity }),
         isRunning: isProjectSessionRunning(session),
         activeRunId: session.activeRunId,
         title: identity.title,
@@ -279,7 +281,8 @@ export function useWorkbenchTabs({
       openTeamMemberSession(session);
       return;
     }
-    if (session?.updatedAt !== undefined && !isProjectSessionRunning(session) && session.id !== projectSessions.activeSessionId) {
+    // The subscription cursor verifies the persisted page, including for live runs.
+    if (session?.updatedAt !== undefined && session.id !== projectSessions.activeSessionId) {
       startSelectedTimelineRead(agentClient, session.id, session.updatedAt);
     }
     if (session?.projectId !== null && session?.projectId !== undefined) {
@@ -348,7 +351,9 @@ export function useWorkbenchTabs({
   }, [commitLayoutUpdate, syncStoreToTabId]);
 
   const keepConversationTab = useCallback((id: string): void => {
-    commitLayoutUpdate((current) => keepTabInPane(current, current.focusedPaneId, id));
+    startTransition(() => {
+      commitLayoutUpdate((current) => keepTabInPane(current, current.focusedPaneId, id));
+    });
   }, [commitLayoutUpdate]);
 
   const moveConversationTab = useCallback((

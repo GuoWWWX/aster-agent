@@ -1,8 +1,12 @@
+import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { conversationAttachmentSchema, type ConversationAttachment } from "@agent/protocol";
-import type { ConversationAttachmentStoragePaths, StoredConversationAttachment } from "./conversation-storage-contracts.js";
+import {
+  threadLogAttachmentReferenceSchema, type ConversationAttachmentStoragePaths,
+  type StoredConversationAttachment, type ThreadLogAttachmentReference,
+} from "./conversation-storage-contracts.js";
 import { type DatabaseRow, asString, asNullableString } from "./database-row.js";
-import { toConversationAttachment } from "./conversation-row-mappers.js";
+import { toConversationAttachment, toPublicConversationAttachment } from "./conversation-row-mappers.js";
 
 /** Owns attachment metadata; file IO and cross-domain cleanup transactions stay with their lifecycle owners. */
 export class ConversationAttachmentMetadataRepository {
@@ -12,6 +16,19 @@ export class ConversationAttachmentMetadataRepository {
     return this.database.prepare(
       "SELECT 1 FROM conversation_timeline WHERE id = ? AND conversation_id = ? AND kind = 'tool'",
     ).get(messageId, conversationId) !== undefined;
+  }
+
+  public listSnapshotReferences(conversationId: string): ThreadLogAttachmentReference[] {
+    return this.listStoredAttachments("conversation_id = ? ORDER BY created_at ASC, rowid ASC", [conversationId])
+      .map(stored => {
+        const reference = toPublicConversationAttachment(stored);
+        const file = path.parse(stored.storedPath);
+        if (file.name === stored.id || path.basename(file.dir) !== "attachments") return reference;
+        const sharedFile = threadLogAttachmentReferenceSchema.shape.sharedFile.safeParse({
+          conversationId: path.basename(path.dirname(file.dir)), id: file.name,
+        });
+        return sharedFile.success ? { ...reference, sharedFile: sharedFile.data } : reference;
+      });
   }
 
   public listSent(conversationId: string): StoredConversationAttachment[] {

@@ -204,8 +204,9 @@ export function UserMessageContent({ content, children, inlineReferences = [] }:
           aria-expanded={expanded}
           aria-controls={contentId}
           data-conversation-find-ignore
+          data-selection-ignore="true"
           onClick={() => setExpandedContent(expanded ? null : content)}
-          className="user-message-content__toggle inline-flex items-center justify-center gap-0.5 rounded-[var(--app-radius-small)] bg-transparent px-1.5 py-0 text-[length:var(--app-font-size-caption)] leading-[1.25] text-[var(--app-muted-foreground)] opacity-80 transition-[color,opacity] hover:text-[var(--app-foreground)] hover:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)]"
+          className="user-message-content__toggle select-none inline-flex items-center justify-center gap-0.5 rounded-[var(--app-radius-small)] bg-transparent px-1.5 py-0 text-[length:var(--app-font-size-caption)] leading-[1.25] text-[var(--app-muted-foreground)] opacity-80 transition-[color,opacity] hover:text-[var(--app-foreground)] hover:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)]"
         >
           {expanded ? <ChevronUp aria-hidden="true" size={11} strokeWidth={2} /> : <ChevronDown aria-hidden="true" size={11} strokeWidth={2} />}
           {expanded ? "收起" : "展开全文"}

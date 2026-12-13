@@ -1,4 +1,4 @@
-import { conversationMessageItemSchema, conversationRunStatusSchema, conversationTaskListSchema, type ConversationToolItem } from "@agent/protocol";
+import { conversationMessageItemSchema, conversationRunStatusSchema, type ConversationToolItem } from "@agent/protocol";
 import { conversationTurnSummarySchema, type ThreadLogProjectionEvent, threadLogSubagentTaskSchema, threadLogPendingMessagesSchema, runExecutionSnapshotSchema } from "../conversation-storage-contracts.js";
 import { agentMessageModelContent } from "../agent-message-content.js";
 import { type DatabaseRow, asNullableString, asNumber } from "../database-row.js";
@@ -23,7 +23,7 @@ export class ThreadLogRestoreStore {
     replayIntoExistingState = false,
     skipUnavailableDependencies = false,
   ): boolean {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     if (events.some((event) => event.type === "legacy_snapshot_imported")) return false;
     const existing = this.prepare(
         `SELECT
@@ -41,7 +41,7 @@ export class ThreadLogRestoreStore {
     }
 
     const startedTools = new Map<string, ConversationToolItem>();
-    this.ctx.withTransaction(() => withThreadLogReplayStatements(this.ctx.database, () => {
+    this.ctx.withProjectionTransaction(() => withThreadLogReplayStatements(this.ctx.database, () => {
       for (const event of events) {
         const payload = event.payload;
         if (this.projection.materializeCollaborationControl(conversationId, event)) continue;
@@ -303,17 +303,6 @@ export class ThreadLogRestoreStore {
           if (payload.writeAhead === true) {
             this.materializers.materializeThreadLogPendingMessageCancellation(conversationId, event);
           }
-          continue;
-        }
-
-        if (event.type === "task_list_updated") {
-          if (payload.taskList === null) {
-            this.ctx.writeTaskListProjection(conversationId, null);
-            continue;
-          }
-          const taskList = conversationTaskListSchema.safeParse(payload.taskList);
-          if (!taskList.success || taskList.data.conversationId !== conversationId) continue;
-          this.ctx.writeTaskListProjection(conversationId, taskList.data);
           continue;
         }
 

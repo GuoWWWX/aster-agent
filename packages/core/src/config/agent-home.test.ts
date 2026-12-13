@@ -270,7 +270,7 @@ describe("Agent home", () => {
     })).toBe(path.join(selectedPath, "electron-profile"));
   });
 
-  it("returns former checkpoint databases for import into db.sqlite", async () => {
+  it("leaves retired standalone checkpoint databases untouched", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "aster-home-checkpoint-migration-"));
     temporaryDirectories.push(root);
     const configuredHomePath = path.join(root, "configured");
@@ -284,7 +284,8 @@ describe("Agent home", () => {
       legacyRootPath,
     });
 
-    expect(result.legacyCheckpointDatabasePaths).toEqual([checkpointPath]);
+    expect(result.migratedEntries).not.toContain("langgraph-checkpoints.sqlite");
+    expect(await readFile(checkpointPath, "utf8")).toBe("legacy checkpoint database");
     await expect(readFile(path.join(configuredHomePath, "langgraph-checkpoints.sqlite"), "utf8"))
       .rejects.toMatchObject({ code: "ENOENT" });
   });

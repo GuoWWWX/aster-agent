@@ -13,7 +13,7 @@ import { TeamChatWorkspace } from "../../team/chat/team-chat-workspace.js";
 import { TeamWorkspace } from "../../team/team-workspace.js";
 import { EMPTY_PROJECT_SESSIONS } from "../composer/conversation-mentions.js";
 import type { WorkspaceFileRevealTarget } from "../../../components/markdown/workspace-file-link.js";
-import { useConversationWorkspaceCache } from "../session/conversation-workspace-cache.js";
+import { retainedTranscriptIds, useConversationWorkspaceCache } from "../session/conversation-workspace-cache.js";
 import { WorkbenchSplitEmptyPane } from "./workbench-split-empty-pane.js";
 import type { WorkbenchPane } from "./workbench-split-model.js";
 import { teamChatInstanceId, teamChatTabId } from "./workbench-tabs.js";
@@ -150,6 +150,7 @@ export function SplitPaneBody({
   const orderedRetainedTeamChats = [...retainedTeamChats].sort((left, right) =>
     left.id.localeCompare(right.id)
   );
+  const transcripts = retainedTranscriptIds(retainedSessions);
   const orderedRetainedSessions = [...retainedSessions].sort((left, right) =>
     left.id.localeCompare(right.id)
   );
@@ -297,6 +298,7 @@ export function SplitPaneBody({
             >
               <ConversationWorkspace
                 active={isActive}
+                releaseTranscript={!isActive && !transcripts.has(session.id)}
                 agentClient={agentClient}
                 canAddProjects={canAddProjects}
                 compact

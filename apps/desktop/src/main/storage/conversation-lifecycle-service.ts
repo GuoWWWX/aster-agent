@@ -6,6 +6,8 @@ import type {
   ConversationPermissionMode,
   CreateConversationInput,
   ConversationSummary,
+  RenameTeamInstanceInput,
+  TeamInstanceView,
 } from "@agent/protocol";
 
 import { AgentDatabase, type PreparedConversationCreation } from "./agent-database.js";
@@ -40,6 +42,7 @@ export class ConversationLifecycleService {
     options: Omit<CreateConversationInput, "projectId"> = {},
   ): ConversationSummary {
     const creation = this.prepareConversationCreation(projectId, options);
+    this.threadLog.directories.place(creation.conversation);
     this.threadLog.journal.record(creation.conversation.id, {
       payload: creation,
       type: "conversation_created",
@@ -100,6 +103,7 @@ export class ConversationLifecycleService {
       }),
     };
     const id = creation.conversation.id;
+    this.threadLog.directories.place(creation.conversation);
     return this.threadLog.journal.record(id, { payload: creation, type: "conversation_created" }, event => {
       const source = this.threadLog.getSourceSignature(id);
       if (source === null) throw new Error("The initial Subagent journal is unavailable.");
@@ -169,6 +173,14 @@ export class ConversationLifecycleService {
       ...options,
       ...(preferredSelection === undefined ? {} : { modelSelection: preferredSelection }),
     });
+  }
+
+  public closeTaskList(conversationId: string): void {
+    if (this.database.getTaskList(conversationId) === null) throw new Error("Task list was not found.");
+    this.threadLog.journal.record(conversationId, {
+      type: "task_list_updated",
+      payload: { taskList: null, writeAhead: true },
+    }, event => this.eventProjector.projectBusinessEvent(conversationId, event));
   }
 
   public markConversationResultViewed(conversationId: string): ConversationSummary {
@@ -333,11 +345,41 @@ export class ConversationLifecycleService {
   ): ConversationSummary {
     const current = this.database.getConversation(conversationId);
     if (current.projectId === projectId) return current;
-    return this.mutateAndRecord(
-      conversationId,
-      ["project", "workspace"],
-      () => this.database.setConversationProject(conversationId, projectId),
-    );
+    return this.recordProjectChange(journal => this.database.setConversationProject(conversationId, projectId, journal));
+  }
+
+  public renameTeamInstance(input: RenameTeamInstanceInput): TeamInstanceView {
+    return this.recordProjectChange(journal => this.database.renameTeamInstance(input, journal));
+  }
+
+  private recordProjectChange<T>(apply: (journal: (moved: ConversationSummary) => void) => T): T {
+    const appended: ThreadLogEvent[] = [];
+    let result: T;
+    const changes: ConversationMutableProperty[] = ["project", "workspace"];
+    try {
+      result = apply(moved => {
+        appended.push(this.threadLog.journal.append(moved.id, {
+          type: "conversation_properties_changed", payload: this.createPropertiesPayload(moved, changes),
+        }));
+      });
+    } catch (error) {
+      // The database rolled back. Compensate any child logs already written.
+      const failures: unknown[] = [];
+      for (const { conversationId: id } of appended) {
+        try {
+          this.threadLog.journal.append(id, {
+            type: "conversation_properties_changed",
+            payload: this.createPropertiesPayload(this.database.getConversation(id), changes),
+          });
+        } catch (failure) { failures.push(failure); }
+      }
+      if (failures.length) {
+        throw new AggregateError([error, ...failures], "Conversation project restore failed.", { cause: error });
+      }
+      throw error;
+    }
+    for (const event of appended) this.eventProjector.projectBusinessEvent(event.conversationId, event);
+    return result;
   }
 
   public setConversationArchived(
@@ -399,6 +441,8 @@ export class ConversationLifecycleService {
     conversation: ConversationSummary,
     changed: ConversationMutableProperty[],
   ): ConversationSummary {
+    // A fork can receive its name or model before its initial history snapshot.
+    this.threadLog.directories.place(conversation);
     const payload = this.createPropertiesPayload(conversation, changed);
     this.threadLog.journal.record(conversation.id, {
       payload,

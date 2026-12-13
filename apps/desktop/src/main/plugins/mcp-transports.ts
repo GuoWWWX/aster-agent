@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { McpServerConfiguration } from "@agent/protocol";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { isRecord, type McpServerConfiguration } from "@agent/protocol";
 
 const MAX_MCP_RESULT_CHARACTERS = 500_000;
 const MAX_REDUNDANT_STRUCTURED_CHARS = 32_000;
@@ -233,6 +235,14 @@ function capStructuredContent(
   sanitizedContent: unknown,
 ): unknown {
   if (rawStructured === undefined) return undefined;
+  // server-filesystem mirrors even small text reads. Keep the original blocks
+  // and drop only a byte-for-byte copy with no extra structured fields.
+  if (isRecord(rawStructured) && Object.keys(rawStructured).length === 1 && typeof rawStructured.content === "string") {
+    const block: unknown = Array.isArray(sanitizedContent) && sanitizedContent.length === 1
+      ? sanitizedContent[0] : undefined;
+    if (rawStructured.content === sanitizedContent
+      || (isRecord(block) && block.type === "text" && rawStructured.content === block.text)) return undefined;
+  }
   const serialized = JSON.stringify(rawStructured);
   if (serialized.length <= MAX_REDUNDANT_STRUCTURED_CHARS) return rawStructured;
   if (hasNonEmptyTextContent(sanitizedContent)) {
@@ -345,6 +355,27 @@ function createHttpTransport(server: McpServerConfiguration): McpTransportConnec
   };
 }
 
+/** Windows cannot spawn npm's .cmd shim with shell disabled. Keep arguments separate. */
+export function resolveMcpLauncher(command: string, args: string[], env: NodeJS.ProcessEnv) {
+  const original = { command, args };
+  if (!/^npx(?:\.cmd)?$/iu.test(command)) return original;
+  if (!args.some(arg => arg.trim().length > 0)) {
+    throw new Error("MCP 启动命令 npx 缺少服务包名或入口参数。请在 MCP 设置中补全参数。");
+  }
+  if (process.platform !== "win32") return original;
+  const searchPath = env.PATH ?? env.Path ?? env.path ?? "";
+  for (const part of searchPath.split(path.delimiter)) {
+    const dir = part.replace(/^"|"$/gu, "");
+    if (!path.isAbsolute(dir)) continue;
+    if (command.toLowerCase() === "npx" && existsSync(path.join(dir, "npx.exe"))) return original;
+    if (!existsSync(path.join(dir, "npx.cmd"))) continue;
+    const node = path.join(dir, "node.exe");
+    const cli = path.join(dir, "node_modules", "npm", "bin", "npx-cli.js");
+    return existsSync(node) && existsSync(cli) ? { command: node, args: [cli, ...args] } : original;
+  }
+  return original;
+}
+
 function createStdioTransport(
   server: McpServerConfiguration,
   options?: McpTransportFactoryOptions,
@@ -352,8 +383,10 @@ function createStdioTransport(
   if (server.command === null || server.command.length === 0) {
     throw new Error(`MCP server "${server.id}" is missing a command.`);
   }
-  const child: ChildProcessWithoutNullStreams = spawn(server.command, server.args, {
-    env: buildStdioMcpEnvironment(server, options),
+  const env = buildStdioMcpEnvironment(server, options);
+  const launcher = resolveMcpLauncher(server.command, server.args, env);
+  const child: ChildProcessWithoutNullStreams = spawn(launcher.command, launcher.args, {
+    env,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });

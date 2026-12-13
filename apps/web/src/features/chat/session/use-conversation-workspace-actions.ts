@@ -89,19 +89,24 @@ export function useConversationWorkspaceActions({
   const copiedMessageTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
+    // A streaming update can be replayed while the initial page transition is pending.
+    // Even an identity state update here can continually interrupt that transition.
+    const ids = Object.keys(approvalErrors);
+    if (ids.length === 0) return;
     const awaitingApprovalToolIds = new Set([
       ...timeline.flatMap((item) =>
         item.kind === "tool" && item.status === "awaiting_approval" ? [item.id] : []
       ),
       ...subagentApprovals.map((approval) => approval.tool.id),
     ]);
+    if (ids.every(id => awaitingApprovalToolIds.has(id))) return;
     setApprovalErrors((current) => {
       const next = Object.fromEntries(
         Object.entries(current).filter(([toolId]) => awaitingApprovalToolIds.has(toolId)),
       );
       return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
-  }, [subagentApprovals, timeline]);
+  }, [approvalErrors, subagentApprovals, timeline]);
 
   useEffect(() => () => {
     if (copiedMessageTimeoutRef.current !== null) {

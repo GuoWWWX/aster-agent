@@ -227,6 +227,9 @@ it("keeps collapse disclosure stable for overflowing quote cards across expand a
   expect(flow.classList.contains("user-message-content__flow--collapsed")).toBe(true);
   const toggleButton = container.querySelector<HTMLButtonElement>('button[aria-controls]')!;
   expect(toggleButton.textContent).toContain("展开全文");
+  expect(toggleButton.classList.contains("select-none")).toBe(true);
+  expect(toggleButton.dataset.selectionIgnore).toBe("true");
+  expect(flow.closest('[data-selection-ignore="true"]')).toBeNull();
   expect(toggleButton.getAttribute("aria-expanded")).toBe("false");
 
   act(() => {
@@ -234,6 +237,7 @@ it("keeps collapse disclosure stable for overflowing quote cards across expand a
   });
   expect(flow.classList.contains("user-message-content__flow--collapsed")).toBe(false);
   expect(toggleButton.textContent).toContain("收起");
+  expect(toggleButton.dataset.selectionIgnore).toBe("true");
   expect(toggleButton.getAttribute("aria-expanded")).toBe("true");
 
   // Triggering ResizeObserver while expanded must not clear the collapse button.

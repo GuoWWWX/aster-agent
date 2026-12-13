@@ -34,6 +34,37 @@ it("resolves the actual member identity for a quote and keeps other rooms out of
   expect(db.collaboration.resolveReferences({ teamInstanceId: other.id, ids: [message.id] })).toEqual([]);
 });
 
+it("keeps group detail in JSONL and restores a compact searchable index without losing delivery state", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "aster-group-index-"));
+  roots.push(root);
+  const file = path.join(root, "db.sqlite");
+  const { db, instance, member } = fixture(file);
+  const room = instance.id;
+  const shared = db.collaboration.postMessage({ teamInstanceId: room, requestId: randomUUID(), intent: "notify",
+    content: "交付文件", fileReferences: [{ path: "out/review.html" }] }, member.id);
+  const messages = ["first", "second"].map(content => db.collaboration.postMessage({
+    teamInstanceId: room, content, requestId: randomUUID(), recipientConversationIds: [member.id],
+  }, null));
+  db.collaboration.cancelDelivery(messages[0]!.deliveries[0]!.id);
+  db.close();
+  const sql = new DatabaseSync(file);
+  try {
+    const metadata = sql.prepare("SELECT payload_json FROM team_chat_messages WHERE id = ?").get(shared.id);
+    expect(JSON.parse(String(metadata?.payload_json))).toEqual({
+      senderConversationId: member.id, createdAt: shared.createdAt, sourceRunId: null, coordinator: null,
+    });
+    sql.prepare("DELETE FROM team_chat WHERE kind = 'message' AND message_key = ?").run(shared.id);
+  } finally { sql.close(); }
+
+  const reopened = new AgentDatabase(file);
+  opened.push(reopened);
+  const result = reopened.collaboration.readMessages({ teamInstanceId: room, query: "交付", senderConversationId: member.id });
+  expect(result.messages).toEqual([shared]);
+  const page = reopened.collaboration.readMessages({ teamInstanceId: room, limit: 2 });
+  expect(page.messages.map(message => message.id)).toEqual(messages.map(message => message.id));
+  expect(page.messages.map(message => message.deliveries[0]?.status)).toEqual(["cancelled", "pending"]);
+});
+
 function namedFixture() {
   const state = fixture();
   state.db.bindConversationAgent(state.member.id, { ...state.db.getConversationAgentBinding(state.member.id)!, name: "需求分析师" });
@@ -157,14 +188,14 @@ describe("durable collaboration", () => {
     const sql = new DatabaseSync(file);
     try {
       const input = { teamInstanceId: instance.id, content: "持久原文", requestId: randomUUID(), coordinator: { agentId: "default-agent", modelSelection: null } };
-      sql.exec("CREATE TRIGGER fail_group_post BEFORE INSERT ON team_chat_messages BEGIN SELECT RAISE(ABORT, 'injected post failure'); END");
+      sql.exec("CREATE TRIGGER fail_group_post BEFORE INSERT ON team_chat WHEN NEW.kind = 'message' BEGIN SELECT RAISE(ABORT, 'injected post failure'); END");
       expect(() => db.collaboration.postMessage(input, null)).toThrow("injected post failure");
       sql.exec("DROP TRIGGER fail_group_post");
       const intervening = db.collaboration.postMessage({ teamInstanceId: instance.id, content: "在恢复前收到的新消息", intent: "notify", requestId: randomUUID() }, null);
       const message = db.collaboration.postMessage(input, null);
       expect(intervening.sequence).toBe(message.sequence + 1);
       expect(db.collaboration.postMessage(input, null).id).toBe(message.id);
-      sql.exec("CREATE TRIGGER fail_group_delivery BEFORE INSERT ON team_chat_deliveries BEGIN SELECT RAISE(ABORT, 'injected delivery failure'); END");
+      sql.exec("CREATE TRIGGER fail_group_delivery BEFORE INSERT ON team_chat WHEN NEW.kind = 'delivery' BEGIN SELECT RAISE(ABORT, 'injected delivery failure'); END");
       expect(() => db.collaboration.finishCoordination(message.id, [member.id], null, "需要开发确认")).toThrow("injected delivery failure");
       sql.exec("DROP TRIGGER fail_group_delivery");
       const page = db.collaboration.readMessages({ teamInstanceId: instance.id });
@@ -172,7 +203,7 @@ describe("durable collaboration", () => {
       expect(page.messages[0]?.coordinator?.contextSummary).toBe("需要开发确认");
       const metadata = String(sql.prepare("SELECT payload_json FROM team_chat_messages WHERE id = ?").get(message.id)?.payload_json);
       expect(metadata).not.toContain("持久原文"); expect(metadata).not.toContain("需要开发确认");
-      expect(String(sql.prepare("SELECT fingerprint FROM collaboration_requests WHERE result_id = ?").get(message.id)?.fingerprint)).toMatch(/^[a-f0-9]{64}$/u);
+      expect(String(sql.prepare("SELECT fingerprint FROM storage_operations WHERE kind = 'request' AND target_id = ?").get(message.id)?.fingerprint)).toMatch(/^[a-f0-9]{64}$/u);
     } finally { sql.close(); }
   });
   it("retains old evidence when the user edits the latest completed message and does not reuse its deliveries", () => {

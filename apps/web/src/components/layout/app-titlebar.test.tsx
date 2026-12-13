@@ -9,6 +9,35 @@ import { AppTitlebar } from "./app-titlebar.js";
 let root: Root | undefined;
 afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it("keeps unchanged tab contents mounted while routing actions to the latest handlers", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const client = new MockAgentClient();
+  const container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  const first = vi.fn(), second = vi.fn();
+  const show = async (handler: (id: string) => void, title: string) => act(async () => {
+    root?.render(<TooltipProvider><AppTitlebar agentClient={client} activeConversationId="first"
+      conversationTabs={[{ id: "first", title, isRunning: false }]}
+      onSelectConversationTab={handler} onCloseConversationTab={handler} onKeepConversationTab={handler}
+      contextText="" isFilePanelOpen={false} isProjectNavigatorOpen={false}
+      onToggleFilePanel={() => undefined} onToggleProjectNavigator={() => undefined} /></TooltipProvider>);
+    await Promise.resolve();
+  });
+  await show(first, "First");
+  const tab = container.querySelector<HTMLButtonElement>('[role="tab"]')!;
+  await show(second, "First");
+  expect(container.querySelector('[role="tab"]')).toBe(tab);
+  act(() => {
+    tab.click();
+    tab.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    container.querySelector<HTMLButtonElement>(".app-titlebar__conversation-tab-close")!.click();
+  });
+  expect(first).not.toHaveBeenCalled();
+  expect(second.mock.calls).toEqual([["first"], ["first"], ["first"]]);
+  await show(second, "Updated");
+  expect(tab.textContent).toContain("Updated");
+});
+
 it("reveals the active tab after layout without forcing a synchronous page measurement", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   class Observer implements ResizeObserver {

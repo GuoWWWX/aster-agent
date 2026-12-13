@@ -626,7 +626,19 @@ body[data-resizing-panel="true"] iframe {
   pointer-events: none;
 }
 
-/* CSS triggers #2/#3: project accent washes the top of the left sidebar cleanly without bleeding across the divider. */
+/* Project switching only changes this surface. Do not invalidate every descendant. */
+@property --app-project-accent-start {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+@property --app-project-accent-end {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
 .app-shell[data-project-accent] .workbench-sidebar--left > .workbench-sidebar__surface {
   background-image: radial-gradient(ellipse 260px 136px at 0 0,
     color-mix(in srgb, var(--app-project-accent-start) 30%, transparent),

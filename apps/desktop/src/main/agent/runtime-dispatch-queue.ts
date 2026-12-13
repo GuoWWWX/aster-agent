@@ -1,3 +1,5 @@
+import { inMainStage } from "../diagnostics/main-thread-monitor.js";
+
 // A node per accepted dispatch keeps FIFO admission O(1), even with many conversations.
 type DispatchEntry = { execute: () => void; next: DispatchEntry | null };
 
@@ -63,7 +65,7 @@ export class RuntimeDispatchQueue {
     this.head = entry.next;
     if (this.head === null) this.tail = null;
     try {
-      entry.execute();
+      inMainStage("dispatch", entry.execute);
     } finally {
       // Register from the check phase, not in a microtask loop, so timers and
       // IPC get a poll opportunity before the next callback starts.

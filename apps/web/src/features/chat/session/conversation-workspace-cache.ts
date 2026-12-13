@@ -71,6 +71,12 @@ export function conversationWorkspaceSessions<T extends { id: string }>(
     : [availableActiveSession, ...cachedSessions];
 }
 
+// Pinned tabs keep their draft, scroll model and loaded data. Only the most
+// recently visited tabs also keep their full message trees between visits.
+export function retainedTranscriptIds(sessions: readonly { id: string }[]): ReadonlySet<string> {
+  return new Set(sessions.slice(0, CONVERSATION_WORKSPACE_CACHE_MAX_RETAINED).map(session => session.id));
+}
+
 export function useConversationWorkspaceCache<T extends { id: string; isArchived?: boolean }>(
   activeSession: T | null,
   availableSessions?: readonly T[],

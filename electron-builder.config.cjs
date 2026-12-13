@@ -22,6 +22,8 @@ module.exports = {
   asarUnpack: [
     "dist/main/storage/thread-log-reader-worker.cjs",
     "dist/main/storage/checkpoint-storage-worker.cjs",
+    "dist/main/diagnostics/main-thread-monitor-worker.cjs",
+    "dist/main/agent-server.cjs",
     "dist/main/voice-worker.cjs",
     "node_modules/esbuild/**",
     "node_modules/@esbuild/**",

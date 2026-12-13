@@ -35,7 +35,25 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
+// Only synchronous plugin discovery shares a snapshot. Never carry it into
+// execution, an approval wait, a later event-loop tick, or a different file.
+let readScope: Map<SettingsJsoncFile, SettingsDocument> | undefined;
+
+export function withSettingsSnapshot<T>(read: () => T): T {
+  if (readScope) return read();
+  readScope = new Map();
+  try {
+    return read();
+  } finally {
+    readScope = undefined;
+  }
+}
+
 export class SettingsJsoncFile {
+  // Re-read bytes before reuse. Permission edits, including same-size changes
+  // from another process, must be visible on the very next lookup.
+  #lastRead: { content: string; document: SettingsDocument } | undefined;
+
   public constructor(public readonly path: string) {}
 
   public ensureFile(): void {
@@ -51,9 +69,14 @@ export class SettingsJsoncFile {
     return clone(this.readDocument()[key]);
   }
 
+  public readValues<K extends string>(keys: readonly K[]): Record<K, unknown> {
+    const document = this.readDocument();
+    return clone(Object.fromEntries(keys.map(key => [key, document[key]]))) as Record<K, unknown>;
+  }
+
   public read<T>(key: string, schema: ValueSchema<T>, defaultValue: T): T {
     const value = this.readDocument()[key];
-    return value === undefined ? clone(defaultValue) : schema.parse(value);
+    return value === undefined ? clone(defaultValue) : schema.parse(clone(value));
   }
 
   public write<T>(key: string, schema: ValueSchema<T>, value: T): T {
@@ -63,7 +86,10 @@ export class SettingsJsoncFile {
   }
 
   public writeValues(values: readonly { key: string; value: unknown }[]): void {
+    // A legacy import can write through another instance during discovery.
+    readScope?.clear();
     this.ensureFile();
+    readScope?.clear();
     let content = readFileSync(this.path, "utf8");
     for (const { key, value } of values) {
       content = applyEdits(content, modify(content, [key], value, {
@@ -75,8 +101,16 @@ export class SettingsJsoncFile {
   }
 
   private readDocument(): SettingsDocument {
+    const snapshot = readScope?.get(this);
+    if (snapshot) return snapshot;
     this.ensureDocumentExists();
-    return parseDocument(this.path, readFileSync(this.path, "utf8"));
+    const content = readFileSync(this.path, "utf8");
+    if (this.#lastRead?.content !== content) {
+      this.#lastRead = { content, document: parseDocument(this.path, content) };
+    }
+    const document = this.#lastRead.document;
+    readScope?.set(this, document);
+    return document;
   }
 
   private ensureDocumentExists(): void {

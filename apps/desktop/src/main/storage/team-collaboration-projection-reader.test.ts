@@ -43,37 +43,29 @@ describe("Team collaboration projection boundary", () => {
     const database = new DatabaseSync(":memory:");
     try {
       database.exec(`
-        CREATE TABLE team_work_item_collaboration_outputs (conversation_id TEXT, content TEXT, run_id TEXT, work_item_id TEXT);
+        CREATE TABLE team_work_item_events (kind TEXT, conversation_id TEXT, detail TEXT, run_id TEXT, work_item_id TEXT);
         CREATE TABLE team_collaboration_plans (
           id TEXT, work_item_id TEXT, status TEXT, revision INTEGER,
-          created_at TEXT, activated_at TEXT, reason TEXT
-        );
-        CREATE TABLE team_collaboration_plan_nodes (
-          id TEXT, plan_id TEXT, stable_agent_id TEXT, conversation_id TEXT,
-          kind TEXT, name_snapshot TEXT, role_snapshot TEXT, position_x INTEGER,
-          position_y INTEGER, created_at TEXT
+          created_at TEXT, activated_at TEXT, reason TEXT, graph_json TEXT
         );
         CREATE TABLE conversation_agent_messages (id TEXT, payload_json TEXT, work_item_id TEXT, created_at TEXT);
         CREATE TABLE team_work_item_member_assignments (message_id TEXT, work_item_id TEXT);
-        CREATE TABLE team_collaboration_plan_routes (
-          id TEXT, plan_id TEXT, from_node_id TEXT, to_node_id TEXT,
-          purposes_json TEXT, created_at TEXT
-        );
       `);
       const workItemId = randomUUID();
       const planId = randomUUID();
       const sourceId = randomUUID();
       const targetId = randomUUID();
       const createdAt = "2026-10-19T00:00:00.000Z";
-      database.prepare("INSERT INTO team_collaboration_plans VALUES (?, ?, 'active', 1, ?, ?, ?)")
-        .run(planId, workItemId, createdAt, createdAt, "保留原计划");
-      const insertNode = database.prepare(
-        "INSERT INTO team_collaboration_plan_nodes VALUES (?, ?, NULL, NULL, 'placeholder', ?, ?, ?, ?, ?)",
-      );
-      insertNode.run(sourceId, planId, "原负责人", "负责人", 120, 90, createdAt);
-      insertNode.run(targetId, planId, "原成员", "检查", 360, 90, createdAt);
-      database.prepare("INSERT INTO team_collaboration_plan_routes VALUES (?, ?, ?, ?, ?, ?)")
-        .run(randomUUID(), planId, sourceId, targetId, JSON.stringify(["原检查路线"]), createdAt);
+      const graph = {
+        nodes: [
+          { id: sourceId, name: "原负责人", role: "负责人", position: { x: 120, y: 90 } },
+          { id: targetId, name: "原成员", role: "检查", position: { x: 360, y: 90 } },
+        ].map(node => ({ ...node, conversationId: null, agentId: null, kind: "placeholder", createdAt })),
+        routes: [{ id: randomUUID(), fromNodeId: sourceId, toNodeId: targetId,
+          purposes: ["原检查路线"], optional: false, createdAt }],
+      };
+      database.prepare("INSERT INTO team_collaboration_plans VALUES (?, ?, 'active', 1, ?, ?, ?, ?)")
+        .run(planId, workItemId, createdAt, createdAt, "保留原计划", JSON.stringify(graph));
       database.exec("PRAGMA query_only = ON");
 
       const projection = new TeamCollaborationProjectionReader(database)

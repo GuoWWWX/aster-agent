@@ -813,10 +813,10 @@ export class ModelCredentialStore {
 
   private readStoredConfiguration(): StoredConfiguration {
     if (this.settings !== null) {
+      const sections = this.settings.readValues(["defaultModelSelection", "providers", "recentSelection"]);
       const configuration = settingsModelConfigurationSchema.parse({
-        defaultModelSelection: this.settings.readValue("defaultModelSelection"),
-        providers: this.settings.readValue("providers"),
-        recentSelection: this.settings.readValue("recentSelection") ?? null,
+        ...sections,
+        recentSelection: sections.recentSelection ?? null,
       });
       return storedConfigurationV6Schema.parse({
         defaultModelId: configuration.defaultModelSelection?.modelId ?? null,

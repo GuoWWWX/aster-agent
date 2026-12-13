@@ -62,13 +62,13 @@ export class ThreadLogLegacyImporter {
     if (creation !== null
       && this.threadLog.readFirstEvent(conversationId, "legacy_snapshot_imported") !== null) return false;
     const snapshot = this.database.exportThreadLogLegacySnapshot(conversationId);
-    if (creation === null) this.threadLog.journal.append(conversationId, {
-      payload: {
-        agent: snapshot.agent,
-        conversation: snapshot.conversation,
-      },
-      type: "conversation_created",
-    });
+    if (creation === null) {
+      this.threadLog.directories.place(snapshot.conversation);
+      this.threadLog.journal.append(conversationId, {
+        payload: { agent: snapshot.agent, conversation: snapshot.conversation },
+        type: "conversation_created",
+      });
+    }
     this.threadLog.journal.append(conversationId, {
       payload: {
         agentMessages: snapshot.agentMessages,

@@ -4,6 +4,7 @@ import { mkdir, open, readFile, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { z } from "zod";
+import { ConversationDirectories } from "./conversation-directories.js";
 
 export const MAX_TOOL_OUTPUT_SPILL_BYTES = 10 * 1024 * 1024;
 export const MAX_READ_OUTPUT_CHARS = 12_000;
@@ -67,7 +68,11 @@ export class ToolOutputStore {
   private readonly activeStreams = new Map<string, Set<ToolOutputStreamWriter>>();
   private readonly deleting = new Set<string>();
 
-  public constructor(private readonly conversationsRootPath: string) {}
+  private readonly directories: ConversationDirectories;
+
+  public constructor(directories: string | ConversationDirectories) {
+    this.directories = typeof directories === "string" ? new ConversationDirectories(directories) : directories;
+  }
 
   public saveText(input: {
     conversationId: string;
@@ -221,10 +226,10 @@ export class ToolOutputStore {
   }
 
   public async deleteConversations(conversationIds: readonly string[]): Promise<void> {
-    const rootResolved = path.resolve(this.conversationsRootPath);
+    const rootResolved = path.resolve(this.directories.root);
     for (const conversationId of conversationIds) {
       const parsedConversationId = z.string().uuid().parse(conversationId);
-      const directoryPath = path.resolve(rootResolved, parsedConversationId, "tool-outputs");
+      const directoryPath = path.resolve(this.directories.resolve(parsedConversationId), "tool-outputs");
       if (!directoryPath.startsWith(`${rootResolved}${path.sep}`)) {
         throw new Error("Resolved tool-outputs directory escapes storage root.");
       }
@@ -249,7 +254,7 @@ export class ToolOutputStore {
     if (!OUTPUT_ID_PATTERN.test(outputId)) {
       throw new Error("Invalid tool outputId.");
     }
-    const directoryPath = path.resolve(this.conversationsRootPath, conversationId, "tool-outputs");
+    const directoryPath = path.resolve(this.directories.resolve(conversationId), "tool-outputs");
     const filePath = path.resolve(directoryPath, `${outputId}.log`);
     if (!filePath.startsWith(`${directoryPath}${path.sep}`)) {
       throw new Error("Tool output path escapes conversation directory.");

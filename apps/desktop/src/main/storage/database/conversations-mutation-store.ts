@@ -87,8 +87,11 @@ export class ConversationsMutationStore {
     if (this.ctx.hasConversation(creation.conversation.id)) {
       return this.ctx.getConversation(creation.conversation.id);
     }
-    this.ctx.assertProjectExistsWhenPresent(creation.conversation.projectId);
-    return this.persistPreparedConversation(creation);
+    const projectId = this.ctx.resolveRecordedProject(creation.conversation.projectId);
+    if (projectId === creation.conversation.projectId) return this.persistPreparedConversation(creation);
+    return this.persistPreparedConversation({
+      ...creation, conversation: { ...creation.conversation, projectId, workspaceRootPath: null },
+    });
   }
 
   private persistPreparedConversation(
@@ -199,7 +202,7 @@ export class ConversationsMutationStore {
     rawAvatarIcon: unknown,
   ): ConversationSummary {
     const avatarIcon = agentAvatarIconSchema.nullable().parse(rawAvatarIcon);
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     this.ctx.database
       .prepare("UPDATE conversations SET avatar_icon = ?, updated_at = ? WHERE id = ?")
       .run(avatarIcon, new Date().toISOString(), conversationId);
@@ -324,6 +327,68 @@ export class ConversationsMutationStore {
       throw new Error("Conversation was not found.");
     }
     return this.ctx.getConversation(conversationId);
+  }
+
+  /** The public move follows ownership. A Team participant can only be moved by its owner. */
+  public moveConversationProject(
+    id: string, projectId: string | null, journal?: (conversation: ConversationSummary) => void,
+  ): ConversationSummary {
+    const current = this.ctx.getConversation(id);
+    if (current.projectId === projectId) return current;
+    if (current.teamWorkItemId !== null) {
+      throw new Error("Managed Team WorkItem conversations retain their WorkItem project binding.");
+    }
+    if (current.teamId !== null || current.coordinationTeamInstanceId !== undefined) {
+      throw new Error("Move the owning Team instead of an individual Team conversation.");
+    }
+
+    if (projectId !== null) this.ctx.assertProjectExists(projectId);
+    return this.ctx.withTransaction(() => {
+      // Do not redirect a Subagent explicitly running in a different workspace.
+      const rows = this.ctx.database.prepare(`
+        WITH RECURSIVE owned(id) AS (
+          SELECT ?
+          UNION SELECT c.id FROM conversations c JOIN owned ON c.parent_conversation_id = owned.id
+            WHERE c.project_id IS ? AND c.deletion_pending = 0
+        ) SELECT id FROM owned
+      `).all(id, current.projectId) as DatabaseRow[];
+      const ids = rows.map(row => asString(row, "id"));
+      const marks = ids.map(() => "?").join(", ");
+      const teams = this.ctx.database.prepare(
+        `SELECT id FROM team_instances WHERE scope = 'conversation' AND deleted_at IS NULL
+         AND source_conversation_id IN (${marks})`,
+      ).all(...ids) as DatabaseRow[];
+      if (teams.length && projectId === null) throw new Error("A conversation Team requires a project.");
+      const updatedAt = new Date().toISOString();
+      for (const row of teams) {
+        const instanceId = asString(row, "id");
+        const coordinator = this.ctx.collaboration.coordinatorConversation(instanceId);
+        if (coordinator && this.ctx.isConversationProjectable(coordinator) && !ids.includes(coordinator)) ids.push(coordinator);
+        if (this.ctx.hasUnfinishedTeamWork(instanceId)) {
+          throw new Error("A conversation Team with active work cannot change its project.");
+        }
+        const result = this.ctx.database.prepare(
+          "UPDATE team_instances SET project_id = ?, updated_at = ? WHERE id = ?",
+        ).run(projectId, updatedAt, instanceId);
+        if (result.changes !== 1) throw new Error("Conversation Team was not found.");
+        this.ctx.database.prepare(
+          "UPDATE teams SET project_id = ?, updated_at = ? WHERE role = 'execution' AND team_instance_id = ?",
+        ).run(projectId, updatedAt, instanceId);
+      }
+      for (const target of ids) this.ctx.assertNoActiveRun(target);
+      this.ctx.collaboration.moveOwnedTasks(ids, current.projectId, projectId);
+      const update = this.ctx.database.prepare(
+        "UPDATE conversations SET project_id = ?, workspace_root_path = NULL, updated_at = ? WHERE id = ?",
+      );
+      for (const target of ids) {
+        if (target === id) continue;
+        if (update.run(projectId, updatedAt, target).changes !== 1) throw new Error("Child conversation was not found.");
+        journal?.(this.ctx.getConversation(target));
+      }
+      const source = this.setConversationProject(id, projectId);
+      journal?.(source);
+      return source;
+    });
   }
 
   public setConversationProject(
@@ -497,7 +562,7 @@ export class ConversationsMutationStore {
     if (Number(countRow.count) !== conversationIds.length) {
       throw new Error("Conversation reorder must include the complete visible group.");
     }
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       const update = this.ctx.database.prepare(
         "UPDATE conversations SET sort_order = ? WHERE id = ?"
       );
@@ -506,7 +571,7 @@ export class ConversationsMutationStore {
   }
 
   public markConversationResultViewed(conversationId: string): ConversationSummary {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     this.ctx.database
       .prepare("UPDATE conversations SET has_unread_result = 0 WHERE id = ?")
       .run(conversationId);
@@ -518,7 +583,7 @@ export class ConversationsMutationStore {
   }
 
   public setConversationExecutionPaused(conversationId: string, paused: boolean): void {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     this.ctx.writeExecutionPaused(conversationId, paused);
   }
 
@@ -556,13 +621,15 @@ export class ConversationsMutationStore {
   }
 
   public listAwaitingApprovalConversationIds(): string[] {
+    // Keep active runs on the outside of the join. A timeline-first plan
+    // decodes historical tool output before it can reject completed runs.
     const rows = this.ctx.database
       .prepare(
         `SELECT DISTINCT timeline.conversation_id
-         FROM conversation_timeline AS timeline
-         JOIN runs ON runs.id = timeline.run_id
-         WHERE timeline.kind = 'tool'
-           AND runs.status IN ('queued', 'running')
+         FROM runs CROSS JOIN conversation_timeline AS timeline
+           ON timeline.run_id = runs.id AND timeline.conversation_id = runs.conversation_id
+         WHERE runs.status IN ('queued', 'running')
+           AND timeline.kind = 'tool'
            AND json_extract(timeline.payload_json, '$.status') = 'awaiting_approval'`,
       )
       .all() as DatabaseRow[];
@@ -586,12 +653,12 @@ export class ConversationsMutationStore {
   }
 
   private insertConversationAttachment(input: StoredConversationAttachment): ConversationAttachment {
-    this.ctx.getConversation(input.conversationId);
+    this.ctx.assertConversationAvailable(input.conversationId);
     return this.ctx.attachmentMetadata.insertConversationAttachment(input);
   }
 
   public listDraftConversationAttachments(conversationId: string): ConversationAttachment[] {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const contextAttachmentIds = new Set(
       this.ctx.listContextAttachmentIds(conversationId),
     );

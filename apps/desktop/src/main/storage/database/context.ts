@@ -76,13 +76,7 @@ export const PERSISTED_CONVERSATION_TABLES = [
 export const TEAM_TABLES_WITH_CONVERSATION_REFERENCES = [
   "teams",
   "team_work_items",
-  "team_execution_conversations",
-  "team_member_conversations",
-  "team_work_item_member_assignments",
   "team_instances",
-  "team_collaboration_plans",
-  "team_collaboration_plan_nodes",
-  "team_work_item_collaboration_outputs",
 ] as const;
 
 export function terminalReceiptSummary(result: string | null): string | null {
@@ -163,7 +157,7 @@ export function createTitleFromMessage(content: string): string {
 export function isJsonlConversationStorageFinalizedDatabase(database: SqliteDatabase): boolean {
   const importsTable = database.prepare(
     `SELECT 1 AS present FROM main.sqlite_master
-     WHERE type = 'table' AND name = 'storage_imports'`,
+     WHERE type IN ('table','view') AND name = 'storage_imports'`,
   ).get();
   if (importsTable === undefined) return false;
   return database.prepare(
@@ -218,8 +212,14 @@ export class AgentDatabaseRuntime {
 
   public isOpen(): boolean { return this.database.isOpen; }
 
-  public withTransaction<T>(operation: () => T): T {
-    this.database.exec("BEGIN IMMEDIATE;");
+  // BEGIN IMMEDIATE also reserves the on-disk writer for changes to TEMP tables.
+  // Keep that reservation for durable writes and for the legacy migration.
+  public withProjectionTransaction<T>(operation: () => T): T {
+    return this.withTransaction(operation, this.volatileConversationProjectionActive ? "deferred" : "immediate");
+  }
+
+  public withTransaction<T>(operation: () => T, mode: "deferred" | "immediate" = "immediate"): T {
+    this.database.exec(mode === "deferred" ? "BEGIN;" : "BEGIN IMMEDIATE;");
     this.taskListRollback = this.volatileConversationProjectionActive ? new Map() : null;
     this.executionPausedRollback = new Map();
     this.terminalResultRollback = new Map();
@@ -288,17 +288,26 @@ export class AgentDatabaseRuntime {
     else this.terminalResults.set(runId, result);
   }
 
-  public assertProjectExists(projectId: string): void {
-    const project = this.database
-      .prepare("SELECT 1 AS present FROM projects WHERE id = ?")
-      .get(projectId);
-    if (project === undefined) {
-      throw new Error("Project was not found.");
-    }
+  public assertConversationAvailable(this: AgentDatabaseContext, conversationId: string): void {
+    if (!this.isConversationProjectable(conversationId)) throw new Error("Conversation was not found.");
   }
 
-  public assertProjectExistsWhenPresent(projectId: string | null): void {
-    if (projectId !== null) this.assertProjectExists(projectId);
+  public hasUnfinishedTeamWork(instanceId: string): boolean {
+    return this.database.prepare(
+      `SELECT 1 FROM team_work_items WHERE team_instance_id = ? AND deleted_at IS NULL
+       AND (active_run_id IS NOT NULL OR status NOT IN ('completed', 'failed', 'cancelled')) LIMIT 1`,
+    ).get(instanceId) !== undefined;
+  }
+
+  public assertProjectExists(projectId: string): void {
+    if (this.resolveRecordedProject(projectId) === null) throw new Error("Project was not found.");
+  }
+
+  /** A journal can start in a project removed long after the conversation was moved. */
+  public resolveRecordedProject(projectId: string | null): string | null {
+    if (projectId === null) return null;
+    return this.database.prepare("SELECT 1 FROM projects WHERE id = ?").get(projectId) === undefined
+      ? null : projectId;
   }
 
   public assertNoActiveRun(conversationId: string): void {
@@ -319,7 +328,7 @@ export class AgentDatabaseRuntime {
     status: ConversationRunStatus,
     error: string | null,
   ): void {
-    this.withTransaction(() => this.runEvents.updateRunInTransaction(runId, status, error));
+    this.withProjectionTransaction(() => this.runEvents.updateRunInTransaction(runId, status, error));
   }
 }
 
@@ -366,7 +375,6 @@ export interface AgentDatabaseCrossStoreApi {
   listSubagentTasks(parentConversationId: string): SubagentTask[];
   listTeamInstances(rawInput: Partial<ListTeamInstancesInput>): TeamInstanceView[];
   listTeamMemberConversations(teamExecutionConversationId: string): ConversationSummary[];
-  listThreadLogAttachmentReferences(conversationId: string, attachmentIds: readonly string[]): ConversationAttachment[];
   listTimeline(conversationId: string, runId?: string): ConversationTimelineItem[];
   listUnreadAgentMessages(conversationId: string, senderConversationId?: string): ConversationAgentMessageItem[];
   markConversationResultViewed(conversationId: string): ConversationSummary;

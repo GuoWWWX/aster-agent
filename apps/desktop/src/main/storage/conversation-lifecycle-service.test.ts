@@ -19,7 +19,163 @@ afterEach(async () => {
   );
 });
 
+describe("conversation startup state", () => {
+  function open(directory: string) {
+    const database = new AgentDatabase(":memory:");
+    database.activateVolatileConversationProjection();
+    const log = new ThreadLog(directory);
+    const projector = new EventProjector(database, log);
+    const service = new ConversationLifecycleService(database, log, projector);
+    projector.projectAllConversationLogs({ releaseHistory: true });
+    for (const { conversationId, event } of database.interruptRecoveredThreadLogRuns()) {
+      log.journal.record(conversationId, event, appended => projector.projectEvent(conversationId, appended));
+    }
+    return { database, log, projector, service };
+  }
+
+  it("restores manual order by ID across duplicate titles and checkpoint recovery", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-conversation-order-"));
+    temporaryDirectories.push(directory);
+    const first = open(directory);
+    const ids = Array.from({ length: 3 }, () => first.service.createConversation(null).id);
+    const desired = [ids[2]!, ids[0]!, ids[1]!];
+    try {
+      first.projector.checkpointInactiveConversations();
+      for (const id of ids) first.service.renameConversation(id, "Same title");
+      first.service.reorderConversations(desired);
+      expect(first.database.listConversations().map(item => item.id)).toEqual(desired);
+    } finally { first.database.close(); }
+    for (let pass = 0; pass < 2; pass++) {
+      const next = open(directory);
+      try {
+        const conversations = next.database.listConversations();
+        expect(conversations.map(item => item.title)).toEqual(ids.map(() => "Same title"));
+        expect(conversations.map(item => item.id)).toEqual(desired);
+        next.projector.checkpointInactiveConversations();
+      } finally { next.database.close(); }
+    }
+  });
+
+  it("skips empty checkpoint tails but still recognizes a new log record", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-checkpoint-tail-"));
+    temporaryDirectories.push(directory);
+    const first = open(directory);
+    const { id } = first.service.createConversation(null);
+    try {
+      first.projector.checkpointInactiveConversations();
+    } finally { first.database.close(); }
+    const db = new AgentDatabase(":memory:");
+    db.activateVolatileConversationProjection();
+    const log = new ThreadLog(directory);
+    const projector = new EventProjector(db, log);
+    const scan = vi.spyOn(log, "scan");
+    try {
+      projector.projectAllConversationLogs({ releaseHistory: true });
+      expect(scan).not.toHaveBeenCalled();
+      const checkpoint = log.readLatestStateCheckpoint(id)!;
+      expect(log.knownWatermark(id)?.sequence).toBe(checkpoint.event.sequence);
+      const service = new ConversationLifecycleService(db, log, projector);
+      service.renameConversation(id, "new title");
+      expect(log.read(id)?.events.at(-1)?.sequence).toBe(checkpoint.event.sequence + 1);
+    } finally { db.close(); }
+    const next = open(directory);
+    try {
+      expect(next.database.getConversation(id).title).toBe("new title");
+    } finally { next.database.close(); }
+  });
+
+  it.each(["stop", "interrupted"] as const)("keeps the last unfinished list across %s and a later checkpoint", async mode => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-checklist-restart-"));
+    temporaryDirectories.push(directory);
+    const first = open(directory);
+    const { id } = first.service.createConversation(null);
+    const runId = crypto.randomUUID();
+    const taskList = first.database.createTaskList(id, [
+      { title: "review", status: "completed" },
+      { title: "edit", status: "running" },
+      { title: "verify", status: "pending" },
+    ]);
+    try {
+      first.log.journal.append(id, { type: "run_queued", payload: {
+        runId, modelId: "fixture", messageId: crypto.randomUUID(), content: "work",
+      } });
+      first.log.journal.append(id, { type: "run_started", payload: { runId } });
+      first.log.journal.append(id, { type: "task_list_updated", payload: { taskList } });
+      if (mode === "stop") first.log.journal.append(id, {
+        type: "run_terminal", payload: { runId, status: "cancelled", result: null, error: null, assistantKind: null },
+      });
+    } finally { first.database.close(); }
+
+    const second = open(directory);
+    try {
+      expect(second.database.getTaskList(id)).toEqual(taskList);
+      expect(second.database.getConversation(id).activeRunId).toBeNull();
+      second.projector.checkpointInactiveConversations();
+      expect(second.log.readLatestStateCheckpoint(id)).not.toBeNull();
+    } finally { second.database.close(); }
+
+    const third = open(directory);
+    try {
+      expect(third.database.getTaskList(id)).toEqual(taskList);
+      const failure = vi.spyOn(third.log.journal, "append").mockImplementationOnce(() => { throw new Error("write failed"); });
+      expect(() => third.service.closeTaskList(id)).toThrow("write failed");
+      expect(third.database.getTaskList(id)).toEqual(taskList);
+      failure.mockRestore();
+      const read = vi.spyOn(third.log, "read");
+      third.service.closeTaskList(id);
+      expect(read).not.toHaveBeenCalled();
+      expect(third.database.getTaskList(id)).toBeNull();
+    } finally { third.database.close(); }
+
+    const fourth = open(directory);
+    try {
+      expect(fourth.database.getTaskList(id)).toBeNull();
+      fourth.projector.ensureConversationHistoryProjected(id);
+      expect(fourth.database.getTaskList(id)).toBeNull();
+      expect(fourth.database.listTimeline(id)).not.toHaveLength(0);
+    } finally { fourth.database.close(); }
+  });
+});
+
 describe("asynchronous first write", () => {
+  it("keeps nested side threads and their subagents together across restart and scoped deletion", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "aster-nested-side-"));
+    temporaryDirectories.push(dir);
+    const db = new AgentDatabase(":memory:");
+    const recovered = new AgentDatabase(":memory:");
+    db.activateVolatileConversationProjection();
+    recovered.activateVolatileConversationProjection();
+    const log = new ThreadLog(dir);
+    const projector = new EventProjector(db, log);
+    const lifecycle = new ConversationLifecycleService(db, log, projector);
+    const importer = new ThreadLogLegacyImporter(db, log, projector);
+    try {
+      const root = await lifecycle.createConversationAsync(null);
+      const side = db.forkConversation(root.id, "side");
+      importer.importConversationIfMissing(side.id);
+      const sub = db.forkConversation(side.id, "subagent");
+      lifecycle.renameConversation(sub.id, "named before snapshot");
+      importer.importConversationIfMissing(sub.id);
+      const taskList = db.createTaskList(side.id, [{ title: "review", status: "pending" }]);
+      log.journal.append(side.id, { type: "task_list_updated", payload: { taskList } });
+      const sideDir = path.join(dir, root.id, "children", side.id);
+      expect(log.getPath(side.id)).toBe(path.join(sideDir, "conversation.jsonl"));
+      expect(log.getPath(sub.id)).toBe(path.join(sideDir, "subagents", sub.id, "conversation.jsonl"));
+      const restarted = new ThreadLog(dir);
+      new EventProjector(recovered, restarted).projectAllConversationLogs();
+      expect(recovered.getConversation(side.id).parentConversationId).toBe(root.id);
+      expect(recovered.getConversation(sub.id).title).toBe("named before snapshot");
+      expect(recovered.getTaskList(side.id)).toEqual(taskList);
+      expect(restarted.getPath(sub.id)).toBe(log.getPath(sub.id));
+      await restarted.journal.deleteConversations([side.id, sub.id]);
+      expect(await readdir(path.join(dir, root.id))).toEqual(["conversation.jsonl"]);
+      expect(new ThreadLog(dir).listConversationIds()).toEqual([root.id]);
+    } finally {
+      db.close();
+      recovered.close();
+    }
+  });
+
 
   it("publishes final ordinary Subagent metadata as one initial event, without an empty legacy import", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "aster-ordinary-subagent-"));
@@ -54,6 +210,7 @@ describe("asynchronous first write", () => {
         modelSelection: input.modelSelection,
         permissionMode: input.permissionMode,
       });
+      expect(log.getPath(child.id)).toBe(path.join(dir, parent.id, "subagents", child.id, "conversation.jsonl"));
       expect(log.read(child.id)?.events.map(event => event.type)).toEqual(["conversation_created"]);
       const restarted = new EventProjector(recovered, new ThreadLog(dir));
       restarted.projectAllConversationLogs();

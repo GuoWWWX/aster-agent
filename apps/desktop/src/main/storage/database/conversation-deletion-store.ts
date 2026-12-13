@@ -1,3 +1,4 @@
+import { unlinkPlanConversations } from "../team-plan-graph.js";
 import { quoteSqliteIdentifier } from "../sqlite-schema-identifiers.js";
 import { randomUUID } from "node:crypto";
 import type { ConversationDeletionTask, QueuedRunRecovery } from "../conversation-storage-contracts.js";
@@ -88,10 +89,10 @@ export class ConversationDeletionStore {
     return this.ctx.withTransaction(() => {
       this.ctx.assertConversationTeamsCanBeDeleted(conversationIds);
       this.ctx.database.prepare(
-        `INSERT INTO conversation_deletion_tasks
-           (id, root_conversation_id, conversation_ids_json, file_paths_json,
+        `INSERT INTO storage_operations
+           (kind, id, target_id, conversation_ids_json, file_paths_json,
             status, retry_count, last_error, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES ('delete', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         task.id,
         task.rootConversationId,
@@ -158,9 +159,9 @@ export class ConversationDeletionStore {
 
   public listIncompleteConversationDeletionTasks(): ConversationDeletionTask[] {
     const rows = this.ctx.database.prepare(
-      `SELECT id, root_conversation_id, conversation_ids_json, file_paths_json,
+      `SELECT id, target_id AS root_conversation_id, conversation_ids_json, file_paths_json,
               status, retry_count, last_error, created_at, updated_at
-       FROM conversation_deletion_tasks
+       FROM storage_operations WHERE kind = 'delete'
        ORDER BY created_at ASC, rowid ASC`,
     ).all() as DatabaseRow[];
     return rows.map(toConversationDeletionTask);
@@ -175,7 +176,7 @@ export class ConversationDeletionStore {
       const placeholders = task.conversationIds.map(() => "?").join(", ");
       this.ctx.database.prepare(`UPDATE conversations SET deletion_pending = 0 WHERE id IN (${placeholders})`)
         .run(...task.conversationIds);
-      this.ctx.database.prepare("DELETE FROM conversation_deletion_tasks WHERE id = ?").run(taskId);
+      this.ctx.database.prepare("DELETE FROM storage_operations WHERE kind = 'delete' AND id = ?").run(taskId);
     });
   }
 
@@ -186,10 +187,10 @@ export class ConversationDeletionStore {
       this.ctx.assertConversationTeamsCanBeDeleted(task.conversationIds);
       const now = new Date().toISOString();
       const result = this.ctx.database.prepare(
-        `UPDATE conversation_deletion_tasks
+        `UPDATE storage_operations
          SET status = 'running', retry_count = retry_count + 1,
              last_error = NULL, updated_at = ?
-         WHERE id = ?`,
+         WHERE kind = 'delete' AND id = ?`,
       ).run(now, taskId);
       return result.changes === 0 ? null : this.getConversationDeletionTask(taskId);
     });
@@ -197,9 +198,9 @@ export class ConversationDeletionStore {
 
   public failConversationDeletionTask(taskId: string, error: string): void {
     this.ctx.database.prepare(
-      `UPDATE conversation_deletion_tasks
+      `UPDATE storage_operations
        SET status = 'failed', last_error = ?, updated_at = ?
-       WHERE id = ?`,
+       WHERE kind = 'delete' AND id = ?`,
     ).run(error.slice(0, 4_000), new Date().toISOString(), taskId);
   }
 
@@ -243,28 +244,23 @@ export class ConversationDeletionStore {
            WHERE active_run_id IN (${runPlaceholders})`,
         ).run(...runIds);
         this.ctx.database.prepare(
-          `DELETE FROM team_work_item_collaboration_outputs
-           WHERE run_id IN (${runPlaceholders})`,
+          `DELETE FROM team_work_item_events WHERE kind = 'output' AND run_id IN (${runPlaceholders})`,
         ).run(...runIds);
       }
       this.ctx.database.prepare(
-        `DELETE FROM team_execution_conversations
-         WHERE source_conversation_id IN (${placeholders})
-            OR conversation_id IN (${placeholders})`,
+        `DELETE FROM teams WHERE role = 'execution'
+           AND (source_conversation_id IN (${placeholders}) OR conversation_id IN (${placeholders}))`,
       ).run(...task.conversationIds, ...task.conversationIds);
       this.ctx.database.prepare(
-        `DELETE FROM team_member_conversations
-         WHERE team_execution_conversation_id IN (${placeholders})
-            OR conversation_id IN (${placeholders})`,
+        `DELETE FROM teams WHERE role = 'member'
+           AND (team_execution_conversation_id IN (${placeholders}) OR conversation_id IN (${placeholders}))`,
       ).run(...task.conversationIds, ...task.conversationIds);
       this.ctx.database.prepare(
-        `DELETE FROM team_work_item_member_assignments
-         WHERE member_conversation_id IN (${placeholders})`,
+        `DELETE FROM team_work_item_events WHERE kind = 'assignment' AND conversation_id IN (${placeholders})`,
       ).run(...task.conversationIds);
       if (agentMessageIds.length > 0) {
         this.ctx.database.prepare(
-          `DELETE FROM team_work_item_member_assignments
-           WHERE message_id IN (${messagePlaceholders})`,
+          `DELETE FROM team_work_item_events WHERE kind = 'assignment' AND message_id IN (${messagePlaceholders})`,
         ).run(...agentMessageIds);
       }
       const instanceDeletedAt = new Date().toISOString();
@@ -279,16 +275,11 @@ export class ConversationDeletionStore {
          WHERE root_conversation_id IN (${placeholders})`,
       ).run(...task.conversationIds);
       this.ctx.database.prepare(
-        `DELETE FROM team_collaboration_plans
-         WHERE created_by_conversation_id IN (${placeholders})`,
+        `DELETE FROM team_work_item_events WHERE kind = 'plan' AND conversation_id IN (${placeholders})`,
       ).run(...task.conversationIds);
+      unlinkPlanConversations(this.ctx.database, task.conversationIds);
       this.ctx.database.prepare(
-        `UPDATE team_collaboration_plan_nodes SET conversation_id = NULL
-         WHERE conversation_id IN (${placeholders})`,
-      ).run(...task.conversationIds);
-      this.ctx.database.prepare(
-        `DELETE FROM team_work_item_collaboration_outputs
-         WHERE conversation_id IN (${placeholders})`,
+        `DELETE FROM team_work_item_events WHERE kind = 'output' AND conversation_id IN (${placeholders})`,
       ).run(...task.conversationIds);
 
       this.ctx.database.prepare(
@@ -319,7 +310,7 @@ export class ConversationDeletionStore {
       this.ctx.database.prepare(
         `DELETE FROM conversations WHERE id IN (${placeholders})`,
       ).run(...task.conversationIds);
-      this.ctx.database.prepare("DELETE FROM conversation_deletion_tasks WHERE id = ?")
+      this.ctx.database.prepare("DELETE FROM storage_operations WHERE kind = 'delete' AND id = ?")
         .run(task.id);
     });
     for (const runId of runIds) this.ctx.writeTerminalResult(runId, undefined);
@@ -331,9 +322,9 @@ export class ConversationDeletionStore {
 
   private getConversationDeletionTask(taskId: string): ConversationDeletionTask | null {
     const row = this.ctx.database.prepare(
-      `SELECT id, root_conversation_id, conversation_ids_json, file_paths_json,
+      `SELECT id, target_id AS root_conversation_id, conversation_ids_json, file_paths_json,
               status, retry_count, last_error, created_at, updated_at
-       FROM conversation_deletion_tasks WHERE id = ?`,
+       FROM storage_operations WHERE kind = 'delete' AND id = ?`,
     ).get(taskId) as DatabaseRow | undefined;
     return row === undefined ? null : toConversationDeletionTask(row);
   }

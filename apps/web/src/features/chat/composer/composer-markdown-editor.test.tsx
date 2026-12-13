@@ -50,9 +50,8 @@ async function flush(): Promise<void> {
 
 describe("ComposerMarkdownEditor", () => {
   it("keeps an empty field focusable during a switch and loads the editor immediately on input focus", () => {
-    const cancelIdle = vi.fn();
-    vi.stubGlobal("requestIdleCallback", () => 52);
-    vi.stubGlobal("cancelIdleCallback", cancelIdle);
+    const requestIdle = vi.fn(() => 52);
+    vi.stubGlobal("requestIdleCallback", requestIdle);
     const container = document.body.appendChild(document.createElement("div"));
     const ref = createRef<ComposerInputHandle>();
     root = createRoot(container);
@@ -63,7 +62,7 @@ describe("ComposerMarkdownEditor", () => {
     expect(container.querySelector(".cm-editor")).toBeNull();
     expect(findComposerInput(container)).toBe(ref.current?.focusTarget);
     act(() => ref.current?.focus());
-    expect(cancelIdle).toHaveBeenCalledWith(52);
+    expect(requestIdle).not.toHaveBeenCalled();
     const editor = findComposerInput(container);
     expect(editor).toBe(document.activeElement);
     expect(editor).toBe(ref.current?.focusTarget);

@@ -1160,7 +1160,10 @@ describe("AppShell", () => {
       useProjectAccentStore.getState().setProjectAccentColor(project.id, "#ff4488");
     });
 
-    expect(shell.style.getPropertyValue("--app-project-accent-start")).toBe("#ff4488");
-    expect(shell.style.getPropertyValue("--app-project-accent-end")).toMatch(/^#[0-9a-f]{6}$/u);
+    const surface = shell.querySelector<HTMLElement>(".workbench-sidebar--left > .workbench-sidebar__surface")!;
+    expect(shell.style.getPropertyValue("--app-project-accent-start")).toBe("");
+    expect(shell.style.getPropertyValue("--app-project-accent-end")).toBe("");
+    expect(surface.style.getPropertyValue("--app-project-accent-start")).toBe("#ff4488");
+    expect(surface.style.getPropertyValue("--app-project-accent-end")).toMatch(/^#[0-9a-f]{6}$/u);
   });
 });

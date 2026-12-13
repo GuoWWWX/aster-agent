@@ -45,7 +45,7 @@ import { ConversationPath } from "./session/conversation-path.js";
 import { ConversationTopCompanion } from "./session/conversation-top-companion.js";
 import { ConversationTimelineViewport } from "./timeline/conversation-timeline-viewport.js";
 import { useConversationFileRoot } from "./session/conversation-file-root.js";
-import { useConversationWorkspaceCache } from "./session/conversation-workspace-cache.js";
+import { retainedTranscriptIds, useConversationWorkspaceCache } from "./session/conversation-workspace-cache.js";
 import { ProjectConversationEmpty } from "./session/project-conversation-empty.js";
 import { ToolConversationContext } from "./tools/tool-conversation-identity.js";
 import {
@@ -238,6 +238,7 @@ export function WorkspaceContent({
   const orderedRetainedTeamChats = [...retainedTeamChats].sort((left, right) =>
     left.id.localeCompare(right.id)
   );
+  const transcripts = retainedTranscriptIds(retainedSessions);
   const orderedRetainedSessions = [...retainedSessions].sort((left, right) =>
     left.id.localeCompare(right.id)
   );
@@ -363,6 +364,7 @@ export function WorkspaceContent({
             >
               <ConversationWorkspace
                 active={isActive}
+                releaseTranscript={!isActive && !transcripts.has(session.id)}
                 agentClient={agentClient}
                 canAddProjects={canAddProjects}
                 isAddingProject={isAddingProject}
@@ -409,6 +411,7 @@ export function WorkspaceContent({
 
 type ConversationWorkspaceProps = {
   active?: boolean;
+  releaseTranscript?: boolean;
   agentClient: AgentClient;
   canAddProjects?: boolean;
   compact?: boolean;
@@ -452,6 +455,7 @@ function areConversationWorkspacePropsEqual(
   if (!previousActive && !nextActive) {
     return (
       previous.agentClient === next.agentClient
+      && previous.releaseTranscript === next.releaseTranscript
       && previous.session === next.session
       && previous.project === next.project
       && previous.teamManaged === next.teamManaged
@@ -462,7 +466,7 @@ function areConversationWorkspacePropsEqual(
   return shallow(previous, next);
 }
 
-export function ConversationWorkspace(props: ConversationWorkspaceProps): ReactElement {
+export const ConversationWorkspace = memo(function ConversationWorkspace(props: ConversationWorkspaceProps): ReactElement {
   return (
     <ConversationWorkspaceView
       {...props}
@@ -482,10 +486,12 @@ export function ConversationWorkspace(props: ConversationWorkspaceProps): ReactE
       onViewed={useChatCallback(props.onViewed)}
     />
   );
-}
+}, (previous, next) => previous.active === false && next.active === false
+  && areConversationWorkspacePropsEqual(previous, next));
 
 const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
   active = true,
+  releaseTranscript = false,
   agentClient,
   canAddProjects = false,
   compact = false,
@@ -790,6 +796,7 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
                       ) : null}
                       <ConversationTimelineViewport
                         active={active}
+                        releaseTranscript={releaseTranscript}
                         agentClient={agentClient}
                         compact={compact}
                         encloseAssistantMessages={isCompanionChat}

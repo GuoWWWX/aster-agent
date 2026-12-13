@@ -33,7 +33,7 @@
 - 目录按需创建。全部持久 SQL 数据只用一个 `db.sqlite`；保留表见[第 21 篇](./21-数据库实体关系图.md)。对话查询投影使用进程内 `TEMP` 表，不写入数据库文件。运行时可能出现 `db.sqlite-wal`、`db.sqlite-shm`，它们是同一数据库的辅助文件，不是另一个数据库，不要在运行中手动删除。
 - Electron 状态沿用现有规则：显式设置管理根目录时用 `electron-profile/`，否则仍在 Electron 默认 `userData`。网站 Cookie、缓存、页面 `localStorage`、本机标签/面板状态不是模型配置，也不混入 JSONL。〔FACT｜`apps/desktop/src/main/storage/agent-home.ts:65`〕
 - 切换目录不在运行中搬动已打开的 SQLite、JSONL 或 Electron Profile。重启后使用新目录；原目录保留且不自动删除或复制，用户可切回。恢复默认只修改启动指针。
-- 首次导入旧数据库使用 SQLite 一致性备份合并 WAL 后原子发布 `db.sqlite`；目标库已存在时不再复制旧主库、WAL 或 SHM。旧检查点库按来源路径记录一次性导入标记，后续启动不会复活已删除记录。
+- 首次导入旧数据库使用 SQLite 一致性备份合并 WAL 后原子发布 `db.sqlite`；目标库已存在时不再复制旧主库、WAL 或 SHM。v36 起不再导入旧检查点库。
 - 迁移管理根目录后，附件数据库路径按 `<conversationId>/attachments/<file>` 重新定位到新根；共享附件保留原拥有者 ID。缺失文件不会伪造成功迁移。
 
 ### 1.1 工作目录的选择
@@ -242,7 +242,7 @@ MCP 的 `command`、`args`、`env`、`headers`、`url` 等服务定义统一在 
 | `browser-settings.json` | `browser` |
 | `integration-settings.json` | `integrations`；旧 `mcp/<id>/mcp.json` 作为编辑副本核对后停止双写 |
 | 旧 `agent.sqlite → plugin_catalog` | `id`、`enabled` 合入 `plugins`；名称、版本、路径、清单、哈希和扫描更新时间改为扫描计算 |
-| 旧 `agent.sqlite`、`langgraph-checkpoints.sqlite` | 统一为 `db.sqlite`；按目标结构转换后导入，只保留一份 `schema_migrations`，详见[单库迁移](./21-数据库实体关系图.md#91-单库生命周期与迁移) |
+| 旧 `agent.sqlite`、`langgraph-checkpoints.sqlite` | 仅在目标主库不存在时迁移旧业务库，独立图检查点库已停用，详见[单库迁移](./21-数据库实体关系图.md#91-单库生命周期与迁移) |
 
 迁移逐个校验旧格式，去掉各文件的外层版本号，保留 ID、能力、默认/最近选择、用户规则及可选字段。旧默认供应商/模型组合为 `defaultModelSelection`，原来未指定思考程度时写 `reasoning: null`。先迁移旧目录中已有的 `settings.jsonc`；存在 `providers` 字段（包括显式空数组）时，不再导入旧密文或环境变量供应商。只有该字段缺失时才尝试导入旧密文并在本机解密；失败则保留旧文件、迁入供应商和模型元数据，将对应 `apiKey` 留空，不弹启动警告或阻止启动。JSONC 的明文 Key 读取和保存不调用系统加密接口。〔FACT｜`agent-home.ts`；`model-credential-store.ts`；`bootstrap/index.ts`〕
 

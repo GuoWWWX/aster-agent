@@ -6,6 +6,7 @@ import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { AgentDatabase } from "./agent-database.js";
+import { openVersion36Database } from "./previous-agent-database.fixture.js";
 
 const opened: AgentDatabase[] = [];
 afterEach(() => { for (const database of opened.splice(0)) database.close(); });
@@ -69,8 +70,8 @@ it("upgrades a version-34 database and retains user grants across repeated reope
   const directory = mkdtempSync(path.join(os.tmpdir(), "task-list-migration-"));
   const file = path.join(directory, "agent.sqlite");
   try {
-    const database = new AgentDatabase(file); const owner = database.createConversation(null); database.close();
-    const legacy = new DatabaseSync(file); legacy.exec("DROP TABLE task_completion_policies; DELETE FROM schema_migrations WHERE version = 35"); legacy.close();
+    const database = openVersion36Database(file); const owner = database.createConversation(null); database.close();
+    const legacy = new DatabaseSync(file); legacy.exec("DROP TABLE task_completion_policies; DELETE FROM schema_migrations WHERE version >= 35"); legacy.close();
     const upgraded = new AgentDatabase(file);
     expect(upgraded.collaboration.getCompletionPolicy({ conversationId: owner.id })).toEqual({ allowAgentCompletion: false });
     upgraded.collaboration.setCompletionPolicy({ conversationId: owner.id, allowAgentCompletion: true }); upgraded.close();

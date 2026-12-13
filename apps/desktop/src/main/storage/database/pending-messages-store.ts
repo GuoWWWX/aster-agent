@@ -19,7 +19,7 @@ export class PendingMessagesStore {
 
   public preparePendingMessage(rawInput: SendConversationMessageInput): PreparedPendingMessage {
     const input = sendConversationMessageInputSchema.parse(rawInput);
-    this.ctx.getConversation(input.conversationId);
+    this.ctx.assertConversationAvailable(input.conversationId);
     const deliveryMode = input.deliveryMode ?? "queue";
     const attachmentIds = input.attachmentIds ?? [];
     const attachments = this.ctx.listConversationAttachmentsByIds(
@@ -55,9 +55,9 @@ export class PendingMessagesStore {
     if (input.conversationId !== message.conversationId) {
       throw new Error("Prepared pending message belongs to another conversation.");
     }
-    this.ctx.getConversation(message.conversationId);
+    this.ctx.assertConversationAvailable(message.conversationId);
     const attachmentIds = message.attachmentIds;
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       this.ctx.database
         .prepare(
           `INSERT OR IGNORE INTO conversation_pending_messages
@@ -102,7 +102,7 @@ export class PendingMessagesStore {
     conversationId: string,
     deliveryMode?: "queue" | "steer"
   ): StoredPendingMessage[] {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const rows = this.ctx.database
       .prepare(
         `SELECT id, conversation_id, delivery_mode, payload_json, created_at
@@ -116,7 +116,7 @@ export class PendingMessagesStore {
   }
 
   public getNextPendingMessageRecord(conversationId: string): StoredPendingMessage | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const row = this.ctx.database
       .prepare(
         `SELECT id, conversation_id, delivery_mode, payload_json, created_at
@@ -197,7 +197,7 @@ export class PendingMessagesStore {
     ) {
       throw new Error("Pending message reorder must include the complete queue.");
     }
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       const update = this.ctx.database.prepare(
         `UPDATE conversation_pending_messages SET sort_order = ?, updated_at = ?
          WHERE id = ? AND conversation_id = ? AND status = 'pending'`
@@ -211,7 +211,7 @@ export class PendingMessagesStore {
   public deletePendingMessage(pendingMessageId: string): ConversationPendingMessage[] {
     const record = this.getPendingMessageRecord(pendingMessageId);
     const now = new Date().toISOString();
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       const result = this.ctx.database
         .prepare(
           `UPDATE conversation_pending_messages
@@ -310,7 +310,7 @@ export class PendingMessagesStore {
   ): void {
     if (attachmentIds.length === 0) return;
     const placeholders = attachmentIds.map(() => "?").join(", ");
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       const pending = this.ctx.database
         .prepare(
           `SELECT status FROM conversation_pending_messages
@@ -386,7 +386,7 @@ export class PendingMessagesStore {
     prepared: PreparedPendingMessageConsumption,
     eventId?: string,
   ): void {
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       this.projectPreparedPendingMessageConsumptionInTransaction(prepared, eventId);
     });
   }

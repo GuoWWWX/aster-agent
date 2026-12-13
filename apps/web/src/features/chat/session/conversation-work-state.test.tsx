@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationRunEvent, ConversationToolItem } from "@agent/protocol";
@@ -106,12 +106,16 @@ describe("conversation work phases", () => {
     vi.spyOn(client, "onConversationRunEvent").mockImplementation(callback => { emit = callback; return unsubscribe; });
     const node = document.createElement("div"); document.body.append(node);
     const root = createRoot(node);
+    const otherRender = vi.fn();
     act(() => root.render(<ConversationWorkProvider agentClient={client}>
       <ConversationWorkIndicator runId={runId} aria-label="工作过程" />
       <ConversationWorkIndicator runId={runId} aria-label="对话标签" />
-      <ConversationWorkIndicator runId="other-run" aria-label="其他对话" />
+      <Profiler id="other" onRender={otherRender}>
+        <ConversationWorkIndicator runId="other-run" aria-label="其他对话" />
+      </Profiler>
       <ConversationWorkIndicator runId={runId} showLabel />
     </ConversationWorkProvider>));
+    otherRender.mockClear();
     act(() => emit({ type: "tool.started", conversationId, runId, tool: tool("search", "web_search") }));
     expect(node.querySelector('[aria-label="工作过程"]')?.getAttribute("data-phase")).toBe("searching");
     expect(node.querySelector('[aria-label="对话标签"]')?.getAttribute("data-phase")).toBe("searching");
@@ -119,6 +123,7 @@ describe("conversation work phases", () => {
     expect(node.textContent).toBe("正在查阅");
     act(() => emit({ type: "assistant.delta", conversationId, runId, delta: "回复", messageId: "message", modelId: "model" }));
     expect(node.textContent).toBe("正在输出");
+    expect(otherRender).not.toHaveBeenCalled();
     act(() => root.unmount()); node.remove();
     expect(unsubscribe).toHaveBeenCalledOnce();
   });

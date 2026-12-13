@@ -36,12 +36,13 @@ describe("ConversationAttention", () => {
     attention.handle(event); root.hasUnreadResult = false; question.viewed = true;
     attention.handle({ type: "conversation.updated", conversation: root });
     vi.advanceTimersByTime(350); expect(notify).not.toHaveBeenCalled(); expect(badge).toHaveBeenLastCalledWith(0);
-    root.hasUnreadResult = true; attention.handle({ ...event, runId: randomUUID() });
+    const unreadRunId = randomUUID();
+    root.hasUnreadResult = true; attention.handle({ ...event, runId: unreadRunId });
     attention.handle({ ...event, conversationId: child.id, runId: randomUUID() });
     vi.advanceTimersByTime(350); expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenLastCalledWith(root.title, "已完成 检查。", root.id);
+    expect(notify).toHaveBeenLastCalledWith(root.title, "已完成 检查。", root.id, { kind: "result", runId: unreadRunId });
     question.viewed = false; attention.handle({ type: "user_question.updated", conversationId: root.id, question, reason: "created" });
-    vi.advanceTimersByTime(350); expect(notify).toHaveBeenLastCalledWith(`${root.title} · 测试代理`, "需要覆盖哪些页面？", root.id);
+    vi.advanceTimersByTime(350); expect(notify).toHaveBeenLastCalledWith(`${root.title} · 测试代理`, "需要覆盖哪些页面？", root.id, { kind: "question", question });
     attention.dispose(); database.close();
   });
 
@@ -90,6 +91,7 @@ describe("ConversationAttention", () => {
   });
 
   it("rolls side unreads and approvals up to roots, ignores subagent unreads, and tracks team chats", () => {
+    vi.useFakeTimers();
     const database = new AgentDatabase(":memory:");
     const root = database.createConversation(null);
     const side = { ...database.forkConversation(root.id, "side"), hasUnreadResult: true };
@@ -117,15 +119,18 @@ describe("ConversationAttention", () => {
     approvals = [subagent.id];
     unreadTeams = [teamId];
     attention.handle({ type: "tool.approval_requested", conversationId: subagent.id, runId: randomUUID(), tool: mockTool(subagent.id, "awaiting_approval") });
+    vi.advanceTimersByTime(100);
     expect(badge).toHaveBeenLastCalledWith(2);
 
     // run.started clearing side unread leaves approval + team chat (2); clearing approval drops to 1.
     side.hasUnreadResult = false;
     attention.handle({ type: "run.started", conversationId: side.id, modelId: "gpt-6-luna", runId: randomUUID() });
+    vi.advanceTimersByTime(100);
     expect(badge).toHaveBeenLastCalledWith(2);
 
     approvals = [];
     attention.handle({ type: "tool.started", conversationId: subagent.id, runId: randomUUID(), tool: mockTool(subagent.id, "running") });
+    vi.advanceTimersByTime(100);
     expect(badge).toHaveBeenLastCalledWith(1);
 
     // Clearing unread team chat via collaboration.changed drops badge to 0.
@@ -136,13 +141,43 @@ describe("ConversationAttention", () => {
     // Approval on secondRoot clears cleanly on tool.completed / run.finished.
     approvals = [secondRoot.id];
     attention.handle({ type: "tool.approval_requested", conversationId: secondRoot.id, runId: randomUUID(), tool: mockTool(secondRoot.id, "awaiting_approval") });
+    vi.advanceTimersByTime(100);
     expect(badge).toHaveBeenLastCalledWith(1);
     approvals = [];
     attention.handle({ type: "tool.completed", conversationId: secondRoot.id, runId: randomUUID(), tool: mockTool(secondRoot.id, "completed") });
+    vi.advanceTimersByTime(100);
     expect(badge).toHaveBeenLastCalledWith(0);
 
     attention.dispose();
     database.close();
+  });
+
+  it("offers one delayed approval for the correct conversation and drops requests already answered", () => {
+    vi.useFakeTimers();
+    const db = new AgentDatabase(":memory:");
+    const root = db.createConversation(null);
+    const child = db.forkConversation(root.id, "subagent");
+    const notify = vi.fn();
+    const attention = new ConversationAttention({
+      conversations: () => [root, child], questions: () => [], badge: vi.fn(), notify, onError: vi.fn(), result: () => null,
+    });
+    const tool = { ...mockTool(child.id, "awaiting_approval"), arguments: JSON.stringify({ command: "pnpm test" }) };
+    const event = { type: "tool.approval_requested" as const, conversationId: child.id, runId: tool.runId, tool };
+    attention.handle(event);
+    attention.handle({ ...event, type: "tool.started", tool: { ...tool, status: "running" } });
+    vi.advanceTimersByTime(350);
+    expect(notify).not.toHaveBeenCalled();
+    attention.handle(event);
+    attention.handle(event);
+    vi.advanceTimersByTime(350);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(`${root.title} · ${child.title}`, "执行命令 · pnpm test", root.id,
+      { kind: "approval", sourceId: child.id, runId: tool.runId, toolId: tool.id, allowSession: true });
+    attention.handle({ ...event, tool: { ...tool, id: randomUUID(), name: "read_external_file" } });
+    vi.advanceTimersByTime(350);
+    expect(notify.mock.lastCall?.[3]).toMatchObject({ kind: "approval", allowSession: false });
+    expect(notificationPreview("已写入 [structure_analysis.txt](docs/structure_analysis.txt)")).toBe("已写入 structure_analysis.txt");
+    attention.dispose();
+    db.close();
   });
 
   it("contains OS failures and disposes pending notifications", () => {
@@ -205,7 +240,7 @@ describe("ConversationAttention", () => {
       reason: "created",
     });
     vi.advanceTimersByTime(350);
-    expect(notify).toHaveBeenCalledWith(root.title, "电脑控制请求访问「画图」，点击前往授权", root.id);
+    expect(notify).toHaveBeenCalledWith(root.title, "电脑控制请求访问「画图」，点击前往授权", root.id, { kind: "access", requestId: request.id, runId: null });
 
     accessRequests = [];
     attention.handle({

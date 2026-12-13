@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import { inMainStage } from "../diagnostics/main-thread-monitor.js";
 import type { ThreadLogEvent, ThreadLogEventInput, ThreadLogSourceSignature } from "./thread-log-contracts.js";
 
 const MAX_AWAITABLE_COMMANDS = 128;
@@ -23,7 +24,7 @@ type JournalStorage = {
  */
 export class ThreadLogJournal {
   readonly #pending = new Map<string, "creation" | "deletion">();
-  readonly #commandTails = new Map<string, Promise<void>>();
+  #commandTail: Promise<void> = Promise.resolve();
   #acceptedCommands = 0;
   #acceptingCommands = true;
   readonly #storage: JournalStorage;
@@ -45,30 +46,26 @@ export class ThreadLogJournal {
     if (ids.length === 0) throw new Error("Conversation journal command has no owner.");
     if (this.#acceptedCommands >= MAX_AWAITABLE_COMMANDS) throw new Error("Conversation journal command queue is full.");
     const targets = [...new Set(ids)];
-    const keys = [...new Set(targets.map(id => this.#key(id)))];
     for (const id of targets) this.#assertAvailable(id, "admit a journal command");
-    const predecessors = keys.flatMap(key => {
-      const previous = this.#commandTails.get(key);
-      return previous === undefined ? [] : [previous];
-    });
     this.#acceptedCommands += 1;
-    const task = Promise.all(predecessors).then(() => setImmediate()).then(() => {
+    // An immediate per conversation scheduled together still runs in one check
+    // phase. Schedule the next only after this synchronous mutation so IPC and
+    // timers can run between commands. Model and tool waits stay outside.
+    const task = this.#commandTail.then(() => setImmediate()).then(() => {
       for (const id of targets) this.#assertAvailable(id, "execute a journal command");
-      return execute();
+      return inMainStage("journal", execute);
     });
     const complete = (): void => {
       this.#acceptedCommands -= 1;
-      for (const key of keys) if (this.#commandTails.get(key) === tail) this.#commandTails.delete(key);
     };
-    const tail = task.then(complete, complete);
-    for (const key of keys) this.#commandTails.set(key, tail);
+    this.#commandTail = task.then(complete, complete);
     return await task;
   }
 
   /** Stop admitting UI commands, not the synchronous writes used by Runtime shutdown. */
   public async stopCommandAdmission(): Promise<void> {
     this.#acceptingCommands = false;
-    await Promise.all(this.#commandTails.values());
+    await this.#commandTail;
   }
 
   public append(id: string, input: ThreadLogEventInput): ThreadLogEvent {
@@ -82,13 +79,14 @@ export class ThreadLogJournal {
   }
 
   public record<T>(id: string, input: ThreadLogEventInput, project: (event: ThreadLogEvent) => T): T {
-    const event = this.append(id, input);
-    return project(event);
+    return inMainStage("journal", () => project(this.append(id, input)));
   }
 
   public recordIfMissing<T>(id: string, input: ThreadLogEventInput, uniquePayloadField: string, project: (event: ThreadLogEvent) => T): T | null {
-    const event = this.appendIfMissing(id, input, uniquePayloadField);
-    return event === null ? null : project(event);
+    return inMainStage("journal", () => {
+      const event = this.appendIfMissing(id, input, uniquePayloadField);
+      return event === null ? null : project(event);
+    });
   }
 
   public async publishNewConversation<T>(id: string, payload: ThreadLogEventInput["payload"], validate: () => void, project: InitialPublication<T>): Promise<T> {

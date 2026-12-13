@@ -7,7 +7,7 @@ import {
   type TeamWorkItemExecutionView,
   type TeamWorkItemView,
 } from "@agent/protocol";
-import { z } from "zod";
+import { readTeamPlan } from "./team-plan-graph.js";
 
 import {
   collaborationEdgeView,
@@ -15,7 +15,7 @@ import {
   collaborationRunStatus,
   isTerminalTeamWorkItemStatus,
 } from "./collaboration-row-mappers.js";
-import { type DatabaseRow, asString, asNullableString, asNumber, parseJson } from "./database-row.js";
+import { type DatabaseRow, asString, asNumber, parseJson } from "./database-row.js";
 
 /** Reads the graph from persisted facts without claiming messages or mutating execution state. */
 export class TeamCollaborationProjectionReader {
@@ -31,9 +31,9 @@ export class TeamCollaborationProjectionReader {
     );
     const outputByConversationId = new Map(
       (this.database.prepare(
-        `SELECT conversation_id, content, run_id
-         FROM team_work_item_collaboration_outputs
-         WHERE work_item_id = ?`,
+        `SELECT conversation_id, detail AS content, run_id
+         FROM team_work_item_events
+         WHERE kind = 'output' AND work_item_id = ?`,
       ).all(workItemId) as DatabaseRow[]).map((row) => [
         asString(row, "conversation_id"),
         {
@@ -59,12 +59,7 @@ export class TeamCollaborationProjectionReader {
        WHERE work_item_id = ? AND status = 'active'
        ORDER BY revision DESC LIMIT 1`,
     ).get(workItemId) as DatabaseRow | undefined;
-    const planId = planRow === undefined ? null : asString(planRow, "id");
-    const planNodeRows = planId === null
-      ? []
-      : this.database.prepare(
-          "SELECT * FROM team_collaboration_plan_nodes WHERE plan_id = ? ORDER BY created_at ASC, rowid ASC",
-        ).all(planId) as DatabaseRow[];
+    const plan = planRow === undefined ? null : readTeamPlan(planRow);
     const messageRows = this.database.prepare(
       `SELECT DISTINCT messages.payload_json
        FROM conversation_agent_messages AS messages
@@ -88,8 +83,8 @@ export class TeamCollaborationProjectionReader {
 
     const nodes: TeamCollaborationProjection["nodes"] = [];
     const nodeIdByConversationId = new Map<string, string>();
-    for (const row of planNodeRows) {
-      const conversationId = asNullableString(row, "conversation_id");
+    for (const node of plan?.nodes ?? []) {
+      const { id, conversationId, kind } = node;
       const participant = conversationId === null
         ? undefined
         : executionByConversationId.get(conversationId);
@@ -99,24 +94,18 @@ export class TeamCollaborationProjectionReader {
       const presentation = conversationId === null
         ? undefined
         : nodePresentationByConversationId.get(conversationId);
-      const id = asString(row, "id");
-      const kind = z.enum(["team_lead", "standing", "ephemeral", "placeholder"])
-        .parse(asString(row, "kind"));
       if (conversationId !== null) nodeIdByConversationId.set(conversationId, id);
       nodes.push({
-        agentId: asNullableString(row, "stable_agent_id"),
+        agentId: node.agentId,
         avatarIcon: presentation?.avatarIcon ?? null,
         conversationId,
         id,
         kind,
         latestOutput: output?.latestOutput ?? (kind === "team_lead" ? leadSummaryFallback : null),
         latestOutputRunId: output?.latestOutputRunId ?? null,
-        name: asString(row, "name_snapshot"),
-        position: {
-          x: asNumber(row, "position_x"),
-          y: asNumber(row, "position_y"),
-        },
-        role: asString(row, "role_snapshot"),
+        name: node.name,
+        position: node.position,
+        role: node.role,
         runStatus: collaborationRunStatus(participant?.conversation, workItem.status),
         taskIds: participant?.delegation === null || participant?.delegation === undefined
           ? []
@@ -170,18 +159,11 @@ export class TeamCollaborationProjectionReader {
 
     const edges: TeamCollaborationProjection["edges"] = [];
     const plannedRouteKeys = new Set<string>();
-    if (planId !== null) {
-      const routeRows = this.database.prepare(
-        `SELECT routes.*, source.conversation_id AS from_conversation_id,
-                target.conversation_id AS to_conversation_id
-         FROM team_collaboration_plan_routes AS routes
-         JOIN team_collaboration_plan_nodes AS source ON source.id = routes.from_node_id
-         JOIN team_collaboration_plan_nodes AS target ON target.id = routes.to_node_id
-         WHERE routes.plan_id = ? ORDER BY routes.created_at ASC, routes.rowid ASC`,
-      ).all(planId) as DatabaseRow[];
-      for (const row of routeRows) {
-        const fromConversationId = asNullableString(row, "from_conversation_id");
-        const toConversationId = asNullableString(row, "to_conversation_id");
+    if (plan !== null) {
+      const owners = new Map(plan.nodes.map(node => [node.id, node.conversationId]));
+      for (const route of plan.routes) {
+        const fromConversationId = owners.get(route.fromNodeId) ?? null;
+        const toConversationId = owners.get(route.toNodeId) ?? null;
         const routeKey = fromConversationId === null || toConversationId === null
           ? null
           : `${fromConversationId}:${toConversationId}`;
@@ -189,15 +171,13 @@ export class TeamCollaborationProjectionReader {
         const activity = routeKey === null ? [] : messageGroups.get(routeKey) ?? [];
         edges.push(collaborationEdgeView({
           activity,
-          fromNodeId: asString(row, "from_node_id"),
-          id: asString(row, "id"),
-          purposes: z.array(z.string().trim().min(1).max(500)).max(20).parse(
-            parseJson(asString(row, "purposes_json"), "Team collaboration route purposes"),
-          ),
+          fromNodeId: route.fromNodeId,
+          id: route.id,
+          purposes: route.purposes,
           state: activity.length > 0
             ? "observed"
             : isTerminalTeamWorkItemStatus(workItem.status) ? "skipped" : "planned",
-          toNodeId: asString(row, "to_node_id"),
+          toNodeId: route.toNodeId,
         }));
       }
     }

@@ -78,7 +78,7 @@ export class TeamWorkItemRuntime {
 
   public renameInstance(input: RenameTeamInstanceInput): TeamInstanceView {
     const previousProjectId = this.database.getTeamInstance(input.teamInstanceId).projectId;
-    const instance = this.database.renameTeamInstance(input);
+    const instance = this.conversationLifecycle.renameTeamInstance(input);
     this.renameTeamInstanceConversations(instance);
     if (instance.projectId !== previousProjectId) this.showProjectTeam(instance);
     return instance;

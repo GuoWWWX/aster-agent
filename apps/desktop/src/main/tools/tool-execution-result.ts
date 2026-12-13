@@ -1,4 +1,5 @@
 import type { ModelMessageAttachment } from "@agent/core";
+import type { SkillSnapshotRef } from "../agent/skill-runtime.js";
 
 export type ToolExecutionResult = {
   kind: "completed";
@@ -9,6 +10,8 @@ export type ToolExecutionResult = {
     path: string;
   };
   modelAttachments?: ModelMessageAttachment[];
+  /** Local replay metadata, never part of the model-facing result. */
+  activatedSkillRefs?: readonly SkillSnapshotRef[];
   commandCompletion?: Promise<ToolExecutionResult>;
   status?: "rejected";
 };

@@ -1,7 +1,5 @@
 import { quoteSqliteIdentifier } from "../sqlite-schema-identifiers.js";
 import { createVolatileConversationProjectionSchema } from "../conversation-projection-schema.js";
-import { existsSync } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import { conversationAgentMessageItemSchema, conversationModelRetryItemSchema, conversationToolItemSchema } from "@agent/protocol";
 import { agentMessageModelContent } from "../agent-message-content.js";
@@ -41,8 +39,8 @@ export class LifecycleStore {
         this.ctx.database.exec(`DROP TABLE IF EXISTS main.${quoteSqliteIdentifier(tableName)};`);
       }
       this.ctx.database.prepare(
-        `INSERT INTO main.storage_imports (source_kind, source_identity, completed_at)
-         VALUES (?, ?, ?)`,
+        `INSERT INTO main.storage_operations (kind, id, target_id, updated_at)
+         VALUES ('import', ?, ?, ?)`,
       ).run(
         JSONL_CONVERSATION_STORAGE_IMPORT_KIND,
         JSONL_CONVERSATION_STORAGE_IMPORT_IDENTITY,
@@ -117,75 +115,6 @@ export class LifecycleStore {
     );
     for (const index of indexes) {
       this.ctx.database.exec(asString(index, "sql"));
-    }
-  }
-
-  public importLegacyCheckpointDatabases(databasePaths: readonly string[]): void {
-    for (const databasePath of databasePaths) {
-      if (!existsSync(databasePath)) continue;
-      if (
-        this.ctx.databasePath !== ":memory:"
-        && path.resolve(databasePath) === path.resolve(this.ctx.databasePath)
-      ) continue;
-      const sourceIdentity = path.resolve(databasePath);
-      const alreadyImported = this.ctx.database.prepare(
-        `SELECT 1 AS present FROM storage_imports
-         WHERE source_kind = 'langgraph-checkpoints' AND source_identity = ?`,
-      ).get(sourceIdentity);
-      if (alreadyImported !== undefined) continue;
-
-      this.ctx.database.prepare("ATTACH DATABASE ? AS legacy_checkpoints").run(databasePath);
-      try {
-        const rows = this.ctx.database.prepare(
-          `SELECT name FROM legacy_checkpoints.sqlite_master
-           WHERE type = 'table' AND name IN (
-             'langgraph_checkpoints', 'langgraph_checkpoint_writes', 'langgraph_checkpoint_blobs'
-           )`,
-        ).all() as DatabaseRow[];
-        const tableNames = new Set(rows.map((row) => asString(row, "name")));
-        if (
-          !tableNames.has("langgraph_checkpoints")
-          || !tableNames.has("langgraph_checkpoint_writes")
-        ) {
-          throw new Error(`Legacy checkpoint database has an incompatible schema: ${databasePath}`);
-        }
-
-        this.ctx.withTransaction(() => {
-          this.ctx.database.exec(`
-            INSERT OR IGNORE INTO langgraph_checkpoints (
-              thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
-              checkpoint_type, checkpoint_blob, metadata_type, metadata_blob, created_at
-            )
-            SELECT
-              thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
-              checkpoint_type, checkpoint_blob, metadata_type, metadata_blob, created_at
-            FROM legacy_checkpoints.langgraph_checkpoints;
-
-            INSERT OR IGNORE INTO langgraph_checkpoint_writes (
-              thread_id, checkpoint_ns, checkpoint_id, task_id, write_idx,
-              channel, value_type, value_blob, created_at
-            )
-            SELECT
-              thread_id, checkpoint_ns, checkpoint_id, task_id, write_idx,
-              channel, value_type, value_blob, created_at
-            FROM legacy_checkpoints.langgraph_checkpoint_writes;
-          `);
-          if (tableNames.has("langgraph_checkpoint_blobs")) {
-            this.ctx.database.exec(`
-              INSERT OR IGNORE INTO langgraph_checkpoint_blobs
-                (thread_id, checkpoint_ns, channel, version, value_type, value_blob)
-              SELECT thread_id, checkpoint_ns, channel, version, value_type, value_blob
-              FROM legacy_checkpoints.langgraph_checkpoint_blobs;
-            `);
-          }
-          this.ctx.database.prepare(
-            `INSERT INTO storage_imports (source_kind, source_identity, completed_at)
-             VALUES ('langgraph-checkpoints', ?, ?)`,
-          ).run(sourceIdentity, new Date().toISOString());
-        });
-      } finally {
-        this.ctx.database.exec("DETACH DATABASE legacy_checkpoints;");
-      }
     }
   }
 

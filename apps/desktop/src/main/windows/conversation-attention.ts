@@ -1,4 +1,8 @@
-import type { ComputerAccessRequest, ConversationRunEvent, ConversationSummary, UserQuestion } from "@agent/protocol";
+import type { ComputerAccessRequest, ConversationRunEvent, UserQuestion } from "@agent/protocol";
+import type { AttentionConversation } from "../storage/database/projects-and-conversations-read-store.js";
+
+import { inMainStage } from "../diagnostics/main-thread-monitor.js";
+import { approvalPreview, type NoticeTarget } from "./conversation-notice.js";
 
 const listeners = new Set<(event?: ConversationRunEvent) => void>();
 export function publishConversationAttentionEvent(event?: ConversationRunEvent): void {
@@ -10,14 +14,14 @@ export function subscribeConversationAttention(listener: (event?: ConversationRu
 }
 
 type AttentionPort = {
-  conversations(): ConversationSummary[];
+  conversations(sourceIds: readonly string[], includeUnread: boolean): AttentionConversation[];
   questions(): UserQuestion[];
   computerAccessRequests?: () => ComputerAccessRequest[];
   awaitingApprovalConversationIds?: () => string[];
   unreadTeamInstanceIds?: () => string[];
   result(conversationId: string, runId: string): string | null;
   badge(count: number): void;
-  notify(title: string, body: string, conversationId: string): void;
+  notify(title: string, body: string, conversationId: string, target: NoticeTarget): void;
   onError(error: unknown): void;
 };
 
@@ -33,18 +37,18 @@ const ATTENTION_EVENTS = new Set<ConversationRunEvent["type"]>([
   "collaboration.changed",
 ]);
 
-function isHiddenCoordinator(conversation: ConversationSummary): boolean {
+function isHiddenCoordinator(conversation: AttentionConversation): boolean {
   return conversation.coordinationTeamInstanceId !== undefined;
 }
 
-function isManagedTeamWorkItem(conversation: ConversationSummary): boolean {
+function isManagedTeamWorkItem(conversation: AttentionConversation): boolean {
   return conversation.teamWorkItemId !== null && conversation.teamWorkItemId !== undefined;
 }
 
 function resolveAttentionRoot(
-  conversation: ConversationSummary,
-  byId: ReadonlyMap<string, ConversationSummary>,
-): ConversationSummary {
+  conversation: AttentionConversation,
+  byId: ReadonlyMap<string, AttentionConversation>,
+): AttentionConversation {
   let root = conversation;
   const visited = new Set<string>();
   while (root.parentConversationId !== null && !visited.has(root.id)) {
@@ -57,7 +61,7 @@ function resolveAttentionRoot(
   return root;
 }
 
-function isVisibleAttentionRoot(root: ConversationSummary): boolean {
+function isVisibleAttentionRoot(root: AttentionConversation): boolean {
   return (
     !root.isArchived
     && !isHiddenCoordinator(root)
@@ -70,15 +74,49 @@ function isVisibleAttentionRoot(root: ConversationSummary): boolean {
 export class ConversationAttention {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private lastCount = -1;
+  private badgeTimer: ReturnType<typeof setTimeout> | undefined;
+  private approvalSources = new Set<string>();
   public constructor(private readonly port: AttentionPort) { this.refresh(); }
   public handle(event?: ConversationRunEvent): void {
     if (event === undefined) { this.refresh(); return; }
     if (!ATTENTION_EVENTS.has(event.type)) return;
     this.safely(() => {
-      this.refresh();
+      if (event.type === "tool.started" || event.type === "tool.completed") {
+        const timer = this.timers.get(event.tool.id);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          this.timers.delete(event.tool.id);
+        }
+        // An ordinary tool transition cannot affect a badge. An approval
+        // restored at startup can be resolved even without a local timer.
+        if (!this.approvalSources.has(event.conversationId) && event.tool.status !== "awaiting_approval") return;
+      }
+      if (
+        event.type === "run.started" || event.type === "run.finished" || event.type === "conversation.updated"
+        || event.type === "tool.started" || event.type === "tool.completed" || event.type === "tool.approval_requested"
+      ) {
+        // A fixed window bounds the delay even during a continuous stream.
+        this.badgeTimer ??= setTimeout(() => this.refresh(), 64);
+      } else {
+        this.refresh();
+      }
+      if (event.type === "tool.approval_requested" && event.tool.status === "awaiting_approval") {
+        this.schedule(event.tool.id, () => {
+          const byId = new Map(this.port.conversations([event.conversationId], false).map(item => [item.id, item]));
+          const source = byId.get(event.conversationId);
+          if (!source || source.isArchived || isHiddenCoordinator(source)) return;
+          const root = resolveAttentionRoot(source, byId);
+          if (!isVisibleAttentionRoot(root)) return;
+          const title = source.id === root.id ? root.title : `${root.title} · ${source.title}`;
+          this.port.notify(title, approvalPreview(event.tool), root.id, {
+            kind: "approval", runId: event.runId, sourceId: source.id, toolId: event.tool.id,
+            allowSession: event.tool.name !== "read_external_file",
+          });
+        });
+      }
       if (event.type === "run.finished" && event.status === "completed") {
         this.schedule(event.runId, () => {
-          const conversation = this.port.conversations().find((item) => item.id === event.conversationId);
+          const conversation = this.port.conversations([event.conversationId], false).find((item) => item.id === event.conversationId);
           if (
             !conversation
             || conversation.isArchived
@@ -88,13 +126,13 @@ export class ConversationAttention {
             || !conversation.hasUnreadResult
           ) return;
           const body = notificationPreview(this.port.result(conversation.id, event.runId) ?? "对话已完成。");
-          this.port.notify(conversation.title, body, conversation.id);
+          this.port.notify(conversation.title, body, conversation.id, { kind: "result", runId: event.runId });
         });
       }
       if (event.type === "user_question.updated" && event.reason === "created") {
         this.schedule(event.question.id, () => {
           const question = this.port.questions().find((item) => item.id === event.question.id);
-          const conversation = this.port.conversations().find((item) => item.id === event.conversationId);
+          const conversation = this.port.conversations([event.conversationId], false).find((item) => item.id === event.conversationId);
           if (
             !question
             || question.viewed
@@ -104,13 +142,13 @@ export class ConversationAttention {
             || isHiddenCoordinator(conversation)
           ) return;
           const title = question.conversationId === conversation.id ? conversation.title : `${conversation.title} · ${question.sourceTitle}`;
-          this.port.notify(title, notificationPreview(question.questions.map((prompt) => prompt.question).join("\n")), conversation.id);
+          this.port.notify(title, notificationPreview(question.questions.map((prompt) => prompt.question).join("\n")), conversation.id, { kind: "question", question });
         });
       }
       if (event.type === "computer_access.updated" && event.reason === "created") {
         this.schedule(event.request.id, () => {
           const pending = this.port.computerAccessRequests?.().find((item) => item.id === event.request.id);
-          const conversation = this.port.conversations().find((item) => item.id === event.conversationId);
+          const conversation = this.port.conversations([event.conversationId], false).find((item) => item.id === event.conversationId);
           if (
             !pending
             || pending.status !== "pending"
@@ -121,18 +159,31 @@ export class ConversationAttention {
           const title = pending.conversationId === conversation.id || !pending.sourceTitle
             ? conversation.title
             : `${conversation.title} · ${pending.sourceTitle}`;
-          this.port.notify(title, `电脑控制请求访问「${pending.application.name}」，点击前往授权`, conversation.id);
+          this.port.notify(title, `电脑控制请求访问「${pending.application.name}」，点击前往授权`, conversation.id, {
+            kind: "access", requestId: pending.id, runId: pending.runId,
+          });
         });
       }
     });
   }
   public dispose(): void {
+    clearTimeout(this.badgeTimer);
+    this.badgeTimer = undefined;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
   }
   private refresh(): void {
-    this.safely(() => {
-      const conversations = this.port.conversations();
+    this.safely(() => inMainStage("badge", () => {
+      clearTimeout(this.badgeTimer);
+      this.badgeTimer = undefined;
+      const questions = this.port.questions().filter(question => question.status === "pending" && !question.viewed);
+      const requests = this.port.computerAccessRequests?.().filter(request => request.status === "pending") ?? [];
+      this.approvalSources = new Set(this.port.awaitingApprovalConversationIds?.() ?? []);
+      const conversations = this.port.conversations([
+        ...this.approvalSources,
+        ...questions.map(question => question.displayConversationId),
+        ...requests.map(request => request.displayConversationId),
+      ], true);
       const byId = new Map(conversations.map((item) => [item.id, item]));
       const attention = new Set<string>();
       for (const item of conversations) {
@@ -140,7 +191,7 @@ export class ConversationAttention {
         const root = resolveAttentionRoot(item, byId);
         if (isVisibleAttentionRoot(root)) attention.add(root.id);
       }
-      for (const conversationId of this.port.awaitingApprovalConversationIds?.() ?? []) {
+      for (const conversationId of this.approvalSources) {
         const source = byId.get(conversationId);
         if (source === undefined || source.isArchived) continue;
         const root = resolveAttentionRoot(source, byId);
@@ -148,15 +199,13 @@ export class ConversationAttention {
           attention.add(root.id);
         }
       }
-      for (const question of this.port.questions()) {
-        if (question.status !== "pending" || question.viewed) continue;
+      for (const question of questions) {
         const display = byId.get(question.displayConversationId);
         if (display === undefined || display.isArchived) continue;
         const root = resolveAttentionRoot(display, byId);
         if (isVisibleAttentionRoot(root)) attention.add(root.id);
       }
-      for (const request of this.port.computerAccessRequests?.() ?? []) {
-        if (request.status !== "pending") continue;
+      for (const request of requests) {
         const display = byId.get(request.displayConversationId);
         if (display === undefined || display.isArchived) continue;
         const root = resolveAttentionRoot(display, byId);
@@ -167,7 +216,7 @@ export class ConversationAttention {
       }
       if (this.lastCount === attention.size) return;
       this.port.badge(attention.size); this.lastCount = attention.size;
-    });
+    }));
   }
   private schedule(id: string, action: () => void): void {
     if (this.timers.has(id)) return;
@@ -183,5 +232,7 @@ export class ConversationAttention {
 
 export function notificationPreview(value: string): string {
   return value.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/giu, " ")
-    .replace(/[`*_>#]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 300);
+    .replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
+    .replace(/(^|\s)_{1,2}([^\n]+?)_{1,2}(?=\s|$)/gu, "$1$2")
+    .replace(/[`*>#]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 300) || "对话已完成。";
 }

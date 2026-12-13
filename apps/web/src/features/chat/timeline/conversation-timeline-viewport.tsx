@@ -1,6 +1,7 @@
 import { useChatCallback } from "../session/use-chat-callback.js";
 import { useStore } from "zustand";
-import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from "react";
+import type { LiveReplyStore } from "./live-reply.js";
+import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import { ArrowDown, Sparkles } from "lucide-react";
 import type { TeamInstanceView } from "@agent/protocol";
 import { IconButton, LoadingState, Spinner } from "@agent/ui";
@@ -35,16 +36,46 @@ import type { ConversationWorkspaceState } from "../session/use-conversation-wor
 
 type TimelineRowProps = Omit<TimelineItemProps, "liveToolOutputs"> & {
   outputStore: ConversationWorkspaceState["timelineSession"]["liveToolOutputs"];
+  replyStore: LiveReplyStore;
 };
 const NO_OUTPUTS = {};
 const NO_SOURCES: TimelineItemProps["sourceConversations"] = [];
 
 function TimelineRow({ outputStore, ...props }: TimelineRowProps): ReactElement {
   const { item } = props;
+  if (item.kind === "message" && item.role === "assistant") {
+    return <StreamingReplyRow {...props} />;
+  }
   if (item.kind !== "tool" && item.kind !== "tool_batch" && item.kind !== "run_activity") {
     return <TimelineItem {...props} liveToolOutputs={NO_OUTPUTS} />;
   }
   return <ToolOutputRow {...props} outputStore={outputStore} />;
+}
+
+function StreamingReplyRow({ replyStore, ...props }: Omit<TimelineRowProps, "outputStore">): ReactElement {
+  const { item } = props;
+  const id = item.kind === "message" && item.status === "streaming" ? item.id : null;
+  const [live, setLive] = useState(() => id === null ? null : replyStore.getState());
+  useEffect(() => {
+    if (id === null) return;
+    const update = () => {
+      const next = replyStore.getState();
+      startTransition(() => setLive(next?.messageId === id ? next : null));
+    };
+    const unsubscribe = replyStore.subscribe(update);
+    update();
+    return unsubscribe;
+  }, [id, replyStore]);
+  if (!live || item.kind !== "message" || id !== live.messageId || item.runId !== live.runId
+    || live.content.length <= item.content.length || !live.content.startsWith(item.content)) {
+    return <TimelineItem {...props} liveToolOutputs={NO_OUTPUTS} />;
+  }
+  const next = { ...item, content: live.content };
+  if (item.continuationMessages) {
+    next.continuationMessages = item.continuationMessages.map(message =>
+      message.id === live.messageId ? { ...message, content: live.content } : message);
+  }
+  return <TimelineItem {...props} item={next} liveToolOutputs={NO_OUTPUTS} />;
 }
 
 function ToolOutputRow({ outputStore, ...props }: TimelineRowProps): ReactElement {
@@ -63,6 +94,7 @@ const LIVE_TIMELINE_LAYOUT_TAIL = 12;
 
 export const ConversationTimelineViewport = memo(function ConversationTimelineViewport({
   active,
+  releaseTranscript = false,
   agentClient,
   compact,
   encloseAssistantMessages = false,
@@ -80,6 +112,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
   teamManaged,
 }: {
   active: boolean;
+  releaseTranscript?: boolean;
   agentClient: AgentClient;
   compact: boolean;
   encloseAssistantMessages?: boolean | undefined;
@@ -123,6 +156,11 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
   const forkMessage = useChatCallback(actions.handleForkMessage);
   const editMessage = useChatCallback(composer.handleEditMessage);
   const [turnSeek, setTurnSeek] = useState<{ conversationId: string; itemId: string; ready: boolean } | null>(null);
+  // Keep the exact DOM when the user is reading history or navigating a
+  // search match. A tail-following viewport can be rebuilt from its page.
+  const releaseBody = !active && releaseTranscript && !scrollAnchor.isScrolledAwayFromBottom
+    && !paging.timelineHasNewer && paging.timelineAnchorId === null && locateTimelineItem === null
+    && turnSeek === null && !paging.isLoadingOlderTimeline;
   const centeredTurnRef = useRef<typeof turnSeek>(null);
   const revealTurn = paging.revealTimelineSearchResult;
   const seekHiddenTurn = useCallback((itemId: string): void => {
@@ -207,7 +245,11 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
         data-deferred-scroll-root=""
         className={timelineView.hasHtmlGallery ? "conversation-workspace__messages justify-end-safe" : "conversation-workspace__messages"}
         aria-label="对话记录"
-        style={{ scrollPaddingBottom: `${scrollAnchor.composerOverlayHeight}px` }}
+        style={{
+          scrollPaddingBottom: `${scrollAnchor.composerOverlayHeight}px`,
+          // While following the tail, only the chat scroll anchor should move the viewport.
+          overflowAnchor: scrollAnchor.isScrolledAwayFromBottom ? "auto" : "none",
+        }}
         onClickCapture={scrollAnchor.handleTimelineDisclosureInteraction}
         onScroll={scrollAnchor.handleMessagesScroll}
       >
@@ -217,7 +259,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
             <span>正在加载更早记录</span>
           </div>
         ) : null}
-        {paging.isLoadingTimeline ? (
+        {releaseBody ? null : paging.isLoadingTimeline ? (
           <LoadingState label="正在加载对话" className="conversation-workspace__deferred-loading flex-1 self-stretch" />
         ) : timelineView.displayTimeline.length === 0
           && timelineSession.runProgresses.length === 0
@@ -343,6 +385,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                             {item.kind === "message" ? beforeMessage : null}
                             <MarkdownArtifactScope artifacts={item.kind === "message" && item.role === "assistant" && timelineView.artifactContents.size > 0 ? timelineView.artifactContents : undefined}>
                               <TimelineRow
+                                replyStore={timelineSession.liveReply}
                                 agentClient={agentClient}
                                 afterMessage={item.kind === "message" ? afterMessage : undefined}
                                 changeCards={item.kind === "message" ? changes : undefined}
@@ -529,4 +572,4 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
       ) : null}
     </>
   );
-}, (previous, next) => !previous.active && !next.active);
+}, (previous, next) => !previous.active && !next.active && previous.releaseTranscript === next.releaseTranscript);

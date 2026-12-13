@@ -43,6 +43,15 @@ it("does not mistake a queued programmatic scroll for leaving the bottom after a
     const observer = observers.find(candidate => candidate.targets.has(host))!;
     expect(observer).toBeDefined();
     act(() => observer.resize()); expect(top).toBe(653);
+    // The placeholder first clamps the old bottom by 14px. By the time
+    // its scroll event arrives the replacement has added another 154px.
+    top = 639;
+    height += 154;
+    act(() => { messages.dispatchEvent(new Event("scroll")); });
+    expect(top).toBe(807);
+    expect(page).toHaveBeenCalledTimes(1);
+    messages.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    height += 10;
     await act(async () => { top = 240; messages.dispatchEvent(new Event("scroll")); await Promise.resolve(); });
     expect(page).toHaveBeenCalledTimes(2);
     height += 100;

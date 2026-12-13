@@ -2633,7 +2633,8 @@ describe("AgentRuntime", () => {
 
     expect(model.requests).toHaveLength(2);
     expect(model.requests[0]?.tools.map((tool) => tool.name)).toContain("load_skill");
-    expect(model.requests[0]?.messages[0]?.content).toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).toContain("- review | Review changed code.");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
     expect(model.requests[1]?.messages.some((message) =>
       message.role === "user" && message.content.includes("只在当前任务中使用证据。"),
     )).toBe(true);
@@ -2696,7 +2697,7 @@ describe("AgentRuntime", () => {
     await finished;
 
     expect(model.requests).toHaveLength(2);
-    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("- review | ");
     const toolMessage = model.requests[1]?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toContain("不适用于当前对话范围");
     expect(model.requests[1]?.messages.some((message) =>
@@ -2754,7 +2755,7 @@ describe("AgentRuntime", () => {
     await finished;
 
     expect(model.requests).toHaveLength(2);
-    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("- review | ");
     const toolMessage = model.requests[1]?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toContain("未被当前 Agent 授权");
     expect(model.requests[1]?.messages.some((message) =>
@@ -2812,7 +2813,7 @@ describe("AgentRuntime", () => {
     await finished;
 
     expect(model.requests).toHaveLength(2);
-    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("- review | ");
     const toolMessage = model.requests[1]?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toContain("未被当前 Agent 授权");
     expect(model.requests[1]?.messages.some((message) =>
@@ -2875,7 +2876,7 @@ describe("AgentRuntime", () => {
     await finished;
 
     expect(model.requests).toHaveLength(2);
-    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("- review | ");
     const toolMessage = model.requests[1]?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toContain("未被当前 Agent 授权");
     expect(model.requests[1]?.messages.some((message) =>
