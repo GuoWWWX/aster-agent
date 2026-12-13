@@ -161,6 +161,18 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
   const releaseBody = !active && releaseTranscript && !scrollAnchor.isScrolledAwayFromBottom
     && !paging.timelineHasNewer && paging.timelineAnchorId === null && locateTimelineItem === null
     && turnSeek === null && !paging.isLoadingOlderTimeline;
+  // A background prepend can turn an underfilled page into a scrollable one.
+  // Align that commit before paint, but never force layout on tab activation.
+  const remainingHistory = active && progressiveWindow.alignTail && !paging.isLoadingTimeline && turnSeek === null
+    ? progressiveWindow.hiddenTopCount : null;
+  const previousHistory = useRef<number | null>(null);
+  const followTail = scrollAnchor.handleHtmlGalleryResize;
+  useLayoutEffect(() => {
+    const previous = previousHistory.current;
+    previousHistory.current = remainingHistory;
+    if (remainingHistory !== null && previous !== null && remainingHistory < previous) followTail();
+  }, [remainingHistory, followTail]);
+
   const centeredTurnRef = useRef<typeof turnSeek>(null);
   const revealTurn = paging.revealTimelineSearchResult;
   const seekHiddenTurn = useCallback((itemId: string): void => {
@@ -243,7 +255,9 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
       <div
         ref={messagesRef}
         data-deferred-scroll-root=""
-        className={timelineView.hasHtmlGallery ? "conversation-workspace__messages justify-end-safe" : "conversation-workspace__messages"}
+        className={timelineView.hasHtmlGallery || progressiveWindow.alignTail
+          ? "conversation-workspace__messages justify-end-safe"
+          : "conversation-workspace__messages"}
         aria-label="对话记录"
         style={{
           scrollPaddingBottom: `${scrollAnchor.composerOverlayHeight}px`,
@@ -379,6 +393,8 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                           <div
                             className="contents"
                             data-defer-history-layout={deferLayout ? "" : undefined}
+                            data-viewport-priority={remainingHistory !== null && item.kind === "message"
+                              && visibleIndex === progressiveWindow.visibleDisplayTimeline.length - 1 ? "high" : undefined}
                             data-conversation-timeline-item={item.kind === "message"
                               && item.continuationMessages !== undefined ? undefined : item.id}
                           >

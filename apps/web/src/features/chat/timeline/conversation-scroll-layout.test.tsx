@@ -31,6 +31,9 @@ it("does not mistake a queued programmatic scroll for leaving the bottom after a
     await act(async () => { root.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={{...session,pinOrder:null}} /></TooltipProvider>);
       for (let i = 0; i < 20; i++) await Promise.resolve(); });
     const messages = container.querySelector<HTMLElement>('[aria-label="对话记录"]')!;
+    // The initial page still has older history even if only one row is ready.
+    expect(messages.classList.contains("justify-end-safe")).toBe(true);
+    expect(messages.querySelectorAll('[data-viewport-priority="high"]')).toHaveLength(1);
     let height = 1200; let top = 0;
     Object.defineProperties(messages, { clientHeight: { configurable: true, value: 600 }, scrollHeight: { configurable: true, get: () => height },
       scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.min(value, height - 600); } } });

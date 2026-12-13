@@ -4,6 +4,7 @@ import { startTransition, useEffect, useState, type RefObject } from "react";
 // Yield between mounts and let an in-progress wheel gesture go first, but
 // don't starve the visible conversation during sustained scrolling.
 const pending = new Map<() => void, Element | null>();
+let priority: (() => void) | null = null;
 let frame: number | null = null;
 let queuedAt = 0;
 let lastWheel = -Infinity;
@@ -22,17 +23,27 @@ function stopScheduling(): void {
   window.removeEventListener("wheel", noteWheel, true);
 }
 
+function nextViewportWork(scrolling: boolean): (() => void) | null {
+  if (priority !== null) return priority;
+  for (const [next, offscreenIn] of pending) {
+    // Offscreen work must not delay visible rows during a gesture in another pane.
+    if (scrolling && offscreenIn && !offscreenIn.contains(wheelTarget)) continue;
+    return next;
+  }
+  return null;
+}
+
 function runNext(): void {
   const now = performance.now();
   const scrolling = now - lastWheel < 80;
   if (!scrolling || now - queuedAt >= 180) {
-    for (const [next, offscreenIn] of pending) {
-      // Once the visible page is full, let a gesture in a different pane finish.
-      // Do not block visible work queued behind that page.
-      if (scrolling && offscreenIn && !offscreenIn.contains(wheelTarget)) continue;
+    // Let the newest visible message take the next slot without bypassing
+    // the wheel guard or mounting more than one message per frame.
+    const next = nextViewportWork(scrolling);
+    if (next !== null) {
+      priority = null;
       pending.delete(next);
       startTransition(next);
-      break;
     }
   }
   if (pending.size === 0) stopScheduling();
@@ -50,6 +61,7 @@ export function scheduleViewportWork(activate: () => void, offscreenIn: Element 
 }
 
 function cancelActivation(activate: () => void): void {
+  if (priority === activate) priority = null;
   if (pending.delete(activate) && pending.size === 0) stopScheduling();
 }
 
@@ -71,7 +83,10 @@ export function useViewportActivation(host: RefObject<HTMLElement | null>, immed
       if (disposed) return;
       if (!entries.at(-1)?.isIntersecting) cancelActivation(activate);
       else if (root === null) activate();
-      else scheduleViewportWork(activate);
+      else {
+        if (target.closest('[data-viewport-priority="high"]')) priority = activate;
+        scheduleViewportWork(activate);
+      }
     }, { root, rootMargin: "400px 0px" });
     observer.observe(target);
     return () => {
