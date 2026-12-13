@@ -18,6 +18,7 @@ import type {
 import {
   ProjectNavigatorConversationRow,
   ProjectNavigatorTeamRow,
+  rowSelection,
 } from "./project-navigator-conversation-row.js";
 import { ProjectNavigatorProjectItem } from "./project-navigator-project-item.js";
 import type { ProjectNavigatorDndController } from "./use-project-navigator-dnd.js";
@@ -45,6 +46,7 @@ export type ConversationRowSharedProps = {
 };
 
 export function ProjectNavigatorPinnedSection({
+  dnd,
   expanded,
   hasProjects,
   sessions,
@@ -56,8 +58,8 @@ export function ProjectNavigatorPinnedSection({
   sessions: readonly ProjectSession[];
   onToggleGroup: () => void;
 }): ReactElement | null {
+  const groupIds = useMemo(() => sessions.map((candidate) => candidate.id), [sessions]);
   if (sessions.length === 0) return null;
-  const groupIds = sessions.map((candidate) => candidate.id);
 
   return (
     <section
@@ -78,6 +80,9 @@ export function ProjectNavigatorPinnedSection({
             <ProjectNavigatorConversationRow
               {...rowProps}
               key={session.id}
+              activeSessionId={rowSelection(rowProps.activeSessionId, session, rowProps.sideConversationsByParent.get(session.id))}
+              activeSideSessionId={rowSelection(rowProps.activeSideSessionId, session, rowProps.sideConversationsByParent.get(session.id))}
+              getSessionDragProps={dnd.getSessionDragProps}
               groupIds={groupIds}
               groupKey="session:pinned"
               requireMultipleForDrag

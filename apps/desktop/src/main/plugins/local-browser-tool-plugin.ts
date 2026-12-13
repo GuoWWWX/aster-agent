@@ -25,6 +25,7 @@ import {
   ExternalBrowserError,
 } from "../windows/external-browser/external-browser-controller.js";
 import { BrowserTabGroupStore } from "./browser-tab-group-store.js";
+import { browserFillText } from "./browser-tool-schemas.js";
 import type { AgentToolPlugin } from "./tool-plugin.js";
 
 const TOOL_NAME = "local_browser_control";
@@ -57,16 +58,20 @@ const localBrowserArgumentsSchema = z.object({
   groupColor: browserTabGroupColorSchema.optional(),
   groupId: externalGroupIdSchema.nullable().optional(),
   groupTitle: z.string().trim().max(80).optional(),
+  includeScreenshot: z.boolean().optional()
+    .describe("For observe, false returns the DOM without pixels for form filling and checking state. Default true."),
   keepTabs: z.boolean().optional(),
   key: z.string().trim().min(1).max(64).optional(),
   modifiers: z.array(z.enum(["alt", "control", "meta", "shift"])).max(4).default([]),
   path: z.array(z.object(pointFields).strict()).min(2).max(100).optional(),
   smooth: z.boolean().optional(),
-  text: z.string().max(32_000).optional(),
+  text: z.string().max(32_000).optional()
+    .describe("For fill, replacement text (explicit empty string clears). For type, inserted text. For wait, expected visible text."),
   timeoutMs: z.number().int().min(100).max(30_000).default(1_000),
   url: z.string().trim().min(1).max(8_192).optional(),
   urlIncludes: z.string().trim().min(1).max(2_000).optional(),
-  value: z.string().max(4_000).optional(),
+  value: z.string().max(4_000).optional()
+    .describe("Option value or unique label for select. For fill prefer text, or provide value alone as an alias."),
   x: pointFields.x.optional(),
   y: pointFields.y.optional(),
 }).strict();
@@ -229,7 +234,7 @@ export function createLocalBrowserToolPlugin<
       await waitFor(Math.min(args.timeoutMs, 5_000), signal);
       return okResult({ browserId, matched: true, waitedMs: Math.min(args.timeoutMs, 5_000) });
     }
-    let lastObs = (await deps.controller.observe(browserId, signal)).observation;
+    let lastObs = await deps.controller.observeDom(browserId, signal, false);
     while (
       !(
         (waitText === undefined || lastObs.text.includes(waitText))
@@ -238,7 +243,7 @@ export function createLocalBrowserToolPlugin<
       && Date.now() < deadline
     ) {
       await waitFor(Math.min(250, Math.max(10, deadline - Date.now())), signal);
-      lastObs = (await deps.controller.observe(browserId, signal)).observation;
+      lastObs = await deps.controller.observeDom(browserId, signal, false);
     }
     const matched = (waitText === undefined || lastObs.text.includes(waitText))
       && (args.urlIncludes === undefined || lastObs.url.includes(args.urlIncludes));
@@ -255,6 +260,7 @@ export function createLocalBrowserToolPlugin<
     action: "observe" | "screenshot",
     browserId: string,
     signal: AbortSignal,
+    includeScreenshot = true,
   ): Promise<ToolExecutionResult> => {
     if (action === "screenshot") {
       const snapshot = await deps.controller.screenshot(browserId, signal);
@@ -274,6 +280,10 @@ export function createLocalBrowserToolPlugin<
         kind: "completed",
         modelAttachments: [attachment],
       };
+    }
+    if (!includeScreenshot) {
+      const observation = await deps.controller.observeDom(browserId, signal);
+      return okResult({ ...observation, browserId, surface: "external_cdp" });
     }
     const result = await deps.controller.observe(browserId, signal);
     const attachment = browserScreenshotAttachment(result.snapshot, `local-browser-${randomUUID().slice(0, 8)}.jpg`);
@@ -330,6 +340,9 @@ export function createLocalBrowserToolPlugin<
         "- `browser_control`: Operates Aster's built-in RIGHT SIDEBAR browser inside the workspace (isolated session, ideal for local app previews and light in-app browsing).",
         `- \`${TOOL_NAME}\` (target=${cfg.browserTarget}, mode=${cfg.connectionMode}, ignoreCert=${String(cfg.ignoreCertificateErrors)}, keepOpen=${String(cfg.keepOpenOnFinish)}): Operates the user's INSTALLED EXTERNAL Edge / Chrome / Brave desktop browser via native CDP (returns \`ext:...\` IDs).`,
         "- Use `local_browser_control` whenever the user says Chrome / Edge / Brave / external browser / system browser, needs their persistent external browser profile/logins, or visits self-signed / untrusted HTTPS pages. Prefer `local_browser_control` over `computer_use` for in-page Chrome/Edge interaction.",
+        cfg.connectionMode === "managed"
+          ? "- Managed mode runs a separate profile. Never claim it is the user's everyday Chrome. If the user specifically asks for their running session, explain that they need the existing connection mode."
+          : "- Existing browser mode never launches another instance. Chrome may request user approval. Report connectionKind=current_chrome only when confirmed by status. Never inspect unrelated pages.",
         `- ${defaultChoice}`,
         "- If `local_browser_control` reports `EXTERNAL_BROWSER_NOT_FOUND`, inform the user no Chromium browser was found (and mention custom path / CDP settings), then fall back to built-in `browser_control` unless external browser was strictly required.",
       ].join("\n");
@@ -368,7 +381,7 @@ export function createLocalBrowserToolPlugin<
             });
           }
           case "observe":
-            return await executeObserveOrShot("observe", requireValue(args.browserId, "browserId"), signal);
+            return await executeObserveOrShot("observe", requireValue(args.browserId, "browserId"), signal, args.includeScreenshot);
           case "screenshot":
             return await executeObserveOrShot("screenshot", requireValue(args.browserId, "browserId"), signal);
           case "wait":
@@ -465,7 +478,7 @@ export function createLocalBrowserToolPlugin<
           case "fill": {
             const browserId = requireValue(args.browserId, "browserId");
             const elementId = requireValue(args.elementId, "elementId");
-            const text = args.text ?? "";
+            const text = browserFillText(args);
             return approved(`fill ${elementId}`, "The user rejected filling the local browser field.", async () => {
               await deps.controller.fill(browserId, elementId, text, signal);
               return okResult({ browserId, elementId, filled: true, surface: "external_cdp" });

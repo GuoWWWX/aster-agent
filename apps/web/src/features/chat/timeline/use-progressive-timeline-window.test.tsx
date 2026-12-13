@@ -161,6 +161,35 @@ describe("useProgressiveTimelineWindow", () => {
     expect(loadOlderTimeline).toHaveBeenCalledTimes(1);
   });
 
+  it("waits for the first page and wheel input to settle before measuring an underfilled viewport", () => {
+    vi.useFakeTimers();
+    const idle: IdleRequestCallback[] = [];
+    vi.stubGlobal("requestIdleCallback", (fn: IdleRequestCallback) => idle.push(fn));
+    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    const container = document.createElement("div");
+    root = createRoot(container);
+    const items = makeMessages(24);
+    act(() => root?.render(<Harness clientHeight={700} scrollHeight={480}
+      sessionId="conv-1" displayTimeline={items} loadOlderTimeline={vi.fn()}
+      onSnapshot={() => undefined} />));
+    const view = container.querySelector<HTMLElement>("[data-visible-count]")!;
+    const pending = document.createElement("div");
+    pending.dataset.markdownPending = "";
+    view.appendChild(pending);
+    act(() => idle[0]!({ didTimeout: false, timeRemaining: () => 50 }));
+    expect(Number(view.dataset.visibleCount)).toBe(INITIAL_VISIBLE_DISPLAY_ITEMS);
+    pending.className = "agent-markdown";
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(Number(view.dataset.visibleCount)).toBe(INITIAL_VISIBLE_DISPLAY_ITEMS);
+    pending.remove();
+    vi.advanceTimersByTime(50);
+    window.dispatchEvent(new WheelEvent("wheel", { deltaY: 56 }));
+    act(() => { vi.advanceTimersByTime(40); });
+    expect(Number(view.dataset.visibleCount)).toBe(INITIAL_VISIBLE_DISPLAY_ITEMS);
+    act(() => { vi.advanceTimersByTime(90); });
+    expect(Number(view.dataset.visibleCount)).toBeGreaterThan(INITIAL_VISIBLE_DISPLAY_ITEMS);
+  });
+
   it("stops mounting history when the viewport is full and cancels queued work on hide", () => {
     const idle: IdleRequestCallback[] = [];
     const cancel = vi.fn();

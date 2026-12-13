@@ -184,6 +184,28 @@ describe("useProjectSessions", () => {
     expect(controller.sessions.find((session) => session.id === side.id)?.hasUnreadResult).toBe(false);
   });
 
+  it("coalesces selection and first-paint acknowledgements and skips read siblings", async () => {
+    const parent = { ...createConversation(), hasUnreadResult: true, lastRunStatus: "completed" as const };
+    const side = { ...createConversation(crypto.randomUUID()), parentConversationId: parent.id };
+    const mark = vi.fn(() => Promise.resolve({ ...parent, hasUnreadResult: false }));
+    const client = {
+      listConversationHierarchy: () => Promise.resolve([parent, side]),
+      markConversationResultViewed: mark,
+      onConversationRunEvent: () => () => {},
+    } as unknown as AgentClient;
+    let controller!: ReturnType<typeof useProjectSessions>;
+    function Harness(): null { controller = useProjectSessions(client, null); return null; }
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { root?.render(<Harness />); await Promise.resolve(); });
+    await act(async () => {
+      controller.selectSession(parent.id);
+      controller.markSessionResultViewed(parent.id, true);
+      await Promise.resolve();
+    });
+    expect(mark).toHaveBeenCalledExactlyOnceWith({ conversationId: parent.id });
+    expect(controller.activeSession?.hasUnreadResult).toBe(false);
+  });
+
   it("loads the complete conversation hierarchy through one client request", async () => {
     const conversations = [
       createConversation("00000000-0000-4000-8000-000000000001"),

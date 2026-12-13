@@ -4,7 +4,7 @@ import {
   GitBranch,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
 import type {
   ConversationTimelineItem,
@@ -101,10 +101,12 @@ export function ConversationHeaderControls({
   }, [agentClient]);
 
   useEffect(() => {
-    if (project === null || !gitAvailable) return;
+    if (!active || project === null || !gitAvailable) return;
     let disposed = false;
     const applySnapshot = (snapshot: GitReviewSnapshot): void => {
-      if (!disposed) setGitSnapshotState({ projectId: project.id, snapshot });
+      if (disposed) return;
+      setGitSnapshotState((current) => current?.snapshot === snapshot && current.projectId === project.id
+        ? current : { projectId: project.id, snapshot });
     };
     const unsubscribe = gitReviewCache.subscribe(project.id, applySnapshot);
     void gitReviewCache.warmProject(project.id).then(applySnapshot).catch(() => undefined);
@@ -112,7 +114,7 @@ export function ConversationHeaderControls({
       disposed = true;
       unsubscribe();
     };
-  }, [gitAvailable, gitReviewCache, project]);
+  }, [active, gitAvailable, gitReviewCache, project]);
 
   useEffect(() => {
     const visibleIds = new Set(visibleSubagents.map((subagent) => subagent.id));
@@ -319,40 +321,13 @@ export function ConversationHeaderControls({
             ) : gitSnapshot.changes.length === 0 ? (
               <p className="conversation-header-popover__empty">工作区没有文件变更</p>
             ) : (
-              <div className="conversation-header-popover__files">
-                {[false, true].map((staged) => <section key={String(staged)}>
-                  {gitSnapshot.changes.some((change) => change.isStaged === staged) ? <div className="px-1.5 py-1 text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
-                    {staged ? "已暂存" : "未暂存"} · {gitSnapshot.changes.filter((change) => change.isStaged === staged).length}
-                  </div> : null}
-                {gitSnapshot.changes.filter((change) => change.isStaged === staged).map((change) => (
-                  <button
-                    aria-label={`查看 ${change.path} 的文件差异`}
-                    className="conversation-header-popover__file"
-                    disabled={onOpenGitReview === undefined}
-                    key={change.path}
-                    type="button"
-                    onClick={() => {
-                      setGitOpen(false);
-                      onOpenGitReview?.(change.path);
-                    }}
-                  >
-                    <FileTypeIcon className="shrink-0" path={change.path} size={14} />
-                    <TooltipAnchor content={change.path} delay={300} interactive>
-                      <span className="flex-1">{change.path.split("/").at(-1)}</span>
-                    </TooltipAnchor>
-                    <small>{gitStatusLabel(change.status)}</small>
-                    {change.additions === null || change.deletions === null ? (
-                      <small>二进制</small>
-                    ) : (
-                      <small>
-                        {change.additions > 0 ? <span data-kind="addition">+{change.additions}</span> : null}
-                        {change.deletions > 0 ? <span data-kind="deletion">−{change.deletions}</span> : null}
-                      </small>
-                    )}
-                  </button>
-                ))}
-                </section>)}
-              </div>
+              <GitChangedFiles
+                changes={gitSnapshot.changes}
+                onOpenFile={onOpenGitReview === undefined ? undefined : (path) => {
+                  setGitOpen(false);
+                  onOpenGitReview(path);
+                }}
+              />
             )}
             <TooltipAnchor content="打开完整 Git 审阅" delay={260}>
               <button
@@ -372,6 +347,53 @@ export function ConversationHeaderControls({
           </PopoverContent>
         </Popover>
       )}
+    </div>
+  );
+}
+
+// The popover mounts its children on open. Keep the per-file JSX here so
+// switching conversations only needs the branch name and aggregate counts.
+function GitChangedFiles({ changes, onOpenFile }: {
+  changes: GitReviewSnapshot["changes"];
+  onOpenFile: ((path: string) => void) | undefined;
+}): ReactElement {
+  return (
+    <div className="conversation-header-popover__files">
+      {[false, true].map((staged) => {
+        const entries = changes.filter((change) => change.isStaged === staged);
+        if (entries.length === 0) return null;
+        return (
+          <section key={String(staged)}>
+            <div className="px-1.5 py-1 text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
+              {staged ? "已暂存" : "未暂存"} · {entries.length}
+            </div>
+            {entries.map((change) => (
+              <button
+                aria-label={`查看 ${change.path} 的文件差异`}
+                className="conversation-header-popover__file"
+                disabled={onOpenFile === undefined}
+                key={change.path}
+                type="button"
+                onClick={() => onOpenFile?.(change.path)}
+              >
+                <FileTypeIcon className="shrink-0" path={change.path} size={14} />
+                <TooltipAnchor content={change.path} delay={300} interactive>
+                  <span className="flex-1">{change.path.split("/").at(-1)}</span>
+                </TooltipAnchor>
+                <small>{gitStatusLabel(change.status)}</small>
+                {change.additions === null || change.deletions === null ? (
+                  <small>二进制</small>
+                ) : (
+                  <small>
+                    {change.additions > 0 ? <span data-kind="addition">+{change.additions}</span> : null}
+                    {change.deletions > 0 ? <span data-kind="deletion">−{change.deletions}</span> : null}
+                  </small>
+                )}
+              </button>
+            ))}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -479,7 +501,7 @@ export function gitStatusLabel(status: string): string {
   return [...labels].filter(Boolean).join(" / ") || "变更";
 }
 
-function GitTotals({ snapshot }: { snapshot: GitReviewSnapshot }): ReactElement | null {
+const GitTotals = memo(function GitTotals({ snapshot }: { snapshot: GitReviewSnapshot }): ReactElement | null {
   const additions = snapshot.changes.reduce((total, change) => total + (change.additions ?? 0), 0);
   const deletions = snapshot.changes.reduce((total, change) => total + (change.deletions ?? 0), 0);
   if (additions === 0 && deletions === 0 && snapshot.changes.length === 0) return null;
@@ -489,7 +511,7 @@ function GitTotals({ snapshot }: { snapshot: GitReviewSnapshot }): ReactElement 
       {deletions > 0 ? <span data-kind="deletion">−{deletions}</span> : null}
     </span>
   );
-}
+});
 
 function isActiveSubagent(subagent: ProjectSession): boolean {
   return subagent.activeRunId !== null

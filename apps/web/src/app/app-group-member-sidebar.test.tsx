@@ -69,6 +69,62 @@ afterEach(() => {
 });
 async function flush(): Promise<void> { for (let i = 0; i < 35; i++) await Promise.resolve(); }
 
+it("opens user and AI folder links in an unmounted temporary chat and drills down using its own id", async () => {
+  const client = new MockAgentClient();
+  vi.spyOn(hostClient, "createAgentClientForCurrentHost").mockReturnValue(client);
+  const conversation = await client.createConversation({ projectId: null });
+  const conversationId = conversation.id;
+  const events = vi.spyOn(client, "onConversationRunEvent");
+  const rootPath = (await client.getApplicationStorageLocation()).activePath;
+  const content = "[应用](应用/) 和 [周报.docx](应用/周报.docx)";
+  const runId = crypto.randomUUID();
+  const items: ConversationMessageItem[] = (["user", "assistant"] as const).map(role => ({
+    id: crypto.randomUUID(), kind: "message", role, conversationId, runId, createdAt: conversation.createdAt,
+    attachments: [], modelId: null, content, status: "completed",
+  }));
+  vi.spyOn(client, "listConversationTimeline").mockResolvedValue(items);
+  const list = vi.spyOn(client, "listProjectEntries").mockImplementation(({ projectId, directoryPath }) => Promise.resolve({
+    projectId, directoryPath, truncated: false,
+    entries: directoryPath === "应用" ? [
+      { kind: "directory", name: "报表", path: "应用/报表" },
+      { kind: "file", name: "周报.docx", path: "应用/周报.docx" },
+      { kind: "file", name: "周末复盘.pptx", path: "应用/周末复盘.pptx" },
+    ] : [{ kind: "file", name: "经营数据.xlsx", path: "应用/报表/经营数据.xlsx" }],
+  }));
+  const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root?.render(<TooltipProvider><App /></TooltipProvider>); await flush(); });
+  await act(async () => {
+    for (const [listener] of events.mock.calls.slice()) listener({ type: "conversation.open_requested", conversation });
+    await flush();
+  });
+  const readFile = vi.spyOn(client, "readProjectFile").mockImplementation(({ projectId, path }) => Promise.resolve({
+    projectId, path, name: path.split("/").at(-1)!, byteLength: 3885, content: "", isBinary: true, truncated: false,
+  }));
+  const office = vi.spyOn(client, "readProjectOfficePreview").mockResolvedValue({
+    kind: "xlsx", path: "应用/报表/经营数据.xlsx", projectId: conversationId, name: "经营数据.xlsx", byteLength: 3885,
+    sheets: [{ name: "销售", colCount: 1, rowCount: 1, rows: [[{ type: "string", value: "周末营收" }]], truncated: false }],
+  });
+  const links = [...container.querySelectorAll<HTMLAnchorElement>('.workbench-main a[data-directory-ref="true"]')];
+  expect(links.length).toBeGreaterThanOrEqual(2);
+  for (const link of links) {
+    expect(link.title).toBe([rootPath, "workspaces", conversationId, "应用"].join("\\"));
+    await act(async () => { link.click(); await flush(); });
+  }
+  expect(list).toHaveBeenCalledWith({ projectId: conversationId, directoryPath: "应用" });
+  const sidebar = container.querySelector<HTMLElement>(".right-sidebar-workspace")!;
+  expect(sidebar.textContent).toContain("2 个文件 · 1 个子文件夹");
+  const folder = [...sidebar.querySelectorAll("button")].find(button => button.textContent === "报表");
+  await act(async () => { folder!.click(); await flush(); });
+  expect(list).toHaveBeenCalledWith({ projectId: conversationId, directoryPath: "应用/报表" });
+  expect(sidebar.textContent).toContain("经营数据.xlsx");
+  const sheet = [...sidebar.querySelectorAll("button")].find(button => button.textContent === "经营数据.xlsx");
+  await act(async () => { sheet!.click(); await flush(); });
+  const target = { projectId: conversationId, path: "应用/报表/经营数据.xlsx" };
+  expect(readFile).toHaveBeenCalledWith(target);
+  expect(office).toHaveBeenCalledWith(target);
+  expect(sidebar.textContent).toContain("周末营收");
+});
+
 it("uses one native sidebar tab for group info, history and shared settings while preserving the group draft", async () => {
   const client = new MockAgentClient(); vi.spyOn(hostClient, "createAgentClientForCurrentHost").mockReturnValue(client);
   const instance = await client.createTeamInstance({ teamId: "default-team", scope: "global" });

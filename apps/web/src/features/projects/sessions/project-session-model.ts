@@ -84,6 +84,13 @@ export function isProjectSessionRunning(session: ProjectSession): boolean {
     || session.activeRunId !== null;
 }
 
+const standaloneRows = new WeakMap<ProjectSession, ProjectSession>();
+const EMPTY_SIDE_STATE = {
+  activeSideConversationCount: 0,
+  hasUnreadSideConversationResult: false,
+  hasFailedUnreadSideConversationResult: false,
+};
+
 export function aggregateSideConversationState(
   sessions: readonly ProjectSession[],
 ): ProjectSession[] {
@@ -108,7 +115,15 @@ export function aggregateSideConversationState(
 
   return sessions.map((session) => {
     if (session.parentConversationId !== null) return session;
-    const sideConversations = sideConversationsByParent.get(session.id) ?? [];
+    const sideConversations = sideConversationsByParent.get(session.id);
+    // Reading one result should not invalidate the objects for unrelated rows.
+    if (sideConversations === undefined) {
+      const existing = standaloneRows.get(session);
+      if (existing !== undefined) return existing;
+      const row = { ...session, ...EMPTY_SIDE_STATE };
+      standaloneRows.set(session, row);
+      return row;
+    }
     return {
       ...session,
       activeSideConversationCount: sideConversations.filter(hasActiveRun).length,

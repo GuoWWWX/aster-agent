@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { TeamInstanceView } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
@@ -49,5 +49,7 @@ export function useTeamChatActivity(client: AgentClient, instances: readonly Tea
     });
     return () => { disposed = true; unsubscribe(); for (const timer of timers.values()) clearTimeout(timer); };
   }, [client, key, open, retry]);
-  return { sessions: instances.flatMap(instance => !instance.isArchived && groups[instance.id] !== undefined ? [groups[instance.id]!] : []), loadError };
+  const sessions = useMemo(() => instances.flatMap(instance =>
+    !instance.isArchived && groups[instance.id] !== undefined ? [groups[instance.id]!] : []), [groups, instances]);
+  return { sessions, loadError };
 }

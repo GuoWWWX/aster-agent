@@ -24,6 +24,24 @@ function fixture(toolCalls: readonly ModelToolCall[]) {
 }
 
 describe("Runtime Tool Call batch execution", () => {
+  it("resolves a deferred name before policy and preparation without rewriting model history", async () => {
+    const original = toolCall("abc", "call_tool");
+    const resolved = { ...original, name: "fixture_change", arguments: '{"path":"fixture.md"}' };
+    const f = fixture([original]);
+    f.getPolicy.mockReturnValue({ kind: "serial", prepareBeforeBatch: true });
+    const resolve = vi.fn(() => resolved);
+    const run = () => executeRuntimeToolBatch({ ...f.input, operations: { ...f.input.operations, resolve } });
+    const output = await run();
+    expect(f.getPolicy).toHaveBeenCalledWith(resolved);
+    expect(f.prepare).toHaveBeenCalledWith(resolved, expect.any(String));
+    expect(f.executeWindow).toHaveBeenCalledWith([resolved], "serial", expect.any(String));
+    expect(original.name).toBe("call_tool");
+    expect(output.messages[0]?.toolCallId).toBe("abc");
+    await run();
+    expect(resolve).toHaveBeenCalledOnce();
+    expect(f.executeWindow).toHaveBeenCalledOnce();
+  });
+
   it("prepares every file snapshot before the first tool executes", async () => {
     const calls = [toolCall("file-1", "write_file"), toolCall("read"), toolCall("file-2", "write_file")];
     const f = fixture(calls);

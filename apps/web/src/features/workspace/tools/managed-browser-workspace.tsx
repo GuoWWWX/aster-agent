@@ -144,7 +144,7 @@ export function ManagedBrowserWorkspace({
         }
         return;
       }
-      if (event.type === "openGlobalSearch") return;
+      if (event.type === "openGlobalSearch" || event.type === "agentInteraction") return;
       if (event.type === "quoteSelection") {
         if (event.sessionId !== sessionRef.current?.sessionId) return;
         const pageUrl = event.pageUrl.trim();

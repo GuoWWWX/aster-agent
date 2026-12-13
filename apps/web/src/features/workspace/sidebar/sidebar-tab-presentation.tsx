@@ -2,10 +2,12 @@ import { FileText, Globe2, ListTodo, MessageSquareText, Puzzle, SquareCheckBig, 
 import type { ReactElement } from "react";
 import type { AgentProfile, TeamInstanceView } from "@agent/protocol";
 import type { WorkspaceTabExtension } from "@/shared/extensions/index.js";
+import { FolderIcon } from "@/shared/ui/folder-icon.js";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { conversationIdentity } from "../../chat/session/conversation-identity.js";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
 import { AgentAvatar, SubagentAvatar } from "../../team/avatar/agent-avatar.js";
+import { BrowserControlPointer, useOperatingBrowserTab } from "./browser-tab-activity.js";
 import type { SidebarTab } from "./sidebar-workspace-types.js";
 
 /** Resolves the display title for a right-sidebar tab. */
@@ -80,6 +82,11 @@ export function sidebarTabSubtitle(tab: SidebarTab): string {
   }
 }
 
+function BrowserTabIcon({ sessionId, size }: { sessionId: string | undefined; size: number }) {
+  const operating = useOperatingBrowserTab();
+  return sessionId === operating ? <BrowserControlPointer size={size} /> : <Globe2 aria-hidden="true" size={size} />;
+}
+
 /** Renders the icon or avatar representing a right-sidebar tab. */
 export function SidebarTabIcon({
   tab,
@@ -112,12 +119,13 @@ export function SidebarTabIcon({
   if (tab.kind === "task-list") return <ListTodo aria-hidden="true" size={size} />;
   if (tab.kind === "git-review" || tab.kind === "conversation-review") return <SquareCheckBig aria-hidden="true" size={size} />;
   if (tab.kind === "terminal" || tab.kind === "background-command") return <Terminal aria-hidden="true" size={size} />;
-  if (tab.kind === "managed-browser") return <Globe2 aria-hidden="true" size={size} />;
+  if (tab.kind === "managed-browser") return <BrowserTabIcon sessionId={tab.session?.sessionId} size={size} />;
   if (tab.kind === "group-details") return <UsersRound aria-hidden="true" size={size} />;
   if (tab.kind === "extension-tab") {
     return extensionTabs.find((candidate) => candidate.id === tab.extensionTabId)?.icon
       ?? <Puzzle aria-hidden="true" size={size} />;
   }
+  if (tab.kind === "file" && tab.isDirectory) return <FolderIcon name={tab.name} size={size} />;
   if (tab.kind === "agent-prompt") return <FileText aria-hidden="true" size={size} />;
   return (
     <FileTypeIcon

@@ -15,6 +15,7 @@ import {
   type ConversationPendingMessage,
   type ConversationSummary,
   type ConversationTaskList,
+  type ForkConversationInput,
   type ConversationTimelineItem,
   type ConversationToolItem,
   type UserQuestion,
@@ -157,6 +158,40 @@ export function useConversationWorkspaceActions({
     sessionId,
     setOperationError,
   ]);
+
+  const handoffInProgress = useRef(false);
+  const handleHandoff = useCallback(async (handoff: NonNullable<ForkConversationInput["handoff"]>) => {
+    if (handoffInProgress.current || pendingMessageActionId !== null || taskListAction !== null) return;
+    handoffInProgress.current = true;
+    setPendingMessageActionId(handoff.kind === "queue" ? handoff.pendingMessageId : handoff.taskId);
+    setOperationError(null);
+    try {
+      const child = await agentClient.forkConversation({ conversationId: sessionId, handoff });
+      onSessionUpdated?.(child);
+      if (handoff.kind === "queue") {
+        setPendingMessages(current => current.filter(item => item.id !== handoff.pendingMessageId));
+      }
+      return child;
+    } catch (error) {
+      setOperationError(getUserErrorMessage(error, "未能交给子对话，请检查最新任务状态。"));
+      return undefined;
+    } finally {
+      handoffInProgress.current = false;
+      setPendingMessageActionId(null);
+    }
+  }, [agentClient, onSessionUpdated, pendingMessageActionId, sessionId, setOperationError, setPendingMessages, taskListAction]);
+
+  const locateHandoff = useCallback(async (id: string) => {
+    try {
+      const children = await agentClient.listConversationForks({ conversationId: sessionId });
+      const child = children.find(candidate => candidate.id === id);
+      if (!child) setOperationError("该子对话已不可用。");
+      return child;
+    } catch (error) {
+      setOperationError(getUserErrorMessage(error, "无法打开已转交的子对话。"));
+      return undefined;
+    }
+  }, [agentClient, sessionId, setOperationError]);
 
   const handlePromotePendingMessage = useCallback(async (pendingMessageId: string) => {
     if (pendingMessageActionId !== null) return;
@@ -435,6 +470,7 @@ export function useConversationWorkspaceActions({
     handleCopyMessage,
     handleDeletePendingMessage,
     handleForkMessage,
+    handleHandoff,
     handlePromotePendingMessage,
     handleReorderPendingMessages,
     handleSelectWorkspace,
@@ -442,6 +478,7 @@ export function useConversationWorkspaceActions({
     isChangingProject,
     isChangingWorkspace,
     locateQuestion,
+    locateHandoff,
     openChangeReview,
     pendingMessageActionId,
     setPendingMessageActionId,

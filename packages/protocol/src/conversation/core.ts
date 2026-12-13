@@ -220,6 +220,7 @@ export const conversationTaskListStatusSchema = z.enum(["active", "closed"]);
 
 export const conversationTaskSchema = z
   .object({
+    delegatedConversationId: conversationIdSchema.optional(),
     description: z.string().trim().min(1).max(2000).nullable().default(null),
     id: timelineItemIdSchema,
     reason: z.string().trim().min(1).max(600).nullable().default(null),
@@ -347,9 +348,14 @@ export const teamMemberConversationViewSchema = z
 export const forkConversationInputSchema = z
   .object({
     conversationId: conversationIdSchema,
-    throughMessageId: timelineItemIdSchema.optional()
+    throughMessageId: timelineItemIdSchema.optional(),
+    handoff: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("task"), taskId: timelineItemIdSchema, updatedAt: isoTimestampSchema }).strict(),
+      z.object({ kind: z.literal("queue"), pendingMessageId: z.string().uuid() }).strict(),
+    ]).optional(),
   })
-  .strict();
+  .strict()
+  .refine(value => !value.handoff || !value.throughMessageId, "Only a new side conversation can accept a handoff.");
 
 export const setConversationArchivedInputSchema = z
   .object({

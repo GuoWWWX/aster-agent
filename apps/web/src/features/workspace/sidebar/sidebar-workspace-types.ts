@@ -3,6 +3,7 @@ import type {
   ConfigurationWorkspaceKind,
   JavaDeclarationKind,
   ManagedBrowserSession,
+  ProjectDirectoryListing,
   ProjectFile,
   TerminalSession,
   TeamInstanceView,
@@ -15,6 +16,7 @@ import type { TeamChatDetailsSection } from "../../team/chat/team-chat-details.j
 export type ProjectFileTab = {
   id: string;
   kind: "file";
+  isDirectory?: boolean;
   javaDeclarationKind: JavaDeclarationKind | undefined;
   name: string;
   path: string;
@@ -85,6 +87,7 @@ export type FilePreviewState = {
   draft: string;
   error: string | null;
   file: ProjectFile | null;
+  directory?: ProjectDirectoryListing;
   imageDataUrl: string | null;
   isDirty: boolean;
   isLoading: boolean;

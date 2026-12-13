@@ -114,25 +114,58 @@ export function managedBrowserStartPageScript(): string {
   })()`;
 }
 
-export function browserObservationScript(sequence: number): string {
+export function browserObservationScript(sequence: number, includeElements = true): string {
   return `(() => {
     const maxElements = ${MAX_BROWSER_OBSERVATION_ELEMENTS};
     const maxText = ${MAX_BROWSER_OBSERVATION_TEXT_CHARS};
-    const isVisible = (element) => {
-      const style = window.getComputedStyle(element);
-      const rect = element.getBoundingClientRect();
-      return style.visibility !== "hidden" && style.display !== "none" && rect.width > 0 && rect.height > 0;
+    const textFor = (element) => {
+      const labelledBy = element.getAttribute("aria-labelledby")?.split(/\\s+/)
+        .map(id => document.getElementById(id)?.innerText).filter(Boolean).join(" ");
+      const labels = element.labels ? Array.from(element.labels, label => label.innerText).join(" ") : "";
+      const caption = element.getAttribute("aria-label") || labelledBy || labels.trim()
+        || element.getAttribute("placeholder") || element.getAttribute("title");
+      const fallback = element.matches("input, textarea, select") ? "" : element.innerText || element.textContent;
+      return String(caption || fallback || "").replace(/\\s+/g, " ").trim().slice(0, 1200);
     };
-    const textFor = (element) => String(
-      element.getAttribute("aria-label") || element.getAttribute("title") || element.innerText || element.textContent || ""
-    ).replace(/\\s+/g, " ").trim().slice(0, 1200);
-    const candidates = Array.from(document.querySelectorAll(
-      "a, button, input, textarea, select, summary, label, [contenteditable='true'], [onclick], [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='tab'], [role='menuitem'], [role='option'], [role='slider'], [role='treeitem']"
-    )).filter(isVisible).slice(0, maxElements);
-    const elements = candidates.map((element, index) => {
-      const id = "agent-${sequence}-" + index;
-      element.setAttribute("data-agent-browser-ref", id);
+    const describeControl = element => {
+      const details = {};
+      if (element instanceof HTMLInputElement) details.inputType = element.type;
+      if (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement
+        && ["text", "number", "email", "tel", "url", "search"].includes(element.type))) {
+        details.hasValue = element.value.length > 0;
+      }
+      if (element.matches(":disabled, [aria-disabled=true]")) details.disabled = true;
+      if (element.readOnly || element.getAttribute("aria-readonly") === "true") details.readOnly = true;
+      if (element.required || element.getAttribute("aria-required") === "true") details.required = true;
+      if (element.matches("input[type=radio], input[type=checkbox]")) details.checked = element.checked;
+      else if (element.hasAttribute("aria-checked")) details.checked = element.getAttribute("aria-checked") === "true";
+      if (element.hasAttribute("aria-expanded")) details.expanded = element.getAttribute("aria-expanded") === "true";
+      if (element instanceof HTMLSelectElement) {
+        details.selected = Array.from(element.selectedOptions, option => option.label).join(", ").slice(0, 160);
+        details.options = [];
+        for (const option of element.options) {
+          if (option.hidden || option.matches(":disabled")) continue;
+          if (details.options.length === 16) { details.optionsTruncated = true; break; }
+          details.options.push(option.label.slice(0, 100));
+        }
+      }
+      return details;
+    };
+    const candidates = !${includeElements} ? [] : document.querySelectorAll(
+      "a, button, input, textarea, select, summary, label, [contenteditable='true'], [onclick], [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='tab'], [role='menuitem'], [role='option'], [role='slider'], [role='treeitem'], [role='combobox'], [role='listbox'], [role='textbox'], [role='spinbutton']"
+    );
+    // Prioritize the viewport before applying the element cap. Read layout before setting refs.
+    const visible = [], outside = [];
+    for (const element of candidates) {
       const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0 || window.getComputedStyle(element).visibility === "hidden") continue;
+      if (rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth) {
+        visible.push({ element, rect });
+        if (visible.length === maxElements) break;
+      } else if (outside.length < maxElements) outside.push({ element, rect });
+    }
+    const elements = visible.concat(outside).slice(0, maxElements).map(({element, rect}, index) => {
+      const id = "agent-${sequence}-" + index;
       return {
         bounds: { height: rect.height, width: rect.width, x: rect.x, y: rect.y },
         id,
@@ -140,7 +173,11 @@ export function browserObservationScript(sequence: number): string {
         role: String(element.getAttribute("role") || element.tagName.toLowerCase()).slice(0, 80),
         tagName: element.tagName.toLowerCase().slice(0, 80),
         text: textFor(element),
+        ...describeControl(element),
       };
+    });
+    elements.forEach(({ id }, index) => {
+      (visible[index] ?? outside[index - visible.length]).element.setAttribute("data-agent-browser-ref", id);
     });
     const bodyText = String(document.body?.innerText || "").replace(/\\s+\\n/g, "\\n").trim();
     return {
@@ -169,18 +206,28 @@ export function browserElementActionScript(
       throw new Error("The browser element is disabled.");
     }
     element.scrollIntoView({ block: "center", inline: "nearest" });
+    if (element.readOnly || element.getAttribute("aria-readonly") === "true" || element.matches(":disabled")) {
+      throw new Error("The browser element is read-only or disabled.");
+    }
     element.focus({ preventScroll: true });
     const action = ${JSON.stringify(action)};
     const value = ${JSON.stringify(value ?? "")};
     if (action === "select") {
       if (!(element instanceof HTMLSelectElement)) throw new Error("The selected browser element is not a select control.");
-      const option = Array.from(element.options).find((candidate) => candidate.value === value);
-      if (option === undefined) throw new Error("The requested select option is unavailable.");
+      const options = Array.from(element.options);
+      let option = options.find(candidate => candidate.value === value);
+      if (!option) {
+        const matches = options.filter(candidate => candidate.label.trim() === value.trim() && !candidate.hidden && !candidate.matches(":disabled"));
+        if (matches.length !== 1) throw new Error("Provide the exact value or a unique enabled option label.");
+        option = matches[0];
+      }
+      if (option.matches(":disabled") || option.hidden) throw new Error("The requested select option is disabled.");
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
       if (setter === undefined) throw new Error("The selected browser element cannot be updated.");
-      setter.call(element, value);
+      setter.call(element, option.value);
       element.dispatchEvent(new Event("input", { bubbles: true }));
       element.dispatchEvent(new Event("change", { bubbles: true }));
+      if (element.isConnected && !option.selected) throw new Error("Selection was not retained. Observe the current state.");
       const rect = element.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 ? {
         x: Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2)),
@@ -202,6 +249,10 @@ export function browserElementActionScript(
     }
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
+    if (!element.isConnected) throw new Error("The field was replaced. Observe the new field to verify the input.");
+    const retained = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
+      ? element.value : element.textContent;
+    if (retained !== value.replace(/\\r\\n?/g, "\\n")) throw new Error("The field normalized or rejected the input. Observe before retrying.");
     const rect = element.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0 ? {
       x: Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2)),

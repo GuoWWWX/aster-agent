@@ -27,6 +27,7 @@ import { EventProjector } from "../storage/event-projector.js";
 import { ThreadLog, skillSnapshotFromResult, type ThreadLogEvent, type ThreadLogEventInput } from "../storage/thread-log.js";
 import { isLocalHistoryConversation } from "../storage/thread-log-local-replay.js";
 import { ToolOutputStore } from "../storage/tool-output-store.js";
+import type { UsageHistory } from "../storage/thread-log-read-index.js";
 import { ThreadLogLegacyImporter } from "../storage/thread-log-legacy-importer.js";
 import { RuntimeDispatchQueue } from "./runtime-dispatch-queue.js";
 import { RunCoordinator } from "./run-coordinator.js";
@@ -46,6 +47,7 @@ import { ToolOutputTool } from "../tools/tool-output-tool.js";
 import { estimateModelMessagesTokens, normalizeModelFacingToolOutputs, parseContextSummary } from "./context-manager.js";
 import { emergencyShrinkMessagesForOverflow, enforceHardInputBudget, type ToolOutputSpillContext } from "./tool-output-offload.js";
 import { ContextCompiler, transientImageContextMessage } from "./context-compiler.js";
+import { startSideHandoff } from "./side-conversation-handoff.js";
 import { activeTaskListContextMessage, activeTaskListContextTokens } from "./task-list-context.js";
 import { buildConversationReferenceBundle, resolveConversationReferenceBudget, type ConversationReferenceHistory } from "./conversation-reference.js";
 import { ThreadLogReferenceReader } from "../storage/thread-log-reference-reader.js";
@@ -93,7 +95,8 @@ import { agentResultReceiptContent } from "./runtime-agent-receipts.js";
 import type { RuntimeToolContext } from "./runtime-tool-context.js";
 import { createAttachmentToolHandler, createHtmlPresentationToolHandler, createToolOutputToolHandler, createWorkspaceToolHandlers } from "./runtime-workspace-tool-handlers.js";
 import { createToolPluginIndex, toToolHandler, type AgentToolPlugin, type ToolPluginIndex } from "../plugins/tool-plugin.js";
-import { SOFT_ACTIVE_TOOL_LIMIT, summarizeActivatedToolkitTools, ToolDisclosureManager } from "../tools/tool-disclosure-manager.js";
+import { activationInput } from "../tools/deferred-tool-catalog.js";
+import { compareDeferredTools, resolveDeferredToolCall, summarizeActivatedToolkitTools, ToolDisclosureManager } from "../tools/tool-disclosure-manager.js";
 import { buildToolManual, getToolValidationOptions } from "../tools/tool-manual-catalog.js";
 
 // This is an emergency circuit breaker, not a normal task budget. Ordinary
@@ -957,7 +960,7 @@ export class AgentRuntime {
       if (options?.questionAnswerId !== undefined && (this.threadLog === null || this.eventProjector === null)) {
         this.database.applyUserQuestionProjectionEvent(input.conversationId, { type: "pending_messages_updated", payload: { questionAnswerId: options.questionAnswerId } });
       }
-      this.subagentTool.interruptWait(input.conversationId);
+      this.notifyPendingInput(conversation, pendingInput.deliveryMode);
       return { kind: "pending", pendingMessage };
     }
 
@@ -1149,6 +1152,33 @@ export class AgentRuntime {
     return paused;
   }
 
+  // An unconsumed steer belongs to the interrupted run. Keep it editable in
+  // the paused queue instead of injecting it into the next unrelated task.
+  private pauseInterruptedQueue(conversationId: string, emit: RunEventEmitter): void {
+    if (this.database.getNextPendingMessageRecord(conversationId)?.message.deliveryMode === "steer") {
+      if (this.threadLog !== null && this.eventProjector !== null) {
+        const pending = this.database.listPendingMessageRecords(conversationId).map(record =>
+          record.message.deliveryMode !== "steer" ? record : {
+            input: { ...record.input, deliveryMode: "queue" as const },
+            message: { ...record.message, deliveryMode: "queue" as const },
+          });
+        this.appendWriteAheadPendingMessages(conversationId, pending);
+      } else {
+        this.database.returnPendingSteersToQueue(conversationId);
+        this.appendPendingMessagesThreadLog(conversationId);
+      }
+    }
+    this.setPendingQueuePaused(conversationId, true, emit);
+  }
+
+  private notifyPendingInput(conversation: ConversationSummary, mode: "queue" | "steer"): void {
+    this.subagentTool.interruptWait(conversation.id);
+    if (mode === "steer"
+      || (conversation.coordinationMode === "parallel_queue" && !this.isPendingQueuePaused(conversation.id))) {
+      this.agentCommunicationTool.interruptWait(conversation.id);
+    }
+  }
+
   public promotePendingMessage(
     pendingMessageId: string,
     emit: RunEventEmitter
@@ -1170,9 +1200,12 @@ export class AgentRuntime {
       this.appendPendingMessagesThreadLog(conversationId);
     }
     this.emitPendingMessages(conversationId, emit);
-    if (this.database.getConversation(conversationId).activeRunId === null) {
+    const conversation = this.database.getConversation(conversationId);
+    if (conversation.activeRunId === null) {
       this.setExecutionPaused(conversationId, false);
       this.startNextPendingRun(conversationId, emit, true);
+    } else {
+      this.notifyPendingInput(conversation, "steer");
     }
     return this.database.listPendingMessages(conversationId);
   }
@@ -1228,10 +1261,33 @@ export class AgentRuntime {
     return this.database.listPendingMessages(conversationId);
   }
 
+  public handoffToSideConversation(
+    parentId: string, source: NonNullable<import("@agent/protocol").ForkConversationInput["handoff"]>,
+    fork: () => ConversationSummary, emit: RunEventEmitter,
+  ): ConversationSummary {
+    return startSideHandoff(this.database, parentId, source, fork, this, id => {
+      if ([...this.claimedPendingMessagesByRun.values()].some(ids => ids.includes(id))) {
+        throw new Error("该消息已被主对话领取。");
+      }
+      this.withdrawPendingMessage(id, emit);
+      void this.cleanupWithdrawnAttachments(id);
+    }, (taskList, runId) => {
+      this.appendShadowThreadLog(parentId, { payload: { taskList }, type: "task_list_updated" });
+      this.emit(emit, { conversationId: parentId, runId, taskList, type: "task_list.updated" });
+    }, message => this.handleAgentMessageSent(message, emit), emit, error =>
+      reportMainError(toMainAgentError(error, { operation: "conversation.handoff.notify" }), error));
+  }
+
   public async deletePendingMessage(
     pendingMessageId: string,
     emit: RunEventEmitter
   ): Promise<ConversationPendingMessage[]> {
+    const conversationId = this.withdrawPendingMessage(pendingMessageId, emit);
+    await this.cleanupWithdrawnAttachments(pendingMessageId);
+    return this.database.listPendingMessages(conversationId);
+  }
+
+  private withdrawPendingMessage(pendingMessageId: string, emit: RunEventEmitter): string {
     const conversationId = this.database.getPendingMessageRecord(
       pendingMessageId
     ).message.conversationId;
@@ -1244,6 +1300,11 @@ export class AgentRuntime {
       this.database.deletePendingMessage(pendingMessageId);
       this.appendPendingMessagesThreadLog(conversationId);
     }
+    this.emitPendingMessages(conversationId, emit);
+    return conversationId;
+  }
+
+  private async cleanupWithdrawnAttachments(pendingMessageId: string): Promise<void> {
     if (this.attachments !== null) {
       try {
         await this.attachments.cleanupCancelledPendingMessageAttachments(pendingMessageId);
@@ -1251,8 +1312,6 @@ export class AgentRuntime {
         console.error("Cancelled pending-message attachments will be cleaned up after restart.", error);
       }
     }
-    this.emitPendingMessages(conversationId, emit);
-    return this.database.listPendingMessages(conversationId);
   }
 
   public resumePendingMessages(emit: RunEventEmitter): void {
@@ -1302,7 +1361,7 @@ export class AgentRuntime {
       this.handleAgentMessageSent(message, emit);
     }
     for (const conversationId of this.database.listConversationIdsWithPendingMessages()) {
-      this.setPendingQueuePaused(conversationId, true, emit);
+      this.pauseInterruptedQueue(conversationId, emit);
     }
     for (const conversationId of this.database.listConversationIdsWithUnreadAgentMessages()) {
       this.startUnreadAgentMessageRun(conversationId, 0, emit);
@@ -1655,7 +1714,7 @@ export class AgentRuntime {
       const agentError = toMainAgentError(error, {
         operation: "agent.pending_message.start"
       });
-      this.setPendingQueuePaused(conversationId, true, emit);
+      this.pauseInterruptedQueue(conversationId, emit);
       reportMainError(agentError, error);
     }
   }
@@ -1943,6 +2002,7 @@ export class AgentRuntime {
       if (conversationId === null) return;
       const run = this.database.getConversationRunOutcome(conversationId, runId);
       if (run?.status !== "queued" && run?.status !== "running") return;
+      this.pauseInterruptedQueue(conversationId, emit);
       this.completeRunAndNotifySubagent({ conversationId, runId, assistant: null, result: null,
         status: "cancelled", error: "用户已停止此执行。", emit });
       for (const tool of this.database.expirePendingToolApprovalsForRun(runId)) {
@@ -1959,7 +2019,7 @@ export class AgentRuntime {
     }
   }
 
-  public getContextUsage(rawInput: unknown): ConversationContextUsage {
+  public getContextUsage(rawInput: unknown, usageHistory?: UsageHistory): ConversationContextUsage {
     return computeConversationContextUsage({
       attachments: this.attachments,
       buildContext: (
@@ -1974,6 +2034,9 @@ export class AgentRuntime {
         permissionMode,
         contextWindowTokens,
         contextCompressionConfiguration,
+        false,
+        false,
+        usageHistory,
       ),
       contextCompression: this.contextCompression,
       credentials: this.credentials,
@@ -2283,7 +2346,7 @@ export class AgentRuntime {
               this.database.getTaskList(conversationId),
             );
             const directoryContext = this.collaborationContext(conversationId, runId);
-            const pendingCount = conversation.coordinationMode === "parallel_queue"
+            const pendingCount = conversation.coordinationMode === "parallel_queue" && !this.isPendingQueuePaused(conversationId)
               ? this.database.listPendingMessages(conversationId).filter(message => message.deliveryMode === "queue").length : 0;
             const runtimeContexts = {
               queue: pendingCount === 0 ? null : { attachments: [], role: "user" as const, toolCallId: null, toolCalls: [],
@@ -2390,7 +2453,7 @@ export class AgentRuntime {
               runId,
               tools: isFinalModelTurn
                 ? []
-                : [...this.advertisedToolDefinitionsForConversation(conversationId, workspace).advertised]
+                : [...this.advertisedToolDefinitionsForConversation(conversationId, workspace?.id).advertised]
             };
             const result = await this.completeModelTurn(request);
             controller.signal.throwIfAborted();
@@ -2569,7 +2632,7 @@ export class AgentRuntime {
         prepareModelMessages: (messages) => {
           const normalized = normalizeModelFacingToolOutputs(messages, toolOutputSpill);
           if (hardInputTokenBudget <= 0) return normalized;
-          const advertisedTools = this.advertisedToolDefinitionsForConversation(conversationId, workspace).advertised;
+          const advertisedTools = this.advertisedToolDefinitionsForConversation(conversationId, workspace?.id).advertised;
           const toolDefTokens = estimateContextTokens(JSON.stringify(advertisedTools));
           return enforceHardInputBudget(normalized, {
             fixedOverheadTokens: toolDefTokens,
@@ -2649,7 +2712,9 @@ export class AgentRuntime {
       const cancelled = controller.signal.aborted || isAbortError(error);
       holdPendingAfterManualCompactionPause = cancelled && manualCompactionRun;
       const status = cancelled ? "cancelled" : "failed";
-      this.setPendingQueuePaused(conversationId, true, emit);
+      // Manual compaction is resumable: retain delivery priority across its pause.
+      if (holdPendingAfterManualCompactionPause) this.setPendingQueuePaused(conversationId, true, emit);
+      else this.pauseInterruptedQueue(conversationId, emit);
       const agentError = toMainAgentError(error, {
         operation: "agent.run",
         redactValues: [configuration.apiKey],
@@ -3755,9 +3820,12 @@ export class AgentRuntime {
   private async executeTools(
     input: RuntimeToolExecutionInput & { toolCalls: readonly ModelToolCall[] },
   ): Promise<{ activeSkills: SkillSnapshotRef[]; messages: ModelMessage[]; successful: boolean }> {
+    const definitions = this.progressiveToolDisclosure && input.toolCalls.some(call => call.name === "call_tool")
+      ? this.advertisedToolDefinitionsForConversation(input.conversationId, input.projectId) : null;
     const execution = await executeRuntimeToolBatch({
       ledger: this.toolCallLedger,
       operations: {
+        resolve: call => definitions === null ? call : resolveDeferredToolCall(call, definitions),
         getPolicy: toolCall => this.toolHandlers.getExecutionPolicy({
           context: this.runtimeToolContext(input),
           rawArguments: toolCall.arguments,
@@ -4758,10 +4826,11 @@ export class AgentRuntime {
     contextCompressionConfiguration: ContextCompressionThreshold,
     includeImageData = false,
     forceCompaction = false,
+    usageHistory?: UsageHistory,
   ): BuiltContext {
     const conversation = this.database.getConversation(conversationId);
     const agent = this.database.getConversationAgentBinding(conversationId);
-    const { advertised, available, catalogPrompt } = this.advertisedToolDefinitionsForConversation(conversationId, workspace);
+    const { advertised, available, catalogPrompt } = this.advertisedToolDefinitionsForConversation(conversationId, workspace?.id, true);
     const toolNames = new Set(available.map(tool => tool.name));
     const executionTools = toolNames.has("run_command");
     const skillCatalogPrompt = this.skillRuntime === null || !toolNames.has("load_skill")
@@ -4842,7 +4911,7 @@ export class AgentRuntime {
       systemMessage,
       memoryReferences: memoryPrompt?.references ?? null,
       toolDefinitions: [...advertised],
-    });
+    }, usageHistory);
 
     return {
       compactionCandidates: compiled.compactionCandidates,
@@ -5219,9 +5288,10 @@ export class AgentRuntime {
 
   private advertisedToolDefinitionsForConversation(
     conversationId: string,
-    workspace: RuntimeWorkspace | null,
+    projectId: string | undefined,
+    includeCatalog = false,
   ): { advertised: readonly ModelToolDefinition[]; available: readonly ModelToolDefinition[]; catalogPrompt: string | null } {
-    const context = { conversationId, projectId: workspace?.id };
+    const context = { conversationId, projectId };
     const allDefinitions = this.toolHandlers.getDefinitions(context);
     if (!this.progressiveToolDisclosure) {
       return { advertised: allDefinitions, available: allDefinitions, catalogPrompt: null };
@@ -5236,7 +5306,7 @@ export class AgentRuntime {
     return {
       advertised: selection.advertised,
       available: allDefinitions,
-      catalogPrompt: this.toolDisclosure.buildCatalogPrompt(selection),
+      catalogPrompt: includeCatalog ? this.toolDisclosure.buildCatalogPrompt(selection) : null,
     };
   }
 
@@ -5289,18 +5359,6 @@ export class AgentRuntime {
     toolName: string;
   }): Promise<ToolExecution> {
     const { context, rawArguments, toolName } = input;
-    const activateSchema = z.object({
-      deactivate: z.array(z.string().trim().min(1).max(120)).max(8).optional(),
-      toolkits: z.array(z.string().trim().min(1).max(120)).max(8).default([]),
-    }).strict().superRefine((value, ctx) => {
-      if (value.toolkits.length === 0 && (value.deactivate?.length ?? 0) === 0) {
-        ctx.addIssue({
-          code: "custom",
-          message: "Provide at least one item in toolkits or deactivate.",
-          path: ["toolkits"],
-        });
-      }
-    });
     const manualSchema = z.object({
       action: z.string().trim().min(1).max(80).optional(),
       toolName: z.string().trim().min(1).max(160),
@@ -5309,10 +5367,15 @@ export class AgentRuntime {
       context.signal.throwIfAborted();
       if (toolName === "get_tool_manual") {
         const args = parseValidatedToolArguments(manualSchema, rawArguments, getToolValidationOptions("get_tool_manual"));
-        const allDefinitions = this.toolDefinitionsForConversation(context.conversationId);
-        const manual = buildToolManual(args.toolName, args.action, allDefinitions);
+        const { advertised, available } = this.advertisedToolDefinitionsForConversation(
+          context.conversationId, context.projectId,
+        );
+        const native = advertised.some(tool => tool.name === args.toolName);
+        const definitions = native ? advertised : available;
+        const definition = definitions.find(tool => tool.name === args.toolName);
+        const manual = definition === undefined ? null : buildToolManual(args.toolName, args.action, definitions);
         if (manual === null) {
-          const suggestion = suggestClosestKey(args.toolName, allDefinitions.map((def) => def.name));
+          const suggestion = suggestClosestKey(args.toolName, available.map((def) => def.name));
           return {
             content: JSON.stringify({
               ok: false,
@@ -5327,13 +5390,21 @@ export class AgentRuntime {
           };
         }
         return {
-          content: JSON.stringify({ ok: true, value: { action: args.action ?? null, manual, toolName: args.toolName } }),
+          content: JSON.stringify({ ok: true, value: {
+            action: args.action ?? null, manual, toolName: args.toolName,
+            ...(!native && args.action === undefined ? { parameters: definition?.parameters } : {}),
+          } }),
           isError: false,
           kind: "completed",
         };
       }
 
-      const args = parseValidatedToolArguments(activateSchema, rawArguments, getToolValidationOptions("activate_toolkit"));
+      const args = parseValidatedToolArguments(activationInput, rawArguments, getToolValidationOptions("activate_toolkit"));
+      if (args.compareOnly) {
+        const tools = this.advertisedToolDefinitionsForConversation(context.conversationId, context.projectId);
+        const candidates = compareDeferredTools(args.toolkits, tools);
+        return { content: JSON.stringify({ ok: true, value: { candidates } }), isError: false, kind: "completed" };
+      }
       const conversation = this.database.getConversation(context.conversationId);
       const role = this.toolRole(conversation);
       const availabilityContext = { conversationId: context.conversationId, projectId: context.projectId };
@@ -5350,31 +5421,10 @@ export class AgentRuntime {
       const deactivated = args.deactivate === undefined
         ? []
         : this.toolDisclosure.deactivateToolkits(context.conversationId, args.deactivate);
-      const result = args.toolkits.length > 0
-        ? this.toolDisclosure.activateToolkits({
-            allDefinitions,
-            conversationId: context.conversationId,
-            pluginDescriptors,
-            role,
-            toolkitIds: args.toolkits,
-          })
-        : (() => {
-            const selection = this.toolDisclosure.selectAdvertisedTools({
-              allDefinitions,
-              conversationId: context.conversationId,
-              pluginDescriptors,
-              role,
-            });
-            return {
-              activated: [],
-              alreadyActive: [],
-              evicted: [],
-              linkedSkillIds: [],
-              softLimitExceeded: selection.advertised.length > SOFT_ACTIVE_TOOL_LIMIT,
-              totalActiveTools: selection.advertised.length,
-              unknown: [],
-            };
-          })();
+      const result = this.toolDisclosure.activateToolkits({
+        allDefinitions, conversationId: context.conversationId,
+        pluginDescriptors, role, toolkitIds: args.toolkits,
+      });
 
       if (result.unknown.length > 0 && result.activated.length === 0 && result.alreadyActive.length === 0 && deactivated.length === 0) {
         const selection = this.toolDisclosure.selectAdvertisedTools({
@@ -5421,7 +5471,7 @@ export class AgentRuntime {
       const activatedTools = summarizeActivatedToolkitTools(
         allDefinitions,
         pluginDescriptors,
-        [...result.activated, ...result.alreadyActive],
+        args.toolkits.filter(query => !result.unknown.includes(query)),
       );
       return {
         content: JSON.stringify({
@@ -5431,7 +5481,7 @@ export class AgentRuntime {
             activatedSkills,
             activatedTools,
             deactivated,
-            instruction: "能力包工具将在下一轮模型请求可用（若 activatedTools 已列出具体 mcp__* 直调工具，下一轮可直接调用，无需再先调 mcp_list_tools）；配套 Skill 已同步加载（若存在），无需再次手动调用 load_skill。",
+            instruction: "用 call_tool({tool: 工具名, arguments: 参数对象}) 执行。已有 parameters 时直接使用，否则可按具体工具名加载。",
           },
         }),
         isError: false,

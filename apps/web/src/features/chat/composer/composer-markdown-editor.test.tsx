@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 import { MockAgentClient } from "@agent/client";
+import { EditorView } from "@codemirror/view";
 import { TooltipProvider } from "@agent/ui";
 import { act, createRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProjectSession } from "../../projects/sessions/project-session-model.js";
 import { ConversationWorkspace } from "../workspace-content.js";
+import * as referenceModule from "./composer-cm-references.js";
 import type { ComposerInputHandle } from "./composer-input-handle.js";
 import { ComposerMarkdownEditor } from "./composer-markdown-editor.js";
 import type { ComposerReferenceRange } from "./composer-reference-ranges.js";
@@ -47,6 +49,81 @@ async function flush(): Promise<void> {
 }
 
 describe("ComposerMarkdownEditor", () => {
+  it("keeps an empty field focusable during a switch and loads the editor immediately on input focus", () => {
+    const cancelIdle = vi.fn();
+    vi.stubGlobal("requestIdleCallback", () => 52);
+    vi.stubGlobal("cancelIdleCallback", cancelIdle);
+    const container = document.body.appendChild(document.createElement("div"));
+    const ref = createRef<ComposerInputHandle>();
+    root = createRoot(container);
+    const render = (value: string) => act(() => root?.render(
+      <ComposerMarkdownEditor composerRef={ref} query={null} placeholder="输入任务" value={value} />,
+    ));
+    render("");
+    expect(container.querySelector(".cm-editor")).toBeNull();
+    expect(findComposerInput(container)).toBe(ref.current?.focusTarget);
+    act(() => ref.current?.focus());
+    expect(cancelIdle).toHaveBeenCalledWith(52);
+    const editor = findComposerInput(container);
+    expect(editor).toBe(document.activeElement);
+    expect(editor).toBe(ref.current?.focusTarget);
+    expect(container.querySelectorAll(".cm-editor")).toHaveLength(1);
+    render("first input");
+    expect(getComposerValue(editor)).toBe("first input");
+    render("");
+    expect(findComposerInput(container)).toBe(editor);
+  });
+
+  it("renders a restored draft without waiting for idle work", () => {
+    vi.stubGlobal("requestIdleCallback", () => 12);
+    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    const container = document.body.appendChild(document.createElement("div"));
+    const ref = createRef<ComposerInputHandle>();
+    root = createRoot(container);
+    act(() => root?.render(<ComposerMarkdownEditor composerRef={ref} query={null} value="draft" />));
+    expect(getComposerValue(findComposerInput(container))).toBe("draft");
+  });
+
+  it("does not reconfigure a fresh editor or dispatch empty references on a parent rerender", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    const ref = createRef<ComposerInputHandle>();
+    const dispatch = vi.spyOn(EditorView.prototype, "dispatch");
+    const render = (disabled: boolean) => act(() => root?.render(
+      <ComposerMarkdownEditor composerRef={ref} disabled={disabled} query={null} references={[]} value="" placeholder="输入任务" />,
+    ));
+    render(false);
+    const input = findComposerInput(container);
+    render(false);
+    expect(dispatch).not.toHaveBeenCalled();
+    render(true);
+    expect(findComposerInput(container)).toBe(input);
+    expect(input.getAttribute("aria-disabled")).toBe("true");
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    render(false);
+    expect(input.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("keeps using the installed reference field and effect across module updates", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    const ref = createRef<ComposerInputHandle>();
+    const render = (references: ComposerReferenceRange[]) => act(() => root?.render(
+      <ComposerMarkdownEditor composerRef={ref} query={null} references={references} value="@app.ts" />,
+    ));
+    render([]);
+    const input = findComposerInput(container);
+    const field = vi.spyOn(referenceModule, "composerReferencesField", "get");
+    const effect = vi.spyOn(referenceModule, "setComposerReferencesEffect", "get");
+    render([{ start: 0, end: 7 }]);
+    expect(container.querySelector('[data-composer-query="true"]')?.textContent).toBe("@app.ts");
+    render([]);
+    expect(container.querySelector('[data-composer-query="true"]')).toBeNull();
+    expect(findComposerInput(container)).toBe(input);
+    expect(field).not.toHaveBeenCalled();
+    expect(effect).not.toHaveBeenCalled();
+  });
+
   it("renders Markdown live across unfocused/other lines and reveals raw source only on the cursor line", async () => {
     const sample = "# 标题\n请看 **加粗** 和 `code`\n- 列表项";
     const container = document.createElement("div");

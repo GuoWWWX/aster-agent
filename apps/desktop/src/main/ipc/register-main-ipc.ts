@@ -222,7 +222,7 @@ export function registerMainIpcHandlers(
     const window = getTrustedWindow(event, getMainWindow);
     if (event.senderFrame !== event.sender.mainFrame) throw new Error("Rejected stream subscription from a subframe.");
     const [ids] = z.tuple([conversationStreamSubscriptionSchema]).parse(args);
-    eventStreams.subscribe(window.webContents, ids);
+    eventStreams.subscribe(window.webContents, ids, id => eventProjector.knownTimelineWatermark(id));
     return voidIpcResponseSchema.parse(undefined);
   });
   ipcMain.handle(IPC_CHANNELS.scheduledTaskList, (event, ...args: unknown[]) => {

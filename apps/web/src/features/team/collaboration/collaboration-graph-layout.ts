@@ -311,12 +311,11 @@ export function collaborationOutputLines(node: TeamCollaborationNodeView): strin
       ? "等待 Agent 输出…"
       : "暂无输出"];
   }
-  const characters = Array.from(node.latestOutput);
-  const visibleCharacters = characters.length <= 30
-    ? characters
-    : ["…", ...characters.slice(-29)];
-  const firstLine = visibleCharacters.slice(0, 15).join("");
-  const secondLine = visibleCharacters.slice(15, 30).join("");
+  const summary = node.latestOutput.replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
+    .replace(/\*\*|`{1,3}|^#{1,6}\s+/gu, "").replace(/\s+/gu, " ").trim();
+  const visibleCharacters = Array.from(truncate(summary, 26));
+  const firstLine = visibleCharacters.slice(0, 13).join("");
+  const secondLine = visibleCharacters.slice(13).join("");
   return secondLine.length === 0 ? [firstLine] : [firstLine, secondLine];
 }
 

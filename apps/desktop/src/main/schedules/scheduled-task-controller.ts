@@ -49,7 +49,7 @@ export class ScheduledTaskController {
   public dispose(): void { clearInterval(this.timer); this.timer = undefined; }
   public list(): ScheduledTask[] { return structuredClone(this.tasks); }
 
-  public save(rawInput: SaveScheduledTaskInput): ScheduledTask {
+  public save(rawInput: SaveScheduledTaskInput, createdByCompanion?: string): ScheduledTask {
     const input = saveScheduledTaskInputSchema.parse(rawInput);
     if (input.enabled) this.runner.validate(input);
     const previous = input.id === undefined ? undefined : this.find(input.id);
@@ -57,7 +57,9 @@ export class ScheduledTaskController {
     const now = this.now();
     const nextRunAt = input.enabled ? nextScheduledTime(input.recurrence, now) : null;
     if (input.enabled && nextRunAt === null) throw scheduledTaskError("VALIDATION_FAILED", "请选择未来的执行时间。");
+    const ownerCompanionId = previous === undefined ? createdByCompanion : previous.ownerCompanionId;
     const task: ScheduledTask = { ...input, id: previous?.id ?? randomUUID(),
+      ...(ownerCompanionId === undefined ? {} : { ownerCompanionId }),
       createdAt: previous?.createdAt ?? now.toISOString(), updatedAt: now.toISOString(),
       nextRunAt, executions: previous?.executions ?? [] };
     this.commit(previous === undefined ? [...this.tasks, task] : this.tasks.map((item) => item.id === task.id ? task : item));

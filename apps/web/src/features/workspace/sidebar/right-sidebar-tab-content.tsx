@@ -37,6 +37,7 @@ import { AgentPromptPreview } from "./sidebar-agent-prompt-preview.js";
 import { ConfigurationFilePreview } from "./sidebar-configuration-file-preview.js";
 import { directoryPathForFile, type ProjectImageNavigation } from "./sidebar-file-model.js";
 import { resolveProjectRootPath } from "../previews/project-path-actions.js";
+import { DirectoryPreview } from "./sidebar-directory-preview.js";
 import { FilePreview } from "./sidebar-project-file-preview.js";
 import type { WorkspaceFileRevealTarget } from "../../../components/markdown/workspace-file-link.js";
 import type {
@@ -335,7 +336,22 @@ export function RightSidebarTabContent({
           );
         })}
 
-      {activeTab?.kind === "chat" ? null : activeFileTab !== null ? (
+      {activeTab?.kind === "chat" ? null : activeFileTab !== null && activeFilePreview?.directory ? (
+        <DirectoryPreview
+          key={activeFileTab.id}
+          listing={activeFilePreview.directory}
+          name={activeFileTab.name}
+          projectRootPath={resolveProjectRootPath(activeFileTab.projectId, tree.projects, activeProject)}
+          isTreeCollapsed={isTreeCollapsed}
+          onToggleTree={onToggleTree}
+          onRefresh={() => void loadFile(activeFileTab)}
+          onLocate={activeProject?.id !== activeFileTab.projectId ? undefined : () => {
+            setIsTreeCollapsed(false);
+            tree.locatePath(activeFileTab.path, true);
+          }}
+          onOpen={activeProject?.id !== activeFileTab.projectId ? undefined : (entry) => void onOpenProjectFile(entry)}
+        />
+      ) : activeFileTab !== null ? (
         <FilePreview
           agentClient={agentClient}
           isDark={isDark}

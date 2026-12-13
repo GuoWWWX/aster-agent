@@ -1,9 +1,12 @@
+import { SlidingActiveIndicator } from "@agent/ui";
+import { useRef } from "react";
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
   ReactElement,
 } from "react";
 import { FileText, ListTree, PanelLeftClose, Search, X } from "lucide-react";
+import { OfficeThumbnail, useOfficeNavigation } from "./office-navigation.js";
 import type { DocxOutlineItem, DocxPageSlice } from "./office-docx-pagination.js";
 
 export interface OfficeDocxNavCardProps {
@@ -52,6 +55,8 @@ export function OfficeDocxNavCard({
   onSelectHeading,
   onSelectPage,
 }: OfficeDocxNavCardProps): ReactElement {
+  const outlineRef = useRef<HTMLUListElement>(null);
+  const navigator = useOfficeNavigation(`${mode}-${mode === "pages" ? activePageIndex : activeHeadingIndex}-${searchQuery}`);
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const minLevel = outlineItems.length > 0
     ? Math.min(...outlineItems.map((item) => item.level))
@@ -69,6 +74,7 @@ export function OfficeDocxNavCard({
   return (
     <aside
       aria-label="Word 文档导航"
+      data-selection-ignore="true"
       className="office-nav-card"
       style={{ flexBasis: `${width}px`, width: `${width}px` }}
     >
@@ -132,7 +138,15 @@ export function OfficeDocxNavCard({
             </label>
           </div>
 
-          <div className="office-nav-card__body">
+          <div ref={navigator} className="office-nav-card__body relative isolate">
+            <SlidingActiveIndicator
+              activeKey={activeHeadingIndex?.toString() ?? null}
+              className="office-nav-card__outline-indicator"
+              containerRef={navigator}
+              contentRef={outlineRef}
+              layoutKey={normalizedQuery}
+              targetSelector='.office-nav-card__outline-item[aria-current="location"]'
+            />
             {outlineItems.length === 0 ? (
               <div className="office-nav-card__empty">
                 <p className="m-0">当前文档暂无标题大纲</p>
@@ -147,21 +161,21 @@ export function OfficeDocxNavCard({
             ) : filteredOutline.length === 0 ? (
               <div className="office-nav-card__empty">未找到匹配的大纲标题</div>
             ) : (
-              <ul className="office-nav-card__outline-list">
+              <ul ref={outlineRef} className="office-nav-card__outline-list relative z-10">
                 {filteredOutline.map((item) => {
                   const indentPx = 8 + Math.min(3, Math.max(0, item.level - minLevel)) * 10;
                   const active = activeHeadingIndex === item.headingIndex;
-                  const levelClass = `office-nav-card__heading-level is-level-${Math.min(4, item.level)}`;
                   return (
                     <li key={`${item.headingIndex}-${item.text}`} className="list-none">
                       <button
-                        className={active ? "office-nav-card__outline-item is-active" : "office-nav-card__outline-item"}
+                        aria-current={active ? "location" : undefined}
+                        className="office-nav-card__outline-item"
                         style={{ paddingLeft: `${indentPx}px` }}
                         title={`${item.text}（第 ${item.pageNumber} 页）`}
                         type="button"
                         onClick={() => onSelectHeading(item.headingIndex)}
                       >
-                        <span className={levelClass}>H{item.level}</span>
+                        <span className="office-nav-card__heading-level">H{item.level}</span>
                         <span className="office-nav-card__heading-text">{item.text}</span>
                         <span className="office-nav-card__heading-page">第{item.pageNumber}页</span>
                       </button>
@@ -173,7 +187,7 @@ export function OfficeDocxNavCard({
           </div>
         </>
       ) : (
-        <div className="office-nav-card__body office-nav-card__pages">
+        <div ref={navigator} className="office-nav-card__body office-nav-card__pages">
           {pages.map((page) => {
             const active = page.index === activePageIndex;
             return (
@@ -181,7 +195,8 @@ export function OfficeDocxNavCard({
                 key={page.index}
                 aria-label={`跳转到第 ${page.index + 1} 页`}
                 className={active ? "office-nav-card__page-thumb is-active" : "office-nav-card__page-thumb"}
-                title={`第 ${page.index + 1} 页`}
+                aria-current={active ? "page" : undefined}
+                title={`第 ${page.index + 1} 页 · ${page.previewLabel}`}
                 type="button"
                 onClick={() => onSelectPage(page.index)}
               >
@@ -193,6 +208,7 @@ export function OfficeDocxNavCard({
                   }
                   style={{ height: `${thumbHeight}px`, width: `${thumbWidth}px` }}
                 >
+                  <OfficeThumbnail active={active}>
                   <div
                     className={
                       isLandscape
@@ -208,6 +224,7 @@ export function OfficeDocxNavCard({
                     />
                     {footer ? <footer className="office-docx-page-footer">{footer}</footer> : null}
                   </div>
+                  </OfficeThumbnail>
                 </div>
                 <div className="office-nav-card__thumb-caption">
                   <span className="office-nav-card__thumb-page">{page.index + 1}</span>

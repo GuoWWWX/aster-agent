@@ -9,6 +9,7 @@ import type {
   TeamNavigationWorkItem,
 } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
+import { useChatCallback } from "../chat/session/use-chat-callback.js";
 import { WorkbenchPanel } from "../../components/layout/panel.js";
 import { useErrorMessageToast } from "../../shared/ui/use-error-message-toast.js";
 import { isRootUserConversation } from "./sessions/conversation-mode.js";
@@ -344,12 +345,12 @@ export function ProjectNavigator({
     locateRequest,
     normalizedQuery,
     sideConversationsByParent,
-    onKeepSession,
-    onOpenContextMenu: actions.openContextMenu,
-    onSelectSession,
-    onSelectSideSession,
-    onSetSessionArchived,
-    onSetSessionPinned,
+    onKeepSession: useChatCallback(onKeepSession),
+    onOpenContextMenu: useChatCallback(actions.openContextMenu),
+    onSelectSession: useChatCallback(onSelectSession),
+    onSelectSideSession: useChatCallback(onSelectSideSession),
+    onSetSessionArchived: useChatCallback(onSetSessionArchived),
+    onSetSessionPinned: useChatCallback(onSetSessionPinned),
     onToggleSessionExpansion: toggleSessionExpansion,
   };
 

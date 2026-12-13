@@ -1,5 +1,6 @@
 import {
   parseToolArguments,
+  ToolArgumentsError,
 } from "@agent/core";
 import { browserTabGroupColorSchema } from "@agent/protocol";
 import { z } from "zod";
@@ -150,6 +151,16 @@ export const browserWaitArgumentsSchema = browserReferenceArgumentsSchema.extend
   urlIncludes: z.string().trim().min(1).max(2_000).optional(),
 }).strict();
 
+/** Some models use the select action's value field for text inputs. Never infer a clear from an omitted field. */
+export function browserFillText(args: { text?: string | undefined; value?: string | undefined }): string {
+  const text = args.text ?? args.value;
+  if (text !== undefined && (args.value === undefined || args.value === text)) return text;
+  const message = text === undefined
+    ? "fill requires text (or value). To clear the field, pass an explicit empty string."
+    : "Conflicting fill arguments. Provide a single replacement string in text.";
+  throw new ToolArgumentsError(message, [{ code: "invalid_fill", path: ["text"], message }]);
+}
+
 export const browserControlArgumentsSchema = z.object({
   action: z.enum([
     "open",
@@ -212,6 +223,8 @@ export const browserControlArgumentsSchema = z.object({
     .describe("Use 2 for a double-click; defaults to 1."),
   elementId: z.string().trim().min(1).max(120).optional()
     .describe("Fresh element reference returned by observe. Use for click/move when available; required for fill/select."),
+  includeScreenshot: z.boolean().optional()
+    .describe("For observe, false returns DOM controls and page text only, ideal for forms and verifying settings. Default true."),
   key: z.string().trim().min(1).max(64).optional()
     .describe("Electron accelerator key code for action=key, for example Enter, Tab, A or F5."),
   modifiers: z.array(z.enum(["alt", "control", "meta", "shift"])).max(4).optional()
@@ -225,7 +238,7 @@ export const browserControlArgumentsSchema = z.object({
   url: z.string().trim().min(1).max(8_192).optional()
     .describe("HTTP/HTTPS URL or search text required for open and navigate."),
   value: z.string().max(4_000).optional()
-    .describe("Option value required for action=select."),
+    .describe("Option value or unique label for select. For fill prefer text, or provide value alone as an alias."),
   x: browserPointFields.x.optional()
     .describe("Screenshot pixel X coordinate for pointer actions, or optional scroll anchor."),
   y: browserPointFields.y.optional()

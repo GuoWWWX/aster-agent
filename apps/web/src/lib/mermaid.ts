@@ -442,7 +442,4 @@ function withExplicitSize(svg: string, width: number, height: number) {
   return output;
 }
 
-/** 判断一个代码块的语言标记是不是 mermaid。 */
-export function isMermaidLanguage(language: string | undefined) {
-  return language?.trim().toLowerCase() === "mermaid";
-}
+export { isMermaidLanguage } from "./mermaid-theme-settings.js";

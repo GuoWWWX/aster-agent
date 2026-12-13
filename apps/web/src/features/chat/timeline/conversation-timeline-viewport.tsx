@@ -8,6 +8,7 @@ import { MarkdownArtifactScope } from "../../../components/markdown/artifact-ref
 import { MarkdownLayoutScope } from "../../../components/markdown/markdown-layout-scope.js";
 import type { AgentClient } from "@agent/client";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
+import { hasTeamChatSource } from "../../team/chat/team-chat-source-content.js";
 import { CollaborationProjectionGraph } from "../../team/collaboration/collaboration-graph.js";
 import {
   formatConversationBurstTime,
@@ -23,7 +24,7 @@ import { formatRunDuration } from "./conversation-run-progress.js";
 import { resolveSubmittedTeamGraphTitle, submittedTeamWorkItems } from "../session/conversation-team-summary.js";
 import { TimelineItem, type TimelineItemProps } from "./conversation-timeline-items.js";
 import { useLiveTimelineMotion } from "./live-timeline-motion.js";
-import { ConversationTurnNavigator, findConversationTurnAnchor, scrollConversationTurnIntoView } from "./conversation-turn-navigator.js";
+import { DeferredConversationTurnNavigator, findConversationTurnAnchor, scrollConversationTurnIntoView } from "./conversation-turn-navigator.js";
 import { CONVERSATION_WORKSPACE_CACHE_TTL_MS } from "../session/conversation-workspace-cache.js";
 import { ConversationWorkIndicator } from "../session/conversation-work-state.js";
 import { GeneratedImagesResult, ImageGenerationVisibilityProvider } from "../tools/generated-images-result.js";
@@ -36,6 +37,7 @@ type TimelineRowProps = Omit<TimelineItemProps, "liveToolOutputs"> & {
   outputStore: ConversationWorkspaceState["timelineSession"]["liveToolOutputs"];
 };
 const NO_OUTPUTS = {};
+const NO_SOURCES: TimelineItemProps["sourceConversations"] = [];
 
 function TimelineRow({ outputStore, ...props }: TimelineRowProps): ReactElement {
   const { item } = props;
@@ -114,6 +116,9 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
     toolDisclosureChoices,
   } = state;
 
+  const beginTurnNavigation = useCallback(() => {
+    shouldStickToBottomRef.current = false;
+  }, [shouldStickToBottomRef]);
   const locateQuestion = useChatCallback(actions.locateQuestion);
   const forkMessage = useChatCallback(actions.handleForkMessage);
   const editMessage = useChatCallback(composer.handleEditMessage);
@@ -188,13 +193,14 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
         onReveal={paging.revealTimelineSearchResult}
         search={paging.searchConversationTimeline}
       />
-      <ConversationTurnNavigator
+      <DeferredConversationTurnNavigator
+        key={session.id}
         bottomOffsetPx={scrollAnchor.composerOverlayHeight + 12}
         containerRef={messagesRef}
         hidden={compact || encloseAssistantMessages}
         timeline={paging.timeline}
         onNavigateHidden={seekHiddenTurn}
-        onNavigateStart={() => { shouldStickToBottomRef.current = false; }}
+        onNavigateStart={beginTurnNavigation}
       />
       <div
         ref={messagesRef}
@@ -345,7 +351,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                                 item={item}
                                 liveEnter={isLiveItem}
                                 liveItemIds={item.kind === "run_activity" || item.kind === "tool_batch" ? liveItemIds : undefined}
-                                sourceConversations={relatedSessions}
+                                sourceConversations={item.kind === "message" && hasTeamChatSource(item) ? relatedSessions : NO_SOURCES}
                                 questionAnswer={answerQuestion}
                                 onLocateQuestion={locateQuestion}
                                 agentAvatar={item.kind === "agent_message"

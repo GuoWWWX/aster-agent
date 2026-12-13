@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@agent/ui";
 import {
   ConversationTurnNavigator,
+  DeferredConversationTurnNavigator,
   conversationTurnDragMarkerTopPixels,
   conversationTurnIndexAtRailPosition,
   conversationTurnMarkerWidthPixels,
@@ -186,6 +187,39 @@ describe("conversation turn navigator", () => {
   it("hides the rail before it can overlap narrow conversation content", () => {
     expect(isConversationTurnNavigatorNarrow(823)).toBe(true);
     expect(isConversationTurnNavigatorNarrow(824)).toBe(false);
+  });
+
+  it("mounts navigation separately from the messages and cancels it when switching", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const messages = document.createElement("div");
+    const render = (id: string) => root.render(
+      <TooltipProvider>
+        <DeferredConversationTurnNavigator
+          key={id}
+          bottomOffsetPx={120}
+          containerRef={{ current: messages }}
+          hidden={false}
+          timeline={[message({ id, content: id, role: "user", runId: id })]}
+          onNavigateStart={() => undefined}
+        />
+      </TooltipProvider>,
+    );
+    try {
+      act(() => render("old"));
+      act(() => render("new"));
+      expect(host.querySelector("nav")).toBeNull();
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(host.querySelectorAll("nav button")).toHaveLength(1);
+      expect(host.querySelector("nav button")?.getAttribute("aria-label")).toContain("new");
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("renders exactly one marker for each real user message", () => {

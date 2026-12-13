@@ -154,6 +154,12 @@ export function ConversationComposerPanel({
 
   const companion = useCompanionsStore((store) => findSessionCompanion(store.companions, session));
   const isCompanionChat = useCompanionsStore((store) => isCompanionSession(store.companions, session));
+  const canHandoff = !modelState.isMockRuntime && !teamManaged && !session.isArchived
+    && session.threadKind === "agent" && onOpenTeamConversation !== undefined;
+  const handoff = async (source: Parameters<typeof actions.handleHandoff>[0]) => {
+    const child = await actions.handleHandoff(source);
+    if (child) onOpenTeamConversation?.({ ...child, pinOrder: child.pinOrder ?? null }, session.id);
+  };
   const showProjectPicker = !isCompanionChat && canChangeProject && onAddProject !== undefined;
   const canAcceptConversationMention = groupChat === null && !isEndedSubagent;
   const isConversationDragReady =
@@ -210,7 +216,17 @@ export function ConversationComposerPanel({
           allowClose={teamManaged || !isEndedSubagent}
           fileChanges={timelineView.activeFileChanges}
           onOpenReview={path => actions.openChangeReview(timelineSession.activeRunId, path)}
-          isActioning={actions.taskListAction !== null || isEndedSubagent}
+          isActioning={actions.taskListAction !== null || isEndedSubagent || actions.pendingMessageActionId !== null}
+          {...(canHandoff ? {
+            onHandoff: (taskId: string, updatedAt: string) => void handoff({ kind: "task", taskId, updatedAt }),
+            onOpenChild: (id: string) => {
+              const child = relatedSessions.find(candidate => candidate.id === id);
+              if (child) onOpenTeamConversation?.(child, session.id);
+              else void actions.locateHandoff(id).then(result => {
+                if (result) onOpenTeamConversation?.({ ...result, pinOrder: result.pinOrder ?? null }, session.id);
+              });
+            },
+          } : {})}
           isRunActive={isRunning}
           lastRunStatus={session.lastRunStatus}
           taskList={timelineSession.taskList}
@@ -237,6 +253,7 @@ export function ConversationComposerPanel({
           onEdit={composer.handleEditPendingMessage}
           onReorder={actions.handleReorderPendingMessages}
           onPromote={actions.handlePromotePendingMessage}
+          {...(canHandoff ? { onHandoff: (pendingMessageId: string) => void handoff({ kind: "queue", pendingMessageId }) } : {})}
         />
       ) : null}
 

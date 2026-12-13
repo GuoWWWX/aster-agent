@@ -79,7 +79,7 @@ export async function fetchCdpVersion(
   const versionUrl = new URL("/json/version", baseUrl.origin).toString();
   const timeoutSignal = AbortSignal.timeout(5_000);
   const combinedSignal = signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal]);
-  const response = await fetchImpl(versionUrl, { signal: combinedSignal });
+  const response = await fetchImpl(versionUrl, { signal: combinedSignal, redirect: "error" });
   if (!response.ok) {
     throw new Error(`CDP 端点返回异常状态 HTTP ${response.status}。`);
   }

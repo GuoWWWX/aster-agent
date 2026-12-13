@@ -7,7 +7,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import type { ConversationSearchResult, ConversationTimelineItem } from "@agent/protocol";
+import type { ConversationSearchResult, ConversationTimelineItem, ConversationTimelinePage } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import {
   fetchLatestConversationTimelinePage,
@@ -79,6 +79,7 @@ export function useConversationTimelinePaging({
   const timelinePagingInitializedRef = useRef(initialCachedPage !== null);
   const timelineLoadRequestIdRef = useRef(0);
   const timelineRevisionRef = useRef(0);
+  const lastAppliedPageRevision = useRef<number | null>(null);
   const isMountedRef = useRef(true);
   const timelineRetryTimerRef = useRef<number | null>(null);
   const clearPendingTimelineRetry = useCallback((): void => {
@@ -140,7 +141,12 @@ export function useConversationTimelinePaging({
     );
   }, [agentClient, sessionId, timeline, timelineHasMore]);
 
-  const loadTimeline = useCallback(async (forceLatest = false, forceRefresh = false): Promise<void> => {
+  const loadTimeline = useCallback(async (
+    forceLatest = false, forceRefresh = false, confirmed?: ConversationTimelinePage["sourceWatermark"],
+  ): Promise<void> => {
+    const shown = timelineWatermarkRef.current;
+    if (!forceLatest && confirmed && shown && confirmed.generation === shown.generation
+      && confirmed.sequence === shown.sequence && lastAppliedPageRevision.current === timelineRevisionRef.current) return;
     clearPendingTimelineRetry();
     if (forceLatest) setTimelineAnchorId(null);
     const attempt = async (force: boolean, retryCount = 0): Promise<void> => {
@@ -167,10 +173,15 @@ export function useConversationTimelinePaging({
           timelineRevision,
           timelineRevisionRef.current,
         )) {
+          // Without an earlier confirmation, recheck the page but avoid a
+          // second commit when both the journal and local revision still match.
+          if (!force && source && current && source.generation === current.generation
+            && source.sequence === current.sequence && lastAppliedPageRevision.current === timelineRevision) return;
           timelineWatermarkRef.current = source;
           const initializesPaging = !timelinePagingInitializedRef.current;
           const resetsPaging = force || shouldResetTimelinePaging(timelineRef.current, page.items);
           timelineRevisionRef.current += 1;
+          lastAppliedPageRevision.current = timelineRevisionRef.current;
           const nextAfterSequence = page.nextAfterSequence ?? null;
           if (initializesPaging || resetsPaging) {
             timelinePagingInitializedRef.current = true;

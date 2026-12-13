@@ -88,7 +88,10 @@ it("keeps the system prompt through activation and sends topic-specific memory a
     const activated = await f.send(id, "activate audit tools");
     const followUp = await f.send(id, "review the second topic");
     const beforeActivation = f.requests.find(request => request.cacheKey === activated.cacheKey)!;
-    expect(activated.tools.map(tool => tool.name)).toContain("list_background_commands");
+    expect(activated.tools).toEqual(beforeActivation.tools);
+    expect(activated.tools.map(tool => tool.name)).toContain("call_tool");
+    expect(activated.messages.find(message => message.toolCallId === "activate-audit")?.content)
+      .toContain("list_background_commands");
     expect(beforeActivation.tools.map(tool => tool.name)).not.toContain("list_background_commands");
     expect(followUp.tools).toEqual(activated.tools);
     expect(followUp.messages[0]).toEqual(activated.messages[0]);

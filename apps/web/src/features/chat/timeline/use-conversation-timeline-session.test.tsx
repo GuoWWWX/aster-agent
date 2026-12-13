@@ -33,11 +33,13 @@ function makeSession(overrides: Partial<ProjectSession> & Pick<ProjectSession, "
 
 function SessionHarness({
   agentClient,
+  refreshUsage,
   onReady,
   relatedSessions,
   session,
 }: {
   agentClient: MockAgentClient;
+  refreshUsage?: () => void;
   onReady: (handle: SessionHookHandle) => void;
   relatedSessions: readonly ProjectSession[];
   session: ProjectSession;
@@ -57,7 +59,7 @@ function SessionHarness({
     contextUsageDirtyRef,
     groupInstanceId: undefined,
     inactiveTimelineDirtyRef,
-    loadContextUsage,
+    loadContextUsage: refreshUsage ?? loadContextUsage,
     loadTimeline,
     relatedSessions,
     session,
@@ -94,6 +96,34 @@ afterEach(() => {
 });
 
 describe("useConversationTimelineSession", () => {
+  it("keeps the stream subscription when context usage changes and hydrates controls only once at the barrier", async () => {
+    const client = new MockAgentClient();
+    const session = makeSession({ id: "main-1" });
+    let emit!: (event: ConversationRunEvent) => void;
+    const subscribe = vi.spyOn(client, "onConversationRunEvent").mockImplementation((listener) => {
+      emit = listener;
+      return () => {};
+    });
+    const tasks = vi.spyOn(client, "getConversationTaskList").mockResolvedValue(null);
+    const queue = vi.spyOn(client, "listConversationPendingMessages").mockResolvedValue([]);
+    vi.spyOn(client, "getConversationPendingQueuePaused").mockResolvedValue(false);
+    const render = (refreshUsage: () => void) => act(() => root?.render(
+      <SessionHarness agentClient={client} session={session} relatedSessions={[]} refreshUsage={refreshUsage} onReady={() => {}} />,
+    ));
+    const before = vi.fn(), after = vi.fn();
+    render(before);
+    render(after);
+    expect(subscribe).toHaveBeenCalledOnce();
+    await act(async () => {
+      emit({ type: "conversation.details_ready", conversationId: session.id, revision: 1 });
+      emit({ type: "conversation.details_ready", conversationId: session.id, revision: 1 });
+      await flushMicrotasks();
+    });
+    expect(tasks).toHaveBeenCalledOnce();
+    expect(queue).toHaveBeenCalledOnce();
+    expect(subscribe).toHaveBeenCalledOnce();
+  });
+
   it("does not re-subscribe run events or re-fetch subagents when unrelated sessions update", async () => {
     const client = new MockAgentClient();
     let capturedListener: ((event: ConversationRunEvent) => void) | undefined;

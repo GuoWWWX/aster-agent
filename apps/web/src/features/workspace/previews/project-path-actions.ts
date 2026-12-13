@@ -12,21 +12,7 @@ export function resolveProjectRootPath(
   return projects.find((project) => project.id === projectId)?.rootPath ?? null;
 }
 
-/** Joins a project-relative path onto a project root using the root's path separator convention. */
-export function joinProjectAbsolutePath(
-  rootPath: string | null | undefined,
-  relativePath: string,
-): string | null {
-  if (rootPath === null || rootPath === undefined) return null;
-  const trimmedRoot = rootPath.trim();
-  if (trimmedRoot.length === 0) return null;
-  const cleanedRelative = relativePath.trim().replace(/^[\\/]+|[\\/]+$/gu, "");
-  if (cleanedRelative.length === 0) return trimmedRoot;
-  const separator = trimmedRoot.includes("\\") ? "\\" : "/";
-  const base = trimmedRoot === "/" ? "" : trimmedRoot.replace(/[\\/]+$/u, "");
-  const normalizedRelative = cleanedRelative.replace(/[\\/]+/gu, separator);
-  return `${base}${separator}${normalizedRelative}`;
-}
+export { joinProjectAbsolutePath } from "../../../components/markdown/workspace-file-link.js";
 
 /** Writes a path value to the system clipboard and presents consistent toast feedback. */
 export async function copyPathWithToast(

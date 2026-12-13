@@ -25,6 +25,22 @@ async function createThreadLog(): Promise<ThreadLog> {
 }
 
 describe("ThreadLog", () => {
+  it("checks a subscription watermark without reading message bodies and drops it after external appends", async () => {
+    const log = await createThreadLog();
+    const scan = vi.spyOn(log, "scan");
+    expect(log.knownWatermark(conversationId)).toBeUndefined();
+    log.append(conversationId, { type: "user_message", payload: { content: "first" } });
+    const first = log.knownWatermark(conversationId)!;
+    expect(first.sequence).toBe(1);
+    log.append(conversationId, { type: "user_message", payload: { content: "second" } });
+    scan.mockClear();
+    expect(log.knownWatermark(conversationId)).toEqual({ generation: first.generation, sequence: 2 });
+    const external = new ThreadLog(path.dirname(path.dirname(log.getPath(conversationId))));
+    external.append(conversationId, { type: "user_message", payload: { content: "third" } });
+    expect(log.knownWatermark(conversationId)).toBeUndefined();
+    expect(scan).not.toHaveBeenCalled();
+  });
+
   it("restores successful Skill activation metadata across compaction and restart without retaining bodies", async () => {
     const log = await createThreadLog();
     const snapshot = { id: "browser-use", version: "1", contentHash: "a".repeat(64) };

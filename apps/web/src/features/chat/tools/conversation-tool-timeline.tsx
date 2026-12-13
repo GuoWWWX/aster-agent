@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useState, type ReactElement } from "react";
 import { ChevronRight } from "lucide-react";
-import { Collapsible, CollapsiblePanel } from "@agent/ui";
+import { Collapsible, CollapsiblePanel, useLastOpenValue } from "@agent/ui";
 import type {
   ApproveToolChangeInput,
   ConversationModelRetryItem,
@@ -139,7 +139,9 @@ export function RunActivityTimelineItem({
   }, [isInProgress, revealThisRun, disclosureChoices, item.id, setIsExpanded]);
   const contentId = useId();
   const [fallbackStartedAt] = useState(() => Date.now());
-  const groupedItems = groupRunActivityItems(item.items);
+  // Don't build closed history on first paint. Keep its contents while the panel animates out.
+  const hasOpened = useLastOpenValue(isExpanded ? true : null);
+  const groupedItems = hasOpened ? groupRunActivityItems(item.items) : [];
   const displayItems = compactBubbleMode
     ? groupedItems.filter((entry) => entry.kind !== "activity_reasoning")
     : groupedItems;
@@ -329,6 +331,7 @@ export function ToolBatchTimelineItem({
     ? (locale === "en-US" ? "Collapse tool batch" : "收起本轮工具调用")
     : (locale === "en-US" ? "Expand tool batch" : "展开本轮工具调用");
   const headerLabel = label;
+  const hasOpened = useLastOpenValue(isExpanded ? true : null);
 
   return (
     <Collapsible
@@ -379,7 +382,7 @@ export function ToolBatchTimelineItem({
       </header>
       <CollapsiblePanel>
         <div className="tool-activity-batch__items">
-          {item.tools.map((tool) => (
+          {hasOpened && item.tools.map((tool) => (
             <ToolTimelineItem
               agentClient={agentClient}
               key={tool.id}

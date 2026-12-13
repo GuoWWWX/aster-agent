@@ -1,5 +1,6 @@
 import { sampleSmoothCurve } from "../../annotations/annotation-svg-renderer.js";
-import { buildCursorActionScript, type BrowserVirtualCursorAction } from "../managed-browser-cursor.js";
+import type { BrowserVirtualCursorAction } from "../managed-browser-cursor.js";
+import { clearExternalTabIcon, externalCursorScript } from "./tab-activity.js";
 import type { CdpConnection } from "./cdp-client.js";
 
 export type CdpMouseButton = "left" | "middle" | "right";
@@ -71,16 +72,25 @@ export function resolveCdpKeySpec(rawKey: string): {
   return { code: rawKey, key: rawKey, windowsVirtualKeyCode: 0 };
 }
 
+const lastInputTab = new WeakMap<CdpConnection, string>();
+
 export async function showCdpVirtualCursor(
   cdp: CdpConnection,
   sessionId: string,
-  action: BrowserVirtualCursorAction,
+  action: BrowserVirtualCursorAction | undefined,
   signal?: AbortSignal,
 ): Promise<void> {
   try {
+    const previous = lastInputTab.get(cdp);
+    if (previous !== undefined && previous !== sessionId) {
+      // Never wait on a previous tab that may have closed or stopped responding.
+      void cdp.send("Runtime.evaluate", { expression: clearExternalTabIcon, returnByValue: true },
+        previous, signal, 2_000).catch(() => undefined);
+    }
+    lastInputTab.set(cdp, sessionId);
     await cdp.send(
       "Runtime.evaluate",
-      { expression: buildCursorActionScript(action), returnByValue: true },
+      { expression: externalCursorScript(action), returnByValue: true },
       sessionId,
       signal,
       2_000,
@@ -190,6 +200,7 @@ export async function dispatchCdpKey(
   const bits = resolveCdpModifiers(modifiers);
   const spec = resolveCdpKeySpec(rawKey);
   const printable = spec.text !== undefined && (bits & 7) === 0;
+  void showCdpVirtualCursor(cdp, sessionId, undefined, signal);
   await cdp.send(
     "Input.dispatchKeyEvent",
     {
@@ -223,5 +234,6 @@ export async function dispatchCdpType(
   text: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  void showCdpVirtualCursor(cdp, sessionId, undefined, signal);
   await cdp.send("Input.insertText", { text }, sessionId, signal);
 }

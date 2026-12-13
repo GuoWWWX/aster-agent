@@ -4,6 +4,7 @@ import type { ConversationSearchResult } from "@agent/protocol";
 import { AppShell } from "../components/layout/app-shell.js";
 import { SplitLayoutControl } from "../components/layout/split-layout-control.js";
 import { MediaPreviewDialogHost } from "../components/media/image-viewer.js";
+import { useConversationFileRoot } from "../features/chat/session/conversation-file-root.js";
 import type { WorkspaceFileRevealTarget } from "../components/markdown/workspace-file-link.js";
 import { ConversationActivity } from "../features/chat/session/conversation-activity.js";
 import { ConversationWorkProvider } from "../features/chat/session/conversation-work-state.js";
@@ -201,15 +202,17 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
   const temporaryWorkspaceConversation = resolvedTeamChat === null
     && sidebarSession !== null
     && sidebarSession.projectId === null
-    && sidebarSession.workspaceRootPath !== null
+    && (sidebarSession.workspaceRootPath !== null || fileOpenRequest?.projectId === sidebarSession.id)
     ? sidebarSession
     : undefined;
   const fallbackWorkspaceConversation = groupFileConversation ?? temporaryWorkspaceConversation;
+  const defaultFileRoot = useConversationFileRoot(agentClient,
+    fallbackWorkspaceConversation && !fallbackWorkspaceConversation.workspaceRootPath ? fallbackWorkspaceConversation.id : null);
   const sidebarProject = (temporaryWorkspaceConversation === undefined ? sidebarBaseProject : null)
     ?? (fallbackWorkspaceConversation === undefined ? null : {
       id: fallbackWorkspaceConversation.id,
       name: `${fallbackWorkspaceConversation.title} 工作区`,
-      rootPath: fallbackWorkspaceConversation.workspaceRootPath ?? "",
+      rootPath: fallbackWorkspaceConversation.workspaceRootPath ?? defaultFileRoot ?? "",
       isPinned: false,
     });
 

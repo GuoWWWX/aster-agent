@@ -32,6 +32,7 @@ function chunkResourceAwareCalls(
 }
 
 export type RuntimeToolBatchOperations = {
+  resolve?(toolCall: ModelToolCall): ModelToolCall;
   getPolicy(toolCall: ModelToolCall): ToolExecutionPolicy;
   prepare(toolCall: ModelToolCall, toolBatchId: string): Promise<void>;
   executeWindow(toolCalls: readonly ModelToolCall[], executionMode: ConversationToolExecutionMode, toolBatchId: string): Promise<Map<string, ToolCallResult>>;
@@ -49,16 +50,18 @@ type RuntimeToolBatchInput = {
 export async function executeRuntimeToolBatch(
   input: RuntimeToolBatchInput,
 ): Promise<{ messages: ModelMessage[]; successful: boolean }> {
-  const messages = Array<ModelMessage | undefined>(input.toolCalls.length);
+  // Resolve once per uncached call, before policy, batching, approval and execution.
+  const calls = [...input.toolCalls];
+  const messages = Array<ModelMessage | undefined>(calls.length);
   const modelAttachments: ModelMessageAttachment[] = [];
   const policies = new Map<number, ToolExecutionPolicy>();
   let hasSuccessfulToolExecution = false;
-  const batchCallIds = input.toolCalls.map(toolCall => toolCall.id);
+  const batchCallIds = calls.map(toolCall => toolCall.id);
   const toolBatchId = input.ledger.batchId(input.runId, batchCallIds);
 
-  for (let index = 0; index < input.toolCalls.length; index += 1) {
+  for (let index = 0; index < calls.length; index += 1) {
     input.signal.throwIfAborted();
-    const toolCall = input.toolCalls[index];
+    const toolCall = calls[index];
     if (toolCall === undefined) continue;
     const identity = { runId: input.runId, callId: toolCall.id };
     const cached = input.ledger.getCompleted(identity);
@@ -69,7 +72,9 @@ export async function executeRuntimeToolBatch(
       continue;
     }
     try {
-      policies.set(index, input.operations.getPolicy(toolCall));
+      const resolved = input.operations.resolve?.(toolCall) ?? toolCall;
+      calls[index] = resolved;
+      policies.set(index, input.operations.getPolicy(resolved));
     } catch (error) {
       if (input.signal.aborted || isAbortError(error)) {
         throw error;
@@ -86,8 +91,8 @@ export async function executeRuntimeToolBatch(
   // Prepare every file change from this model turn before applying the first
   // one. A later call targeting the same file therefore keeps the original
   // expectedContent and becomes FILE_CHANGED instead of being re-based.
-  for (let index = 0; index < input.toolCalls.length; index += 1) {
-    const toolCall = input.toolCalls[index];
+  for (let index = 0; index < calls.length; index += 1) {
+    const toolCall = calls[index];
     const policy = policies.get(index);
     if (
       toolCall !== undefined
@@ -99,9 +104,9 @@ export async function executeRuntimeToolBatch(
   }
 
   let index = 0;
-  while (index < input.toolCalls.length) {
+  while (index < calls.length) {
     input.signal.throwIfAborted();
-    const toolCall = input.toolCalls[index];
+    const toolCall = calls[index];
     if (toolCall === undefined) {
       index += 1;
       continue;
@@ -136,8 +141,8 @@ export async function executeRuntimeToolBatch(
     // Coalesce contiguous parallel tool calls only within the same policy group so command barriers stay ordered.
     let spanEnd = index;
     const entries: Array<{ call: ModelToolCall; resourceKey?: string | undefined; resultIndex: number }> = [];
-    while (spanEnd < input.toolCalls.length) {
-      const nextCall = input.toolCalls[spanEnd];
+    while (spanEnd < calls.length) {
+      const nextCall = calls[spanEnd];
       const nextPolicy = policies.get(spanEnd);
       if (
         nextCall === undefined

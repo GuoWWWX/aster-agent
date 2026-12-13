@@ -201,7 +201,10 @@ export function OfficeXlsxView({
             placeholder="筛选内容…"
             type="search"
             value={filterText}
-            onChange={(event) => setFilterText(event.target.value)}
+            onChange={(event) => {
+              setFilterText(event.target.value);
+              if (viewportRef.current) viewportRef.current.scrollTop = 0;
+            }}
           />
         </label>
       </div>
@@ -281,6 +284,8 @@ export function OfficeXlsxView({
                           key={colIndex}
                           colSpan={span && span.colSpan > 1 ? span.colSpan : undefined}
                           rowSpan={span && span.rowSpan > 1 ? span.rowSpan : undefined}
+                          data-quote-location={`${activeSheet.name}!${columnLetters(colIndex)}${rowIndex + 1}`}
+                          data-match={query && (cell.value.toLowerCase().includes(query) || cell.formula?.toLowerCase().includes(query)) ? "true" : undefined}
                           title={cell.formula ?? cell.value}
                           className={classNames}
                           style={cellInlineStyle(cell.style, rowHeightPx, stickyStyle)}
@@ -310,6 +315,9 @@ export function OfficeXlsxView({
                 aria-selected={active}
                 className={active ? "office-xlsx-tab is-active shrink-0" : "office-xlsx-tab shrink-0"}
                 onClick={() => {
+                  if (active) return;
+                  setFilterText("");
+                  viewportRef.current?.scrollTo?.(0, 0);
                   setSelectedIndex(index);
                   setSelectedCell({ row: 0, col: 0 });
                 }}
@@ -321,7 +329,7 @@ export function OfficeXlsxView({
         </div>
         <div className="flex shrink-0 items-center gap-3">
           <span className="shrink-0 text-[length:var(--app-font-size-auxiliary)] text-[var(--app-subtle-foreground)]">
-            {activeSheet.rowCount} 行 × {activeSheet.colCount} 列
+            {query ? `匹配 ${Math.max(0, visibleRowEntries.length - 1)} 行` : `${activeSheet.rowCount} 行 × ${activeSheet.colCount} 列`}
           </span>
           <OfficeZoomControls {...zoom} />
         </div>

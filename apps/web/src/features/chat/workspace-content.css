@@ -3195,6 +3195,11 @@ button.tool-file-change__path:hover {
   scrollbar-color: color-mix(in srgb, var(--app-muted-foreground) 44%, transparent) transparent;
 }
 
+.conversation-workspace__composer-row[data-multiline="true"] .mk-cm-host.composer-markdown-editor .cm-scroller {
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+
 .conversation-workspace__composer .mk-cm-host.composer-markdown-editor .cm-scroller::-webkit-scrollbar {
   width: 8px;
 }

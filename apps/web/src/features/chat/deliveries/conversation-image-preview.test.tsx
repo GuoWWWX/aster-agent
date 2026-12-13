@@ -16,6 +16,25 @@ const message = (id: string, attachments: ConversationAttachment[], content = ""
   runId: null, kind: "message", role: "user", status: "completed", content, attachments, createdAt: date, modelId: null });
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it("keeps attachments visible but indexes Markdown only once the message settles", () => {
+  const client = new MockAgentClient();
+  const complete = message(imageId, [image], "[进度](output/a.png) ![预览](output/b.jpg)");
+  const pending = conversationPreviewImages([{ ...complete, status: "streaming" }], conversationId, client);
+  expect(pending.map(entry => entry.key)).toEqual([imageId]);
+  expect(conversationPreviewImages([complete], conversationId, client)).toHaveLength(3);
+});
+
+it("includes local linked images in the gallery without loading before selection", async () => {
+  const client = new MockAgentClient();
+  const read = vi.spyOn(client, "readProjectPreviewImage").mockResolvedValue({ mimeType: "image/png", data: "AQID" });
+  const images = conversationPreviewImages([message(imageId, [], "[A](dir/a.png) ![B](dir/b.png) [A](dir/a.png)")],
+    conversationId, client, "D:/example", "demo");
+  expect(images.map(item => item.key)).toEqual(["project:demo:dir/a.png", "project:demo:dir/b.png"]);
+  expect(read).not.toHaveBeenCalled();
+  expect(await images[0]?.load()).toBe("data:image/png;base64,AQID");
+  expect(read).toHaveBeenCalledWith({ projectId: "demo", path: "a.png", sourcePath: "dir/a.png" });
+});
+
 it("collects images from messages, collapsed tools and Markdown without duplicates or loading bytes", async () => {
   const client = new MockAgentClient(), read = vi.spyOn(client, "readConversationAttachmentPreview").mockResolvedValue({ mimeType: "image/png", data: "AQID" });
   const generated = conversationToolItemSchema.parse({ id: conversationId, conversationId, runId: conversationId, kind: "tool", createdAt: date,

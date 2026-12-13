@@ -333,6 +333,12 @@ export function useConversationMentions({
       end: range.end,
       kind: "quote",
       sourceKind: range.quote.sourceKind,
+      quotePreview: [
+        range.quote.sourceLabel,
+        range.quote.sourceDetail !== range.quote.sourceLabel ? range.quote.sourceDetail : undefined,
+        range.quote.lineRange,
+        range.quote.text.length > 420 ? `${range.quote.text.slice(0, 420)}…` : range.quote.text,
+      ].filter(Boolean).join("\n"),
     }));
   const composerReferences: ComposerReferenceRange[] = [
     ...mentionReferenceRanges,

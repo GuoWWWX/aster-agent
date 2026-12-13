@@ -16,6 +16,7 @@ type CachedTimelineEntry = {
 
 type ClientTimelineCache = {
   inFlight: Map<string, Promise<ConversationTimelinePage>>;
+  opening?: { id: string; updatedAt: string; request: Promise<ConversationTimelinePage> } | undefined;
   pages: Map<string, CachedTimelineEntry>;
 };
 
@@ -81,6 +82,22 @@ export function rememberConversationTimelinePage(
   });
 }
 
+/** Start the cold read in the selection event, before React builds the workspace.
+ * Keep only the latest unclaimed selection. The normal loader still checks
+ * revision, publishes the page and handles failures when it actually mounts.
+ */
+export function startSelectedTimelineRead(agentClient: AgentClient, id: string, updatedAt: string): void {
+  const cache = getClientTimelineCache(agentClient);
+  if (cache.opening?.id === id && cache.opening.updatedAt === updatedAt) return;
+  cache.opening = undefined;
+  if (cache.pages.has(id) || cache.inFlight.has(id) || typeof agentClient.listConversationTimelinePage !== "function") return;
+  const request = agentClient.listConversationTimelinePage({ conversationId: id, limit: INITIAL_TIMELINE_PAGE_SIZE });
+  cache.opening = { id, updatedAt, request };
+  void request.catch(() => {
+    if (cache.opening?.request === request) cache.opening = undefined;
+  });
+}
+
 /** Fetch the latest page once per concurrent caller and cache the resolved snapshot. */
 export function fetchLatestConversationTimelinePage(
   agentClient: AgentClient,
@@ -92,11 +109,12 @@ export function fetchLatestConversationTimelinePage(
     const existing = cache.inFlight.get(conversationId);
     if (existing !== undefined) return existing;
   }
-  const request = agentClient
-    .listConversationTimelinePage({
-      conversationId,
-      limit: INITIAL_TIMELINE_PAGE_SIZE,
-    })
+  const opening = cache.opening?.id === conversationId ? cache.opening : undefined;
+  if (opening) cache.opening = undefined;
+  const source = opening && !options.forceRefresh && opening.updatedAt === options.sessionUpdatedAt
+    ? opening.request
+    : agentClient.listConversationTimelinePage({ conversationId, limit: INITIAL_TIMELINE_PAGE_SIZE });
+  const request = source
     .then((page) => {
       if (cache.inFlight.get(conversationId) === request) {
         rememberConversationTimelinePage(agentClient, conversationId, page, options.sessionUpdatedAt);

@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { act, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { scheduleViewportWork, useViewportActivation } from "./use-viewport-activation.js";
+
+function Message({ stream = false }: { stream?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const ready = useViewportActivation(ref, stream);
+  return <div ref={ref}>{ready ? "ready" : "pending"}</div>;
+}
+
+const callbacks: Array<(visible: boolean) => void> = [];
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+      callbacks.push((visible) => callback([{ isIntersecting: visible }]));
+    }
+    observe() {}
+    disconnect() {}
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  callbacks.length = 0;
+  document.body.replaceChildren();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("mounts one intersecting message per frame and cancels hidden or stale work", () => {
+  act(() => root.render(<section data-deferred-scroll-root=""><Message /><Message /><Message /><Message stream /></section>));
+  expect(document.body.textContent).toBe("pendingpendingpendingready");
+  act(() => callbacks.forEach((notify) => notify(true)));
+  act(() => { vi.advanceTimersToNextFrame(); });
+  expect(document.body.textContent).toBe("readypendingpendingready");
+  act(() => callbacks[1]!(false));
+  act(() => { vi.advanceTimersToNextFrame(); });
+  expect(document.body.textContent).toBe("readypendingreadyready");
+  act(() => callbacks[1]!(true));
+  act(() => root.render(null));
+  act(() => callbacks[1]!(true));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("yields to wheel gestures but does not leave messages pending indefinitely", () => {
+  act(() => root.render(<section data-deferred-scroll-root=""><Message /></section>));
+  act(() => callbacks[0]!(true));
+  const scroll = () => {
+    window.dispatchEvent(new WheelEvent("wheel", { deltaY: 56 }));
+    vi.advanceTimersToNextFrame();
+  };
+  act(scroll);
+  expect(document.body.textContent).toBe("pending");
+  for (let index = 0; index < 12; index++) act(scroll);
+  expect(document.body.textContent).toBe("ready");
+});
+
+it("defers offscreen batches during sidebar scrolling without blocking visible messages", () => {
+  const chat = document.body.appendChild(document.createElement("section"));
+  const sidebar = document.body.appendChild(document.createElement("aside"));
+  const nextPage = vi.fn(), visible = vi.fn();
+  scheduleViewportWork(nextPage, chat);
+  scheduleViewportWork(visible);
+  for (let i = 0; i < 18; i++) {
+    sidebar.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    vi.advanceTimersToNextFrame();
+  }
+  expect(visible).toHaveBeenCalledOnce();
+  expect(nextPage).not.toHaveBeenCalled();
+  chat.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+  vi.advanceTimersToNextFrame();
+  expect(nextPage).toHaveBeenCalledOnce();
+
+  scheduleViewportWork(nextPage, chat);
+  sidebar.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+  vi.advanceTimersByTime(160);
+  expect(nextPage).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});

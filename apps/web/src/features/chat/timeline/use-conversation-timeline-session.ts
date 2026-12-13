@@ -4,6 +4,7 @@ import type {
   ConversationPendingMessage,
   ConversationTaskList,
   ConversationTimelineItem,
+  ConversationTimelinePage,
 } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
@@ -16,6 +17,7 @@ import {
   type RunProgress,
   type SubagentPendingApproval,
 } from "./conversation-run-progress.js";
+import { scheduleConversationRead } from "../session/schedule-context-usage.js";
 import { upsertTimelineItem } from "./conversation-timeline-projection.js";
 import { completeStreamingAssistantMessages } from "./conversation-timeline-state.js";
 
@@ -45,7 +47,7 @@ export function useConversationTimelineSession({
   groupInstanceId: string | undefined;
   inactiveTimelineDirtyRef: RefObject<boolean>;
   loadContextUsage: () => void;
-  loadTimeline: (forceLatest?: boolean, forceRefresh?: boolean) => Promise<void>;
+  loadTimeline: (forceLatest?: boolean, forceRefresh?: boolean, confirmed?: ConversationTimelinePage["sourceWatermark"]) => Promise<void>;
   relatedSessions: readonly ProjectSession[];
   session: ProjectSession;
   setTimeline: (updater: (current: ConversationTimelineItem[]) => ConversationTimelineItem[]) => void;
@@ -83,6 +85,10 @@ export function useConversationTimelineSession({
   const finishedChildRunIds = useRef(new Set<string>());
   const dismissedSubagentApprovalIdsRef = useRef(new Set<string>());
   const detailReadyRevision = useRef(0);
+  const cancelInitialDetails = useRef<(() => void) | null>(null);
+  // Changing the draft, model, or loading state changes loadContextUsage.
+  // A new stream subscription would replay the same run and refetch every page.
+  const refreshUsage = useEffectEvent(loadContextUsage);
 
   const subagentSessions = useMemo(() => {
     const filtered = relatedSessions.filter((candidate) =>
@@ -203,9 +209,7 @@ export function useConversationTimelineSession({
       }
     });
     void loadTimeline();
-    void loadTaskList();
-    void loadContextUsage();
-    void loadPendingMessages();
+    refreshUsage();
     return () => {
       cancelled = true;
     };
@@ -213,9 +217,6 @@ export function useConversationTimelineSession({
     active,
     groupInstanceId,
     inactiveTimelineDirtyRef,
-    loadContextUsage,
-    loadPendingMessages,
-    loadTaskList,
     loadTimeline,
     session.activeRunId,
     session.activeSubagentCount,
@@ -225,12 +226,20 @@ export function useConversationTimelineSession({
   ]);
 
   useEffect(() => {
-    if (active) void Promise.resolve().then(loadTaskList);
-  }, [active, loadTaskList]);
-
-  useEffect(() => {
-    if (active) void Promise.resolve().then(loadPendingMessages);
-  }, [active, loadPendingMessages]);
+    if (!active || groupInstanceId !== undefined) return;
+    // Desktop sends an authoritative details_ready barrier. Hosts without
+    // this event still hydrate their controls after the first paint.
+    const cancel = scheduleConversationRead(() => {
+      cancelInitialDetails.current = null;
+      void loadTaskList();
+      void loadPendingMessages();
+    });
+    cancelInitialDetails.current = cancel;
+    return () => {
+      cancel();
+      cancelInitialDetails.current = null;
+    };
+  }, [active, groupInstanceId, loadTaskList, loadPendingMessages]);
 
   const sessionRunSyncKey = `${session.id}:${session.activeRunId ?? ""}:${session.activeSubagentCount ?? 0}`;
   useLayoutEffect(() => {
@@ -261,6 +270,16 @@ export function useConversationTimelineSession({
         : progress,
     );
   }, [runProgresses, session.activeRunId, timeline]);
+
+  const reloadDetails = useEffectEvent((confirmed: ConversationTimelinePage["sourceWatermark"]) => {
+    cancelInitialDetails.current?.();
+    cancelInitialDetails.current = null;
+    // Running conversations still reconcile the stored page with the live replay.
+    if (activeRunIdRef.current === null && confirmed) void loadTimeline(false, true, confirmed);
+    else void loadTimeline(false, true);
+    void loadTaskList();
+    void loadPendingMessages();
+  });
 
   const reconcileLatest = useEffectEvent((includeTasks: boolean) => {
     void loadTimeline();
@@ -317,9 +336,7 @@ export function useConversationTimelineSession({
         detailReadyRevision.current = event.revision;
         // Subscribe first, then request a fresh authoritative page. Completion or
         // edits made while this tab was hidden may have sent no detailed event.
-        void loadTimeline(false, true);
-        void loadTaskList();
-        void loadPendingMessages();
+        reloadDetails(event.sourceWatermark);
         return;
       }
       const sourceSubagent = "conversationId" in event
@@ -446,7 +463,7 @@ export function useConversationTimelineSession({
         && event.type !== "computer_access.updated"
       ) {
         contextUsageDirtyRef.current = true;
-        void loadContextUsage();
+        refreshUsage();
       }
     }, active ? [session.id] : []);
     return () => {
@@ -459,10 +476,6 @@ export function useConversationTimelineSession({
     contextUsageDirtyRef,
     groupInstanceId,
     inactiveTimelineDirtyRef,
-    loadContextUsage,
-    loadPendingMessages,
-    loadTaskList,
-    loadTimeline,
     session.coordinationTeamInstanceId,
     session.id,
     setLiveToolOutputs,

@@ -10,6 +10,7 @@ it("loads directories only on demand, reuses them until project changes, and per
   const client = new MockAgentClient();
   const list = vi.spyOn(client, "listProjectEntries");
   let tree!: ProjectTreeController;
+  const commits = vi.fn();
   function FileSurface({ controller, visible }: { controller: ProjectTreeController; visible: boolean }) {
     const ensureRootLoaded = controller.ensureRootLoaded;
     useEffect(() => { if (visible) ensureRootLoaded(); }, [visible, ensureRootLoaded]);
@@ -17,6 +18,7 @@ it("loads directories only on demand, reuses them until project changes, and per
   }
   function Harness({ visible }: { visible: boolean }) {
     tree = useProjectTree(client);
+    useEffect(() => { commits(); });
     return <FileSurface controller={tree} visible={visible} />;
   }
   const container = document.createElement("div");
@@ -28,6 +30,13 @@ it("loads directories only on demand, reuses them until project changes, and per
     expect(tree.activeProject).not.toBeNull();
     expect(list).not.toHaveBeenCalled();
     const projectId = tree.activeProject!.id;
+    const empty = tree.directories;
+    commits.mockClear();
+    act(() => tree.selectProject(null));
+    act(() => tree.selectProject(projectId));
+    expect(commits).toHaveBeenCalledTimes(2);
+    expect(tree.directories).toBe(empty);
+    expect(list).not.toHaveBeenCalled();
     await render(true);
     expect(list).toHaveBeenCalledTimes(1);
     expect(tree.rootDirectoryState?.isLoading).toBe(false);
@@ -40,6 +49,7 @@ it("loads directories only on demand, reuses them until project changes, and per
     act(() => tree.selectProject(null));
     act(() => tree.selectProject(projectId));
     expect(list).toHaveBeenCalledTimes(2);
+    expect(tree.rootDirectoryState).toBeUndefined();
     await render(true);
     expect(list).toHaveBeenCalledTimes(3);
   } finally { act(() => root.unmount()); container.remove(); }

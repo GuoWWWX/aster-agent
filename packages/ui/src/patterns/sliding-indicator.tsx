@@ -162,11 +162,19 @@ export function SlidingActiveIndicator({
         observer.observe(candidate);
       }
     }
-    container.addEventListener("transitionend", update);
+    // Scrolling moves the pointer across many rows. Their color, opacity and
+    // icon transitions cannot change the location of the selected row.
+    const onTransitionEnd = (event: TransitionEvent): void => {
+      if (event.propertyName === "opacity" || event.propertyName === "color"
+        || event.propertyName === "background-color" || event.propertyName === "transform"
+        || event.propertyName === "scale" || event.propertyName === "box-shadow") return;
+      update();
+    };
+    container.addEventListener("transitionend", onTransitionEnd);
     return () => {
       disposed = true;
       observer?.disconnect();
-      container.removeEventListener("transitionend", update);
+      container.removeEventListener("transitionend", onTransitionEnd);
     };
   }, [activeKey, containerRef, contentRef, layoutKey, measure, targetSelector]);
 

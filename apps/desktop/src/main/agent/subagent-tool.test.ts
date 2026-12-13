@@ -4,7 +4,7 @@ import { AgentDatabase, type SubagentTask } from "../storage/agent-database.js";
 import { SubagentTool } from "./subagent-tool.js";
 
 describe("SubagentTool", () => {
-  it.each(["timeout", "no_progress", "approval", "deleted", "cancelled"] as const)("handles %s without confusing wait completion with successful execution", async (scenario) => {
+  it.each(["timeout", "no_progress", "approval", "deleted", "cancelled", "steer"] as const)("handles %s without confusing wait completion with successful execution", async (scenario) => {
     vi.useFakeTimers();
     const db = new AgentDatabase(":memory:");
     try {
@@ -23,6 +23,10 @@ describe("SubagentTool", () => {
         for (let index = 0; index < 10; index++) db.appendAssistantTurn({ conversationId: child.id, runId: run.runId,
           messageId: crypto.randomUUID(), modelId: "test", content: `进度 ${index}`, toolCalls: [] });
       }
+      if (scenario === "steer") {
+        const pending = db.enqueuePendingMessage({ conversationId: parent.id, content: "先处理新要求", deliveryMode: "queue" });
+        db.promotePendingMessage(pending.id);
+      }
       const tool = new SubagentTool(db, undefined, () => true);
       const controller = new AbortController();
       let settled = false;
@@ -31,7 +35,11 @@ describe("SubagentTool", () => {
         signal: controller.signal, toolName: "wait_for_subagents",
         end: () => { throw new Error("unused"); }, spawn: () => { throw new Error("unused"); } });
       void execution.then(() => { settled = true; }, () => { settled = true; });
-      if (scenario === "approval") {
+      if (scenario === "steer") {
+        expect(JSON.parse((await execution).content)).toMatchObject({ value: { status: "interrupted", reason: "new_input" } });
+        expect(db.getConversation(child.id).activeRunId).toBe(run.runId);
+        expect(db.listPendingMessages(parent.id)).toHaveLength(1);
+      } else if (scenario === "approval") {
         await vi.advanceTimersByTimeAsync(360_000);
         expect(settled).toBe(false);
         const rejected = expect(execution).rejects.toThrow();

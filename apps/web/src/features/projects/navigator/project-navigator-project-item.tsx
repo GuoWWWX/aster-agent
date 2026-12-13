@@ -8,6 +8,7 @@ import {
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from "react";
 import type { ProjectSummary, TeamInstanceScope } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
+import { useChatCallback } from "../../chat/session/use-chat-callback.js";
 import { projectAccent } from "../../../components/layout/project-accent.js";
 import { ProjectAccentMark } from "../../../components/layout/project-accent-mark.js";
 import { useProjectAccentStore } from "../../../components/layout/project-accent-store.js";
@@ -31,6 +32,7 @@ import type {
 import {
   ProjectNavigatorConversationRow,
   ProjectNavigatorTeamRow,
+  rowSelection,
 } from "./project-navigator-conversation-row.js";
 import type { ProjectNavigatorDndController } from "./use-project-navigator-dnd.js";
 
@@ -148,17 +150,14 @@ export const ProjectNavigatorProjectItem = memo(function ProjectNavigatorProject
     };
   }, [canAnimateCollapse, isExpanded, keepContent]);
 
-  const {
-    matchingIds,
-    visibleSessions,
-    hiddenSessionCount,
-  } = useMemo(() => {
+  const createTeam = useChatCallback((sessionId: string) =>
+    onCreateTeam("conversation", project.id, sessionId));
+  const openTeamMember = useChatCallback(onOpenTeamMember);
+  const setTeamArchived = useChatCallback(onSetTeamInstanceArchived);
+
+  const { matchingIds, matchingSessions } = useMemo(() => {
     if (!keepContent) {
-      return {
-        matchingIds: EMPTY_SESSION_IDS,
-        visibleSessions: EMPTY_PROJECT_SESSIONS,
-        hiddenSessionCount: 0,
-      };
+      return { matchingIds: EMPTY_SESSION_IDS, matchingSessions: EMPTY_PROJECT_SESSIONS };
     }
     const sortedProjectSessions = sortNavigatorItems(
       projectSessions,
@@ -175,7 +174,10 @@ export const ProjectNavigatorProjectItem = memo(function ProjectNavigatorProject
               sideConversationsByParent.get(session.id),
             ),
           );
-    const visible = normalizedQuery.length > 0
+    return { matchingSessions, matchingIds: matchingSessions.map((candidate) => candidate.id) };
+  }, [keepContent, normalizedQuery, projectSessions, sideConversationsByParent, sortOption]);
+  const visibleSessions = useMemo(() => {
+    return normalizedQuery.length > 0
       ? matchingSessions
       : matchingSessions.filter((session, index) => {
           const childSides = sideConversationsByParent.get(session.id) ?? [];
@@ -192,22 +194,9 @@ export const ProjectNavigatorProjectItem = memo(function ProjectNavigatorProject
             || hasVisibleChildSide
             || (locateRequest?.kind === "session" && locateRequest.id === session.id);
         });
-    return {
-      matchingIds: matchingSessions.map((candidate) => candidate.id),
-      visibleSessions: visible,
-      hiddenSessionCount: matchingSessions.length - visible.length,
-    };
-  }, [
-    activeSessionId,
-    activeSideSessionId,
-    keepContent,
-    locateRequest,
-    normalizedQuery,
-    projectSessions,
-    sessionLimit,
-    sideConversationsByParent,
-    sortOption,
-  ]);
+  }, [activeSessionId, activeSideSessionId, locateRequest, matchingSessions, normalizedQuery,
+    sessionLimit, sideConversationsByParent]);
+  const hiddenSessionCount = matchingSessions.length - visibleSessions.length;
   const customAccentColor = useProjectAccentStore((state) => state.overrides[project.id]);
   const located = locateRequest?.kind === "project" && locateRequest.id === project.id;
   const handlers = useRef({ onToggleProjectExpansion, onOpenContextMenu, onOpenProjectActionsMenu, onCreateProjectSession });
@@ -317,14 +306,16 @@ export const ProjectNavigatorProjectItem = memo(function ProjectNavigatorProject
                 <span>开始新会话</span>
               </button>
             ) : (
-              visibleSessions.map((session) => (
-                <ProjectNavigatorConversationRow
+              visibleSessions.map((session) => {
+                const children = sideConversationsByParent.get(session.id);
+                const teams = conversationTeamGroupsBySourceId.get(session.id) ?? EMPTY_TEAM_GROUPS;
+                return <ProjectNavigatorConversationRow
                   key={session.id}
-                  activeSessionId={activeSessionId}
-                  activeSideSessionId={activeSideSessionId}
+                  activeSessionId={rowSelection(activeSessionId, session, children, teams)}
+                  activeSideSessionId={rowSelection(activeSideSessionId, session, children)}
                   agentClient={agentClient}
                   contextMenu={contextMenu}
-                  dnd={dnd}
+                  getSessionDragProps={dnd.getSessionDragProps}
                   expandedSessionIds={expandedSessionIds}
                   expandedTeamIds={expandedTeamIds}
                   groupIds={matchingIds}
@@ -332,23 +323,21 @@ export const ProjectNavigatorProjectItem = memo(function ProjectNavigatorProject
                   locateRequest={locateRequest}
                   normalizedQuery={normalizedQuery}
                   session={session}
-                  sideSessions={sideConversationsByParent.get(session.id)}
-                  teamGroups={conversationTeamGroupsBySourceId.get(session.id) ?? EMPTY_TEAM_GROUPS}
-                  onCreateTeam={() =>
-                    onCreateTeam("conversation", project.id, session.id)
-                  }
+                  sideSessions={children}
+                  teamGroups={teams}
+                  onCreateTeam={createTeam}
                   onKeepSession={onKeepSession}
                   onOpenContextMenu={onOpenContextMenu}
-                  onOpenTeamMember={onOpenTeamMember}
+                  onOpenTeamMember={openTeamMember}
                   onSelectSession={onSelectSession}
                   onSelectSideSession={onSelectSideSession}
                   onSetSessionArchived={onSetSessionArchived}
                   onSetSessionPinned={onSetSessionPinned}
-                  onSetTeamInstanceArchived={onSetTeamInstanceArchived}
+                  onSetTeamInstanceArchived={setTeamArchived}
                   onToggleSessionExpansion={onToggleSessionExpansion}
                   onToggleTeamExpansion={onToggleTeamExpansion}
-                />
-              ))
+                />;
+              })
             )}
             {hiddenSessionCount > 0 ? (
               <button

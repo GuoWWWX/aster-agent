@@ -31,6 +31,7 @@ import {
 import { livePreviewMarkdownLanguage } from "../../../components/editor/cm/markdown-language.js";
 import { mermaidLanguageDescription } from "../../../components/editor/cm/mermaid-language.js";
 import { markdownEditorTheme } from "../../../components/editor/markdown-editor-theme.js";
+import { scheduleViewportWork } from "../../../shared/ui/use-viewport-activation.js";
 import { useResolvedThemeMode } from "../../../shared/theme/use-resolved-theme.js";
 import {
   composerReferencesField,
@@ -133,7 +134,21 @@ export function ComposerMarkdownEditor({
     theme: new Compartment(),
   }));
 
-  const initialValueRef = useRef(value);
+  // CodeMirror looks up extensions by identity. Keep the field and effect that
+  // this editor installed, even if the module is replaced while the tab is open.
+  const [referenceExtension] = useState(() => ({
+    field: composerReferencesField,
+    update: setComposerReferencesEffect,
+  }));
+  // A blank, unfocused composer need not create CodeMirror and its Markdown
+  // extensions in the same commit that swaps conversations. Never defer a draft.
+  const [initialized, setInitialized] = useState(() => typeof window.requestIdleCallback !== "function");
+  const emptyInput = useRef<HTMLTextAreaElement>(null);
+  const focusOnMount = useRef(false);
+  const ready = initialized || value !== "" || query !== null || references.length !== 0;
+  if (ready && !initialized) setInitialized(true);
+  const appliedTheme = useRef(isDark);
+  const appliedAttributes = useRef({ ariaLabel, disabled, placeholder, readOnly });
   const disabledRef = useRef(disabled);
   const readOnlyRef = useRef(readOnly);
   const referencesRef = useRef(references);
@@ -161,17 +176,35 @@ export function ComposerMarkdownEditor({
   });
 
   useLayoutEffect(() => {
+    if (ready) return;
+    const input = emptyInput.current;
+    if (!input) return;
+    // Keep keyboard focus, form access and imperative editor commands available
+    // immediately. Focusing the input also takes priority over idle activation.
+    composerRef.current = Object.assign(input, { focusTarget: input });
+    let cancelFrame: (() => void) | undefined;
+    const idle = window.requestIdleCallback(() => {
+      cancelFrame = scheduleViewportWork(() => setInitialized(true), input);
+    });
+    return () => {
+      window.cancelIdleCallback(idle);
+      cancelFrame?.();
+      if (composerRef.current?.focusTarget === input) composerRef.current = null;
+    };
+  }, [composerRef, ready]);
+
+  useLayoutEffect(() => {
     const host = hostRef.current;
-    if (host === null) return;
+    if (!ready || host === null) return;
 
     const nonEditable = disabled || readOnly;
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
-        doc: initialValueRef.current,
+        doc: value,
         extensions: [
           revealCursorLineSourceFacet.of(true),
-          composerReferencesField,
+          referenceExtension.field,
           EditorView.lineWrapping,
           markdownIndentUnit,
           compartments.cursor.of(markdownCursorExtension(isDark)),
@@ -301,19 +334,27 @@ export function ComposerMarkdownEditor({
       contains: (node) => view.dom.contains(node),
     };
 
-    onLayoutMetricsChangeRef.current?.(measureViewLayout(view));
+    if (focusOnMount.current && !disabled) {
+      focusOnMount.current = false;
+      view.focus();
+    }
 
+    // EditorView has just written its DOM. The initial observer delivery can
+    // measure it without forcing synchronous layout of the new conversation.
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
-      let lastWidth = view.scrollDOM.clientWidth;
-      observer = new ResizeObserver(() => {
-        const width = view.scrollDOM.clientWidth;
-        if (Math.abs(width - lastWidth) >= 1) {
+      let lastWidth = 0;
+      observer = new ResizeObserver(([entry]) => {
+        if (viewRef.current !== view || !entry) return;
+        const width = entry.contentRect.width;
+        if (width > 0 && Math.abs(width - lastWidth) >= 1) {
           lastWidth = width;
           onLayoutMetricsChangeRef.current?.(measureViewLayout(view));
         }
       });
       observer.observe(view.scrollDOM);
+    } else {
+      onLayoutMetricsChangeRef.current?.(measureViewLayout(view));
     }
 
     return () => {
@@ -324,9 +365,11 @@ export function ComposerMarkdownEditor({
     };
     // Single long-lived EditorView preserves caret and live-preview state; dynamic props sync via Compartments.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [ready]);
 
   useLayoutEffect(() => {
+    if (appliedTheme.current === isDark) return;
+    appliedTheme.current = isDark;
     viewRef.current?.dispatch({
       effects: [
         compartments.theme.reconfigure(markdownEditorTheme(isDark)),
@@ -336,6 +379,10 @@ export function ComposerMarkdownEditor({
   }, [compartments, isDark]);
 
   useLayoutEffect(() => {
+    const current = appliedAttributes.current;
+    if (current.ariaLabel === ariaLabel && current.disabled === disabled
+      && current.readOnly === readOnly && current.placeholder === placeholder) return;
+    appliedAttributes.current = { ariaLabel, disabled, placeholder, readOnly };
     const nonEditable = disabled || readOnly;
     viewRef.current?.dispatch({
       effects: [
@@ -375,10 +422,38 @@ export function ComposerMarkdownEditor({
   }, [query, references, renderReferenceIcon]);
 
   useLayoutEffect(() => {
-    viewRef.current?.dispatch({
-      effects: setComposerReferencesEffect.of({ entries: referenceEntries, query }),
+    const view = viewRef.current;
+    if (view === null) return;
+    const previous = view.state.field(referenceExtension.field).payload;
+    if (query === null && referenceEntries.length === 0 && previous.query === null && previous.entries.length === 0) return;
+    view.dispatch({
+      effects: referenceExtension.update.of({ entries: referenceEntries, query }),
     });
-  }, [query, referenceEntries]);
+  }, [query, ready, referenceEntries, referenceExtension]);
 
-  return <div ref={hostRef} className="mk-cm-host composer-markdown-editor min-w-0 flex-1" style={{ minHeight }} />;
+  return (
+    <div ref={hostRef} className="mk-cm-host composer-markdown-editor min-w-0 flex-1" style={{ minHeight }}>
+      {ready ? null : (
+        <textarea
+          ref={emptyInput}
+          aria-label={ariaLabel}
+          aria-disabled={disabled || undefined}
+          className="w-full resize-none border-0 bg-transparent px-[6px] py-[11px] text-[length:var(--app-font-size-body)] leading-[22px] text-[var(--app-foreground)] outline-none placeholder:text-[var(--app-muted-foreground)] disabled:cursor-not-allowed"
+          disabled={disabled}
+          placeholder={placeholder}
+          readOnly={readOnly}
+          rows={1}
+          style={{ height: minHeight }}
+          onFocus={() => {
+            focusOnMount.current = true;
+            setInitialized(true);
+          }}
+          onChange={event => {
+            onValueChange?.(event.currentTarget.value, event.currentTarget.selectionStart);
+            setInitialized(true);
+          }}
+        />
+      )}
+    </div>
+  );
 }

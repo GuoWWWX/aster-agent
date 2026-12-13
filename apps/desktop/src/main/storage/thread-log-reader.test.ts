@@ -49,6 +49,38 @@ it("keeps the event loop responsive, deduplicates reads, and transfers indexes w
   } finally { clearInterval(heartbeat); await reader.dispose(); }
 }, 15_000);
 
+it("reads usage bodies in the worker without replaying provider data or accepting stale input", async () => {
+  const log = new ThreadLog(path.join(directory, "usage"));
+  const conversationId = randomUUID();
+  const reader = new ThreadLogReader(workerPath);
+  const runId = randomUUID();
+  const providerState = {
+    apiFormat: "openai-responses", baseUrl: "https://example.test/v1", modelId: "model",
+    payload: { opaque: "private-provider-body".repeat(12_000) },
+    usage: { inputTokens: 451, outputTokens: 55, totalTokens: 506 },
+  };
+  try {
+    log.append(conversationId, { type: "user_message", payload: { content: "covered", runId } });
+    log.append(conversationId, { type: "context_checkpoint",
+      payload: { summary: "summary", coveredThroughContextSequence: 1 } });
+    log.append(conversationId, { type: "user_message", payload: { content: "hello", runId } });
+    log.append(conversationId, { type: "assistant_message", payload: { content: "reply", runId, providerState } });
+    await log.warmContext(conversationId);
+    const preview = await reader.readUsageHistory(log, conversationId);
+    expect(preview?.context.messages.map(m => m.content)).toEqual(["hello", "reply"]);
+    expect(JSON.stringify(preview)).not.toContain("private-provider-body");
+    expect(preview?.context.totalMessageCount).toBe(3);
+    expect(log.readProviderUsageStates(conversationId)?.at(-1)?.usage?.inputTokens).toBe(451);
+    expect(log.readUncoveredContext(conversationId)?.messages.at(-1)?.providerState?.payload).toEqual(providerState.payload);
+
+    const pending = reader.readUsageHistory(log, conversationId);
+    log.append(conversationId, { type: "user_message", payload: { content: "newer input", runId: randomUUID() } });
+    expect(await pending).toBeUndefined();
+  } finally {
+    await reader.dispose();
+  }
+});
+
 it("settles active and queued reads on shutdown, rejects new reads and releases the worker", async () => {
   const log = new ThreadLog(path.join(directory, "shutdown"));
   const ids = [randomUUID(), randomUUID()];

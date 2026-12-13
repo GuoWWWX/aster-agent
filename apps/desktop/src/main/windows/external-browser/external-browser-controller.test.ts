@@ -265,16 +265,67 @@ describe("external-browser-controller", () => {
     controller.disconnect();
   });
 
+  it("attaches only to the selected running Chrome, retains its certificate policy and drops stale connections", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "aster-current-chrome-"));
+    tempDirs.push(home);
+    const profile = path.join(home, "Google", "Chrome", "User Data");
+    await mkdir(profile, { recursive: true });
+    await writeFile(path.join(profile, "DevToolsActivePort"), "9222\r\n/devtools/browser/live-session\r\n");
+    let config: LocalBrowserCdpPluginConfig = { ...DEFAULT_LOCAL_BROWSER_CDP_CONFIG, browserTarget: "chrome", connectionMode: "cdp_endpoint" };
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response("", { status: 404 })));
+    const spawnProcess = vi.fn<ExternalBrowserSpawnProcess>(() => { throw new Error("Unexpected browser launch"); });
+    const socket = new FakeCdpWebSocket((msg, emit) => {
+      if (msg.method === "Browser.getVersion") return { product: "Chrome/151.0" };
+      if (msg.method === "Target.createTarget") return { targetId: "QA-ONE" };
+      if (msg.method === "Target.attachToTarget") return { sessionId: "S-1" };
+      if (msg.method === "Page.navigate") queueMicrotask(() => emit({ method: "Page.loadEventFired", sessionId: "S-1" }));
+      if (msg.method === "Runtime.evaluate") return { result: { value: { title: "QA", url: "https://qa.test/" } } };
+      return {};
+    });
+    const createWebSocket = vi.fn<(url: string) => FakeCdpWebSocket>(() => socket);
+    const controller = new ExternalBrowserController({
+      cdpDeps: { createWebSocket, fetchImpl },
+      discoveryDeps: { env: { LOCALAPPDATA: home }, platform: "win32" },
+      profilesRootPath: home, getConfig: () => config, spawnProcess,
+    });
+    expect(controller.getStatus().connectionKind).toBeNull();
+    await expect(controller.open({ url: "https://qa.test/" })).resolves.toMatchObject({ browserId: "ext:QA-ONE", browserName: "Google Chrome" });
+    expect(createWebSocket).toHaveBeenCalledExactlyOnceWith("ws://127.0.0.1:9222/devtools/browser/live-session");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(controller.getStatus()).toMatchObject({ connectionKind: "current_chrome", connected: true, ignoreCertificateErrors: false });
+    expect(socket.sent.some(msg => msg.method === "Security.setIgnoreCertificateErrors" || msg.method === "Target.getTargets")).toBe(false);
+    config = { ...config, cdpEndpointUrl: "http://127.0.0.1:9321" };
+    expect(controller.getStatus().connected).toBe(false);
+    expect(socket.closed).toBe(true);
+    await expect(controller.open({ url: "https://qa.test/" })).rejects.toMatchObject({ code: "EXTERNAL_BROWSER_CDP_UNREACHABLE" });
+    expect(createWebSocket).toHaveBeenCalledTimes(1);
+    expect(spawnProcess).not.toHaveBeenCalled();
+    expect(socket.sent.some(msg => msg.method === "Browser.close")).toBe(false);
+  });
+
   it.runIf(process.platform === "win32" && discoverInstalledBrowsers().length > 0)(
     "controls an actual installed Chromium browser via CDP and bypasses untrusted self-signed HTTPS",
     async () => {
       const certs = createSelfSignedLocalhostCert();
       const server = https.createServer({ cert: certs.cert, key: certs.key }, (_req, res) => {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        res.end(`<!doctype html><html><head><title>SelfSigned CDP Demo</title></head><body>
+        res.end(`<!doctype html><html><head><title>SelfSigned CDP Demo</title>
+          <link rel="icon" href="/site.ico"></head><body>
           <input id="q" aria-label="输入名称" type="text" />
           <button id="go" type="button" onclick="document.getElementById('out').textContent='Submitted:' + document.getElementById('q').value">提交</button>
           <div id="out">Waiting</div>
+          <div id="icons"></div>
+          <script>
+            const siteIcon = document.querySelector('link[rel="icon"]');
+            const report = () => {
+              const icons = document.querySelectorAll('link[rel="icon"]');
+              const pointer = [...icons].some(icon => icon.href.startsWith('data:image/svg+xml,'));
+              document.querySelector('#icons').textContent = [icons.length, pointer, siteIcon.isConnected,
+                siteIcon.getAttribute('href')].join('|');
+            };
+            new MutationObserver(report).observe(document.head, { childList: true });
+            report();
+          </script>
         </body></html>`);
       });
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -302,6 +353,7 @@ describe("external-browser-controller", () => {
 
       const firstObs = await controller.observe(opened.browserId);
       expect(firstObs.observation.title).toBe("SelfSigned CDP Demo");
+      expect(firstObs.observation.text).toContain("1|false|true|/site.ico");
       expect(firstObs.snapshot.data.length).toBeGreaterThan(100);
       const inputEl = firstObs.observation.elements.find((el) => el.tagName === "input");
       const buttonEl = firstObs.observation.elements.find((el) => el.tagName === "button");
@@ -313,6 +365,15 @@ describe("external-browser-controller", () => {
 
       const afterObs = await controller.observe(opened.browserId);
       expect(afterObs.observation.text).toContain("Submitted:Aster CDP Works");
+      expect(afterObs.observation.text).toContain("2|true|true|/site.ico");
+
+      const next = await controller.open({ url: httpsUrl + "?second" });
+      await controller.pressKey(next.browserId, "Tab", []);
+      await expect.poll(async () => (await controller.observeDom(next.browserId)).text,
+        { timeout: 1500 }).toContain("2|true|true|/site.ico");
+      expect((await controller.observeDom(opened.browserId)).text).toContain("1|false|true|/site.ico");
+      await expect.poll(async () => (await controller.observeDom(next.browserId)).text,
+        { timeout: 6000, interval: 200 }).toContain("1|false|true|/site.ico");
     },
     35_000,
   );

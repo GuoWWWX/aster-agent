@@ -5,6 +5,7 @@ export type ComposerReferenceRange = {
   end: number;
   kind?: "mention" | "quote";
   sourceKind?: ComposerQuoteSourceKind;
+  quotePreview?: string;
 };
 
 /** Returns the atomic inline quote range strictly containing a caret offset, if any. */

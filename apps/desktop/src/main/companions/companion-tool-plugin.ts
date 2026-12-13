@@ -83,7 +83,7 @@ export function createCompanionToolPlugin(deps: {
       switch (args.action) {
         case "list": {
           const watchers = controller.getState().watchers.filter((w) => w.companionId === companion.id);
-          const schedules = deps.getScheduledTasks()?.list() ?? [];
+          const schedules = deps.getScheduledTasks()?.list().filter(task => task.ownerCompanionId === companion.id) ?? [];
           return { watchers, schedules };
         }
         case "create_watcher": {
@@ -153,12 +153,15 @@ export function createCompanionToolPlugin(deps: {
             projectId: args.projectId ?? null,
             prompt: args.prompt,
             recurrence: args.recurrence,
-          });
+          }, companion.id);
         }
         case "delete_schedule": {
           const schedules = deps.getScheduledTasks();
           if (schedules === null) throw new Error("定时任务控制器尚未就绪。");
           if (args.scheduleId === undefined) throw new Error("delete_schedule 需要提供 scheduleId。");
+          if (!schedules.list().some(task => task.id === args.scheduleId && task.ownerCompanionId === companion.id)) {
+            throw new Error("未找到当前助手创建的定时任务。");
+          }
           schedules.delete(args.scheduleId);
           return { deleted: true, scheduleId: args.scheduleId };
         }

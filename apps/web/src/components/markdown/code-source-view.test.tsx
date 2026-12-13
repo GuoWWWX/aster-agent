@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { PartialParse } from "@lezer/common";
+import { javascriptLanguage } from "@codemirror/lang-javascript";
 import { EditorView } from "@codemirror/view";
+import { documentCodeHighlightStyle } from "../editor/document-code-editor-theme.js";
+import { viewportCodeHighlighting } from "./viewport-code-highlighting.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { CodeSourceView } from "./code-source-view.js";
@@ -56,4 +60,31 @@ it("keeps unknown language source readable without executing markup", () => {
   act(() => root.render(<CodeSourceView source={source} language="unknown-language" />));
   expect(mount.querySelector(".cm-line")?.textContent).toContain('<script>alert("plain")</script>');
   expect(mount.querySelector("script")).toBeNull();
+});
+
+it("bounds the initial parse to the visible prefix and cancels queued work on destroy", () => {
+  vi.useFakeTimers();
+  const parser = javascriptLanguage.parser;
+  const start = vi.spyOn(parser, "startParse");
+  const doc = "const message = 'hello';\n".repeat(2500);
+  const create = () => new EditorView({
+    doc, parent: mount, extensions: [viewportCodeHighlighting(parser, documentCodeHighlightStyle(false))],
+  });
+  let editor = create();
+  try {
+    editor.destroy();
+    vi.advanceTimersToNextFrame();
+    expect(start).not.toHaveBeenCalled();
+    editor = create();
+    vi.advanceTimersToNextFrame();
+    expect(start).toHaveBeenCalled();
+    const limit = (start.mock.results[0]?.value as PartialParse).stoppedAt;
+    expect(limit).toBeGreaterThan(0);
+    expect(limit).toBeLessThan(doc.length);
+    expect(editor.state.doc.toString()).toBe(doc);
+    expect(mount.querySelector(".cm-line span[class]")).not.toBeNull();
+  } finally {
+    editor.destroy();
+    vi.useRealTimers();
+  }
 });

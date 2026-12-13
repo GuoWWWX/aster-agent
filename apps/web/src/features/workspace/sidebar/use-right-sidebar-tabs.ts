@@ -266,6 +266,7 @@ export function useRightSidebarTabs({
     const tab: ProjectFileTab = {
       id: fileTabId(activeProject.id, entry.path),
       kind: "file",
+      isDirectory: entry.kind === "directory",
       javaDeclarationKind: entry.javaDeclarationKind,
       name: entry.name,
       path: entry.path,
@@ -277,8 +278,8 @@ export function useRightSidebarTabs({
     setFilePanelOpen(true);
     setIsFileBrowserOpen(false);
     // Re-clicking an already-open tab must not reload and discard its unsaved draft.
-    if (!alreadyOpen || !hasFilePreview(tab.id)) void loadFile(tab);
-  }, [activeProject, fileTabs, hasFilePreview, loadFile, setActiveTabForCurrentSession, setFilePanelOpen]);
+    if (!alreadyOpen || !hasFilePreview(tab.id) || filePreviews[tab.id]?.directory) void loadFile(tab);
+  }, [activeProject, filePreviews, fileTabs, hasFilePreview, loadFile, setActiveTabForCurrentSession, setFilePanelOpen]);
 
   const openAgentPromptTab = useCallback((target: AgentPromptWorkspaceTarget): void => {
     const tab: AgentPromptTab = { agentId: target.agentId, id: agentPromptTabId(target.agentId), kind: "agent-prompt", name: target.title, title: target.title };
@@ -329,8 +330,14 @@ export function useRightSidebarTabs({
 
   const openSideSessions = useMemo(() => sideSessions.filter((session) => openChatIds.has(session.id)), [openChatIds, sideSessions]);
   const visibleFileTabs = useMemo(
-    () => resolveVisibleFileTabs(fileTabs, activeActivity, activeSettingsWorkspaceTarget),
-    [activeActivity, activeSettingsWorkspaceTarget, fileTabs],
+    () => resolveVisibleFileTabs(fileTabs, activeActivity, activeSettingsWorkspaceTarget).map((tab) => {
+      if (tab.kind !== "file") return tab;
+      const preview = filePreviews[tab.id];
+      if (!preview || preview.isLoading) return tab;
+      const isDirectory = preview.directory !== undefined;
+      return isDirectory === !!tab.isDirectory ? tab : { ...tab, isDirectory };
+    }),
+    [activeActivity, activeSettingsWorkspaceTarget, filePreviews, fileTabs],
   );
   const unorderedTabs = useMemo(
     () => buildUnorderedSidebarTabs({ activeActivity, openSideSessions, toolTabs, visibleFileTabs, workspaceId }),

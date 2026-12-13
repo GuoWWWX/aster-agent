@@ -115,6 +115,11 @@ export function ProjectNavigatorCompanionsSection({
                     >
                       <AgentAvatar avatar={companion.avatar} frameless size="toolbar" />
                       <span className="project-navigator__session-title">{companion.name}</span>
+                      {session && (session.activeSubagentCount ?? 0) > 0 && (
+                        <span className="shrink-0 text-[11px] tabular-nums text-[var(--app-accent)]" title="并行子任务">
+                          {session.activeSubagentCount} 执行中
+                        </span>
+                      )}
                       {companion.quotaCircuitOpen ? (
                         <span
                           aria-label="无额度已暂停"

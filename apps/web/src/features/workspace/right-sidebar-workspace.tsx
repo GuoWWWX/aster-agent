@@ -21,6 +21,7 @@ import { RightSidebarFileTreePane, RightSidebarTabContent } from "./sidebar/righ
 import { SidebarTabContextMenu } from "./sidebar/sidebar-tab-context-menu.js";
 import { SidebarWorkspaceAddMenu } from "./sidebar/sidebar-workspace-add-menu.js";
 import { SidebarWorkspaceTabs } from "./sidebar/sidebar-workspace-tabs.js";
+import { WorkspaceTabStrip } from "./sidebar/browser-tab-activity.js";
 import { SidebarWorkspaceTabsPopover } from "./sidebar/sidebar-workspace-tabs-popover.js";
 import type {
   GitReviewOpenRequest,
@@ -204,7 +205,7 @@ export function RightSidebarWorkspace({
     <TooltipSideContext.Provider value="bottom">
       <WorkbenchPanel className="right-sidebar-workspace" aria-label="右侧工作区">
         <div className="right-sidebar-workspace__main">
-          <div className="right-sidebar-workspace__tabs-row">
+          <WorkspaceTabStrip agentClient={agentClient}>
             <SidebarWorkspaceAddMenu
               hasActiveBrowser={activeManagedBrowserTab !== null}
               hasProject={activeProject !== null}
@@ -267,7 +268,7 @@ export function RightSidebarWorkspace({
                 )}
               </button>
             </TooltipAnchor>
-          </div>
+          </WorkspaceTabStrip>
 
           <RightSidebarTabContent
             activeActivity={tabState.activeActivity}

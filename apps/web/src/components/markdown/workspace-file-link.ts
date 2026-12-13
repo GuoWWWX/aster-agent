@@ -2,6 +2,7 @@ import { parseLineRangeFragment } from "@agent/markdown";
 import { relativeProjectPathSchema } from "@agent/protocol";
 
 export type WorkspaceFileRevealTarget = {
+  directoryHint?: boolean;
   fragment?: string;
   startLine?: number;
   endLine?: number;
@@ -196,4 +197,20 @@ export function resolveWorkspaceFileLink(href: string): string | null {
   if (normalized === null || /^[a-z][a-z\d+.-]*:/iu.test(normalized)) return null;
   const parsed = relativeProjectPathSchema.safeParse(normalized);
   return parsed.success && parsed.data.length > 0 ? parsed.data : null;
+}
+
+/** Joins a project-relative path onto a project root using the root's path separator convention. */
+export function joinProjectAbsolutePath(
+  rootPath: string | null | undefined,
+  relativePath: string,
+): string | null {
+  if (rootPath === null || rootPath === undefined) return null;
+  const trimmedRoot = rootPath.trim();
+  if (trimmedRoot.length === 0) return null;
+  const cleanedRelative = relativePath.trim().replace(/^[\\/]+|[\\/]+$/gu, "");
+  if (cleanedRelative.length === 0) return trimmedRoot;
+  const separator = trimmedRoot.includes("\\") ? "\\" : "/";
+  const base = trimmedRoot === "/" ? "" : trimmedRoot.replace(/[\\/]+$/u, "");
+  const normalizedRelative = cleanedRelative.replace(/[\\/]+/gu, separator);
+  return `${base}${separator}${normalizedRelative}`;
 }

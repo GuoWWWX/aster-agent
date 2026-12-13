@@ -139,13 +139,14 @@ describe("ConversationHeaderControls", () => {
   it("shows branch and change totals and opens the Git workspace", async () => {
     const client = new MockAgentClient();
     enableGit(client);
+    const readStatus = vi.fn(() => " M");
     vi.spyOn(client, "getGitReviewSnapshot").mockResolvedValue({
       ahead: 2,
       behind: 1,
       branch: "feature/header-controls",
       branches: [],
       changes: [
-        { additions: 12, deletions: 3, isStaged: false, originalPath: null, path: "apps/web/src/app.tsx", status: " M" },
+        { additions: 12, deletions: 3, isStaged: false, originalPath: null, path: "apps/web/src/app.tsx", get status() { return readStatus(); } },
         { additions: 5, deletions: 1, isStaged: true, originalPath: null, path: "doc/14-业务上下文.md", status: "M " },
         { additions: null, deletions: null, isStaged: false, originalPath: null, path: "build/BubbleSort.class", status: "??" },
       ],
@@ -173,12 +174,14 @@ describe("ConversationHeaderControls", () => {
     expect(trigger?.textContent).toContain("+17");
     expect(trigger?.textContent).toContain("−4");
     expect(trigger?.textContent).not.toContain("· 3");
+    expect(readStatus).not.toHaveBeenCalled();
 
     await act(async () => {
       trigger?.click();
       await Promise.resolve();
     });
     expect(trigger?.dataset.open).toBe("true");
+    expect(readStatus).toHaveBeenCalled();
     expect(document.body.textContent).toContain("app.tsx");
     expect(document.body.textContent).toContain("+17");
     expect(document.body.textContent).toContain("−4");

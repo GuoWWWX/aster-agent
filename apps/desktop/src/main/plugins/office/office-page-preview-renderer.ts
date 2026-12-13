@@ -12,8 +12,8 @@ import {
 } from "@agent/protocol";
 import type { OffscreenHtmlPageInput, OffscreenRenderPort } from "../../rendering/offscreen-html-renderer.js";
 
-const MAX_PAGES_PER_CALL = 6;
-const DEFAULT_PAGE_LIMIT = 4;
+// Each page is a model image. A single tool result accepts four attachments.
+const MAX_PAGES_PER_CALL = 4;
 const XLSX_ROWS_PER_PAGE = 35;
 
 export type OfficePageHtmlSlice = OffscreenHtmlPageInput & {
@@ -352,7 +352,7 @@ export function selectPreviewPages(
   if (start > allPages.length) {
     throw new Error(`起始页码 ${start} 超出文档总页数（共 ${allPages.length} 页）。`);
   }
-  const maxEnd = Math.min(allPages.length, start + (options.endPage === undefined ? DEFAULT_PAGE_LIMIT : MAX_PAGES_PER_CALL) - 1);
+  const maxEnd = Math.min(allPages.length, start + MAX_PAGES_PER_CALL - 1);
   const end = options.endPage === undefined ? maxEnd : Math.min(maxEnd, options.endPage);
   if (end < start) {
     throw new Error(`结束页码（${end}）不能小于起始页码（${start}）。`);

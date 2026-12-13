@@ -131,9 +131,17 @@ describe("OfficeFileViewer", () => {
     expect(container.textContent).toContain("销售");
     const sheet2Tab = [...container.querySelectorAll('[role="tab"]')].find((el) => el.textContent === "支出") as HTMLButtonElement | undefined;
     expect(sheet2Tab).toBeDefined();
+    const filter = container.querySelector<HTMLInputElement>('input[aria-label="筛选表格行"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set?.call(filter, "no-match");
+      filter.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("匹配 0 行");
     act(() => {
       sheet2Tab?.click();
     });
+    expect(filter.value).toBe("");
+    expect(container.querySelector('td[data-quote-location="支出!A1"]')).not.toBeNull();
     expect(container.textContent).toContain("云主机");
   });
 
@@ -501,6 +509,8 @@ describe("OfficeFileViewer", () => {
     expect(navCard.querySelector('[aria-label="放大页面"]')).toBeNull();
     expect(navCard.textContent).toContain("H1");
     expect(navCard.textContent).toContain("H2");
+    const currentHeading = '.office-nav-card__outline-item[aria-current="location"]';
+    expect(navCard.querySelectorAll(currentHeading)).toHaveLength(1);
     expect(navCard.textContent).toContain("第1页");
 
     // Keyboard & pointer-resize support on left sidebar separator.
@@ -522,12 +532,14 @@ describe("OfficeFileViewer", () => {
     expect(outlineButtons).toHaveLength(1);
     expect(outlineButtons[0]?.textContent).toContain("H2");
     expect(outlineButtons[0]?.textContent).toContain("核心指标分析");
+    expect(navCard.querySelector(currentHeading)).toBeNull();
     expect(outlineButtons[0]?.textContent).toContain("第1页");
 
     act(() => {
       outlineButtons[0]?.click();
     });
     expect(scrollIntoViewMock).toHaveBeenCalled();
+    expect(navCard.querySelector(currentHeading)).toBe(outlineButtons[0]);
 
     // Switch left panel to Page Preview mode and click thumbnail.
     const previewTab = Array.from(navCard.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
@@ -629,6 +641,15 @@ describe("OfficeFileViewer", () => {
     expect(container.querySelector(".office-pptx-filmstrip")).toBeNull();
     const slideThumbs = container.querySelectorAll<HTMLButtonElement>(".office-pptx-thumb");
     expect(slideThumbs).toHaveLength(2);
+    expect(slideThumbs[0]?.getAttribute("aria-current")).toBe("page");
+    const searchSlides = pptNav.querySelector<HTMLInputElement>('input[aria-label="搜索幻灯片"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set?.call(searchSlides, "要点 2");
+      searchSlides.dispatchEvent(new Event("input", { bubbles: true }));
+      searchSlides.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+    });
+    expect(pptNav.querySelectorAll(".office-pptx-thumb")).toHaveLength(1);
+    expect(header.textContent).toContain("第 1 / 2 页");
     expect(Array.from(slideThumbs, (thumb) => thumb.querySelector(".office-nav-card__thumb-caption")?.textContent)).toEqual(["1", "2"]);
     act(() => {
       slideThumbs[1]?.click();

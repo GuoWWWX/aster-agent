@@ -1,4 +1,4 @@
-import { IPC_CHANNELS, type ConversationRunEvent } from "@agent/protocol";
+import { IPC_CHANNELS, type ConversationRunEvent, type ConversationTimelinePage } from "@agent/protocol";
 
 type StreamEvent = Extract<ConversationRunEvent, { type: "assistant.delta" | "assistant.reasoning_delta" | "tool.output_delta" }>;
 type ToolDetailEvent = Extract<ConversationRunEvent, { type: "tool.started" | "tool.completed" | "tool.approval_requested" }>;
@@ -83,7 +83,8 @@ export class ConversationStreamSubscriptions {
   private revision = 0;
   private disposed = false;
 
-  public subscribe(target: StreamTarget, conversationIds: readonly string[]): void {
+  public subscribe(target: StreamTarget, conversationIds: readonly string[],
+    knownWatermark?: (id: string) => ConversationTimelinePage["sourceWatermark"]): void {
     // The new scope takes effect before replay or any pending sends. Retained
     // streams are covered by their reset snapshot, so do not flush old deltas.
     this.clearTarget(target);
@@ -93,7 +94,9 @@ export class ConversationStreamSubscriptions {
     this.subscriptions.set(target, ids);
     const revision = ++this.revision;
     for (const conversationId of ids) {
-      if (!this.send(target, { type: "conversation.details_ready", conversationId, revision })) return;
+      const sourceWatermark = knownWatermark?.(conversationId);
+      if (!this.send(target, { type: "conversation.details_ready", conversationId, revision,
+        ...(sourceWatermark ? { sourceWatermark } : {}) })) return;
       for (const event of this.snapshots.get(conversationId)?.values() ?? []) {
         if (!this.send(target, { ...event, reset: true })) return;
       }

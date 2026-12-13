@@ -168,6 +168,20 @@ describe("patterns", () => {
     expect(container?.getAttribute("data-sliding-indicator")).toBe("active");
 
     width.mockClear();
+    const triggerTransition = (propertyName: string) => {
+      const event = new Event("transitionend", { bubbles: true });
+      Object.defineProperty(event, "propertyName", { value: propertyName });
+      mount.querySelector('[data-nav-id="a"]')!.dispatchEvent(event);
+    };
+    act(() => {
+      triggerTransition("opacity");
+      triggerTransition("background-color");
+      triggerTransition("transform");
+    });
+    expect(width).not.toHaveBeenCalled();
+    act(() => triggerTransition("grid-template-rows"));
+    expect(width).toHaveBeenCalled();
+    width.mockClear();
     const previous = deliveries.at(-1)!;
     act(() => {
       mount.querySelector<HTMLButtonElement>('button[data-nav-id="b"]')?.click();

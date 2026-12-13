@@ -20,7 +20,15 @@ export type ThreadLogReadIndexes = {
 };
 export type ThreadLogReadPriority = "high" | "low";
 
+/** Only for a usage preview. Never reuse the reduced messages as provider input. */
+export type UsageHistory = {
+  conversationId: string;
+  source: ThreadLogSourceSignature;
+  context: NonNullable<ReturnType<ThreadLog["readUncoveredContext"]>>;
+};
+
 export interface ThreadLogReadIndexLoader {
+  readUsageHistory?(log: ThreadLog, conversationId: string): Promise<UsageHistory | undefined>;
   readPage?(log: ThreadLog, selection: ThreadLogTimelinePageSelection): Promise<ConversationTimelinePage>;
   readReplay?(log: ThreadLog, conversationId: string, projectLocalHistory?: boolean): Promise<ThreadLogReplaySnapshot | null>;
   withStagedReplay?(log: ThreadLog, conversationId: string,

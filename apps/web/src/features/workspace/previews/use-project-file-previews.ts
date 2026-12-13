@@ -69,6 +69,41 @@ export function useProjectFilePreviews({
           savedContent: current[tab.id]?.savedContent ?? "",
         },
       }));
+      const loadDirectory = async (): Promise<void> => {
+        const directory = await agentClient.listProjectEntries({
+          directoryPath: tab.path,
+          projectId: tab.projectId,
+        });
+        if (fileLoadRequestIdsRef.current.get(tab.id) !== requestId) return;
+        setFilePreviews((current) => ({
+          ...current,
+          [tab.id]: {
+            contentRevision: (current[tab.id]?.contentRevision ?? 0) + 1,
+            conflict: null,
+            directory,
+            draft: "",
+            error: null,
+            file: null,
+            imageDataUrl: null,
+            isDirty: false,
+            isLoading: false,
+            isSaving: false,
+            savedContent: "",
+          },
+        }));
+      };
+      // Markdown links do not carry a reliable entry kind. The project service
+      // verifies it on demand, including extensionless files and dotted folders.
+      let directoryError: unknown;
+      if (tab.isDirectory) {
+        try {
+          await loadDirectory();
+          return;
+        } catch (reason) {
+          if (fileLoadRequestIdsRef.current.get(tab.id) !== requestId) return;
+          directoryError = reason;
+        }
+      }
       try {
         if (isProjectPreviewImagePath(tab.path)) {
           const image = await agentClient.readProjectPreviewImage({
@@ -116,6 +151,14 @@ export function useProjectFilePreviews({
         }));
       } catch (reason) {
         if (fileLoadRequestIdsRef.current.get(tab.id) !== requestId) return;
+        if (!tab.isDirectory) {
+          try {
+            await loadDirectory();
+            return;
+          } catch {
+            if (fileLoadRequestIdsRef.current.get(tab.id) !== requestId) return;
+          }
+        }
         setFilePreviews((current) => ({
           ...current,
           [tab.id]: {
@@ -123,8 +166,8 @@ export function useProjectFilePreviews({
             conflict: null,
             draft: "",
             error: getUserErrorMessage(
-              reason,
-              isProjectPreviewImagePath(tab.path) ? "无法预览图片" : "无法读取文件",
+              directoryError ?? reason,
+              tab.isDirectory ? "无法读取文件夹" : isProjectPreviewImagePath(tab.path) ? "无法预览图片" : "无法读取文件",
             ),
             file: null,
             imageDataUrl: null,

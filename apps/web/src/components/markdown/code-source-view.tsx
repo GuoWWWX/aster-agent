@@ -6,7 +6,8 @@ import { EditorState, StateEffect } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { memo, useEffect, useMemo, useRef, type ReactElement } from "react";
 import { highlightCode, isLargeCodeSource } from "./code-highlighter.js";
-import { documentCodeHighlighting } from "../editor/document-code-editor-theme.js";
+import { viewportCodeHighlighting } from "./viewport-code-highlighting.js";
+import { documentCodeHighlighting, documentCodeHighlightStyle } from "../editor/document-code-editor-theme.js";
 import { useResolvedThemeMode } from "../../shared/theme/use-resolved-theme.js";
 import { mermaidLanguageDescription } from "../editor/cm/mermaid-language.js";
 
@@ -49,7 +50,9 @@ function VirtualCodeSource({ source, language }: { source: string; language: str
       ?? LanguageDescription.matchFilename(languages, `source.${languageName}`);
     if (description !== null) {
       void description.load().then(support => {
-        if (!disposed) view.dispatch({ effects: StateEffect.appendConfig.of(support) });
+        if (disposed) return;
+        const highlighter = viewportCodeHighlighting(support.language.parser, documentCodeHighlightStyle(isDark));
+        view.dispatch({ effects: StateEffect.appendConfig.of(highlighter) });
       }).catch((error: unknown) => {
         // Keep the readable/copyable source if a language chunk cannot load.
         console.warn("Unable to load code source language", language, error);

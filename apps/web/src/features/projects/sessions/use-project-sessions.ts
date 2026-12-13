@@ -156,27 +156,35 @@ export function useProjectSessions(
     sessionsRef.current = sessions;
   }, [sessions]);
 
+  // Selection and the first visible frame can acknowledge the same result.
+  // Key by snapshot so a newer unread run can still be acknowledged.
+  const acknowledgedResults = useRef(new WeakSet<ProjectSession>());
   const markSessionResultViewed = useCallback(
     async (sessionId: string, onlySelected = false): Promise<void> => {
       const familyIds = onlySelected ? [sessionId] : getSessionFamilyResultIds(sessionsRef.current, sessionId);
       const familyIdSet = new Set(familyIds);
-      if (!sessionsRef.current.some(
-        (session) => familyIdSet.has(session.id) && session.hasUnreadResult,
-      )) return;
-      const viewedSessions = (await Promise.all(familyIds.map(async (conversationId) => {
+      const targets = sessionsRef.current.filter((session) =>
+        familyIdSet.has(session.id) && session.hasUnreadResult && !acknowledgedResults.current.has(session));
+      if (targets.length === 0) return;
+      const viewed = new Set<ProjectSession>();
+      await Promise.all(targets.map(async (session) => {
+        acknowledgedResults.current.add(session);
         try {
-          return toProjectSession(await agentClient.markConversationResultViewed({
-            conversationId,
-          }));
+          const result = await agentClient.markConversationResultViewed({ conversationId: session.id });
+          if (!result.hasUnreadResult) viewed.add(session);
+          else acknowledgedResults.current.delete(session);
         } catch {
-          return null;
+          // A later visibility change can retry the acknowledgement.
+          acknowledgedResults.current.delete(session);
         }
-      }))).filter((session): session is ProjectSession => session !== null);
-      if (viewedSessions.length === 0) return;
-      const viewedById = new Map(viewedSessions.map((session) => [session.id, session]));
-      setSessions((current) => current.map(
-        (candidate) => viewedById.get(candidate.id) ?? candidate,
-      ));
+      }));
+      if (viewed.size === 0) return;
+      startTransition(() => {
+        setSessions((current) => {
+          if (!current.some((session) => viewed.has(session))) return current;
+          return current.map((session) => viewed.has(session) ? { ...session, hasUnreadResult: false } : session);
+        });
+      });
     },
     [agentClient],
   );

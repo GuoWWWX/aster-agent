@@ -44,6 +44,7 @@ import { EMPTY_PROJECT_SESSIONS } from "./composer/conversation-mentions.js";
 import { ConversationPath } from "./session/conversation-path.js";
 import { ConversationTopCompanion } from "./session/conversation-top-companion.js";
 import { ConversationTimelineViewport } from "./timeline/conversation-timeline-viewport.js";
+import { useConversationFileRoot } from "./session/conversation-file-root.js";
 import { useConversationWorkspaceCache } from "./session/conversation-workspace-cache.js";
 import { ProjectConversationEmpty } from "./session/project-conversation-empty.js";
 import { ToolConversationContext } from "./tools/tool-conversation-identity.js";
@@ -353,7 +354,7 @@ export function WorkspaceContent({
             ? null
             : projects.find((project) => project.id === session.projectId) ?? null;
           const projectId = session.projectId;
-          const fileProjectId = session.projectId ?? (session.workspaceRootPath ? session.id : null);
+          const fileProjectId = session.projectId ?? session.id;
           return (
             <div
               aria-hidden={!isActive}
@@ -371,7 +372,7 @@ export function WorkspaceContent({
                 onLocateProject={onLocateProject}
                 onLocateSession={onLocateSession}
                 {...(onLocateConversationItem === undefined ? {} : { onLocateConversationItem })}
-                onOpenProjectFile={fileProjectId === null || onOpenProjectFile === undefined
+                onOpenProjectFile={onOpenProjectFile === undefined
                   ? undefined
                   : (path, reveal) => {
                       if (reveal === undefined) onOpenProjectFile(fileProjectId, path);
@@ -551,7 +552,11 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
   );
   const isCompanionChat = useCompanionsStore((store) => isCompanionSession(store.companions, session));
   const hasFloatingTopCompanion = !compact && (groupChat !== null || isCompanionChat);
-  const resolvedWorkspaceProjectId = project?.id ?? session.projectId ?? (session.workspaceRootPath ? session.id : null);
+  const temporaryId = groupChat === null && !project && !session.projectId && !session.workspaceRootPath
+    ? session.id : null;
+  const defaultFileRoot = useConversationFileRoot(agentClient, temporaryId);
+  const fileRoot = project?.rootPath ?? session.workspaceRootPath ?? defaultFileRoot;
+  const resolvedWorkspaceProjectId = project?.id ?? session.projectId ?? (session.workspaceRootPath ? session.id : temporaryId);
 
   const header = useMemo(() => groupChat !== null ? null : (
     <header className="conversation-workspace__header">
@@ -649,12 +654,13 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
       onOpen={state.openReference}
       renderMessageAvatar={renderReferenceAvatar}
     >
-      <ConversationImagePreviewScope client={agentClient} conversationId={session.id} timeline={state.paging.timeline} rootPath={project?.rootPath ?? session.workspaceRootPath}>
+      <ConversationImagePreviewScope client={agentClient} conversationId={session.id} timeline={state.paging.timeline} rootPath={fileRoot} projectId={resolvedWorkspaceProjectId}>
         <AgentMarkdownWorkspaceScope
+          conversationId={session.id}
           agentClient={agentClient}
           onOpenFile={onOpenProjectFile}
           projectId={resolvedWorkspaceProjectId}
-          projectRootPath={project?.rootPath ?? session.workspaceRootPath ?? null}
+          projectRootPath={fileRoot}
         >
           <HtmlPreviewScope client={agentClient} conversationId={session.id}>
             <ToolConversationContext.Provider value={state.toolConversations}>
@@ -682,7 +688,7 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
                       else groupChat.onOpenFile?.(targetConversationId, path, reveal);
                     })}
                     projectId={resolvedWorkspaceProjectId}
-                    projectRootPath={project?.rootPath ?? session.workspaceRootPath ?? null}
+                    projectRootPath={fileRoot}
                     sessionId={session.id}
                   />
                   <TextSelectionOverlay
@@ -756,7 +762,7 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
                         editingMessageId={state.editingMessageId}
                         {...(groupChat.onOpenFile === undefined ? {} : { onOpenFile: groupChat.onOpenFile })}
                         projectId={resolvedWorkspaceProjectId}
-                        projectRootPath={project?.rootPath ?? session.workspaceRootPath ?? null}
+                        projectRootPath={fileRoot}
                         onReplyMessage={state.composer.handleReplyGroupMessage}
                         onEditMessage={state.composer.handleEditGroupMessage}
                         {...(groupChat.focusMessageId === undefined ? {} : { focusMessageId: groupChat.focusMessageId })}
@@ -775,6 +781,10 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
                           agentClient={agentClient}
                           modelActivity={state.timelineSession.modelActivity}
                           runProgressCount={state.timelineSession.runProgresses.length}
+                          checklist={state.timelineSession.taskList}
+                          pending={state.timelineSession.pendingMessages}
+                          paused={state.timelineSession.pendingQueuePaused}
+                          onOpenChild={onOpenTeamConversation && (child => onOpenTeamConversation({ ...child, pinOrder: child.pinOrder ?? null }, session.id))}
                           session={session}
                         />
                       ) : null}

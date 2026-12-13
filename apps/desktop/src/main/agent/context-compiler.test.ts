@@ -7,9 +7,42 @@ import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
 import { ProjectRegistry } from "@agent/core";
 import { ThreadLog } from "../storage/thread-log.js";
-import { ContextCompiler } from "./context-compiler.js";
+import { ContextCompiler, type ContextCompilerInput } from "./context-compiler.js";
 
 describe("ContextCompiler", () => {
+  it("uses a background usage snapshot only for the matching conversation and journal revision", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "context-usage-"));
+    const database = new AgentDatabase(":memory:");
+    try {
+      const log = new ThreadLog(root);
+      const conversationId = crypto.randomUUID();
+      const append = (content: string) => log.append(conversationId, {
+        type: "user_message", payload: { content, runId: crypto.randomUUID() },
+      });
+      append("initial input");
+      const compiler = new ContextCompiler(database, null, log);
+      const input: ContextCompilerInput = {
+        conversationId, contextWindowTokens: 32_000, outputReserveTokens: 500,
+        estimatedSkillCatalogTokens: 0, reservedSkillTokens: 0, includeImageData: false, toolDefinitions: [],
+        contextCompressionConfiguration: { mode: "tokens", percentageThreshold: 80, tokenThreshold: 24_000 },
+        systemMessage: { role: "system", attachments: [], content: "system", toolCallId: null, toolCalls: [] },
+      };
+      const expected = compiler.compile(input);
+      const syncRead = vi.spyOn(log, "readUncoveredContext");
+      const preview = { conversationId, source: log.getSourceSignature(conversationId)!, context: log.readUncoveredContext(conversationId)! };
+      syncRead.mockClear();
+      expect(compiler.compile(input, preview).usage).toEqual(expected.usage);
+      expect(syncRead).not.toHaveBeenCalled();
+      compiler.compile(input, { ...preview, conversationId: crypto.randomUUID() });
+      expect(syncRead).toHaveBeenCalledOnce();
+      append("newer input");
+      expect(compiler.compile(input, preview).messages.at(-1)?.content).toBe("newer input");
+    } finally {
+      database.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps only the latest user images inline and turns historical images into references", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-context-images-"));
     const database = new AgentDatabase(":memory:");

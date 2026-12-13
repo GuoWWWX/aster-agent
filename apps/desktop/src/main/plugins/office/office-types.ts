@@ -507,7 +507,7 @@ export const officePreviewPagesArgumentsSchema = z.object({
   endPage: z.number().int().positive().optional()
     .describe("可选：结束页码/幻灯片页码（含，1-based），默认从第 1 页起最多返回 4 页。"),
   pages: z.array(z.number().int().positive()).min(1).max(6).optional()
-    .describe("可选：指定要渲染检查的 1-based 页码列表（例如 [1, 3, 5]），单次最多 6 页。"),
+    .describe("可选：指定要渲染检查的 1-based 页码列表（例如 [1, 3, 5]），每次最多渲染 4 页，更多页请按 remainingPages 分批请求。"),
   path: officePathSchema.describe("Workspace-relative path to a .docx, .xlsx, or .pptx file."),
   sheetName: z.string().trim().min(1).max(120).optional()
     .describe("可选：仅针对 .xlsx，指定要渲染预览的工作表名称。"),

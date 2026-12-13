@@ -2,6 +2,8 @@ import { memo, useState, type ReactElement } from "react";
 import { AgentPresenceCompanion } from "@/components/agent-presence/agent-presence-companion.js";
 import type { AgentPresenceState } from "@/components/agent-presence/agent-presence-model.js";
 import type { AgentClient } from "@agent/client";
+import type { ConversationSummary, ConversationTaskList, ConversationPendingMessage } from "@agent/protocol";
+import { CompanionTaskProgress } from "../../companions/companion-task-progress.js";
 import { CompanionDialog } from "../../companions/companion-dialog.js";
 import {
   deriveCompanionPresence,
@@ -19,6 +21,7 @@ export const ConversationTopCompanion = memo(function ConversationTopCompanion({
   agentClient,
   modelActivity,
   runProgressCount,
+  checklist, pending, paused, onOpenChild,
   session,
 }: {
   active: boolean;
@@ -27,6 +30,10 @@ export const ConversationTopCompanion = memo(function ConversationTopCompanion({
   agentClient: AgentClient;
   modelActivity: ModelActivity | null;
   runProgressCount: number;
+  checklist?: ConversationTaskList | null;
+  pending?: readonly ConversationPendingMessage[];
+  paused?: boolean;
+  onOpenChild?: ((child: ConversationSummary) => void) | undefined;
   session: ProjectSession;
 }): ReactElement | null {
   const companions = useCompanionsStore((state) => state.companions);
@@ -76,12 +83,13 @@ export const ConversationTopCompanion = memo(function ConversationTopCompanion({
         />
       </button>
 
-      <span
-        className="pointer-events-auto -mt-1 inline-flex h-[19px] max-w-[240px] items-center justify-center rounded-full border border-[var(--app-border)]/60 bg-[var(--app-panel-subtle)]/88 px-2.5 text-[11px] font-medium text-[var(--app-muted-foreground)] shadow-2xs backdrop-blur-md"
-        title={labelText}
-      >
-        <span className="truncate">{labelText}</span>
-      </span>
+      <CompanionTaskProgress
+        active={active} client={agentClient} parentId={session.id} companionId={companion.id}
+        activeChildren={effectiveSession.activeSubagentCount ?? 0}
+        running={effectiveSession.activeRunId !== null}
+        label={effectiveSession.activeSubagentCount ? companion.name : labelText}
+        checklist={checklist} pending={pending} paused={paused} onOpenChild={onOpenChild}
+      />
 
       {configOpen ? (
         <CompanionDialog

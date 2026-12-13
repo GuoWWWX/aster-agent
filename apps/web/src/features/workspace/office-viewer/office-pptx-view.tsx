@@ -3,6 +3,7 @@ import { useRef, useState, type ReactElement } from "react";
 import type { OfficePptxPreview } from "@agent/protocol";
 import { ChevronLeft, ChevronRight, LayoutGrid, PanelLeftClose } from "lucide-react";
 import { OfficeHeaderToolbar, type OfficeHeaderToolbarProps } from "./office-header-toolbar.js";
+import { OfficeThumbnail, useOfficeNavigation } from "./office-navigation.js";
 import { OfficePptxStage } from "./office-pptx-stage.js";
 import { OfficeZoomControls } from "./office-zoom-controls.js";
 import { useOfficeSidebarResize } from "./use-office-sidebar-resize.js";
@@ -31,6 +32,9 @@ export function OfficePptxView({
   const total = preview.slides.length;
   const safeIndex = Math.min(slideIndex, Math.max(0, total - 1));
   const slide = preview.slides[safeIndex] ?? null;
+  const [query, setQuery] = useState("");
+  const search = query.trim().toLowerCase();
+  const navigator = useOfficeNavigation(`${showFilmstrip}-${safeIndex}-${search}`);
 
   if (slide === null) {
     return (
@@ -48,8 +52,15 @@ export function OfficePptxView({
       className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
       tabIndex={0}
       onKeyDown={(event) => {
-        if (event.key === "ArrowLeft") setSlideIndex((i) => Math.max(0, i - 1));
-        if (event.key === "ArrowRight") setSlideIndex((i) => Math.min(total - 1, i + 1));
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey
+          || (event.target instanceof Element && event.target.closest('input, textarea, [role="separator"], [contenteditable="true"]'))) return;
+        const next = event.key === "ArrowLeft" || event.key === "PageUp" ? safeIndex - 1
+          : event.key === "ArrowRight" || event.key === "PageDown" ? safeIndex + 1
+            : event.key === "Home" ? 0 : event.key === "End" ? total - 1 : null;
+        if (next !== null) {
+          event.preventDefault();
+          setSlideIndex(Math.max(0, Math.min(total - 1, next)));
+        }
       }}
     >
       <OfficeHeaderToolbar
@@ -126,23 +137,36 @@ export function OfficePptxView({
                 <PanelLeftClose aria-hidden="true" size={14} />
               </button>
             </div>
-            <div className="office-nav-card__body office-nav-card__slides">
-              {preview.slides.map((candidate, index) => (
+            <div className="office-nav-card__search-wrap">
+              <input aria-label="搜索幻灯片" className="office-nav-card__search w-full" type="search"
+                placeholder="搜索标题或正文…" value={query} onChange={event => setQuery(event.target.value)} />
+            </div>
+            <div ref={navigator} data-selection-ignore="true" className="office-nav-card__body office-nav-card__slides">
+              {preview.slides.map((candidate, index) => !search || candidate.title.toLowerCase().includes(search)
+                || candidate.texts.some(text => text.toLowerCase().includes(search)) ? (
                 <button
                   key={candidate.index}
+                  aria-current={index === safeIndex ? "page" : undefined}
+                  aria-label={`第 ${index + 1} 页 · ${candidate.title}`}
                   className={index === safeIndex ? "office-pptx-thumb is-active" : "office-pptx-thumb"}
                   title={candidate.title}
                   type="button"
                   onClick={() => setSlideIndex(index)}
                 >
                   <div className="office-pptx-thumb__preview">
-                    <OfficePptxStage deckName={preview.name} mini slide={candidate} totalSlides={total} />
+                    <OfficeThumbnail active={index === safeIndex}>
+                      <OfficePptxStage deckName={preview.name} mini slide={candidate} totalSlides={total} />
+                    </OfficeThumbnail>
                   </div>
                   <div className="office-nav-card__thumb-caption">
                     <span className="office-nav-card__thumb-page">{index + 1}</span>
+                    {candidate.title && !/^第\s*\d+\s*页$/u.test(candidate.title) && (
+                      <span className="min-w-0 truncate text-[11px]">{candidate.title}</span>
+                    )}
                   </div>
                 </button>
-              ))}
+              ) : null)}
+              <div className="office-nav-card__empty only:block hidden">未找到匹配的幻灯片</div>
             </div>
             <div
               aria-label="调整幻灯片导航宽度"
@@ -169,7 +193,7 @@ export function OfficePptxView({
           </button>
         )}
 
-        <div ref={viewportRef} className="office-pptx-viewport">
+        <div ref={viewportRef} className="office-pptx-viewport" data-quote-location={`幻灯片 ${safeIndex + 1}`}>
           <div className="office-pptx-stage-wrap">
             <div
               className="office-pptx-zoom-box"

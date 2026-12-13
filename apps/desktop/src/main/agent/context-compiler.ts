@@ -14,6 +14,7 @@ import type {
 import { AgentDatabase, type StoredContextMessage } from "../storage/agent-database.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
 import { ThreadLog } from "../storage/thread-log.js";
+import { sameThreadLogSource, type UsageHistory } from "../storage/thread-log-read-index.js";
 import type { ToolOutputStore } from "../storage/tool-output-store.js";
 import { buildManagedContext, type ManagedContextSourceMessage } from "./context-manager.js";
 
@@ -65,9 +66,11 @@ export class ContextCompiler {
     private readonly toolOutputStore: ToolOutputStore | null = null,
   ) {}
 
-  public compile(input: ContextCompilerInput): CompiledContext {
+  public compile(input: ContextCompilerInput, preview?: UsageHistory): CompiledContext {
     // A corrupt canonical log must fail visibly, never silently use a stale SQL history.
-    const threadContext = this.threadLog?.readUncoveredContext(input.conversationId) ?? null;
+    const currentPreview = preview !== undefined && preview.conversationId === input.conversationId
+      && this.threadLog !== null && sameThreadLogSource(preview.source, this.threadLog.getSourceSignature(input.conversationId));
+    const threadContext = currentPreview ? preview.context : this.threadLog?.readUncoveredContext(input.conversationId) ?? null;
     const databaseMessages = threadContext === null
       ? this.database.listContextMessages(input.conversationId)
       : [];

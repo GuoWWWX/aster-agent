@@ -188,6 +188,15 @@ describe("BrowserToolPlugin", () => {
     ]);
     expect(browser.capture).toHaveBeenCalledTimes(2);
 
+    const lightweight = await plugin.execute({
+      conversationId: CONVERSATION_ID, projectId, signal: new AbortController().signal,
+      toolName: BROWSER_TOOL_NAMES.control,
+      rawArguments: JSON.stringify({ action: "observe", browserId: BROWSER_ID, includeScreenshot: false }),
+    });
+    expect(JSON.parse(lightweight.content)).toMatchObject({ ok: true, value: { browserId: BROWSER_ID, elements: [{ id: "agent-1-0" }] } });
+    expect(lightweight).not.toHaveProperty("modelAttachments");
+    expect(browser.capture).toHaveBeenCalledTimes(2);
+
     const screenshot = await plugin.execute({
       conversationId: CONVERSATION_ID,
       projectId,
@@ -256,6 +265,15 @@ describe("BrowserToolPlugin", () => {
 
     const closeRequested = vi.fn(() => true);
     tabs.onCloseRequested(closeRequested);
+    const aliasProposal = await plugin.execute({
+      conversationId: CONVERSATION_ID, projectId,
+      rawArguments: JSON.stringify({ action: "fill", browserId: BROWSER_ID, elementId: "agent-1-0", value: "湖滨书店" }),
+      signal: new AbortController().signal, toolName: BROWSER_TOOL_NAMES.control,
+    });
+    if (aliasProposal.kind !== "approved_action") throw new Error("Expected fill approval");
+    await aliasProposal.action.execute();
+    expect(browser.interact).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "fill", text: "湖滨书店" }));
+
     const closeProposal = await plugin.execute({
       conversationId: CONVERSATION_ID,
       projectId,

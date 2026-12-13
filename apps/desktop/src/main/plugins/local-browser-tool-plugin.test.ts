@@ -127,6 +127,47 @@ describe("local-browser-tool-plugin", () => {
     }
   });
 
+  it("skips pixels when observing forms and polling a wait condition", async () => {
+    const f = createPluginFixture({ available: true });
+    const ctx = { conversationId: "c1", projectId: "p1", runId: "r1", signal: new AbortController().signal };
+    const observation = { elements: [], text: "已保存", title: "设置", url: "https://example.test/", textTruncated: false,
+      viewport: { width: 800, height: 600 } };
+    const observeDom = vi.fn<ExternalBrowserController["observeDom"]>(() => Promise.resolve(observation));
+    f.controller.observeDom = observeDom;
+    const observeWithPixels = vi.spyOn(f.controller, "observe");
+    const screenshot = vi.spyOn(f.controller, "screenshot");
+    const run = (args: object) => f.plugin.execute({ context: ctx, toolName: "local_browser_control",
+      rawArguments: JSON.stringify({ ...args, browserId: "ext:TAB1" }) });
+    const result = await run({ action: "observe", includeScreenshot: false });
+    expect(JSON.parse(result.content)).toMatchObject({ ok: true, value: { text: "已保存", surface: "external_cdp" } });
+    expect(result).not.toHaveProperty("modelAttachments");
+    const wait = await run({ action: "wait", text: "已保存" });
+    expect(JSON.parse(wait.content)).toMatchObject({ ok: true, value: { matched: true } });
+    expect(observeDom).toHaveBeenCalledWith("ext:TAB1", ctx.signal, false);
+    expect(observeWithPixels).not.toHaveBeenCalled();
+    expect(screenshot).not.toHaveBeenCalled();
+  });
+
+  it("passes the model's fill value through and never silently erases a field", async () => {
+    const f = createPluginFixture({ available: true });
+    const fill = vi.spyOn(f.controller, "fill");
+    const ctx = { conversationId: "c1", projectId: "p1", runId: "r1", signal: new AbortController().signal };
+    const run = (input: object) => f.plugin.execute({
+      context: ctx, toolName: "local_browser_control",
+      rawArguments: JSON.stringify({ action: "fill", browserId: "ext:TAB1", elementId: "agent-1-6", ...input }),
+    });
+    for (const invalid of [{}, { text: "", value: "不要清空" }, { text: "A", value: "B" }]) {
+      expect(await run(invalid)).toMatchObject({ kind: "completed", isError: true });
+    }
+    expect(fill).not.toHaveBeenCalled();
+    for (const args of [{ value: "湖滨书店" }, { text: "HZ-072" }, { value: "85" }, { text: "  周予安 " }, { text: "" }]) {
+      const proposal = await run(args);
+      if (proposal.kind !== "approved_action") throw new Error("Expected fill approval before input");
+      expect((await proposal.action.execute()).isError).toBe(false);
+      expect(fill).toHaveBeenLastCalledWith("ext:TAB1", "agent-1-6", args.text ?? args.value, ctx.signal);
+    }
+  });
+
   it("separates direct read-only inspection from approved actions, attaches screenshots, and returns fallback guidance when missing", async () => {
     const f = createPluginFixture({ available: true });
     const ctx = { conversationId: "c1", projectId: "p1", runId: "r1", signal: new AbortController().signal };

@@ -85,6 +85,8 @@ export type CodePreviewSlice = {
 };
 
 function defaultResolveTarget(element: HTMLElement): ReferenceHoverPreviewTarget | null {
+  // Folder chips show the absolute path via their title. Read a directory only on click.
+  if (element.dataset.directoryRef === "true") return null;
   const href = element.dataset.fileRefHref ?? element.getAttribute("href") ?? "";
   if (!href) return null;
   const label = element.querySelector(".agent-markdown__file-label")?.textContent ?? element.textContent ?? undefined;

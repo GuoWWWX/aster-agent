@@ -340,6 +340,10 @@ export class SubagentTool {
       return { status: "ready", tasks: initial };
     }
     if (input.signal.aborted) throw this.abortError(input.signal);
+    if (this.database.getNextPendingMessageRecord(input.parentConversationId)?.message.deliveryMode === "steer") {
+      this.markResultsRead(initial, input.onResultMessagesRead);
+      return { status: "interrupted", reason: "new_input", tasks: initial };
+    }
 
     return new Promise((resolve, reject) => {
       let settled = false;

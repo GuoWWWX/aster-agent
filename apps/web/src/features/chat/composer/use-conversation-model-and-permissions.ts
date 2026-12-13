@@ -21,6 +21,8 @@ import {
   subscribeModelStatus,
 } from "@agent/client";
 import {
+  getCachedCapabilities,
+  getCachedContextCompressionConfiguration,
   loadCachedCapabilities,
   loadCachedContextCompressionConfiguration,
 } from "@agent/client";
@@ -32,6 +34,10 @@ import {
   resolveInitialConversationModelSelection,
 } from "./conversation-mentions.js";
 import { readConversationAgentSelection } from "../session/conversation-team-summary.js";
+
+// Settings writes publish immediately. Rapid tab switches can reuse a recent
+// snapshot instead of repeatedly reading the same provider configuration.
+const MODEL_STATUS_MAX_AGE_MS = 15_000;
 
 export function useConversationModelAndPermissions({
   agentClient,
@@ -100,10 +106,11 @@ export function useConversationModelAndPermissions({
   const messageDeliveryMode: ConversationMessageDeliveryMode = coordinationMode === "parallel_queue"
     ? "queue" : defaultMessageDeliveryMode;
 
-  const [isMockRuntime, setIsMockRuntime] = useState(false);
+  const [isMockRuntime, setIsMockRuntime] = useState(() => getCachedCapabilities(agentClient)?.mode === "mock");
   const [isSavingTeamPermission, setIsSavingTeamPermission] = useState(false);
   const [contextCompressionConfiguration, setContextCompressionConfiguration] =
-    useState<ContextCompressionConfiguration>(DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION);
+    useState<ContextCompressionConfiguration>(() =>
+      getCachedContextCompressionConfiguration(agentClient) ?? DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION);
 
   const initialModelStatus = getCachedModelStatus(agentClient);
   const initialModelSelection = resolveInitialConversationModelSelection(
@@ -244,7 +251,7 @@ export function useConversationModelAndPermissions({
 
     void Promise.all([
       loadCachedCapabilities(agentClient),
-      loadModelStatus(agentClient),
+      loadModelStatus(agentClient, MODEL_STATUS_MAX_AGE_MS),
       loadCachedContextCompressionConfiguration(agentClient)
         .catch(() => DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION),
     ])

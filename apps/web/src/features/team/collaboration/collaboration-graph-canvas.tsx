@@ -340,14 +340,14 @@ export function CollaborationGraphCanvas({
                         x={-NODE_WIDTH / 2 + 48}
                         y={-NODE_HEIGHT / 2 + 24}
                       >
-                        {truncate(node.name, 14)}
+                        {truncate(node.name, 9)}
                       </text>
                       <text
-                        className="fill-[var(--app-muted-foreground)] text-[10px]"
+                        className="fill-[var(--app-muted-foreground)] text-[11px]"
                         x={-NODE_WIDTH / 2 + 48}
                         y={-NODE_HEIGHT / 2 + 39}
                       >
-                        {truncate(node.role, 16)}
+                        {truncate(node.role, 10)}
                       </text>
                       <line
                         className="stroke-[var(--app-border)] opacity-75 [stroke-width:1]"
@@ -358,7 +358,7 @@ export function CollaborationGraphCanvas({
                       />
                       <text
                         className={cn(
-                          "text-[9.5px]",
+                          "text-[11px]",
                           node.latestOutput === null
                             ? "fill-[var(--app-muted-foreground)]"
                             : "fill-[var(--app-foreground)]",
