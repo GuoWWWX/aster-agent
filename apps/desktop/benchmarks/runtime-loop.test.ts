@@ -6,7 +6,6 @@ import { expect, it } from "vitest";
 
 import { ProjectRegistry, type ModelProviderAdapter } from "@agent/core";
 import { AgentDatabase } from "../src/main/storage/agent-database.js";
-import { NodeSqliteCheckpointSaver } from "../src/main/storage/node-sqlite-checkpoint-saver.js";
 import { ThreadLog } from "../src/main/storage/thread-log.js";
 import { EventProjector } from "../src/main/storage/event-projector.js";
 import { ProjectToolRegistry } from "../src/main/tools/project-tool-registry.js";
@@ -23,7 +22,6 @@ async function sample(scenario: Scenario, Runtime: typeof AgentRuntime) {
   const root = await mkdtemp(path.join(os.tmpdir(), "aster-runtime-perf-"));
   const dbPath = path.join(root, "bench.sqlite");
   const database = new AgentDatabase(dbPath);
-  const saver = new NodeSqliteCheckpointSaver(dbPath, { initializeSchema: false });
   try {
     const projects = new ProjectRegistry(database);
     const project = await projects.registerDirectory(root);
@@ -58,7 +56,7 @@ async function sample(scenario: Scenario, Runtime: typeof AgentRuntime) {
       getConfiguration: () => ({ apiFormat: "openai-chat-completions", apiKey: "fixture",
         baseUrl: "https://example.test/v1", modelId: "fixture", reasoningOptions: [] }),
     }, projects, new ProjectToolRegistry(projects), adapter,
-      undefined, undefined, null, null, null, null, saver, undefined, null, log, new EventProjector(database, log));
+      undefined, undefined, null, null, null, null, null, undefined, null, log, new EventProjector(database, log));
     let longest = 0;
     const cpu = process.cpuUsage();
     const start = performance.now();
@@ -97,7 +95,6 @@ async function sample(scenario: Scenario, Runtime: typeof AgentRuntime) {
     });
     return { elapsed, cpu: (usage.system + usage.user) / 1000, longest };
   } finally {
-    saver.close();
     database.close();
     await rm(root, { force: true, recursive: true, maxRetries: 3 });
   }
