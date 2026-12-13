@@ -122,7 +122,11 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   useStreamingScroll(scrollHostRef, content, streaming);
   return <div ref={viewportHostRef} className="min-w-0">
     {activated ? <AgentMarkdownContent key={streaming ? "streaming" : `settled:${content}`} content={content} streaming={streaming} scrollHostRef={scrollHostRef} inlineReferences={references} trimTrailingLinebreak={trimTrailingLinebreak} />
-      : <div aria-busy="true" data-markdown-pending="" style={{ height: Math.min(640, Math.max(40, content.length / 60 * 20)) }} />}
+      : <div
+          aria-busy="true"
+          data-markdown-pending=""
+          style={{ height: `clamp(var(--markdown-placeholder-line, 40px), ${content.length / 60 * 20}px, 640px)` }}
+        />}
   </div>;
 });
 

@@ -4662,6 +4662,25 @@ button.tool-file-change__path:hover {
   font-size: inherit;
 }
 
+/* Reserve the first line and its paragraph spacing before Markdown activates. */
+.conversation-workspace__messages .chat-message[data-role="assistant"] {
+  --markdown-placeholder-line: calc(1.7em + 8px);
+}
+
+.conversation-workspace__messages .chat-message[data-role="user"] {
+  --markdown-placeholder-line: calc(1.55em + 0.45em);
+}
+
+/* Tail-first blocks grow upward inside the reserved Markdown height. */
+.conversation-workspace__messages .agent-markdown[data-markdown-pending] {
+  align-content: end;
+}
+
+/* A single long response can fill several screens even without an older page. */
+.conversation-workspace__messages-stage:has(.agent-markdown[data-markdown-pending]) {
+  margin-block-start: auto;
+}
+
 .conversation-workspace__composer-surface[data-mention-drop="ready"] {
   border-color: color-mix(in srgb, var(--app-accent) 55%, var(--app-border));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--app-accent) 22%, transparent), var(--app-shadow-card);
@@ -5017,15 +5036,8 @@ button.tool-file-change__path:hover {
 }
 
 @keyframes conversation-messages-enter {
-  from {
-    opacity: 0.45;
-    transform: translate3d(0, 5px, 0);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0.45; }
+  to { opacity: 1; }
 }
 
 .conversation-workspace__content-enter {

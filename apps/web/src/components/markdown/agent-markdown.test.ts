@@ -217,6 +217,41 @@ describe("AgentMarkdown", () => {
     }
   });
 
+  it.each([1, 7])("shows the last group of a trailing ordered list first without renumbering (start %i)", start => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    const mount = document.createElement("div");
+    mount.setAttribute("data-deferred-scroll-root", "");
+    document.body.append(mount);
+    const root = createRoot(mount);
+    const content = Array.from({ length: 85 }, (_, i) =>
+      `${i + start}. parent ${i} [code](src/file${i}.ts)\n    - child ${i}`).join("\n");
+    vi.spyOn(queue, "requestMarkdown").mockImplementation((input, receive) => {
+      receive(Array.from(renderAgentMarkdownParts(...input)));
+      return () => {};
+    });
+    try {
+      act(() => root.render(createElement(AgentMarkdown, { content })));
+      act(() => { vi.advanceTimersToNextFrame(); });
+      const list = mount.querySelector("ol")!;
+      const last = list.lastElementChild;
+      expect(last?.textContent).toContain("child 84");
+      expect(list.children.length).toBeLessThan(85);
+      for (let i = 0; i < 20 && mount.querySelector("[data-markdown-pending]"); i++) {
+        expect(list.start + list.children.length - 1).toBe(start + 84);
+        act(() => { vi.advanceTimersToNextFrame(); });
+      }
+      expect(list.start).toBe(start);
+      expect(list.children).toHaveLength(85);
+      expect(list.firstElementChild?.textContent).toContain("parent 0");
+      expect(list.lastElementChild).toBe(last);
+      expect(mount.querySelector("[data-markdown-pending]")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the end of a chat reply first and appends nested list items in order", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.useFakeTimers();

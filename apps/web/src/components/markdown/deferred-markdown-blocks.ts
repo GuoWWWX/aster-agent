@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import { scheduleViewportWork } from "@/shared/ui/use-viewport-activation.js";
-import { partHtml, type MarkdownPart } from "./markdown-blocks.js";
+import { GROUP_SIZE, partHtml, type MarkdownPart } from "./markdown-blocks.js";
 import { renderAgentMarkdownParts, type MarkdownRenderRequest } from "./markdown-renderer.js";
 import { requestMarkdown } from "./markdown-render-queue.js";
 
@@ -26,13 +26,20 @@ function* attachBlocks(host: HTMLElement, parts: Iterable<MarkdownPart>, fromEnd
     }
     const copy = template.content.querySelector<HTMLButtonElement>('[data-action="copy-table"]');
     if (copy) copy.disabled = true;
+    // Only a trailing list needs to expose its last rows first. Earlier lists
+    // can append normally, avoiding relayout of existing markers.
+    const reverseRows = fromEnd && (part.target === "tbody" || !host.hasChildNodes());
+    const ordered = reverseRows && part.target === "ol";
+    const start = ordered ? target.getAttribute("start") : null;
     if (fromEnd) host.prepend(template.content);
     else host.append(template.content);
-    // Prepending to a list makes Chromium lay out every existing marker again.
-    // Keep list items in source order, even when chat blocks arrive tail first.
-    const reverseRows = fromEnd && part.target === "tbody";
     for (let i = 0; i < part.groups.length; i++) {
-      template.innerHTML = part.groups[reverseRows ? part.groups.length - i - 1 : i]!;
+      const index = reverseRows ? part.groups.length - i - 1 : i;
+      template.innerHTML = part.groups[index]!;
+      if (ordered) {
+        if (index === 0 && start === null) target.removeAttribute("start");
+        else target.setAttribute("start", String(Number(start ?? 1) + index * GROUP_SIZE));
+      }
       if (reverseRows) target.prepend(template.content);
       else target.append(template.content);
       yield;

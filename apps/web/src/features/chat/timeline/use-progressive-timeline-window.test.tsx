@@ -98,6 +98,32 @@ function Harness({
 }
 
 describe("useProgressiveTimelineWindow", () => {
+  it("keeps the bottom alignment while filling a partially mounted history and resets for a short thread", async () => {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    let state!: ReturnType<typeof useProgressiveTimelineWindow>;
+    const show = (id: string, count: number, more = false, locate: string | null = null) => {
+      act(() => root?.render(
+        <Harness displayTimeline={makeMessages(count, id)} sessionId={id} timelineHasMore={more}
+          locateTimelineItemId={locate} loadOlderTimeline={vi.fn(async () => {})}
+          onSnapshot={next => { state = next; }} />,
+      ));
+    };
+    show("history", 0);
+    show("history", 12);
+    expect(state.alignTail).toBe(true);
+    await act(async () => { await state.loadOlderOrRevealBuffered(); });
+    expect(state.hiddenTopCount).toBe(0);
+    expect(state.alignTail).toBe(true);
+    show("history", 12, false, "history-item-1");
+    expect(state.alignTail).toBe(false);
+    show("paged", 2, true);
+    expect(state.alignTail).toBe(true);
+    show("new", 2);
+    expect(state.alignTail).toBe(false);
+    show("new", 6);
+    expect(state.alignTail).toBe(false);
+  });
+
   it("renders only the tail screen first, buffers gently in background up to limit, and reveals before IPC on scroll-up", async () => {
     vi.useFakeTimers();
     const idleCallbacks: IdleRequestCallback[] = [];

@@ -20,6 +20,7 @@ export type ProgressiveWindowState = {
   sessionId: string;
   visibleCount: number;
   expandedForSearch: boolean;
+  openedAtTail: boolean;
   lastTotalCount: number;
   lastHeadId: string | null;
   lastTailId: string | null;
@@ -30,6 +31,7 @@ export type ProgressiveWindowInput = {
   displayTimeline: readonly TimelineDisplayItem[];
   locateTimelineItemId: string | null;
   timelineHasNewer: boolean;
+  timelineHasMore: boolean;
 };
 
 export function createProgressiveWindowState(sessionId: string): ProgressiveWindowState {
@@ -37,6 +39,7 @@ export function createProgressiveWindowState(sessionId: string): ProgressiveWind
     sessionId,
     visibleCount: INITIAL_VISIBLE_DISPLAY_ITEMS,
     expandedForSearch: false,
+    openedAtTail: false,
     lastTotalCount: 0,
     lastHeadId: null,
     lastTailId: null,
@@ -93,6 +96,11 @@ export function advanceProgressiveWindowState(
     sessionId: input.sessionId,
     visibleCount: nextVisibleCount,
     expandedForSearch: nextExpandedForSearch,
+    // Keep the initial alignment through the last top-up. Sending new messages
+    // in a short thread must not change where its first message sits.
+    openedAtTail: base.lastTotalCount === 0
+      ? totalCount > nextVisibleCount || input.timelineHasMore
+      : base.openedAtTail,
     lastTotalCount: totalCount,
     lastHeadId: headId,
     lastTailId: tailId,
@@ -138,6 +146,7 @@ export function useProgressiveTimelineWindow({
       sessionId,
       displayTimeline,
       locateTimelineItemId,
+      timelineHasMore,
       timelineHasNewer,
     }),
   );
@@ -146,6 +155,7 @@ export function useProgressiveTimelineWindow({
     sessionId,
     displayTimeline,
     locateTimelineItemId,
+    timelineHasMore,
     timelineHasNewer,
   });
   if (nextState !== state) {
@@ -277,6 +287,7 @@ export function useProgressiveTimelineWindow({
   ]);
 
   return {
+    alignTail: nextState.openedAtTail && !timelineHasNewer && locateTimelineItemId === null,
     hasMoreHistory: hiddenTopCount > 0 || timelineHasMore,
     hiddenTopCount,
     loadOlderOrRevealBuffered,

@@ -48,6 +48,30 @@ it("mounts one intersecting message per frame and cancels hidden or stale work",
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("uses the next frame for the visible tail and cancels a tail that leaves the viewport", () => {
+  act(() => root.render(
+    <section data-deferred-scroll-root="">
+      <Message /><Message /><div data-viewport-priority="high"><Message /></div>
+    </section>,
+  ));
+  act(() => callbacks.forEach(notify => notify(true)));
+  act(() => { vi.advanceTimersToNextFrame(); });
+  expect(document.body.textContent).toBe("pendingpendingready");
+  act(() => { vi.advanceTimersToNextFrame(); });
+  expect(document.body.textContent).toBe("readypendingready");
+
+  act(() => root.render(<section data-deferred-scroll-root="" key="other">
+    <Message /><div data-viewport-priority="high"><Message /></div>
+  </section>));
+  act(() => {
+    callbacks.at(-2)!(true);
+    callbacks.at(-1)!(true);
+    callbacks.at(-1)!(false);
+    vi.advanceTimersToNextFrame();
+  });
+  expect(document.body.textContent).toBe("readypending");
+});
+
 it("yields to wheel gestures but does not leave messages pending indefinitely", () => {
   act(() => root.render(<section data-deferred-scroll-root=""><Message /></section>));
   act(() => callbacks[0]!(true));

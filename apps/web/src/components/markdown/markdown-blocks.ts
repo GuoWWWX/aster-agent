@@ -11,7 +11,7 @@ export function partHtml(part: MarkdownPart): string {
   return typeof part === "string" ? part : part.open + part.groups.join("") + part.close;
 }
 
-const GROUP_SIZE = 8;
+export const GROUP_SIZE = 8;
 
 // Use token boundaries, not HTML text. An item can contain nested lists, code
 // and tables. Keep the outer list or table (including its header) in the DOM.
