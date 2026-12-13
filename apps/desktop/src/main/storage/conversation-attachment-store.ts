@@ -27,6 +27,8 @@ import {
   type ModelMessageAttachment
 } from "@agent/core";
 import type { ProjectRegistry } from "@agent/core";
+import type { ThreadLogAttachmentReference } from "./conversation-storage-contracts.js";
+import { ConversationDirectories } from "./conversation-directories.js";
 import {
   AgentDatabase,
   type StoredConversationAttachment
@@ -130,15 +132,19 @@ export type ConversationAttachmentBytesInput = {
 };
 
 export class ConversationAttachmentStore {
+  private readonly directories: ConversationDirectories;
+
   public constructor(
     private readonly database: AgentDatabase,
     private readonly projects: ProjectRegistry,
-    private readonly rootPath: string
-  ) {}
+    directories: string | ConversationDirectories,
+  ) {
+    this.directories = typeof directories === "string" ? new ConversationDirectories(directories) : directories;
+  }
 
   public async migrateLegacyManagedRoots(legacyRoots: readonly string[]): Promise<void> {
     const roots = [...new Set(legacyRoots.map((root) => path.resolve(root)))]
-      .filter((root) => root !== path.resolve(this.rootPath));
+      .filter((root) => root !== path.resolve(this.directories.root));
 
     for (const attachment of this.database.listConversationAttachmentStoragePaths()) {
       const storedPath = await this.migrateLegacyManagedFile(attachment.storedPath, roots);
@@ -288,7 +294,7 @@ export class ConversationAttachmentStore {
    * ThreadLog recovery. Paths stay out of JSONL; the store layout is the
    * only location that knows how to resolve them.
    */
-  public resolveThreadLogPaths(attachment: ConversationAttachment): {
+  public resolveThreadLogPaths(attachment: ThreadLogAttachmentReference): {
     extractedTextPath: string | null;
     storedPath: string;
   } {
@@ -299,10 +305,11 @@ export class ConversationAttachmentStore {
       if (reference === null) throw new Error(`Invalid ${attachment.source} image storage reference.`);
       return { extractedTextPath: null, storedPath: path.join(this.getAttachmentDirectory(reference[1]!), `${reference[2]}${extension}`) };
     }
-    const directory = this.getAttachmentDirectory(attachment.conversationId);
+    const file = attachment.sharedFile ?? attachment;
+    const directory = this.getAttachmentDirectory(file.conversationId);
     const extension = path.extname(attachment.name).toLowerCase();
-    const storedPath = path.join(directory, `${attachment.id}${extension}`);
-    const extractedTextPath = path.join(directory, `${attachment.id}.extracted.txt`);
+    const storedPath = path.join(directory, `${file.id}${extension}`);
+    const extractedTextPath = path.join(directory, `${file.id}.extracted.txt`);
     return {
       extractedTextPath: attachment.kind === "file" && existsSync(extractedTextPath)
         ? extractedTextPath
@@ -400,14 +407,8 @@ export class ConversationAttachmentStore {
   }
 
   private isManagedPath(filePath: string): boolean {
-    const relativePath = path.relative(this.rootPath, path.resolve(filePath));
-    const segments = relativePath.split(path.sep);
-    return relativePath.length > 0
-      && relativePath !== ".."
-      && !relativePath.startsWith(`..${path.sep}`)
-      && !path.isAbsolute(relativePath)
-      && segments.length >= 3
-      && segments[1] === "attachments";
+    const managed = this.resolveCurrentManagedPath(filePath);
+    return managed !== null && path.relative(managed, filePath) === "";
   }
 
   public toModelAttachments(
@@ -805,6 +806,6 @@ export class ConversationAttachmentStore {
   }
 
   private getAttachmentDirectory(conversationId: string): string {
-    return path.join(this.rootPath, conversationId, "attachments");
+    return path.join(this.directories.resolve(conversationId), "attachments");
   }
 }

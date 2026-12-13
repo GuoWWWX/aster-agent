@@ -20,6 +20,7 @@ import {
   type ModelToolDefinition,
 } from "@agent/core";
 import { z } from "zod";
+import type { CommandLauncher } from "./command-launcher.js";
 import type { ToolOutputStore } from "../storage/tool-output-store.js";
 import { getToolValidationOptions } from "./tool-manual-catalog.js";
 import { parseCodexUpdatePatch } from "./codex-update-patch.js";
@@ -132,8 +133,9 @@ export class ProjectToolRegistry {
     terminalConfiguration: TerminalConfigurationProvider =
       DEFAULT_TERMINAL_CONFIGURATION_PROVIDER,
     toolOutputStore: ToolOutputStore | null = null,
+    launch?: CommandLauncher,
   ) {
-    this.commands = new CommandSessionRunner(terminalConfiguration, toolOutputStore);
+    this.commands = new CommandSessionRunner(terminalConfiguration, toolOutputStore, launch);
   }
 
   public getDefinitions(): ModelToolDefinition[] {

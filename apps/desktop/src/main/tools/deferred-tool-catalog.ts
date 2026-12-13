@@ -24,7 +24,11 @@ export const activationInput = activationSchema.extend({ toolkits: activationSch
     message: "Comparison requires 2–8 distinct toolNames and no deactivation.", path: ["toolNames"],
   })
   .transform(({ toolNames, toolkits, deactivate, compareOnly }) => ({
-    toolkits: toolNames ?? toolkits ?? [], deactivate, compareOnly,
+    // A model may copy the square brackets printed around a discovery ID.
+    // Normalize before plugin warmup. Execution and comparison still use exact names.
+    toolkits: (toolNames ?? toolkits ?? []).map(name => compareOnly ? name
+      : name.replace(/^\[((?:mcp:|plugin:)?[A-Za-z0-9._-]+)\]$/u, "$1")),
+    deactivate, compareOnly,
   }))
   .refine(input => input.toolkits.length > 0 || (input.deactivate?.length ?? 0) > 0, {
     message: "Provide at least one tool name or toolkit to deactivate.", path: ["toolNames"],

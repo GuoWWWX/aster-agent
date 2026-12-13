@@ -33,6 +33,39 @@ function createPage(id: string): ConversationTimelinePage {
 }
 
 describe("conversation-timeline-cache", () => {
+  it.each([
+    [{ generation: 2, sequence: 9 }, 1],
+    [{ generation: 2, sequence: 10 }, 1],
+    [{ generation: 2, sequence: 8 }, 2],
+    [{ generation: 1, sequence: 11 }, 2],
+    [undefined, 2],
+  ] as const)("verifies a pending page against a stream barrier %j", async (sourceWatermark, calls) => {
+    const confirmed = { generation: 2, sequence: 9 };
+    const read = vi.fn()
+      .mockResolvedValueOnce({ ...createPage("pending"), sourceWatermark })
+      .mockResolvedValueOnce({ ...createPage("new"), sourceWatermark: confirmed });
+    const client = { listConversationTimelinePage: read } as unknown as AgentClient;
+    const pending = fetchLatestConversationTimelinePage(client, "conv-1");
+    const latest = fetchLatestConversationTimelinePage(client, "conv-1", { forceRefresh: true, confirmed });
+    await pending;
+    const page = await latest;
+    expect(read).toHaveBeenCalledTimes(calls);
+    expect(page.items[0]?.id).toBe(calls === 1 ? "item-pending" : "item-new");
+    expect(getCachedConversationTimelinePage(client, "conv-1")?.items[0]?.id).toBe(page.items[0]?.id);
+  });
+
+  it("retries a failed read once at the confirmed barrier", async () => {
+    const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(createPage("retry"));
+    const client = { listConversationTimelinePage: read } as unknown as AgentClient;
+    const pending = fetchLatestConversationTimelinePage(client, "conv-1");
+    const retried = fetchLatestConversationTimelinePage(client, "conv-1", {
+      forceRefresh: true, confirmed: { generation: 1, sequence: 9 },
+    });
+    await expect(pending).rejects.toThrow("offline");
+    expect((await retried).items[0]?.id).toBe("item-retry");
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("starts a cold selection before mount and consumes its result only for the same revision", async () => {
     let sequence = 0;
     const listConversationTimelinePage = vi.fn(() => Promise.resolve(createPage(String(++sequence))));

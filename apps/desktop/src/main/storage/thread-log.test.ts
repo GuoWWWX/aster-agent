@@ -59,6 +59,24 @@ describe("ThreadLog", () => {
     expect(restored.readSkillSnapshots(conversationId)).toEqual([]);
   });
 
+  it("restores linked skills after compaction and restart without trusting model-facing tool text", async () => {
+    const log = await createThreadLog();
+    const refs = ["office-documents", "browser-use"].map(id => ({ id, version: "1", contentHash: "a".repeat(64) }));
+    const payload = { toolName: "activate_toolkit", status: "completed", runId: "linked",
+      content: JSON.stringify({ ok: true, value: { activatedSkills: ["ignored"] } }) };
+    log.append(conversationId, { type: "tool_result", payload });
+    log.append(conversationId, { type: "tool_result", payload: { ...payload, activatedSkillRefs: refs, status: "failed" } });
+    log.append(conversationId, { type: "tool_result", payload: { ...payload, activatedSkillRefs: refs, toolName: "read_file" } });
+    log.append(conversationId, { type: "tool_result", payload: { ...payload, activatedSkillRefs: [{ id: "invalid" }] } });
+    expect(log.readSkillSnapshots(conversationId)).toEqual([]);
+    log.append(conversationId, { type: "tool_result", payload: { ...payload, activatedSkillRefs: refs } });
+    log.append(conversationId, { type: "context_checkpoint", payload: { summary: "done", coveredThroughContextSequence: 3 } });
+    const restored = new ThreadLog(path.dirname(path.dirname(log.getPath(conversationId))));
+    expect(restored.readSkillSnapshots(conversationId)).toEqual(refs);
+    restored.append(conversationId, { type: "run_superseded", payload: { runId: "linked" } });
+    expect(restored.readSkillSnapshots(conversationId)).toEqual([]);
+  });
+
   it("ignores failed, malformed and unrelated tool results when restoring Skills", async () => {
     const log = await createThreadLog();
     const snapshot = { id: "imagegen", version: "1", contentHash: "a".repeat(64) };

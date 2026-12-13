@@ -614,8 +614,20 @@ export function createContextCompactionMessages(
   previousSummary: string | null,
   messages: readonly ManagedContextSourceMessage[]
 ): ModelMessage[] {
+  // Only shorten identical tool text within this summary request. Live history and
+  // the original tool IDs, attachments and events remain intact for replay.
+  const seenOutputs = new Map<string, number>();
+  const compactContent = (message: ManagedContextSourceMessage): string => {
+    if (message.role !== "tool") return message.content;
+    if (message.content.length >= 256) {
+      const first = seenOutputs.get(message.content);
+      if (first !== undefined) return `[Same tool text as sequence ${first}]`;
+      seenOutputs.set(message.content, message.sequence);
+    }
+    return compactionToolOutput(message.content);
+  };
   const history = withoutCommandWaitMessages(messages).map((message) => JSON.stringify({
-    content: message.role === "tool" ? compactionToolOutput(message.content) : message.content,
+    content: compactContent(message),
     attachments: (message.attachments ?? []).map((attachment) => ({
       contextTokens: attachment.contextTokens,
       id: attachment.id,

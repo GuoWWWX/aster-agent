@@ -49,7 +49,6 @@ export type AgentHomePaths = {
 };
 
 export type AgentHomeInitialization = {
-  legacyCheckpointDatabasePaths: string[];
   legacyConversationFilesPaths: string[];
   migratedEntries: string[];
   paths: AgentHomePaths;
@@ -165,15 +164,11 @@ export async function initializeAgentHome(input: {
   const legacyConversationFilesPaths = migrationRootPaths.map(
     (rootPath) => path.join(rootPath, "conversation-files"),
   );
-  const legacyCheckpointDatabasePaths = migrationRootPaths.map(
-    (rootPath) => path.join(rootPath, "langgraph-checkpoints.sqlite"),
-  );
   await mkdir(paths.rootPath, { recursive: true, mode: 0o700 });
   await mkdir(paths.wallpapersPath, { recursive: true, mode: 0o700 });
 
   if (input.migrateLegacy === false) {
     return {
-      legacyCheckpointDatabasePaths: [],
       legacyConversationFilesPaths: [],
       migratedEntries: [],
       paths,
@@ -195,7 +190,6 @@ export async function initializeAgentHome(input: {
     }
   }
   return {
-    legacyCheckpointDatabasePaths: await existingPaths(legacyCheckpointDatabasePaths),
     legacyConversationFilesPaths,
     migratedEntries,
     paths,
@@ -226,14 +220,6 @@ async function migrateLegacyDatabase(
     }
   }
   return null;
-}
-
-async function existingPaths(candidatePaths: readonly string[]): Promise<string[]> {
-  const results = await Promise.all(candidatePaths.map(async (candidatePath) => ({
-    candidatePath,
-    exists: await pathExists(candidatePath),
-  })));
-  return results.filter((result) => result.exists).map((result) => result.candidatePath);
 }
 
 async function pathExists(candidatePath: string): Promise<boolean> {

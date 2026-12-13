@@ -35,6 +35,7 @@ import type { OfficeDocumentService } from "../plugins/office/office-document-se
 import { IntegrationConfigurationStore } from "../settings/integration-configuration-store.js";
 import { SkillDocumentStore } from "../settings/skill-document-store.js";
 import { AgentDatabase } from "../storage/agent-database.js";
+import { ThreadLog } from "../storage/thread-log.js";
 import { createVoiceCallToolPlugin } from "../voice/voice-call-tool.js";
 import type { VoiceRuntimeController } from "../voice/voice-runtime-controller.js";
 import { activationInput } from "./deferred-tool-catalog.js";
@@ -256,6 +257,7 @@ function buildFullMockPlugins(options?: {
 
 async function setupRuntimeFixture(options: {
   model: ModelProviderAdapter;
+  recordLog?: boolean;
   mcpToolCount?: number;
   unwarmedMcp?: boolean;
   onCodeToolCall?: (args: Record<string, unknown>) => Record<string, unknown>;
@@ -286,6 +288,7 @@ async function setupRuntimeFixture(options: {
     ...(options.onOfficeRead === undefined ? {} : { onOfficeRead: options.onOfficeRead }),
   });
 
+  const historyRoot = path.join(root, "conversations");
   const runtime = new AgentRuntime(
     database,
     {
@@ -309,7 +312,7 @@ async function setupRuntimeFixture(options: {
     null,
     undefined,
     null,
-    null,
+    options.recordLog ? new ThreadLog(historyRoot) : null,
     null,
     null,
     null,
@@ -332,6 +335,7 @@ async function setupRuntimeFixture(options: {
   const conversation = database.createConversation(project.id);
   return {
     ...plugins,
+    historyRoot,
     conversation,
     database,
     project,
@@ -637,7 +641,7 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
       toolCallResult({ id: "read", name: "call_tool",
         arguments: JSON.stringify({ tool: office, arguments: { path: "report.docx" } }) }),
     ];
-    const f = await setupRuntimeFixture({ onOfficeRead, model: {
+    const f = await setupRuntimeFixture({ onOfficeRead, recordLog: true, model: {
       completeTurn: input => {
         requests.push(input);
         return Promise.resolve(sequence.shift() ?? finalStopResult);
@@ -674,6 +678,10 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     ]);
     expect(requests[3]!.tools).toEqual(first.tools);
     expect(onOfficeRead).toHaveBeenCalledTimes(2);
+    const refs = new ThreadLog(f.historyRoot).readSkillSnapshots(f.conversation.id);
+    expect(refs).toHaveLength(1);
+    expect(loaded.content).not.toContain(refs[0]!.contentHash);
+    expect(f.skillRuntime.restoreActiveSkills(refs, { projectId: f.project.id }, 12_000)).toEqual(refs);
   });
 
   it("keeps native schemas fixed and routes a deferred plugin with its real name and original call ID", async () => {
@@ -922,7 +930,10 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     expect(summarizeActivatedToolkitTools(definitions, pluginDescriptors, ["read_file", "unknown"])).toEqual([]);
   });
 
-  it("warms MCP tools at the tail, without changing the native prefix or needing mcp_list_tools", async () => {
+  it.each([
+    { toolkits: ["mcp:github"] },
+    { toolNames: ["[mcp:github]"] },
+  ])("warms MCP tools from %j without changing the native prefix or needing mcp_list_tools", async inputArgs => {
     const requests: CompleteTurnInput[] = [];
     let turn = 0;
     const onMcpCall = vi.fn(() => ({ hits: 3 }));
@@ -938,7 +949,7 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
             return Promise.resolve(toolCallResult({
               id: "act-github",
               name: "activate_toolkit",
-              arguments: JSON.stringify({ toolkits: ["mcp:github"] }),
+              arguments: JSON.stringify(inputArgs),
             }));
           }
           if (turn === 2) {

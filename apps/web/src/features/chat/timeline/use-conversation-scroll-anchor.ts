@@ -83,7 +83,13 @@ export function useConversationScrollAnchor({
   const [composerOverlayHeight, setComposerOverlayHeight] = useState(
     DEFAULT_COMPOSER_CLEARANCE_PX,
   );
-  const [isScrolledAwayFromBottom, setIsScrolledAwayFromBottom] = useState(false);
+  const [isScrolledAwayFromBottom, publishScrolledAway] = useState(false);
+  const scrolledAway = useRef(false);
+  const setIsScrolledAwayFromBottom = useCallback((away: boolean) => {
+    if (scrolledAway.current === away) return;
+    scrolledAway.current = away;
+    publishScrolledAway(away);
+  }, []);
   const [disclosureRevision, setDisclosureRevision] = useState(0);
 
   const isReturningToBottomRef = useRef(false);
@@ -91,6 +97,7 @@ export function useConversationScrollAnchor({
   const lastKnownScrollHeightRef = useRef(0);
   const lastKnownClientHeightRef = useRef(0);
   const programmaticScrollTopRef = useRef<number | null>(null);
+  const lastScrollInput = useRef(-Infinity);
   const locatedTimelineRequestIdRef = useRef<number | null>(null);
   const locatedTimelineLoadRequestRef = useRef<number | null>(null);
   const previousOverlayHeightRef = useRef(DEFAULT_COMPOSER_CLEARANCE_PX);
@@ -108,6 +115,29 @@ export function useConversationScrollAnchor({
     syncScrollMetrics(messages);
   }, [syncScrollMetrics]);
 
+  useEffect(() => {
+    const messages = messagesRef.current;
+    if (!active || !messages) return;
+    // Chromium can clamp scrollTop when a Markdown placeholder shrinks, then
+    // deliver that scroll after the next block grows. Only input in this
+    // viewport should interrupt tail following during those layout changes.
+    const record = () => { lastScrollInput.current = performance.now(); };
+    const drag = (event: PointerEvent) => { if (event.buttons !== 0) record(); };
+    const options = { passive: true, capture: true };
+    messages.addEventListener("wheel", record, options);
+    messages.addEventListener("touchmove", record, options);
+    messages.addEventListener("pointerdown", record, options);
+    messages.addEventListener("pointermove", drag, options);
+    messages.addEventListener("keydown", record, options);
+    return () => {
+      messages.removeEventListener("wheel", record, true);
+      messages.removeEventListener("touchmove", record, true);
+      messages.removeEventListener("pointerdown", record, true);
+      messages.removeEventListener("pointermove", drag, true);
+      messages.removeEventListener("keydown", record, true);
+    };
+  }, [active, messagesRef]);
+
   const handleMessagesScroll = useCallback((): void => {
     const messages = messagesRef.current;
     if (messages === null || !active) return;
@@ -122,7 +152,9 @@ export function useConversationScrollAnchor({
       && previousScrollHeight > 0
       && previousScrollTop !== null
       && (messages.scrollHeight > previousScrollHeight + 1 || messages.clientHeight < previousClientHeight - 1)
-      && Math.abs(messages.scrollTop - previousScrollTop) <= 2;
+      && (Math.abs(messages.scrollTop - previousScrollTop) <= 2
+        || (performance.now() - lastScrollInput.current > 250
+          && previousScrollHeight - previousClientHeight - previousScrollTop <= 2));
     if (layoutChangedWhileStuck) {
       snapScrollToBottom(messages);
       setIsScrolledAwayFromBottom(false);
@@ -152,6 +184,7 @@ export function useConversationScrollAnchor({
     if (canScroll && messages.scrollHeight - messages.clientHeight - messages.scrollTop <= prefetchDistance) void loadNewerTimeline();
   }, [
     active,
+    setIsScrolledAwayFromBottom,
     loadNewerTimeline,
     loadOlderTimeline,
     messagesRef,
@@ -180,6 +213,7 @@ export function useConversationScrollAnchor({
     });
   }, [
     active,
+    setIsScrolledAwayFromBottom,
     loadTimeline,
     messagesRef,
     shouldStickToBottomRef,
@@ -313,7 +347,7 @@ export function useConversationScrollAnchor({
     }
     const animationFrame = window.requestAnimationFrame(restoreScrollPosition);
     return () => window.cancelAnimationFrame(animationFrame);
-  }, [active, isLoadingTimeline, messagesRef, shouldStickToBottomRef, snapScrollToBottom, syncScrollMetrics]);
+  }, [active, isLoadingTimeline, messagesRef, setIsScrolledAwayFromBottom, shouldStickToBottomRef, snapScrollToBottom, syncScrollMetrics]);
 
   const markVisibleResult = useCallback((): void => {
     const messages = messagesRef.current;
@@ -376,6 +410,7 @@ export function useConversationScrollAnchor({
     }
   }, [
     active,
+    setIsScrolledAwayFromBottom,
     composerOverlayHeight,
     disclosureRevision,
     isLoadingTimeline,
@@ -460,7 +495,7 @@ export function useConversationScrollAnchor({
       mutationObserver?.disconnect();
       unsubscribeResizeEnd();
     };
-  }, [active, isLoadingTimeline, messagesRef, shouldStickToBottomRef, snapScrollToBottom, timelineAfterSequenceRef]);
+  }, [active, isLoadingTimeline, messagesRef, setIsScrolledAwayFromBottom, shouldStickToBottomRef, snapScrollToBottom, timelineAfterSequenceRef]);
 
   useEffect(() => {
     if (locateTimelineItem === null || isLoadingTimeline

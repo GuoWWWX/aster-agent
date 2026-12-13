@@ -2,10 +2,11 @@ import { z } from "zod";
 import type { ThreadLogContext, ThreadLogEvent, ThreadLogRecordLocation, ThreadLogScanCursor } from "./thread-log-contracts.js";
 import { applyContextEvent, readNullableString } from "./thread-log-context-projection.js";
 
-const skillSnapshotResultSchema = z.object({ ok: z.literal(true), value: z.object({ loaded: z.literal(true), skill: z.object({
+const skillRefSchema = z.object({
   id: z.string().min(1).max(80), version: z.string().min(1).max(120), contentHash: z.string().regex(/^[a-f0-9]{64}$/u),
-}) }) });
-export type ThreadLogSkillSnapshot = z.infer<typeof skillSnapshotResultSchema>["value"]["skill"];
+});
+const skillSnapshotResultSchema = z.object({ ok: z.literal(true), value: z.object({ loaded: z.literal(true), skill: skillRefSchema }) });
+export type ThreadLogSkillSnapshot = z.infer<typeof skillRefSchema>;
 export function skillSnapshotFromResult(content: string): ThreadLogSkillSnapshot | null {
   let value: unknown;
   try { value = JSON.parse(content); } catch { return null; }
@@ -34,9 +35,20 @@ export function applyContextIndexEvent(target: ThreadLogContextIndex, event: Thr
     target.locations = target.locations.filter((_, position) => target.context.messages[position]?.runId !== replaced);
     for (const [id, snapshot] of target.skills) if (snapshot.runId === replaced) target.skills.delete(id);
   }
-  if (event.type === "tool_result" && event.payload.toolName === "load_skill" && event.payload.status === "completed" && typeof event.payload.content === "string") {
-    const snapshot = skillSnapshotFromResult(event.payload.content);
-    if (snapshot !== null) {
+  if (event.type === "tool_result" && event.payload.status === "completed") {
+    const { toolName, content, activatedSkillRefs } = event.payload;
+    const refs: ThreadLogSkillSnapshot[] = [];
+    if (toolName === "load_skill" && typeof content === "string") {
+      const snapshot = skillSnapshotFromResult(content);
+      if (snapshot) refs.push(snapshot);
+    } else if (toolName === "activate_toolkit" && Array.isArray(activatedSkillRefs)) {
+      // Never trust a tool description, a skill name alone, or an arbitrary plugin result.
+      for (const ref of activatedSkillRefs) {
+        const parsed = skillRefSchema.safeParse(ref);
+        if (parsed.success) refs.push(parsed.data);
+      }
+    }
+    for (const snapshot of refs) {
       target.skills.delete(snapshot.id);
       target.skills.set(snapshot.id, { ...snapshot, runId: readNullableString(event.payload.runId) });
       if (target.skills.size > 200) target.skills.delete(target.skills.keys().next().value!);

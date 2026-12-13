@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { agentDirectoryConfigurationSchema, createTeamInstanceInputSchema, listTeamInstancesInputSchema, renameTeamInstanceInputSchema, setTeamInstanceArchivedInputSchema, teamInstanceViewSchema, type AgentDirectoryConfiguration, type ConversationAgentMessageItem, type ConversationSummary, type CreateTeamInstanceInput, type ListTeamInstancesInput, type RenameTeamInstanceInput, type TeamInstanceView } from "@agent/protocol";
 import type { TeamDirectoryRecord, TeamMemberRecord } from "../conversation-storage-contracts.js";
-import { type DatabaseRow, asString, asNullableString, asBoolean, asNumber } from "../database-row.js";
+import { type DatabaseRow, asString, asNullableString, asNumber } from "../database-row.js";
 import { ACTIVE_TEAM_INSTANCE_WORK_STATUSES, teamExecutionScopeKey, type AgentDatabaseContext } from "./context.js";
 
 export class TeamInstancesStore {
@@ -9,111 +9,56 @@ export class TeamInstancesStore {
     private readonly ctx: AgentDatabaseContext,
   ) {}
 
+  // settings.jsonc owns template fields. SQLite retains only identity and coordinator bindings.
+  private templates = new Map<string, AgentDirectoryConfiguration["teams"][number]>();
+
   public syncTeamDirectory(rawDirectory: AgentDirectoryConfiguration): void {
     const directory = agentDirectoryConfigurationSchema.parse(rawDirectory);
-    const now = new Date().toISOString();
-    this.ctx.withTransaction(() => {
-      const retainedIds = new Set(directory.teams.map((team) => team.id));
-      for (const team of directory.teams) {
-        this.ctx.database
-          .prepare(
-            `INSERT INTO teams (
-              id, name, description, enabled, lead_agent_id, instructions,
-              max_workers, project_scope, coordinator_conversation_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              name = excluded.name,
-              description = excluded.description,
-              enabled = excluded.enabled,
-              lead_agent_id = excluded.lead_agent_id,
-              instructions = excluded.instructions,
-              max_workers = excluded.max_workers,
-              project_scope = excluded.project_scope,
-              updated_at = excluded.updated_at`,
-          )
-          .run(
-            team.id,
-            team.name,
-            team.description,
-            Number(team.enabled),
-            team.leadAgentId,
-            team.instructions,
-            team.maxWorkers,
-            team.projectScope,
-            now,
-            now,
-          );
-        this.ctx.database.prepare("DELETE FROM team_members WHERE team_id = ?").run(team.id);
-        for (const [index, agentId] of team.memberIds.entries()) {
-          const member = team.memberConfigurations[agentId];
-          this.ctx.database
-            .prepare(
-              `INSERT INTO team_members (team_id, agent_id, member_index, role, instructions)
-               VALUES (?, ?, ?, ?, ?)`,
-            )
-            .run(team.id, agentId, index, member?.role ?? "", member?.instructions ?? "");
+    const next = new Map(directory.teams.map(team => [team.id, team]));
+    const existing = this.ctx.database.prepare("SELECT id FROM teams WHERE id IS NOT NULL").all() as DatabaseRow[];
+    const ids = new Set(existing.map(row => asString(row, "id")));
+    const removed = [...ids].filter(id => !next.has(id));
+    const added = [...next.keys()].filter(id => !ids.has(id));
+    if (removed.length || added.length) {
+      this.ctx.withTransaction(() => {
+        const hasWork = this.ctx.database.prepare("SELECT 1 FROM team_work_items WHERE team_id = ? LIMIT 1");
+        const remove = this.ctx.database.prepare("DELETE FROM teams WHERE id = ?");
+        for (const id of removed) {
+          if (hasWork.get(id)) throw new Error("Cannot remove a Team that still has WorkItems; resolve or archive them first.");
+          if (remove.run(id).changes !== 1) throw new Error("Team was not found.");
         }
-      }
-      const removedTeamIds = (this.ctx.database
-        .prepare("SELECT id FROM teams")
-        .all() as DatabaseRow[])
-        .map((row) => asString(row, "id"))
-        .filter((teamId) => !retainedIds.has(teamId));
-      for (const teamId of removedTeamIds) {
-        const workItem = this.ctx.database
-          .prepare("SELECT id FROM team_work_items WHERE team_id = ? LIMIT 1")
-          .get(teamId);
-        if (workItem !== undefined) {
-          throw new Error("Cannot remove a Team that still has WorkItems; resolve or archive them first.");
-        }
-      }
-      if (retainedIds.size === 0) {
-        this.ctx.database.exec("DELETE FROM teams");
-      } else {
-        this.ctx.database
-          .prepare(`DELETE FROM teams WHERE id NOT IN (${[...retainedIds].map(() => "?").join(", ")})`)
-          .run(...retainedIds);
-      }
-    });
+        const now = new Date().toISOString();
+        const insert = this.ctx.database.prepare("INSERT INTO teams (id, created_at, updated_at) VALUES (?, ?, ?)");
+        for (const id of added) insert.run(id, now, now);
+      });
+    }
+    this.templates = next;
   }
 
   public listTeams(): TeamDirectoryRecord[] {
-    const rows = this.ctx.database
-      .prepare(
-        `SELECT id, name, description, enabled, lead_agent_id, instructions,
-                max_workers, project_scope, coordinator_conversation_id, updated_at
-         FROM teams ORDER BY name COLLATE NOCASE ASC, id ASC`,
-      )
-      .all() as DatabaseRow[];
-    return rows.map((row) => ({
-      coordinatorConversationId: asNullableString(row, "coordinator_conversation_id"),
-      description: asString(row, "description"),
-      enabled: asBoolean(row, "enabled"),
-      id: asString(row, "id"),
-      instructions: asString(row, "instructions"),
-      leadAgentId: asString(row, "lead_agent_id"),
-      maxWorkers: asNumber(row, "max_workers"),
-      name: asString(row, "name"),
-      projectScope: asString(row, "project_scope") === "selected" ? "selected" : "all",
-      updatedAt: asString(row, "updated_at"),
-    }));
+    const rows = this.ctx.database.prepare("SELECT id, coordinator_conversation_id, updated_at FROM teams WHERE id IS NOT NULL ORDER BY id").all();
+    return rows.flatMap(row => {
+      const team = this.templates.get(String(row.id));
+      if (!team) return [];
+      const { id, name, description, enabled, leadAgentId, instructions, maxWorkers, projectScope } = team;
+      return [{
+        id, name, description, enabled, leadAgentId, instructions, maxWorkers, projectScope,
+        coordinatorConversationId: asNullableString(row, "coordinator_conversation_id"),
+        updatedAt: asString(row, "updated_at"),
+      }];
+    }).sort((a, b) => {
+      const left = a.name.toLowerCase(), right = b.name.toLowerCase();
+      return left === right ? 0 : left < right ? -1 : 1;
+    });
   }
 
   public listTeamMembers(teamId: string): TeamMemberRecord[] {
-    const team = this.ctx.database.prepare("SELECT id FROM teams WHERE id = ?").get(teamId);
-    if (team === undefined) throw new Error("Team was not found.");
-    const rows = this.ctx.database
-      .prepare(
-        `SELECT team_id, agent_id, role, instructions
-         FROM team_members WHERE team_id = ? ORDER BY member_index ASC`,
-      )
-      .all(teamId) as DatabaseRow[];
-    return rows.map((row) => ({
-      agentId: asString(row, "agent_id"),
-      instructions: asString(row, "instructions"),
-      role: asString(row, "role"),
-      teamId: asString(row, "team_id"),
-    }));
+    const team = this.templates.get(teamId);
+    if (!team) throw new Error("Team was not found.");
+    return team.memberIds.map(agentId => {
+      const member = team.memberConfigurations[agentId];
+      return { teamId, agentId, instructions: member?.instructions ?? "", role: member?.role ?? "" };
+    });
   }
 
   public getTeamCoordinatorConversationId(teamId: string): string | null {
@@ -168,7 +113,7 @@ export class TeamInstancesStore {
 
   public createTeamInstance(rawInput: CreateTeamInstanceInput): TeamInstanceView {
     const input = createTeamInstanceInputSchema.parse(rawInput);
-    const team = this.ctx.database.prepare("SELECT name FROM teams WHERE id = ?").get(input.teamId) as DatabaseRow | undefined;
+    const team = this.templates.get(input.teamId);
     if (team === undefined) throw new Error("The selected Team template is not available.");
     if (input.projectId !== undefined) {
       const project = this.ctx.database.prepare("SELECT id FROM projects WHERE id = ?").get(input.projectId);
@@ -190,7 +135,7 @@ export class TeamInstancesStore {
          WHERE scope IN ('global', 'project') AND deleted_at IS NULL`,
       ).get() as DatabaseRow).next_sort_order);
     const name = this.allocateTeamInstanceName({
-      baseName: input.name ?? asString(team, "name"),
+      baseName: input.name ?? team.name,
       projectId: input.projectId ?? null,
       scope: input.scope,
       sourceConversationId: input.sourceConversationId ?? null,
@@ -234,7 +179,9 @@ export class TeamInstancesStore {
     return this.getTeamInstance(teamInstanceId);
   }
 
-  public renameTeamInstance(rawInput: RenameTeamInstanceInput): TeamInstanceView {
+  public renameTeamInstance(
+    rawInput: RenameTeamInstanceInput, journal?: (conversation: ConversationSummary) => void,
+  ): TeamInstanceView {
     const input = renameTeamInstanceInputSchema.parse(rawInput);
     const current = this.getTeamInstance(input.teamInstanceId);
     if (input.projectId !== undefined && current.scope === "conversation") {
@@ -246,7 +193,7 @@ export class TeamInstancesStore {
       ? current.scope
       : projectId === null ? "global" : "project";
     const associationChanged = projectId !== current.projectId || scope !== current.scope;
-    if (associationChanged && this.hasActiveTeamInstanceWork(current.id)) {
+    if (associationChanged && this.ctx.hasUnfinishedTeamWork(current.id)) {
       throw new Error("A Team instance with active work cannot change its project.");
     }
     const name = this.allocateTeamInstanceName({
@@ -258,24 +205,30 @@ export class TeamInstancesStore {
     });
     const now = new Date().toISOString();
     this.ctx.withTransaction(() => {
-      if (associationChanged && current.rootConversationId !== null) {
-        const participantIds = [
-          current.rootConversationId,
-          ...this.listTeamMemberConversations(current.rootConversationId)
-            .map((conversation) => conversation.id),
-        ];
-        for (const conversationId of participantIds) {
-          this.ctx.setConversationProject(conversationId, projectId);
+      if (associationChanged) {
+        const participants = new Set<string>();
+        if (current.rootConversationId !== null) {
+          participants.add(current.rootConversationId);
+          for (const member of this.listTeamMemberConversations(current.rootConversationId)) participants.add(member.id);
         }
+        const coordinator = this.ctx.collaboration.coordinatorConversation(current.id);
+        if (coordinator && this.ctx.isConversationProjectable(coordinator)) participants.add(coordinator);
+        for (const id of participants) {
+          const moved = this.ctx.setConversationProject(id, projectId);
+          journal?.(moved);
+        }
+        if (participants.size) this.ctx.collaboration.moveOwnedTasks([...participants], current.projectId, projectId);
+      }
+      if (associationChanged && current.rootConversationId !== null) {
         this.ctx.database.prepare(
-          "DELETE FROM team_execution_conversations WHERE team_instance_id = ?",
+          "DELETE FROM teams WHERE role = 'execution' AND team_instance_id = ?",
         ).run(current.id);
         if (scope === "project") {
           this.ctx.database.prepare(
-            `INSERT INTO team_execution_conversations (
+            `INSERT INTO teams (role,
               team_instance_id, team_id, project_id, source_conversation_id,
               scope_key, conversation_id, created_at, updated_at
-            ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)`,
+            ) VALUES ('execution', ?, ?, ?, NULL, ?, ?, ?, ?)`,
           ).run(
             current.id,
             current.teamId,
@@ -462,15 +415,17 @@ export class TeamInstancesStore {
       teamId: input.teamId,
     });
     const instance = this.getTeamInstance(teamInstanceId);
-    if (instance.teamId !== input.teamId || instance.isArchived) {
-      throw new Error("Team execution instance is unavailable or uses another Team template.");
+    if (instance.teamId !== input.teamId || instance.isArchived
+      || (instance.scope !== "global" && instance.projectId !== input.projectId)
+      || instance.sourceConversationId !== input.sourceConversationId) {
+      throw new Error("Team execution instance is unavailable or uses another Team template or owner.");
     }
     const now = new Date().toISOString();
     this.ctx.database.prepare(
-      `INSERT INTO team_execution_conversations (
+      `INSERT INTO teams (role,
         team_instance_id, team_id, project_id, source_conversation_id,
         scope_key, conversation_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES ('execution', ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(team_instance_id, scope_key) DO NOTHING`,
     ).run(
       teamInstanceId,
@@ -605,9 +560,9 @@ export class TeamInstancesStore {
       if (existing !== undefined) return existing;
     }
     this.ctx.database.prepare(
-      `INSERT INTO team_member_conversations (
+      `INSERT INTO teams (role,
         team_execution_conversation_id, team_id, agent_id, conversation_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?)
+      ) VALUES ('member', ?, ?, ?, ?, ?, ?)
       ON CONFLICT(conversation_id) DO NOTHING`,
     ).run(lead.id, lead.teamId, input.agentId, member.id, now, now);
     const row = this.ctx.database.prepare(
@@ -619,17 +574,21 @@ export class TeamInstancesStore {
   }
 
   public getTeamWorkerCount(teamInstanceId: string, agentId: string): number {
-    const row = this.ctx.database.prepare("SELECT worker_count FROM team_instance_worker_counts WHERE team_instance_id = ? AND agent_id = ?")
-      .get(teamInstanceId, agentId) as DatabaseRow | undefined;
+    const row = this.ctx.database.prepare(
+      `SELECT w.value AS worker_count FROM team_instances i, json_each(i.worker_counts_json) w
+       WHERE i.id = ? AND w.key = ?`,
+    ).get(teamInstanceId, agentId);
     return row === undefined ? 1 : asNumber(row, "worker_count");
   }
 
   public setTeamWorkerCount(teamInstanceId: string, agentId: string, count: number): void {
     this.getTeamInstance(teamInstanceId);
     if (!Number.isSafeInteger(count) || count < 1 || count > 8) throw new Error("每个岗位支持 1–8 位成员。");
-    this.ctx.database.prepare(`INSERT INTO team_instance_worker_counts (team_instance_id, agent_id, worker_count)
-      VALUES (?, ?, ?) ON CONFLICT(team_instance_id, agent_id) DO UPDATE SET worker_count = excluded.worker_count`)
-      .run(teamInstanceId, agentId, count);
+    const result = this.ctx.database.prepare(
+      `UPDATE team_instances SET worker_counts_json =
+        json_patch(worker_counts_json, json_object(?, CAST(? AS INTEGER))) WHERE id = ?`,
+    ).run(agentId, count, teamInstanceId);
+    if (result.changes !== 1) throw new Error("Team instance was not found.");
   }
 
   public getTeamExecutionConversationIdForParticipant(conversationId: string): string | null {
@@ -684,10 +643,10 @@ export class TeamInstancesStore {
     ) return;
     const now = new Date().toISOString();
     this.ctx.database.prepare(
-      `INSERT INTO team_work_item_member_assignments (
-        id, work_item_id, member_conversation_id, message_id, title, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(message_id) DO NOTHING`,
+      `INSERT INTO team_work_item_events (
+        kind, id, work_item_id, conversation_id, message_id, detail, created_at
+      ) VALUES ('assignment', ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(message_id) WHERE kind = 'assignment' DO NOTHING`,
     ).run(
       randomUUID(),
       input.workItemId,

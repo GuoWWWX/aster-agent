@@ -1,11 +1,17 @@
 import type { StatementSync } from "node:sqlite";
-import { projectSummarySchema, type ConversationSummary, type ProjectSummary } from "@agent/protocol";
-import { type DatabaseRow, asString } from "../database-row.js";
+import { conversationThreadKindSchema, projectSummarySchema, type ConversationSummary, type ProjectSummary } from "@agent/protocol";
+import { type DatabaseRow, asBoolean, asNullableString, asString } from "../database-row.js";
 import { toConversation, toProject } from "../conversation-row-mappers.js";
 import { teamWorkItemExecutionTreeCte, type AgentDatabaseContext } from "./context.js";
 
+export type AttentionConversation = Pick<ConversationSummary,
+  "id" | "title" | "parentConversationId" | "threadKind" | "teamId" | "teamWorkItemId"
+  | "hasUnreadResult" | "isArchived" | "coordinationTeamInstanceId">;
+
 export class ProjectsAndConversationsReadStore {
+  private attentionQuery: StatementSync | undefined;
   private conversationByIdQuery: StatementSync | undefined;
+  private projectableQuery: StatementSync | undefined;
 
   public constructor(
     private readonly ctx: AgentDatabaseContext,
@@ -144,6 +150,44 @@ export class ProjectsAndConversationsReadStore {
     return this.listConversationDirectoryProjection("hierarchy");
   }
 
+  /** Select only attention sources and their ancestors. No model data, run
+   * summaries, sorting or per-row subagent counts are needed for a badge. */
+  public listAttentionConversations(sourceIds: readonly string[], includeUnread: boolean): AttentionConversation[] {
+    const query = this.attentionQuery ??= this.ctx.database.prepare(
+      `${teamWorkItemExecutionTreeCte},
+       attention_ids(id) AS (
+         SELECT value FROM json_each(?)
+         UNION
+         SELECT id FROM conversations
+          WHERE ? = 1 AND has_unread_result = 1 AND is_archived = 0
+            AND deletion_pending = 0 AND thread_kind <> 'subagent'
+         UNION
+         SELECT parent.parent_conversation_id FROM attention_ids
+           JOIN conversations AS parent ON parent.id = attention_ids.id
+          WHERE parent.parent_conversation_id IS NOT NULL AND parent.deletion_pending = 0
+       )
+       SELECT c.id, c.title, c.parent_conversation_id, c.thread_kind, c.team_id,
+              c.has_unread_result, c.is_archived, work.work_item_id
+       FROM conversations AS c
+       LEFT JOIN team_execution_tree_projection AS work ON work.conversation_id = c.id
+       WHERE c.id IN (SELECT id FROM attention_ids) AND c.deletion_pending = 0`,
+    );
+    return query.all(JSON.stringify(sourceIds), includeUnread ? 1 : 0).map(row => {
+      const id = asString(row, "id");
+      const room = this.ctx.collaboration?.coordinatorRoom(id);
+      return {
+        id, title: asString(row, "title"),
+        parentConversationId: asNullableString(row, "parent_conversation_id"),
+        threadKind: conversationThreadKindSchema.parse(row.thread_kind),
+        teamId: asNullableString(row, "team_id"),
+        teamWorkItemId: asNullableString(row, "work_item_id"),
+        hasUnreadResult: asBoolean(row, "has_unread_result"),
+        isArchived: asBoolean(row, "is_archived"),
+        ...(room == null ? {} : { coordinationTeamInstanceId: room.teamInstanceId }),
+      };
+    });
+  }
+
   public listAgentConversations(): ConversationSummary[] {
     return this.listConversationDirectoryProjection("agent_directory");
   }
@@ -272,11 +316,10 @@ export class ProjectsAndConversationsReadStore {
   }
 
   public isConversationProjectable(conversationId: string): boolean {
-    return this.ctx.database
-      .prepare(
-        "SELECT 1 AS present FROM conversations WHERE id = ? AND deletion_pending = 0 LIMIT 1",
-      )
-      .get(conversationId) !== undefined;
+    this.projectableQuery ??= this.ctx.database.prepare(
+      "SELECT 1 FROM conversations WHERE id = ? AND deletion_pending = 0",
+    );
+    return this.projectableQuery.get(conversationId) !== undefined;
   }
 
   public hasConversation(conversationId: string): boolean {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { encodeTeamPlan, type TeamPlanGraph } from "../team-plan-graph.js";
 import { addTeamWorkItemCommentInputSchema, setTeamCollaborationPlanInputSchema, type AcceptTeamWorkItemInput, type AddTeamWorkItemCommentInput, type ConversationAgentMessageItem, type TeamWorkItemStatus, type TeamWorkItemView, type SetTeamCollaborationPlanInput, type TeamCollaborationProjection } from "@agent/protocol";
 import type { RunExecutionSnapshot, AgentMessageRunCreation } from "../conversation-storage-contracts.js";
 import { type DatabaseRow, asString, asNumber } from "../database-row.js";
@@ -48,87 +49,43 @@ export class TeamWorkItemRunsStore {
 
     const now = new Date().toISOString();
     const planId = randomUUID();
+    const nodeIds = new Map<string, string>();
+    const nextRow = new Map<number, number>();
+    const nodes: TeamPlanGraph["nodes"] = plannedParticipants.map(({ conversation, agent, depth }) => {
+      const id = randomUUID();
+      nodeIds.set(conversation.id, id);
+      const row = nextRow.get(depth) ?? 0;
+      nextRow.set(depth, row + 1);
+      return {
+        id, conversationId: conversation.id, agentId: agent?.id ?? null,
+        kind: depth === 0 ? "team_lead" : conversation.threadKind === "subagent" ? "ephemeral" : "standing",
+        name: agent?.name ?? conversation.title, role: agent?.role ?? (depth === 0 ? "Team Lead" : "团队成员"),
+        position: { x: 120 + depth * 240, y: 90 + row * 120 }, createdAt: now,
+      };
+    });
+    const routes = input.routes.map(route => {
+      const fromNodeId = nodeIds.get(route.fromConversationId);
+      const toNodeId = nodeIds.get(route.toConversationId);
+      if (!fromNodeId || !toNodeId) throw new Error("A collaboration-plan participant disappeared while publishing the plan.");
+      return { id: randomUUID(), fromNodeId, toNodeId, purposes: [route.purpose], optional: false, createdAt: now };
+    });
+    const graph = encodeTeamPlan({ nodes, routes });
     this.ctx.withTransaction(() => {
       const revisionRow = this.ctx.database.prepare(
         "SELECT COALESCE(MAX(revision), 0) AS revision FROM team_collaboration_plans WHERE work_item_id = ?",
       ).get(workItem.id) as DatabaseRow;
       const revision = asNumber(revisionRow, "revision") + 1;
       this.ctx.database.prepare(
-        `UPDATE team_collaboration_plans
+        `UPDATE team_work_item_events
          SET status = 'superseded', superseded_at = ?
-         WHERE work_item_id = ? AND status = 'active'`,
+         WHERE kind = 'plan' AND work_item_id = ? AND status = 'active'`,
       ).run(now, workItem.id);
       this.ctx.database.prepare(
-        `INSERT INTO team_collaboration_plans (
-          id, work_item_id, revision, status, created_by_conversation_id,
-          reason, created_at, activated_at, superseded_at
-        ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, NULL)`,
-      ).run(
-        planId,
-        workItem.id,
-        revision,
-        input.createdByConversationId,
-        input.reason,
-        now,
-        now,
-      );
-
-      const participantsByDepth = new Map<number, typeof plannedParticipants>();
-      for (const participant of plannedParticipants) {
-        const depthParticipants = participantsByDepth.get(participant.depth) ?? [];
-        depthParticipants.push(participant);
-        participantsByDepth.set(participant.depth, depthParticipants);
-      }
-      const nodeIds = new Map<string, string>();
-      const insertNode = this.ctx.database.prepare(
-        `INSERT INTO team_collaboration_plan_nodes (
-          id, plan_id, stable_agent_id, conversation_id, kind, name_snapshot,
-          role_snapshot, position_x, position_y, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      for (const participant of plannedParticipants) {
-        const siblings = participantsByDepth.get(participant.depth) ?? [participant];
-        const siblingIndex = Math.max(0, siblings.findIndex(
-          (candidate) => candidate.conversation.id === participant.conversation.id,
-        ));
-        const nodeId = randomUUID();
-        nodeIds.set(participant.conversation.id, nodeId);
-        insertNode.run(
-          nodeId,
-          planId,
-          participant.agent?.id ?? null,
-          participant.conversation.id,
-          participant.depth === 0
-            ? "team_lead"
-            : participant.conversation.threadKind === "subagent" ? "ephemeral" : "standing",
-          participant.agent?.name ?? participant.conversation.title,
-          participant.agent?.role ?? (participant.depth === 0 ? "Team Lead" : "团队成员"),
-          120 + participant.depth * 240,
-          90 + siblingIndex * 120,
-          now,
-        );
-      }
-
-      const insertRoute = this.ctx.database.prepare(
-        `INSERT INTO team_collaboration_plan_routes (
-          id, plan_id, from_node_id, to_node_id, purposes_json, optional, created_at
-        ) VALUES (?, ?, ?, ?, ?, 0, ?)`,
-      );
-      for (const route of input.routes) {
-        const fromNodeId = nodeIds.get(route.fromConversationId);
-        const toNodeId = nodeIds.get(route.toConversationId);
-        if (fromNodeId === undefined || toNodeId === undefined) {
-          throw new Error("A collaboration-plan participant disappeared while publishing the plan.");
-        }
-        insertRoute.run(
-          randomUUID(),
-          planId,
-          fromNodeId,
-          toNodeId,
-          JSON.stringify([route.purpose]),
-          now,
-        );
-      }
+        `INSERT INTO team_work_item_events (
+          kind, id, work_item_id, revision, status, conversation_id,
+          detail, created_at, activated_at, superseded_at, graph_json
+        ) VALUES ('plan', ?, ?, ?, 'active', ?, ?, ?, ?, NULL, ?)`,
+      ).run(planId, workItem.id, revision, input.createdByConversationId, input.reason, now, now, graph);
     });
 
     return this.getTeamCollaborationProjection(workItem.id);
@@ -166,13 +123,11 @@ export class TeamWorkItemRunsStore {
     if (content === null) return;
     const now = new Date().toISOString();
     this.ctx.database.prepare(
-      `INSERT INTO team_work_item_collaboration_outputs
-         (work_item_id, conversation_id, run_id, content, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(work_item_id, conversation_id) DO UPDATE SET
-         run_id = excluded.run_id,
-         content = excluded.content,
-         updated_at = excluded.updated_at`,
+      `INSERT INTO team_work_item_events
+         (kind, work_item_id, conversation_id, run_id, detail, created_at)
+       VALUES ('output', ?, ?, ?, ?, ?)
+       ON CONFLICT(work_item_id, conversation_id) WHERE kind = 'output' DO UPDATE SET
+         run_id = excluded.run_id, detail = excluded.detail, created_at = excluded.created_at`,
     ).run(input.workItemId, input.conversationId, input.runId, content, now);
   }
 

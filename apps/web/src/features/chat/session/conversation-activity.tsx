@@ -1,6 +1,6 @@
 import { Popover } from "@agent/ui";
 import { ShieldAlert, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNativeOverlayContainer } from "@/shared/ui/native-overlay-provider.js";
 import {
@@ -121,7 +121,22 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
   const nativeOverlayContainer = useNativeOverlayContainer();
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<ActivityFilter>("all");
-  const [tools, setTools] = useState<LiveTools>({});
+  // The closed trigger displays approvals and session counts, never individual running tools.
+  // Keep the latest tools for the next open without rebuilding the session tree on each event.
+  const latestTools = useRef<LiveTools>({});
+  const panelOpen = useRef(false);
+  const [tools, publishTools] = useState<LiveTools>({});
+  const setTools = useCallback((update: (current: LiveTools) => LiveTools) => {
+    const current = latestTools.current;
+    const next = update(current);
+    if (next === current) return;
+    latestTools.current = next;
+    if (panelOpen.current
+      || Object.entries(next).some(([id, tool]) => tool.status === "awaiting_approval" && current[id] !== tool)
+      || Object.entries(current).some(([id, tool]) => tool.status === "awaiting_approval" && next[id] !== tool)) {
+      publishTools(next);
+    }
+  }, []);
   const [loadError, setLoadError] = useState(false);
   const [retry, setRetry] = useState(0);
   const { sessions: groupSessions, loadError: groupLoadError } = useTeamChatActivity(agentClient, teamInstances, open, retry);
@@ -170,7 +185,7 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
         setApprovalNotice((current) => current?.toolId === event.tool.id ? null : current);
       }
     }
-  }), [agentClient]);
+  }), [agentClient, setTools]);
 
   useEffect(() => {
     if (approvalNotice !== null && isConversationVisible(approvalNotice.conversationId)) {
@@ -200,7 +215,7 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
       hydration.dispose();
       hydrationRef.current = null;
     };
-  }, [agentClient]);
+  }, [agentClient, setTools]);
 
   useEffect(() => {
     hydrationRef.current?.update(JSON.parse(runKey) as [string, string][], retry);
@@ -320,6 +335,7 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
   const backgroundApprovalEntry = liveApprovalTools.find(([, tool]) => !isConversationVisible(tool.conversationId));
   const isCompactEmpty = filtered.length === 0 && unresolvedApprovalItems.length === 0 && query.trim().length === 0;
   const closePopover = (): void => {
+    panelOpen.current = false;
     setOpen(false);
     setQuery("");
     setActiveFilter("all");
@@ -328,7 +344,12 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
   return (
     <>
       <span className="inline-flex items-center gap-0.5">
-        <Popover open={open} onOpenChange={(value) => { setOpen(value); if (!value) { setQuery(""); setActiveFilter("all"); } }}>
+        <Popover open={open} onOpenChange={(value) => {
+          if (!value) return closePopover();
+          panelOpen.current = true;
+          publishTools(latestTools.current);
+          setOpen(true);
+        }}>
           <ConversationActivityTrigger
             approvalCount={approvalCount}
             attentionCount={attentionCount}

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AgentToolRole } from "../agent/agent-tool-scope.js";
 import type { DeferredToolkitDescriptor } from "../plugins/tool-plugin.js";
 import { activationDefinition, buildDeferredCatalog } from "./deferred-tool-catalog.js";
+import { withConciseToolHelp } from "./model-tool-help.js";
 
 export { MAX_CATALOG_PROMPT_CHARS } from "./deferred-tool-catalog.js";
 export const MAX_TRACKED_CONVERSATIONS = 256;
@@ -287,7 +288,7 @@ export class ToolDisclosureManager {
     );
     const tier0 = input.allDefinitions
       .filter((def) => !deferredToolNames.has(def.name))
-      .map(def => def.name === activationDefinition.name ? activationDefinition : def)
+      .map(def => def.name === activationDefinition.name ? activationDefinition : withConciseToolHelp(def))
       .sort((left, right) => left.name.localeCompare(right.name));
 
     const descriptorById = new Map(descriptors.map((item) => [item.toolkitId, item]));

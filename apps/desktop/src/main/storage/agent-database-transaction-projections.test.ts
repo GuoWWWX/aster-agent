@@ -37,6 +37,76 @@ function complete(database: AgentDatabase, conversationId: string, runId: string
 }
 
 describe("AgentDatabase transactional memory projections", () => {
+  it.each(["tasks", "replay", "run", "tool", "queue", "fork", "subagent"] as const)(
+    "does not ask for the SQLite file writer during in-memory %s work", async kind => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), "agent-projection-lock-"));
+      directories.push(directory);
+      const filename = path.join(directory, "agent.sqlite");
+      const db = new AgentDatabase(filename);
+      databases.push(db);
+      db.activateVolatileConversationProjection();
+      db.finalizeJsonlConversationStorage();
+      const { id } = db.createConversation(null);
+      const toolRun = kind === "tool" ? db.createRunWithUserMessage(id, "activity", "fixture") : null;
+      const lock = new DatabaseSync(filename);
+      try {
+        lock.exec("BEGIN IMMEDIATE");
+        if (kind === "tasks") {
+          db.createTaskList(id, [{ title: "one", status: "pending" }]);
+          db.updateTaskList(id, [{ title: "one", status: "completed" }]);
+          expect(db.getTaskList(id)?.tasks[0]?.status).toBe("completed");
+          db.closeTaskList(id);
+          expect(db.getTaskList(id)).toBeNull();
+        } else if (kind === "replay") {
+          expect(db.restoreThreadLogBusinessEvents(id, [event(1, "task_list_updated", { taskList: null })])).toBe(true);
+        } else if (kind === "run") {
+          const { runId } = db.createRunWithUserMessage(id, "hello", "fixture");
+          db.markRunRunning(runId);
+          complete(db, id, runId, "done");
+          expect(db.getConversation(id).lastRunStatus).toBe("completed");
+        } else if (kind === "tool") {
+          db.upsertRuntimeActivity({
+            id: randomUUID(), kind: "tool", name: "run_command", conversationId: id, runId: toolRun!.runId,
+            arguments: "{}", batchId: null, diff: null, createdAt: new Date().toISOString(), status: "completed",
+            result: "ok",
+          });
+          expect(db.listTimeline(id)).toHaveLength(2);
+        } else if (kind === "subagent") {
+          const child = db.forkConversation(id, "subagent");
+          const source = db.createRunWithUserMessage(id, "assign", "fixture");
+          const task = db.createSubagentTask({
+            childConversationId: child.id, parentConversationId: id, sourceRunId: source.runId, task: "check", title: "check",
+          });
+          const target = db.createRunWithUserMessage(child.id, "check", "fixture");
+          db.assignSubagentTaskRun(task.id, target.runId);
+          db.completeSubagentTaskByRun({ targetRunId: target.runId, status: "completed", result: "done", error: null });
+          expect(db.deliverSubagentTaskResult(task.id)?.content).toContain("done");
+        } else if (kind === "fork") {
+          expect(db.forkConversation(id, "side").parentConversationId).toBe(id);
+        } else {
+          db.enqueuePendingMessage({ conversationId: id, content: "later" });
+          expect(db.listPendingMessages(id)).toHaveLength(1);
+        }
+      } finally {
+        lock.close();
+      }
+    },
+  );
+
+  it("rejects a pending deletion even for cached data and restores access on undo", () => {
+    const db = new AgentDatabase(":memory:");
+    databases.push(db);
+    db.activateVolatileConversationProjection();
+    const { id } = db.createConversation(null);
+    const list = db.createTaskList(id, [{ title: "keep", status: "pending" }]);
+    const deletion = db.createConversationDeletionTask(id);
+    expect(() => db.getTaskList(id)).toThrow("Conversation was not found");
+    expect(() => db.listPendingMessages(id)).toThrow("Conversation was not found");
+    expect(() => db.getThreadLogProjectionCursor(id)).toThrow("Conversation was not found");
+    db.cancelPendingConversationDeletion(deletion.id);
+    expect(db.getTaskList(id)).toEqual(list);
+  });
+
   it.each([false, true])("restores the previous paused=%s flag when a later event invalidates its SQL batch", paused => {
     const { conversationId, database, runId } = fixture();
     complete(database, conversationId, runId, "已提交结果");

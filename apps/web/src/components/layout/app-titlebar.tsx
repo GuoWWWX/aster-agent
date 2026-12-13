@@ -1,3 +1,4 @@
+import { useChatCallback } from "../../features/chat/session/use-chat-callback.js";
 import { ConversationWorkIndicator } from "../../features/chat/session/conversation-work-state.js";
 import {
   Columns2,
@@ -20,6 +21,7 @@ import {
   type WorkbenchDragPayload,
 } from "@/shared/ui/conversation-drag.js";
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -77,6 +79,73 @@ export type AppTitlebarConversationTab = {
   title: string;
   dragPayload?: WorkbenchDragPayload;
 };
+
+type TabControlsProps = {
+  agentClient: AgentClient;
+  isActive: boolean;
+  tab: AppTitlebarConversationTab;
+  onSelectConversationTab: AppTitlebarProps["onSelectConversationTab"];
+  onCloseConversationTab: AppTitlebarProps["onCloseConversationTab"];
+  onKeepConversationTab: AppTitlebarProps["onKeepConversationTab"];
+};
+
+// The drag surface changes independently of the tab's visible controls.
+const TabControls = memo(function TabControls({
+  agentClient, isActive, tab, onSelectConversationTab, onCloseConversationTab, onKeepConversationTab,
+}: TabControlsProps): ReactElement {
+  return (
+    <>
+      <TooltipAnchor content={tab.title} delay={320} interactive>
+        <button
+          aria-selected={isActive}
+          className="app-titlebar__conversation-tab-select"
+          role="tab"
+          type="button"
+          onPointerDown={() => {
+            if (
+              !isActive
+              && tab.kind !== "page"
+              && !isFunctionTab(tab.id)
+              && teamChatInstanceId(tab.id) === null
+            ) {
+              void prefetchConversationTimeline(agentClient, tab.id);
+            }
+          }}
+          onClick={() => onSelectConversationTab?.(tab.id)}
+          onDoubleClick={(event) => { event.stopPropagation(); if (tab.kind !== "page") onKeepConversationTab?.(tab.id); }}
+        >
+          <span className="relative grid size-4 shrink-0 place-items-center overflow-visible">
+            {tab.icon ?? (tab.isRunning ? (
+              <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} size={13} />
+            ) : (
+              <MessageSquareText aria-hidden="true" size={13} />
+            ))}
+            {tab.icon !== undefined && tab.isRunning ? (
+              <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} className="absolute -right-0.5 -bottom-0.5 rounded-full bg-[var(--app-panel)]" size={9} />
+            ) : null}
+          </span>
+          <span className={`app-titlebar__conversation-tab-title${tab.isPreview ? " italic" : ""}`}>{tab.title}</span>
+        </button>
+      </TooltipAnchor>
+      <TooltipAnchor content="关闭标签" delay={260}>
+        <button
+          aria-label={`关闭${tab.kind === "page" ? "页面" : "对话"}标签：${tab.title}`}
+          className="app-titlebar__conversation-tab-close"
+          type="button"
+          onClick={() => onCloseConversationTab?.(tab.id)}
+        >
+          <X aria-hidden="true" size={12} />
+        </button>
+      </TooltipAnchor>
+    </>
+  );
+}, (a, b) => a.agentClient === b.agentClient && a.isActive === b.isActive
+  && a.onSelectConversationTab === b.onSelectConversationTab
+  && a.onCloseConversationTab === b.onCloseConversationTab
+  && a.onKeepConversationTab === b.onKeepConversationTab
+  && a.tab.id === b.tab.id && a.tab.title === b.tab.title && a.tab.kind === b.tab.kind
+  && a.tab.isPreview === b.tab.isPreview && a.tab.icon === b.tab.icon
+  && a.tab.activeRunId === b.tab.activeRunId && a.tab.isRunning === b.tab.isRunning);
 
 type HostWindowState = {
   canControlWindow: boolean;
@@ -152,6 +221,9 @@ export function AppTitlebar({
   canToggleProjectNavigator = true,
 }: AppTitlebarProps): ReactElement {
   const tabsRef = useRef<HTMLDivElement>(null);
+  const selectTab = useChatCallback(onSelectConversationTab);
+  const closeTab = useChatCallback(onCloseConversationTab);
+  const keepTab = useChatCallback(onKeepConversationTab);
   const tabIds = conversationTabs.map((tab) => tab.id).join(",");
   useLayoutEffect(() => {
     const list = tabsRef.current;
@@ -398,48 +470,14 @@ export function AppTitlebar({
                       });
                     }}
                   >
-                    <TooltipAnchor content={tab.title} delay={320} interactive>
-                      <button
-                        aria-selected={isActive}
-                        className="app-titlebar__conversation-tab-select"
-                        role="tab"
-                        type="button"
-                        onPointerDown={() => {
-                          if (
-                            !isActive
-                            && tab.kind !== "page"
-                            && !isFunctionTab(tab.id)
-                            && teamChatInstanceId(tab.id) === null
-                          ) {
-                            void prefetchConversationTimeline(agentClient, tab.id);
-                          }
-                        }}
-                        onClick={() => onSelectConversationTab?.(tab.id)}
-                        onDoubleClick={(event) => { event.stopPropagation(); if (tab.kind !== "page") onKeepConversationTab?.(tab.id); }}
-                      >
-                        <span className="relative grid size-4 shrink-0 place-items-center overflow-visible">
-                          {tab.icon ?? (tab.isRunning ? (
-                            <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} size={13} />
-                          ) : (
-                            <MessageSquareText aria-hidden="true" size={13} />
-                          ))}
-                          {tab.icon !== undefined && tab.isRunning ? (
-                            <ConversationWorkIndicator runId={tab.activeRunId ?? null} aria-label={`${tab.title} 正在工作`} className="absolute -right-0.5 -bottom-0.5 rounded-full bg-[var(--app-panel)]" size={9} />
-                          ) : null}
-                        </span>
-                        <span className={`app-titlebar__conversation-tab-title${tab.isPreview ? " italic" : ""}`}>{tab.title}</span>
-                      </button>
-                    </TooltipAnchor>
-                    <TooltipAnchor content="关闭标签" delay={260}>
-                      <button
-                        aria-label={`关闭${tab.kind === "page" ? "页面" : "对话"}标签：${tab.title}`}
-                        className="app-titlebar__conversation-tab-close"
-                        type="button"
-                        onClick={() => onCloseConversationTab?.(tab.id)}
-                      >
-                        <X aria-hidden="true" size={12} />
-                      </button>
-                    </TooltipAnchor>
+                    <TabControls
+                      agentClient={agentClient}
+                      isActive={isActive}
+                      tab={tab}
+                      onSelectConversationTab={selectTab}
+                      onCloseConversationTab={closeTab}
+                      onKeepConversationTab={keepTab}
+                    />
                   </div>
                 );
               })}

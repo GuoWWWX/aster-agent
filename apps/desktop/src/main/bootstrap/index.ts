@@ -11,8 +11,12 @@ import { ConversationStreamSubscriptions } from "../ipc/conversation-stream-subs
 import { initializeElectronUserDataPath } from "@agent/core";
 import { ApplicationStorageLocationStore } from "../storage/application-storage-location-store.js";
 import { registerWallpaperProtocolScheme } from "../settings/wallpaper-protocol.js";
+import { inMainStage, monitorMainThread } from "../diagnostics/main-thread-monitor.js";
+import { unpackedExecutablePath } from "../tools/bundled-executable-path.js";
 import { publishConversationAttentionEvent } from "../windows/conversation-attention.js";
 import { getAppUserModelId } from "../windows/main-window.js";
+import { resolveExistingAppIconPath } from "../windows/app-icon.js";
+import { registerDevelopmentNotificationBrand } from "../windows/windows-notification-brand.js";
 import type { WindowCloseController } from "../windows/window-close-controller.js";
 import { parseBackendSendCommand } from "./backend-command.js";
 import { dispatchBackendSendCommand as submitBackendSendCommand } from "./backend-command-dispatch.js";
@@ -65,13 +69,13 @@ async function shutdownDesktop(): Promise<void> {
   for (const result of results) {
     if (result.status === "rejected") reportUnhandledError(result.reason, "desktop.shutdown");
   }
+  await services?.agentServer.dispose();
   await services?.conversationReads.dispose();
   try {
     services?.eventProjector.checkpointInactiveConversations();
   } catch (error) {
     reportMainError(toMainAgentError(error, { operation: "thread_log.shutdown_checkpoint" }), error);
   }
-  services?.legacyCheckpoints.close();
   services?.htmlPreviews.dispose();
   services?.screenPresentation.dispose();
   services?.virtualDisplayPreview.dispose();
@@ -121,10 +125,12 @@ const conversationEventStreams = new ConversationStreamSubscriptions();
 
 function sendConversationRunEvent(event: unknown): void {
   const validated = conversationRunEventSchema.parse(event);
-  services?.localControl.publish(validated);
-  publishConversationAttentionEvent(validated);
   const window = mainWindow;
-  conversationEventStreams.publish(window === undefined || window.isDestroyed() ? undefined : window.webContents, validated);
+  inMainStage("event-delivery", () => {
+    services?.localControl.publish(validated);
+    publishConversationAttentionEvent(validated);
+    conversationEventStreams.publish(window === undefined || window.isDestroyed() ? undefined : window.webContents, validated);
+  });
   if (window === undefined || window.isDestroyed()) return;
   if (validated.type === "conversation.open_requested") {
     if (window.isMinimized()) window.restore();
@@ -180,7 +186,13 @@ async function bootstrap(): Promise<void> {
     return;
   }
   await app.whenReady();
-  app.setAppUserModelId(getAppUserModelId());
+  const appId = getAppUserModelId();
+  app.setAppUserModelId(appId);
+  if (process.platform === "win32" && !app.isPackaged) {
+    const logo = resolveExistingAppIconPath("png");
+    if (logo) void registerDevelopmentNotificationBrand(appId, logo)
+      .catch((error: unknown) => reportUnhandledError(error, "conversation.notification_brand"));
+  }
   services = await initializeServices({
     applicationStorageLocation,
     getMainWindow: () => mainWindow,
@@ -209,6 +221,15 @@ async function bootstrap(): Promise<void> {
   archivedConversationCleanupTimer.unref();
 
   await openDesktopMainWindow();
+  void services.agentServer.start().then(
+    pid => console.log(`[agent-server] ready PID=${pid}`),
+    () => console.warn("[agent-server] Initial start failed. The next request will try again."),
+  );
+  const stopMonitor = monitorMainThread(
+    unpackedExecutablePath(path.join(__dirname, "diagnostics", "main-thread-monitor-worker.cjs")),
+    path.join(app.getPath("userData"), "last-main-stall.json"),
+  );
+  app.once("will-quit", stopMonitor);
   services.appUpdates.start();
   services.scheduledTasks.start();
   services.companions.start();

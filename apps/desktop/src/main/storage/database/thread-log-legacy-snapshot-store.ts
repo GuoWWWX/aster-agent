@@ -14,10 +14,6 @@ export class ThreadLogLegacySnapshotStore {
   ) {}
 
   public exportThreadLogLegacySnapshot(conversationId: string, includeHistory = true): ThreadLogLegacySnapshot {
-    const attachmentIds = (this.ctx.database.prepare(
-      `SELECT id FROM conversation_attachments
-       WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC`,
-    ).all(conversationId) as DatabaseRow[]).map((row) => asString(row, "id"));
     const agentMessages = (this.ctx.database.prepare(
       `SELECT payload_json, work_item_id FROM conversation_agent_messages
        WHERE target_conversation_id = ? ORDER BY created_at ASC, rowid ASC`,
@@ -41,7 +37,7 @@ export class ThreadLogLegacySnapshotStore {
     return {
       agent: this.ctx.getConversationAgentBinding(conversationId),
       agentMessages,
-      attachmentRefs: this.ctx.listThreadLogAttachmentReferences(conversationId, attachmentIds),
+      attachmentRefs: this.ctx.attachmentMetadata.listSnapshotReferences(conversationId),
       checkpoint: includeHistory ? this.ctx.getContextCheckpoint(conversationId) : null,
       conversation: this.ctx.getConversation(conversationId),
       modelMessages: includeHistory ? this.ctx.listContextMessages(conversationId) : [],
@@ -110,14 +106,14 @@ export class ThreadLogLegacySnapshotStore {
     conversationId: string,
     snapshot: Omit<ThreadLogLegacySnapshot, "agent" | "attachmentRefs" | "conversation">,
   ): void {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     if (
       this.ctx.listContextMessages(conversationId).length > 0
       || this.ctx.listTimeline(conversationId).length > 0
     ) {
       return;
     }
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       for (const run of snapshot.runs) {
         this.ctx.database
           .prepare(
@@ -253,8 +249,8 @@ export class ThreadLogLegacySnapshotStore {
   }
 
   public clearVolatileConversationHistory(conversationId: string): void {
-    this.ctx.getConversation(conversationId);
-    this.ctx.withTransaction(() => {
+    this.ctx.assertConversationAvailable(conversationId);
+    this.ctx.withProjectionTransaction(() => {
       this.ctx.database.prepare(
         "DELETE FROM conversation_timeline WHERE conversation_id = ?",
       ).run(conversationId);

@@ -23,6 +23,33 @@ afterEach(() => {
 });
 
 describe("useProjectSessions", () => {
+  it("keeps the navigator stable for clock ticks within a run, but publishes changes and the final time", async () => {
+    const running = { ...createConversation(), activeRunId: crypto.randomUUID(), lastRunStatus: "running" as const };
+    let emit!: (event: ConversationRunEvent) => void;
+    const client = {
+      listConversationHierarchy: () => Promise.resolve([running]),
+      onConversationRunEvent: (listener: typeof emit) => { emit = listener; return () => {}; },
+    } as unknown as AgentClient;
+    let controller!: ReturnType<typeof useProjectSessions>;
+    function Harness(): null { controller = useProjectSessions(client, null); return null; }
+    root = createRoot(document.createElement("div"));
+    await act(async () => { root?.render(<Harness />); await Promise.resolve(); });
+    const before = controller.sessions;
+    const update = (conversation: ConversationSummary) => act(() => emit({ type: "conversation.updated", conversation }));
+    const tick = { ...running, updatedAt: "2026-09-13T00:00:32.000Z" };
+    update(tick);
+    expect(controller.sessions).toBe(before);
+    const renamed = { ...tick, title: "新标题", activeSubagentCount: 2 };
+    update(renamed);
+    expect(controller.sessions[0]).toMatchObject({ title: renamed.title, updatedAt: tick.updatedAt, activeSubagentCount: 2 });
+    const finished = { ...renamed, activeRunId: null, lastRunStatus: "completed" as const };
+    update(finished);
+    expect(controller.sessions[0]?.activeRunId).toBeNull();
+    const later = { ...finished, updatedAt: "2026-09-13T00:02:15.000Z" };
+    update(later);
+    expect(controller.sessions[0]?.updatedAt).toBe(later.updatedAt);
+  });
+
   it("guards rapid new-chat clicks before paint and releases the guard after failure", async () => {
     const created = createConversation();
     const create = vi.fn<() => Promise<ConversationSummary>>()

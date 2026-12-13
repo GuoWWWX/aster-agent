@@ -159,6 +159,7 @@ export function useConversationTimelinePaging({
       try {
         const page = await fetchLatestConversationTimelinePage(agentClient, conversationId, {
           forceRefresh: force || forceRefresh || timelinePagingInitializedRef.current,
+          confirmed: !force && retryCount === 0 ? confirmed : undefined,
           ...(sessionUpdatedAtRef.current === undefined
             ? {}
             : { sessionUpdatedAt: sessionUpdatedAtRef.current }),

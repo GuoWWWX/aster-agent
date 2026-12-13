@@ -38,11 +38,13 @@ export function conversationIdentity(
   return { kind: "conversation" as const, title: session.title };
 }
 
+export const defaultConversationIcon = <MessageSquareText aria-hidden="true" size={16} strokeWidth={1.7} className="shrink-0" />;
+
 export function ConversationIdentityIcon({ session, identity }: {
   session: ProjectSession; identity: ReturnType<typeof conversationIdentity>;
 }): ReactElement {
   if (identity.kind === "group") return <UsersRound aria-hidden="true" size={16} strokeWidth={1.7} className="shrink-0" />;
   if (identity.kind === "member") return <AgentAvatar avatar={identity.avatar ?? { kind: "icon", icon: session.avatarIcon ?? "bot" }} size="compact" />;
   if (identity.kind === "subagent") return <SubagentAvatar icon={session.avatarIcon} seed={session.id} size="compact" />;
-  return <MessageSquareText aria-hidden="true" size={16} strokeWidth={1.7} className="shrink-0" />;
+  return defaultConversationIcon;
 }

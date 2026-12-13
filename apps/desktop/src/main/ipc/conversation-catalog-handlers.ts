@@ -315,25 +315,14 @@ export function registerConversationCatalogHandlers(
     }
   );
 
-  ipcMain.handle(
-    IPC_CHANNELS.conversationCloseTaskList,
-    (event, ...args: unknown[]) => {
+  for (const channel of [IPC_CHANNELS.conversationCloseTaskList, IPC_CHANNELS.conversationDeleteTaskList]) {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = conversationReferenceIpcArgumentsSchema.parse(args);
-      database.closeTaskList(input.conversationId);
+      conversationLifecycle.closeTaskList(input.conversationId);
       return voidIpcResponseSchema.parse(undefined);
-    }
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.conversationDeleteTaskList,
-    (event, ...args: unknown[]) => {
-      getTrustedWindow(event, getMainWindow);
-      const [input] = conversationReferenceIpcArgumentsSchema.parse(args);
-      database.deleteTaskList(input.conversationId);
-      return voidIpcResponseSchema.parse(undefined);
-    }
-  );
+    });
+  }
 
   ipcMain.handle(
     IPC_CHANNELS.conversationMarkResultViewed,

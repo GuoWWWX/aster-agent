@@ -1,11 +1,38 @@
-import { createContext, useContext, useEffect, useReducer, type ComponentProps, type ReactNode } from "react";
+import { createContext, startTransition, useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import type { ConversationRunEvent } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import { ModelWorkingIndicator, type ModelWorkPhase } from "@/shared/ui/model-working-indicator.js";
 
 type WorkState = { phase: ModelWorkPhase; tools: Readonly<Record<string, ModelWorkPhase>> };
 type WorkStates = Readonly<Record<string, WorkState>>;
-const WorkContext = createContext<WorkStates>({});
+function createWorkStore(client: AgentClient) {
+  let states: WorkStates = {};
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    phase: (id: string) => states[id]?.phase,
+    subscribe(id: string, notify: () => void) {
+      const bucket = listeners.get(id) ?? new Set();
+      listeners.set(id, bucket);
+      bucket.add(notify);
+      return () => {
+        bucket.delete(notify);
+        if (bucket.size === 0) listeners.delete(id);
+      };
+    },
+    connect() {
+      return client.onConversationRunEvent(event => {
+        if (!("runId" in event)) return;
+        const before = states[event.runId]?.phase;
+        states = updateConversationWorkState(states, event);
+        if (before === states[event.runId]?.phase) return;
+        // A background status change must not restart a pending conversation render.
+        startTransition(() => listeners.get(event.runId)?.forEach(notify => notify()));
+      });
+    },
+  };
+}
+
+const WorkContext = createContext<ReturnType<typeof createWorkStore> | null>(null);
 
 export function toolWorkPhase(name: string): ModelWorkPhase {
   if (name.startsWith("wait_for_") || name === "request_user_input") return "waiting";
@@ -69,9 +96,9 @@ export function updateConversationWorkState(states: WorkStates, event: Conversat
 }
 
 export function ConversationWorkProvider({ agentClient, children }: { agentClient: AgentClient; children: ReactNode }) {
-  const [states, dispatch] = useReducer(updateConversationWorkState, {});
-  useEffect(() => agentClient.onConversationRunEvent(dispatch), [agentClient]);
-  return <WorkContext.Provider value={states}>{children}</WorkContext.Provider>;
+  const store = useMemo(() => createWorkStore(agentClient), [agentClient]);
+  useEffect(() => store.connect(), [store]);
+  return <WorkContext.Provider value={store}>{children}</WorkContext.Provider>;
 }
 
 const workPhaseLabels: Record<ModelWorkPhase, string> = {
@@ -83,8 +110,23 @@ export function ConversationWorkIndicator({ runId, fallback = "thinking", showLa
   fallback?: ModelWorkPhase;
   showLabel?: boolean;
 }) {
-  const states = useContext(WorkContext);
-  const phase = runId === null ? fallback : states[runId]?.phase ?? fallback;
+  const store = useContext(WorkContext);
+  const [work, setWork] = useState(() => ({
+    store, runId, phase: runId === null ? undefined : store?.phase(runId),
+  }));
+  useEffect(() => {
+    if (!store || runId === null) return;
+    const update = () => {
+      const phase = store.phase(runId);
+      setWork(current => current.runId === runId && current.store === store && current.phase === phase
+        ? current : { store, runId, phase });
+    };
+    const unsubscribe = store.subscribe(runId, update);
+    update();
+    return unsubscribe;
+  }, [store, runId]);
+  const phase = (work.store === store && work.runId === runId
+    ? work.phase : runId === null ? undefined : store?.phase(runId)) ?? fallback;
   const indicator = <ModelWorkingIndicator {...props} phase={phase} />;
   return showLabel ? <span className="inline-flex items-center gap-[5px]">
     {indicator}<span aria-live="polite" className="text-[length:var(--app-font-size-body)]">{workPhaseLabels[phase]}</span>

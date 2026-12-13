@@ -19,6 +19,35 @@ const PNG_1X1_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 describe("MCP multimodal image extraction & background tool warmup", () => {
+  it("keeps one copy of identical text, preserving unique metadata and mixed blocks", async () => {
+    const text = "sample".repeat(500);
+    const content = [{ type: "text", text }];
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const transport = createDefaultMcpTransport({
+      id: "text", name: "Text", enabled: true, transport: "streamable-http", url: "https://example.invalid",
+      args: [], env: {}, scope: "user", command: null, headers: {},
+    });
+    try {
+      const signal = AbortSignal.timeout(5_000);
+      fetchMock.mockResolvedValueOnce(Response.json({ result: {} })).mockResolvedValueOnce(new Response(null, { status: 202 }));
+      for (const [blocks, structuredContent, duplicate] of [
+        [content, { content: text }, true],
+        [text, { content: text }, true],
+        [content, { content: text, total: 1 }, false],
+        [content, { content: text + "!" }, false],
+        [[...content, ...content], { content: text }, false],
+      ] as const) {
+        fetchMock.mockResolvedValueOnce(Response.json({ result: { content: blocks, structuredContent } }));
+        const result = await transport.callTool("read", {}, signal);
+        expect(result.content).toEqual(blocks);
+        expect(result.structuredContent).toEqual(duplicate ? undefined : structuredContent);
+      }
+    } finally {
+      fetchMock.mockRestore();
+      await transport.close();
+    }
+  });
+
   it("extracts image content blocks from stdio MCP responses without blowing text limits and converts them to modelAttachments", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-mcp-image-"));
     temporaryDirectories.push(root);

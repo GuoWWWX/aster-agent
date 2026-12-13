@@ -398,7 +398,7 @@ export function AppShell({
         onMouseEnter={isLeftVisible ? cancelPeekTimer : undefined}
         onMouseLeave={isLeftVisible ? () => scheduleNavigatorPeek(false) : undefined}
       >
-        <div className="workbench-sidebar__surface">
+        <div className="workbench-sidebar__surface" style={accentStyle}>
           {isLeftInteractiveChromeMounted ? (
             <div
               className="workbench-sidebar__header"
@@ -487,7 +487,6 @@ export function AppShell({
       isRightSidebarMaximized={effectiveRightMaximized}
       leftDivider={leftDivider}
       leftSidebar={leftSidebar}
-      projectAccentStyle={accentStyle}
       themeMode={effectiveThemeMode}
       wallpaperLayer={
         hasWallpaper ? (

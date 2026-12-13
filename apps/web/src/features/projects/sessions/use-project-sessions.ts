@@ -61,7 +61,7 @@ function isSameModelSelection(
   return left.reasoning.kind === right.reasoning.kind && left.reasoning.value === right.reasoning.value;
 }
 
-function isSameProjectSession(left: ProjectSession, right: ProjectSession): boolean {
+function isSameProjectSession(left: ProjectSession, right: ProjectSession, liveUpdate = false): boolean {
   if (left === right) return true;
   return (
     left.id === right.id
@@ -78,7 +78,9 @@ function isSameProjectSession(left: ProjectSession, right: ProjectSession): bool
     && left.lastRunStatus === right.lastRunStatus
     && left.hasUnreadResult === right.hasUnreadResult
     && left.activeSubagentCount === right.activeSubagentCount
-    && left.updatedAt === right.updatedAt
+    // A running thread can emit a new timestamp without changing anything the
+    // navigator displays. Publish the time with the next real change or run end.
+    && (left.updatedAt === right.updatedAt || (liveUpdate && right.activeRunId !== null))
     && left.workspaceRootPath === right.workspaceRootPath
     && left.teamId === right.teamId
     && left.teamWorkItemId === right.teamWorkItemId
@@ -256,7 +258,7 @@ export function useProjectSessions(
             : [...current, session];
         }
         const existing = current[existingIndex];
-        if (existing !== undefined && isSameProjectSession(existing, session)) return current;
+        if (existing !== undefined && isSameProjectSession(existing, session, event.type === "conversation.updated")) return current;
 
         return current.map((candidate) =>
           candidate.id === session.id ? session : candidate,

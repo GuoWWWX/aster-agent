@@ -23,6 +23,13 @@ export class UserQuestionProjection {
       || question.displayConversationId === conversationId || question.conversationId === conversationId)
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt)).map((question) => structuredClone(question));
   }
+  public listUnviewed(): UserQuestion[] {
+    const pending: UserQuestion[] = [];
+    for (const question of this.questions.values()) {
+      if (question.status === "pending" && !question.viewed) pending.push(structuredClone(question));
+    }
+    return pending;
+  }
   public get(id: string): UserQuestion {
     const question = this.questions.get(id);
     if (question === undefined) throw new Error("提问不存在或已删除。");

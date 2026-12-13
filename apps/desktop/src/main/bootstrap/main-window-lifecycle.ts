@@ -4,7 +4,9 @@ import { reportMainError, toMainAgentError } from "@agent/core";
 import type { ConversationStreamSubscriptions } from "../ipc/conversation-stream-subscriptions.js";
 import { registerMainIpcHandlers } from "../ipc/register-main-ipc.js";
 import { applyRendererSecurityPolicy, loadRenderer } from "../security/renderer-policy.js";
-import { createMainWindow } from "../windows/main-window.js";
+import { createMainWindow, getAppUserModelId } from "../windows/main-window.js";
+import { ConversationBannerWindow } from "../windows/conversation-banner-window.js";
+import { WindowsNotificationHistory } from "../windows/windows-notification-history.js";
 import { attachNativeConversationAttention } from "../windows/native-conversation-attention.js";
 import { NativeOverlayController } from "../windows/native-overlay-controller.js";
 import { VoiceFloatingWindowController } from "../windows/voice-floating-window.js";
@@ -71,6 +73,12 @@ export async function openMainWindow(context: MainWindowLifecycleContext): Promi
     window,
     currentServices.database,
     currentServices.computerAccess,
+    currentServices.conversationControl,
+    process.platform === "win32" ? new ConversationBannerWindow(
+      window,
+      () => currentServices.applicationSettings.getConfiguration().appearance.themeMode,
+      new WindowsNotificationHistory(getAppUserModelId()),
+    ) : undefined,
   );
   window.once("closed", disposeAttention);
   const detachBrowserRenderer = currentServices.managedBrowser.attachRenderer(

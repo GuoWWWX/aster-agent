@@ -1,11 +1,11 @@
-import { spawn } from "node:child_process";
 import path from "node:path";
 import { TextDecoder, stripVTControlCharacters } from "node:util";
 import { backgroundCommandSchema, DEFAULT_TERMINAL_CONFIGURATION, type BackgroundCommand, type BackgroundCommandOutput, type TerminalConfiguration, type TerminalOutputEncoding, type TerminalShell } from "@agent/protocol";
 import { sanitizeSensitiveText, throwIfAborted } from "@agent/core";
+import { inMainStage } from "../diagnostics/main-thread-monitor.js";
 import { rgPath } from "./bundled-ripgrep.js";
 import { resolveTerminalExecutable } from "./terminal-executable-resolver.js";
-import { terminateProcessTree } from "./terminate-process-tree.js";
+import { launchCommand, type CommandLauncher } from "./command-launcher.js";
 import type { ToolOutputStore, ToolOutputStreamWriter } from "../storage/tool-output-store.js";
 import type { ToolExecutionResult } from "./tool-execution-result.js";
 
@@ -121,6 +121,7 @@ export class CommandSessionRunner {
   public constructor(
     private readonly terminalConfiguration: TerminalConfigurationProvider = DEFAULT_TERMINAL_CONFIGURATION_PROVIDER,
     private readonly toolOutputStore: ToolOutputStore | null = null,
+    private readonly launch: CommandLauncher = launchCommand,
   ) {}
 
   public prepareLaunch(command: string): PreparedCommandLaunch {
@@ -242,17 +243,6 @@ export class CommandSessionRunner {
     const completion = new Promise<void>((resolve) => {
       resolveCompletion = resolve;
     });
-    const child = spawn(
-      terminal.executable,
-      terminal.args,
-      {
-        cwd: workingDirectory,
-        detached: process.platform !== "win32",
-        env: commandEnvironmentWithBundledRipgrep(process.env, terminal.shell),
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      },
-    );
     const session: CommandSession = {
       command: command.command,
       commandId,
@@ -271,12 +261,11 @@ export class CommandSessionRunner {
       stdout: createCommandStreamBuffer(),
       terminal,
       terminate: (cancelled) => {
-        if (session.status !== "running" || child.pid === undefined || session.termination !== null) return;
+        if (session.status !== "running" || session.termination !== null) return;
         if (cancelled) session.status = "cancelled";
-        session.termination = terminateProcessTree(child.pid);
-        // Still close the Shell handle on a failed tree stop; disposal awaits the
-        // original promise so an incomplete cleanup remains visible to its owner.
-        void session.termination.catch(() => child.kill());
+        session.termination = child.stop();
+        // Disposal awaits the original promise and surfaces any cleanup failure.
+        void session.termination.catch(() => {});
       },
       termination: null,
       timeoutMs: command.timeoutMs,
@@ -402,6 +391,18 @@ export class CommandSessionRunner {
       flushOutput();
       resolveCompletion();
     };
+    const child = inMainStage("command-launch", () => this.launch({
+      executable: terminal.executable,
+      args: terminal.args,
+      cwd: workingDirectory,
+      env: commandEnvironmentWithBundledRipgrep(process.env, terminal.shell),
+    }, {
+      output: appendOutput,
+      failed: error => { void finish("failed", null, `无法启动 ${terminal.displayName}：${error.message}`); },
+      closed: exitCode => {
+        void finish(exitCode === 0 && !session.timedOut ? "completed" : "failed", exitCode, null);
+      },
+    }));
     const onAbort = (): void => session.terminate(true);
 
     const timer = command.timeoutMs === null
@@ -411,18 +412,6 @@ export class CommandSessionRunner {
           session.terminate(false);
         }, command.timeoutMs);
     signal.addEventListener("abort", onAbort, { once: true });
-    child.stdout.on("data", (chunk: Buffer) => appendOutput("stdout", chunk));
-    child.stderr.on("data", (chunk: Buffer) => appendOutput("stderr", chunk));
-    child.once("error", (error) => {
-      void finish("failed", null, `无法启动 ${terminal.displayName}：${error.message}`);
-    });
-    child.once("close", (exitCode) => {
-      void finish(
-        exitCode === 0 && !session.timedOut ? "completed" : "failed",
-        exitCode,
-        null,
-      );
-    });
     if (signal.aborted) session.terminate(true);
     emitOutput("stdout", "", false, session.status);
     this.commandSessions.set(commandId, session);

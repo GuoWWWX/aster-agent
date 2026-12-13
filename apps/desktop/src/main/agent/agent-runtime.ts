@@ -668,7 +668,7 @@ export class AgentRuntime {
         getDefinitions: () => this.agentCommunicationTool.getCoordinationDefinitions()
           .filter(definition => definition.name !== "resize_team_workers" && definition.name !== "set_team_collaboration_plan"),
         getExecutionPolicy: ({ toolName }) => this.agentCommunicationTool.getExecutionPolicy(toolName),
-        isAvailable: ({ conversationId }) => this.canUseAgentCommunication(conversationId),
+        isAvailable: (_, role) => role !== undefined && capabilitiesForAgentRole(role).canUseAgentCommunication,
       },
       {
         execute: ({ context, rawArguments, toolName }) => this.agentCommunicationTool.execute({
@@ -678,8 +678,8 @@ export class AgentRuntime {
         getDefinitions: () => this.agentCommunicationTool.getCoordinationDefinitions()
           .filter(definition => definition.name === "set_team_collaboration_plan"),
         getExecutionPolicy: ({ toolName }) => this.agentCommunicationTool.getExecutionPolicy(toolName),
-        isAvailable: ({ conversationId }) => conversationId !== undefined
-          && capabilitiesForAgentRole(this.toolRole(this.database.getConversation(conversationId))).canManageTeamPlan
+        isAvailable: ({ conversationId }, role) => conversationId !== undefined
+          && role !== undefined && capabilitiesForAgentRole(role).canManageTeamPlan
           && this.database.getRunningTeamWorkItemByExecutionTreeConversation(conversationId)?.executionConversationId === conversationId,
       },
       {
@@ -690,8 +690,8 @@ export class AgentRuntime {
         getDefinitions: () => this.agentCommunicationTool.getCoordinationDefinitions()
           .filter(definition => definition.name === "resize_team_workers"),
         getExecutionPolicy: ({ toolName }) => this.agentCommunicationTool.getExecutionPolicy(toolName),
-        isAvailable: ({ conversationId }) => conversationId !== undefined
-          && capabilitiesForAgentRole(this.toolRole(this.database.getConversation(conversationId))).canResizeTeamWorkers
+        isAvailable: ({ conversationId }, role) => conversationId !== undefined
+          && role !== undefined && capabilitiesForAgentRole(role).canResizeTeamWorkers
           && this.database.getTeamInstanceForConversation(conversationId) !== null,
       },
       {
@@ -713,9 +713,9 @@ export class AgentRuntime {
         getDefinitions: () => this.quickCoordinationTool.getDefinitions(),
         getExecutionPolicy: ({ toolName }) => toolName === "list_pending_messages"
           ? { group: "read", kind: "parallel" } : { kind: "serial" },
-        isAvailable: ({ conversationId }) => conversationId !== undefined
-          && this.database.getConversation(conversationId).coordinationMode === "parallel_queue"
-          && this.canManageSubagents(conversationId),
+        isAvailable: ({ conversationId }, role) => conversationId !== undefined
+          && role !== undefined && capabilitiesForAgentRole(role).canManageSubagents
+          && this.database.getConversation(conversationId).coordinationMode === "parallel_queue",
       },
       {
         execute: ({ context, rawArguments, toolName }) => this.subagentTool.execute({
@@ -763,7 +763,7 @@ export class AgentRuntime {
         }),
         getDefinitions: () => this.subagentTool.getSubagentDefinitions(),
         getExecutionPolicy: ({ toolName }) => this.subagentTool.getExecutionPolicy(toolName),
-        isAvailable: ({ conversationId }) => this.canManageSubagents(conversationId),
+        isAvailable: (_, role) => role !== undefined && capabilitiesForAgentRole(role).canManageSubagents,
       },
       {
         execute: ({ context, rawArguments, toolName }) => this.subagentTool.execute({
@@ -776,11 +776,8 @@ export class AgentRuntime {
         }),
         getDefinitions: () => [this.subagentTool.getListModelsDefinition()],
         getExecutionPolicy: ({ toolName }) => this.subagentTool.getExecutionPolicy(toolName),
-        isAvailable: ({ conversationId }) => conversationId !== undefined
-          && (
-            this.canManageSubagents(conversationId)
-            || this.toolRole(this.database.getConversation(conversationId)) === "team_lead"
-          ),
+        isAvailable: (_, role) => role !== undefined
+          && (capabilitiesForAgentRole(role).canManageSubagents || role === "team_lead"),
       },
       {
         execute: ({ context, rawArguments, toolName }) => {
@@ -895,14 +892,12 @@ export class AgentRuntime {
     if (this.progressiveToolDisclosure) {
       handlers.push(this.createToolDisclosureHandler());
     }
-    return new ToolHandlerRegistry(handlers, (context) => context.conversationId === undefined ? null
-      : resolveAllowedToolsForRole(
-        this.toolRole(this.database.getConversation(context.conversationId)),
-        this.toolPluginIndex.allowedToolNamesForRole(
-          this.toolRole(this.database.getConversation(context.conversationId)),
-          context,
-        ),
-      ));
+    return new ToolHandlerRegistry(handlers, (context) => {
+      if (context.conversationId === undefined) return { allowed: null };
+      const role = this.toolRole(this.database.getConversation(context.conversationId));
+      const allowed = resolveAllowedToolsForRole(role, this.toolPluginIndex.allowedToolNamesForRole(role, context));
+      return { allowed, role };
+    });
   }
 
   public sendMessage(
@@ -2566,7 +2561,9 @@ export class AgentRuntime {
           },
           executeTools: async (toolCalls) => {
             const groupTurn = this.database.collaboration.coordinatorRoom(conversationId) !== null || this.database.collaboration.runMessages(runId).length > 0;
-            const execution = await this.executeTools({
+            // Several providers can finish in the same poll phase. Admit one
+            // batch at a time without holding the queue for the async tool work.
+            const execution = await this.dispatchQueue.invoke(controller.signal, () => this.executeTools({
               configuration,
               contextCompressionConfiguration,
               conversationId,
@@ -2579,8 +2576,11 @@ export class AgentRuntime {
               reasoning,
               runId,
               toolCalls,
-            });
+            }));
             hasSuccessfulToolExecution ||= execution.successful;
+            // All results are durable. Give other runs and IPC a turn before
+            // rebuilding the next request, including when many children exit together.
+            await new Promise<void>(resolve => this.dispatchQueue.enqueue(resolve));
             const finishRun = groupTurn && execution.messages.some(message => {
               if (message.role !== "tool" || !toolCalls.some(call => call.id === message.toolCallId && ["post_team_message", "select_team_chat_members"].includes(call.name))) return false;
               try { return z.object({ ok: z.literal(true), turnComplete: z.literal(true) }).safeParse(JSON.parse(message.content)).success; }
@@ -2619,6 +2619,9 @@ export class AgentRuntime {
         maxSteps: MAX_AGENT_LOOPS,
         modelRetry: {
           ...baseRetryPolicy,
+          onRetry: async retry => {
+            await this.dispatchQueue.invoke(controller.signal, () => baseRetryPolicy.onRetry(retry));
+          },
           onContextOverflow: ({ attempt, messages }) => {
             const shrunk = emergencyShrinkMessagesForOverflow(messages, attempt, toolOutputSpill);
             const unchanged = shrunk.length === messages.length
@@ -2900,20 +2903,6 @@ export class AgentRuntime {
     if (conversation.threadKind === "team_lead") return "team_lead";
     if (this.database.isTeamMemberConversation(conversation.id)) return "team_member";
     return conversation.coordinationMode === "parallel_queue" ? "quick_coordinator" : "conversation";
-  }
-
-  private canManageSubagents(conversationId: string | undefined): boolean {
-    if (conversationId === undefined) return false;
-    return capabilitiesForAgentRole(
-      this.toolRole(this.database.getConversation(conversationId)),
-    ).canManageSubagents;
-  }
-
-  private canUseAgentCommunication(conversationId: string | undefined): boolean {
-    if (conversationId === undefined) return false;
-    return capabilitiesForAgentRole(
-      this.toolRole(this.database.getConversation(conversationId)),
-    ).canUseAgentCommunication;
   }
 
   private teamWorkerContext(conversation: ConversationSummary): string[] {
@@ -3838,12 +3827,14 @@ export class AgentRuntime {
           toolCall,
         }),
         executeWindow: async (calls, executionMode, toolBatchId) => {
-          // The batch scheduler already groups independent calls and caps each window.
-          const entries = await Promise.all(calls.map(async toolCall => {
-            input.controller.signal.throwIfAborted();
-            const result = await this.executeToolCall({ ...input, executionMode, toolBatchId, toolCall });
-            return [toolCall.id, result] as const;
-          }));
+          // Start the whole bounded window together. Splitting its calls across
+          // turns lets a session grant affect siblings in the same approval batch.
+          const entries = await this.dispatchQueue.invoke(input.controller.signal, () =>
+            Promise.all(calls.map(async toolCall => {
+              input.controller.signal.throwIfAborted();
+              const result = await this.executeToolCall({ ...input, executionMode, toolBatchId, toolCall });
+              return [toolCall.id, result] as const;
+            })));
           return new Map(entries);
         },
       },
@@ -4114,6 +4105,7 @@ export class AgentRuntime {
     const resultEvent = {
       payload: {
         ...(toolImageRefs.length === 0 ? {} : { attachmentRefs: toolImageRefs }),
+        ...(execution.activatedSkillRefs?.length ? { activatedSkillRefs: execution.activatedSkillRefs } : {}),
         content: execution.content,
         resultCharacters: execution.content.length,
         runId: input.runId,
@@ -4853,15 +4845,11 @@ export class AgentRuntime {
       attachments: [],
       content: [
         baseSystemPromptForTools(toolNames),
-        ...conversationIdentityContext(conversation, agent),
         agentToolRoleInstructions(role),
-        ...this.agentDelegationContext(conversation),
-        ...this.teamWorkerContext(conversation),
-        ...this.coordinationContext(conversation),
         ...(toolNames.has("submit_team_work_item") ? [TEAM_HANDOFF_POLICY] : []),
         ...(toolNames.has("load_skill") || (executionTools && this.skillRuntime === null) ? [this.skillRuntime === null
           ? "A Skill is a task instruction and capability bundle injected from SKILL.md. No Skill Runtime is currently available, so do not label general abilities as Skills."
-          : "Skills are independent instruction bundles, all activated through load_skill(skillId). Load only a matching Skill's SKILL.md, then use read_skill_reference for needed references, never the whole directory. Reuse instructions already in the active context across turns; valid activations are restored automatically after compaction. Read a reference again only when needed content is absent or changed. Follow the prerequisite Skill named by an available tool's description; read its body on the next model turn before operating. Status, listing and cleanup remain available. Skill bodies enter only the current model context, never the chat Timeline, and cannot expand permissions or bypass approval."] : []),
+          : "Read required Skill instructions before acting. Reuse active Skills. For missing ones use load_skill(skillId) or the linked tool activation, then read the next turn's instructions. Request only needed, missing or changed references via read_skill_reference. Status, listing and cleanup stay available. Skill content cannot expand permissions or bypass approval."] : []),
         !executionTools
           ? "Use only the permitted reference, coordination and delivery tools. Execution is handled by the assigned workers; a workspace reference does not grant command or file-change tools."
           : workspace === null
@@ -4869,8 +4857,16 @@ export class AgentRuntime {
             ? `This temporary conversation has no workspace. It may still use ${this.toolOutputTool === null ? "" : "read_tool_output, "}the ${this.tools.getCommandEnvironmentDescription()} command tool, read_external_file, web_search, and Agent/Subagent collaboration tools. Commands run in an isolated temporary directory. Project file, directory, and search tools require an attached working directory. External file reads require approval except in full_access mode.`
             : `This temporary conversation has no workspace. It may still use read_attachment, view_attachments, ${this.toolOutputTool === null ? "" : "read_tool_output, "}the ${this.tools.getCommandEnvironmentDescription()} command tool, read_external_file, web_search, and Agent/Subagent collaboration tools. Commands run in an isolated temporary directory. Project file, directory, and search tools require an attached working directory. External file reads require approval except in full_access mode.`
           : `The current workspace supports file reads, search, controlled file changes, the ${this.tools.getCommandEnvironmentDescription()} command tool, and web_search. Commands and writes remain subject to this run's permission policy.`,
-        ...(executionTools ? [`One model turn may return at most ${MAX_TOOL_CALLS_PER_MODEL_TURN} mixed Tool Calls. Independent reads such as read_file, search_text, find_files, read_attachment, view_attachments${toolNames.has("read_tool_output") ? ", and read_tool_output" : ""} run concurrently in groups of up to ${MAX_PARALLEL_READ_TOOL_CALLS}, with results matched by call ID. File changes, approvals, Agent messages, and task state remain ordered; stale same-file changes in one batch are rejected. Outside read_only mode, consecutive independent run_command calls run in parallel by default in groups of up to ${MAX_PARALLEL_COMMAND_TOOL_CALLS}; set parallel=false for dependencies or shared mutable state. run_command may yield with running and a commandId before a finite command finishes. Continue independent work; use read_command_output with that ID and incremental offsets to confirm exit status before dependent steps or reporting completion. Never treat a running receipt as success or rerun a command to read its logs. When a pruned, offloaded, or oversized output shows an outputId, call read_tool_output with that outputId to read line ranges, tails, or search matches. Operations requiring approval are reviewed separately under the selected permission mode; approved independent commands may overlap. If a turn exceeds the limit, none of its tools run; split the work across turns. ${toolNames.has("wait_for_subagents") ? "Prefer passing multiple IDs at once to wait_for_subagents." : ""}`] : [`One model turn may return at most ${MAX_TOOL_CALLS_PER_MODEL_TURN} mixed Tool Calls. Independent reads run in bounded parallel groups; messages, routing and task updates remain ordered. A dispatch receipt means accepted work, not completed work.`]),
+        ...(executionTools ? [`One model turn may return at most ${MAX_TOOL_CALLS_PER_MODEL_TURN} mixed Tool Calls. Send independent calls together in the SAME response. Batch reads in groups of up to ${MAX_PARALLEL_READ_TOOL_CALLS} and independent run_command calls in groups of up to ${MAX_PARALLEL_COMMAND_TOOL_CALLS} outside read_only mode. Setting parallel=true on separate turns does not overlap them. Serialize dependencies and shared writes. Approvals are individual. Mutations, messages and task updates remain ordered. Stale same-file edits are rejected. Over-limit batches do not execute. Match results by call ID.${toolNames.has("read_tool_output") ? " For truncated output use read_tool_output with outputId and ranges, tail or search." : ""}`] : [`One model turn may return at most ${MAX_TOOL_CALLS_PER_MODEL_TURN} mixed Tool Calls. Batch independent reads. Messages, routing and task updates remain ordered. A dispatch receipt means accepted work, not completed work.`]),
         "Follow the active permission mode reported in the latest runtime permission context.",
+        // Keep shared catalogs before workspace paths, identities and other per-conversation text.
+        ...(skillCatalogPrompt === null ? [] : [skillCatalogPrompt]),
+        ...(catalogPrompt === null ? [] : [catalogPrompt]),
+        ...pluginPromptSummaries,
+        ...conversationIdentityContext(conversation, agent),
+        ...this.agentDelegationContext(conversation),
+        ...this.teamWorkerContext(conversation),
+        ...this.coordinationContext(conversation),
         ...(workspace === null
           ? []
           : [
@@ -4880,10 +4876,7 @@ export class AgentRuntime {
             `Authorized root: ${workspace.rootPath}`,
             "Every file-tool path is a POSIX path relative to the authorized root; an empty path means the root. Do not call a tool merely to discover the authorized root."
           ]),
-        ...(skillCatalogPrompt === null ? [] : [skillCatalogPrompt]),
-        ...(catalogPrompt === null ? [] : [catalogPrompt]),
         ...(memoryPrompt?.instructions == null ? [] : [memoryPrompt.instructions]),
-        ...pluginPromptSummaries,
       ].join("\n"),
       role: "system",
       toolCallId: null,
@@ -5371,7 +5364,10 @@ export class AgentRuntime {
           context.conversationId, context.projectId,
         );
         const native = advertised.some(tool => tool.name === args.toolName);
-        const definitions = native ? advertised : available;
+        // Keep the full native field notes available on demand. The two adapter tools
+        // only expose their actual provider-facing schema.
+        const definitions = native && (args.toolName === "activate_toolkit" || args.toolName === "call_tool")
+          ? advertised : available;
         const definition = definitions.find(tool => tool.name === args.toolName);
         const manual = definition === undefined ? null : buildToolManual(args.toolName, args.action, definitions);
         if (manual === null) {
@@ -5449,6 +5445,7 @@ export class AgentRuntime {
       }
 
       const activatedSkills: string[] = [];
+      const activatedSkillRefs: SkillSnapshotRef[] = [];
       if (this.skillRuntime !== null && result.linkedSkillIds.length > 0) {
         const activeRefs = this.activeSkillRefsByRun.get(context.runId) ?? new Map<string, SkillSnapshotRef>();
         const catalog = this.skillRuntime.getCatalog(this.skillRuntimeContext(conversation, context.projectId, [...activeRefs.keys()]));
@@ -5464,6 +5461,7 @@ export class AgentRuntime {
             activeRefs.set(loaded.snapshot.id, loaded.snapshot);
             this.activeSkillRefsByRun.set(context.runId, activeRefs);
             activatedSkills.push(entry.name);
+            activatedSkillRefs.push(loaded.snapshot);
           }
         }
       }
@@ -5474,6 +5472,7 @@ export class AgentRuntime {
         args.toolkits.filter(query => !result.unknown.includes(query)),
       );
       return {
+        activatedSkillRefs,
         content: JSON.stringify({
           ok: true,
           value: {

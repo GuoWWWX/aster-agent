@@ -19,6 +19,9 @@ import {
   type ConversationSearchResult,
 } from "@agent/protocol";
 import { z } from "zod";
+import type { ConversationStartupIndex } from "./conversation-startup-index.js";
+
+type StartupCheckpoint = NonNullable<ReturnType<ThreadLog["readLatestStateCheckpoint"]>>;
 import { setImmediate, setTimeout as scheduleAfterTimers } from "node:timers/promises";
 import { readThreadLogTimelineSelection, ThreadLogTimeline } from "./thread-log-timeline.js";
 import type { ConversationTimelineItem, ConversationTimelinePageInput, ConversationTimelinePage } from "@agent/protocol";
@@ -81,6 +84,7 @@ export class EventProjector {
     private readonly threadLog: ThreadLog,
     private readonly attachmentPathResolver: ThreadLogAttachmentPathResolver | null = null,
     private readonly readIndexes?: ThreadLogReadIndexLoader,
+    private readonly startupIndex?: ConversationStartupIndex,
   ) {
     this.timeline = new ThreadLogTimeline(threadLog);
     database.collaboration.setSourceResolver(source => database.hasConversation(source.containerId)
@@ -476,8 +480,9 @@ export class EventProjector {
       return this.projectConversation(conversationId);
     }
     const cursor = this.database.getThreadLogProjectionCursor(conversationId);
-    if (event.type === "conversation_result_viewed" && !this.hydratedConversationIds.has(conversationId)) {
-      // A read receipt only changes compact state. Leave the history cursor
+    if ((event.type === "conversation_result_viewed" || event.type === "task_list_updated"
+      || event.type === "conversation_properties_changed") && !this.hydratedConversationIds.has(conversationId)) {
+      // Metadata updates only change compact state. Leave the history cursor
       // untouched so a later execution still replays its complete prefix.
       this.database.projectThreadLogBusinessEvents(conversationId, [event]);
       return { cursor, projectedEventCount: 1 };
@@ -494,7 +499,8 @@ export class EventProjector {
 
   public projectAllConversationLogs(options: { releaseHistory?: boolean } = {}): ThreadLogProjectionResult[] {
     const knownConversationIds = this.listKnownConversationIds();
-    this.projectMissingConversationCreations(knownConversationIds);
+    const checkpoints = options.releaseHistory ? this.startupIndex?.load(this.threadLog, knownConversationIds) : undefined;
+    this.projectMissingConversationCreations(knownConversationIds, checkpoints);
     const pending = new Set(knownConversationIds);
     const results: ThreadLogProjectionResult[] = [];
     let lastError: unknown;
@@ -503,7 +509,8 @@ export class EventProjector {
       for (const conversationId of [...pending]) {
         try {
           if (options.releaseHistory === true) {
-            results.push(this.projectStartupConversation(conversationId));
+            results.push(this.projectStartupConversation(conversationId, checkpoints?.get(conversationId)));
+            checkpoints?.delete(conversationId);
             pending.delete(conversationId);
             projectedThisPass += 1;
             continue;
@@ -553,12 +560,17 @@ export class EventProjector {
   }
 
   /** Startup reads bounded event batches, releasing each inactive history immediately. */
-  private projectStartupConversation(conversationId: string): ThreadLogProjectionResult {
+  private projectStartupConversation(conversationId: string, indexed?: StartupCheckpoint): ThreadLogProjectionResult {
     this.database.resetThreadLogProjection(conversationId);
-    const candidate = this.threadLog.readLatestStateCheckpoint(conversationId);
+    const candidate = indexed && sameThreadLogSource(indexed.source, this.threadLog.getSourceSignature(conversationId))
+      ? indexed : this.threadLog.readLatestStateCheckpoint(conversationId);
     let checkpoint = candidate !== null && this.database.canRestoreThreadLogStartupState(conversationId, candidate.event)
       ? candidate : null;
-    if (checkpoint !== null) {
+    // A complete checkpoint at EOF needs no tail replay. Recheck its file identity
+    // before reusing the sequence, including when a log was replaced in place.
+    const atEnd = checkpoint !== null && checkpoint.cursor.offset === checkpoint.source.sizeBytes
+      && this.threadLog.rememberReplaySequence(conversationId, checkpoint.source, checkpoint.cursor.sequence);
+    if (checkpoint !== null && !atEnd) {
       // Compact startup state omits model messages. Compression boundaries in
       // its tail need that prefix, so rebuild from the original log instead.
       let requiresHistory = false;
@@ -593,7 +605,7 @@ export class EventProjector {
       batch = [];
       bytes = 0;
     };
-    this.threadLog.scan(conversationId, (event, location) => {
+    if (!atEnd) this.threadLog.scan(conversationId, (event, location) => {
       // A legacy snapshot is a complete historical baseline. Keep it separate
       // so following events cannot be skipped by snapshot precedence.
       if (event.type === "legacy_snapshot_imported") flush();
@@ -613,26 +625,36 @@ export class EventProjector {
 
   /** Append compact restart state in the canonical log, never a separate index file. */
   public checkpointInactiveConversations(): void {
-    for (const id of this.listKnownConversationIds()) {
+    const ids = this.listKnownConversationIds();
+    for (const id of ids) {
       const state = this.database.exportThreadLogStartupState(id);
-      if (state === null) continue;
+      if (state === null) {
+        this.startupIndex?.forget(id);
+        continue;
+      }
       const serialized = JSON.stringify(state);
       // Large collaboration/attachment registries stay on the streaming path.
+      if (this.startupIndex?.unchanged(this.threadLog, id, serialized)) continue;
       if (Buffer.byteLength(serialized, "utf8") > 1_048_576) continue;
       const previous = this.threadLog.readLatestStateCheckpoint(id);
-      if (previous !== null && JSON.stringify(previous.event.payload) === serialized) continue;
+      if (previous !== null && JSON.stringify(previous.event.payload) === serialized) {
+        if (previous.cursor.offset === previous.source.sizeBytes) this.startupIndex?.remember(previous.event, previous.source, serialized);
+        continue;
+      }
       // The checkpoint adds compact state already materialized by Main, so it
       // can extend this witness only across its own append.
       const witness = this.releasedHistoryWitnesses.get(id);
       const previousSource = witness === undefined ? null : this.threadLog.getSourceSignature(id);
       const event = this.threadLog.journal.append(id, { type: "state_checkpoint", payload: state });
+      const source = this.threadLog.getSourceSignature(id);
+      if (source !== null) this.startupIndex?.remember(event, source, serialized);
       if (witness !== undefined && sameThreadLogSource(witness.source, previousSource) && event.sequence === witness.lastSequence + 1) {
-        const source = this.threadLog.getSourceSignature(id);
         if (source !== null) this.releasedHistoryWitnesses.set(id, {
           source, lastEventId: event.eventId, lastSequence: event.sequence,
         });
       }
     }
+    this.startupIndex?.publish(ids);
   }
 
   public verifyConversation(conversationId: string): ThreadLogProjectionVerification {
@@ -780,12 +802,25 @@ export class EventProjector {
    * be restored without depending on filesystem enumeration order. */
   private projectMissingConversationCreations(
     conversationIds: readonly string[],
+    checkpoints?: Map<string, StartupCheckpoint>,
   ): void {
     const pending = new Set(conversationIds.filter((conversationId) => !this.database.hasConversation(conversationId)));
     let lastError: unknown;
     while (pending.size > 0) {
       let projectedThisPass = 0;
       for (const conversationId of [...pending]) {
+        const cached = checkpoints?.get(conversationId);
+        if (cached && this.database.canRestoreThreadLogStartupState(conversationId, cached.event)) {
+          const { agent, conversation } = cached.event.payload;
+          const creation = conversationCreatedPayloadSchema.safeParse({ agent, conversation });
+          if (creation.success) {
+            this.database.projectConversationCreated(creation.data);
+            pending.delete(conversationId);
+            projectedThisPass++;
+            continue;
+          }
+        }
+        checkpoints?.delete(conversationId);
         const creation = this.threadLog.readFirstEvent(conversationId, "conversation_created");
         if (creation === null) {
           throw new Error(`ThreadLog ${conversationId} is missing its required conversation_created event.`);

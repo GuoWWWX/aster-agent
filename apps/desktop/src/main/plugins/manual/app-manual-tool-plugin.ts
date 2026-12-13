@@ -91,7 +91,7 @@ function toPluginSearchEntries(plugins: readonly PluginCatalogRecord[]): AppManu
 function buildManualPromptSummary(catalog: AppManualPluginCatalogReader | null | undefined): string {
   const lines = [
     `Aster built-in software manual (titles only; call ${APP_MANUAL_TOOL_NAME}({ topic }) or ${APP_MANUAL_TOOL_NAME}({ query }) for full usage before guessing app features):`,
-    ...listManualTopics().map((topic) => `- ${topic.id} | ${topic.title}: ${topic.summary}`),
+    ...listManualTopics().map((topic) => `- ${topic.id} | ${topic.title}`),
     `- ${INSTALLED_PLUGINS_TOPIC} | 已启用外部插件清单: 查询当前激活的本地/GitHub 插件及其 Skills、MCP 与主题详情。`,
   ];
 

@@ -120,9 +120,15 @@ export type ThreadLogProjectionCursor = {
   updatedAt: string;
 };
 
+// A fork owns a new attachment ID, while its immutable bytes can belong to an ancestor.
+export const threadLogAttachmentReferenceSchema = conversationAttachmentSchema.extend({
+  sharedFile: z.object({ conversationId: z.string().uuid(), id: z.string().uuid() }).strict().optional(),
+});
+export type ThreadLogAttachmentReference = z.infer<typeof threadLogAttachmentReferenceSchema>;
+
 /** Resolves a managed AttachmentStore location without serializing paths into JSONL. */
 export type ThreadLogAttachmentPathResolver = (
-  attachment: ConversationAttachment,
+  attachment: ThreadLogAttachmentReference,
 ) => {
   extractedTextPath: string | null;
   storedPath: string;
@@ -166,7 +172,7 @@ export type PreparedConversationCreation = {
 export type ThreadLogLegacySnapshot = {
   agent: ConversationAgentBinding | null;
   agentMessages: ThreadLogLegacyAgentMessage[];
-  attachmentRefs: ConversationAttachment[];
+  attachmentRefs: ThreadLogAttachmentReference[];
   checkpoint: ConversationContextCheckpoint | null;
   conversation: ConversationSummary;
   modelMessages: StoredContextMessage[];
@@ -348,7 +354,7 @@ export const threadLogStartupStateSchema = z.object({
   agent: conversationAgentBindingSchema.nullable(),
   conversation: conversationSummarySchema,
   sortOrder: z.number().int().nonnegative(),
-  attachmentRefs: z.array(conversationAttachmentSchema),
+  attachmentRefs: z.array(threadLogAttachmentReferenceSchema),
   agentMessages: z.array(z.object({ message: conversationAgentMessageItemSchema, workItemId: z.string().uuid().nullable() }).strict()),
   pendingMessages: threadLogPendingMessagesSchema.shape.pendingMessages,
   subagentTasks: z.array(threadLogSubagentTaskSchema),

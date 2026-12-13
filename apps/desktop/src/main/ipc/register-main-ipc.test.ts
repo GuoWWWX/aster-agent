@@ -648,6 +648,16 @@ describe("result viewed IPC notification", () => {
     await expect(subscribe(event, [])).rejects.toThrow();
   });
 
+  it.each([IPC_CHANNELS.conversationCloseTaskList, IPC_CHANNELS.conversationDeleteTaskList])(
+    "persists a checklist dismissal through the conversation lifecycle for %s", async channel => {
+      const closeTaskList = vi.fn();
+      Object.assign(dependencies.conversationLifecycle, { closeTaskList });
+      const handler = electron.handle.mock.calls.find(([name]) => name === channel)![1];
+      await handler(event, { conversationId: conversation.id });
+      expect(closeTaskList).toHaveBeenCalledExactlyOnceWith(conversation.id);
+    },
+  );
+
   it("does not broadcast a viewed result when persistence fails", async () => {
     markViewed.mockImplementation(() => { throw new Error("write failed"); });
     await expect(invoke(event, { conversationId: conversation.id })).rejects.toThrow();

@@ -32,7 +32,7 @@ import { MemoryStore } from "../memory/memory-store.js";
 import { createMemoryToolPlugin } from "../memory/memory-tool-plugin.js";
 import { ChatGptPlanAuth } from "../model/chatgpt-plan-auth.js";
 import { ChatGptPlanStore } from "../model/chatgpt-plan-store.js";
-import { ModelAdapterRegistry } from "../model/model-adapter-registry.js";
+import { AgentServer } from "../agent-server/agent-server.js";
 import { ModelCatalogStore } from "../model/model-catalog-store.js";
 import { ModelCredentialStore } from "../model/model-credential-store.js";
 import { ModelGateway } from "../model/model-gateway.js";
@@ -78,7 +78,7 @@ import { ConversationAttachmentStore } from "../storage/conversation-attachment-
 import { ConversationDeletionService } from "../storage/conversation-deletion-service.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import { EventProjector } from "../storage/event-projector.js";
-import { SqliteCheckpointStorage } from "../storage/sqlite-checkpoint-storage.js";
+import { ConversationStartupIndex } from "../storage/conversation-startup-index.js";
 import { backupLegacyTeamChatDatabase, TeamChatJournal } from "../storage/team-chat-journal.js";
 import { ThreadLogLegacyImporter } from "../storage/thread-log-legacy-importer.js";
 import { ThreadLogReader } from "../storage/thread-log-reader.js";
@@ -103,8 +103,10 @@ import { ScreenAnnotationOverlayController } from "../windows/screen-annotation-
 import { VirtualDisplayPreviewController } from "../windows/virtual-display-preview.js";
 
 export type DesktopServices = {
+  agentServer: AgentServer;
   appUpdates: AppUpdateController;
   localControl: LocalControlRuntime;
+  conversationControl: ConversationControl;
   htmlPreviews: HtmlPreviewServer;
   scheduledTasks: ScheduledTaskController;
   companions: CompanionController;
@@ -132,7 +134,6 @@ export type DesktopServices = {
   conversationReads: ThreadLogReader;
   integrationConfiguration: IntegrationConfigurationStore;
   contextCompression: ContextCompressionConfigurationStore;
-  legacyCheckpoints: SqliteCheckpointStorage;
   gitReview: GitReviewReader;
   configurationWorkspaces: ConfigurationWorkspaceStore;
   skillDocuments: SkillDocumentStore;
@@ -190,13 +191,8 @@ export async function initializeServices({
     agentHome.paths.databasePath,
     new TeamChatJournal(path.join(agentHome.paths.rootPath, "team-chats")),
   );
-  database.importLegacyCheckpointDatabases(agentHome.legacyCheckpointDatabasePaths);
   const pluginCatalog = new PluginCatalog(settings, agentHome.paths.pluginsPath);
   await pluginCatalog.synchronize();
-  const legacyCheckpoints = new SqliteCheckpointStorage(
-    agentHome.paths.databasePath,
-    { initializeSchema: false },
-  );
   const credentials = new ModelCredentialStore(
     settings,
     agentHome.paths.credentialsPath,
@@ -217,17 +213,13 @@ export async function initializeServices({
   );
   modelCatalog.ensureFile();
   const projectRegistry = new ProjectRegistry(database, agentHome.paths.workspacesPath);
-  const attachments = new ConversationAttachmentStore(
-    database,
-    projectRegistry,
-    agentHome.paths.conversationsPath,
-  );
+  const threadLog = new ThreadLog(agentHome.paths.conversationsPath);
+  const attachments = new ConversationAttachmentStore(database, projectRegistry, threadLog.directories);
   await attachments.migrateLegacyManagedRoots([
     agentHome.paths.conversationFilesPath,
     ...agentHome.legacyConversationFilesPaths,
   ]);
-  const threadLog = new ThreadLog(agentHome.paths.conversationsPath);
-  const toolOutputStore = new ToolOutputStore(agentHome.paths.conversationsPath);
+  const toolOutputStore = new ToolOutputStore(threadLog.directories);
   const conversationReads = new ThreadLogReader(
     unpackedExecutablePath(path.join(__dirname, "storage", "thread-log-reader-worker.cjs")),
   );
@@ -236,6 +228,7 @@ export async function initializeServices({
     threadLog,
     (attachment) => attachments.resolveThreadLogPaths(attachment),
     conversationReads,
+    new ConversationStartupIndex(path.join(agentHome.paths.rootPath, "conversation-index.sqlite")),
   );
   const conversationLifecycle = new ConversationLifecycleService(
     database,
@@ -281,7 +274,7 @@ export async function initializeServices({
     database,
     attachments,
     projectRegistry,
-    legacyCheckpoints,
+    null,
     threadLog.journal,
     toolOutputStore,
   );
@@ -372,7 +365,10 @@ export async function initializeServices({
     settings,
     agentHome.paths.browserSettingsPath,
   );
-  const tools = new ProjectToolRegistry(projectRegistry, terminalConfiguration, toolOutputStore);
+  // Keep approval, workspace locks and the journal in one authority. Only
+  // launch approved commands and model I/O across the private child channel.
+  const agentServer = new AgentServer(unpackedExecutablePath(path.join(__dirname, "agent-server.cjs")));
+  const tools = new ProjectToolRegistry(projectRegistry, terminalConfiguration, toolOutputStore, agentServer.launch);
   const gitReview = new GitReviewReader(projectRegistry);
   const terminalSessions = new TerminalSessionController(projectRegistry, terminalConfiguration);
   const workspaceTerminalTabs = new WorkspaceTerminalTabController();
@@ -518,7 +514,7 @@ export async function initializeServices({
     credentials,
     projectRegistry,
     tools,
-    undefined,
+    agentServer,
     undefined,
     contextCompression,
     null,
@@ -527,7 +523,7 @@ export async function initializeServices({
       getConfiguration: () => applicationSettings.getConfiguration().agentDirectory,
     },
     skillRuntime,
-    { deleteThread: id => legacyCheckpoints.deleteThreads([id]) },
+    null,
     undefined,
     applicationSettings,
     threadLog,
@@ -553,7 +549,7 @@ export async function initializeServices({
     },
     conversationLifecycle,
     computerUseTool,
-    new ConversationTitleGenerator(new ModelAdapterRegistry()),
+    new ConversationTitleGenerator(agentServer),
     new HtmlPresentationTool(
       async (conversationId) => {
         const conversation = database.getConversation(conversationId);
@@ -604,7 +600,7 @@ export async function initializeServices({
     companions,
     credentials,
     database,
-    modelGateway: new ModelGateway(new ModelAdapterRegistry()),
+    modelGateway: new ModelGateway(agentServer),
     onMutated: () => memoryController?.emitChanged(),
     store: memoryStore,
   });
@@ -618,25 +614,16 @@ export async function initializeServices({
   agentRuntime.setCompanionProjectAccessGuard((conversationId, projectId) =>
     companions.canAccessProject(conversationId, projectId),
   );
+  const conversationControl = new ConversationControl(
+    database, conversationLifecycle, agentRuntime, eventProjector, applicationSettings,
+    teamWorkItems, sendConversationRunEvent, credentials, computerUse,
+  );
   const localControl = new LocalControlRuntime({
     connectionPath: path.join(app.getPath("userData"), "local-control.json"),
-    createServer: () => {
-      const control = new ConversationControl(
-        database,
-        conversationLifecycle,
-        agentRuntime,
-        eventProjector,
-        applicationSettings,
-        teamWorkItems,
-        sendConversationRunEvent,
-        credentials,
-        computerUse,
-      );
-      return new LocalControlServer(
-        (command) => control.execute(command),
-        (error) => reportUnhandledError(error, "local_control.command"),
-      );
-    },
+    createServer: () => new LocalControlServer(
+      (command) => conversationControl.execute(command),
+      (error) => reportUnhandledError(error, "local_control.command"),
+    ),
     envForced: process.env.ASTER_CONTROL_ENABLED === "1",
     onStarted: (connectionPath) => {
       console.log(`[local-control] connection file: ${connectionPath}`);
@@ -650,8 +637,10 @@ export async function initializeServices({
     });
   });
   return {
+    agentServer,
     appUpdates,
     localControl,
+    conversationControl,
     scheduledTasks,
     companions,
     memory,
@@ -669,7 +658,6 @@ export async function initializeServices({
     conversationLifecycle,
     credentials,
     contextCompression,
-    legacyCheckpoints,
     gitReview,
     configurationWorkspaces,
     modelCatalog,

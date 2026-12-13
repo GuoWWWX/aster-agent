@@ -1,7 +1,11 @@
 import { z } from "zod";
-import { conversationMessageItemSchema, conversationToolItemSchema, conversationAttachmentSchema, type ConversationAttachment } from "@agent/protocol";
+import { conversationMessageItemSchema, conversationTaskListSchema, conversationToolItemSchema } from "@agent/protocol";
 import { conversationPropertiesChangedPayloadSchema, type ConversationPropertiesChangedPayload } from "../conversation-properties-event.js";
-import type { ThreadLogIndexedEvent, ThreadLogProjectionEvent, ThreadLogProjectionCursor, ThreadLogAttachmentPathResolver, RunExecutionSnapshot } from "../conversation-storage-contracts.js";
+import {
+  threadLogAttachmentReferenceSchema, type ThreadLogAttachmentReference, type ThreadLogIndexedEvent,
+  type ThreadLogProjectionEvent, type ThreadLogProjectionCursor, type ThreadLogAttachmentPathResolver,
+  type RunExecutionSnapshot,
+} from "../conversation-storage-contracts.js";
 import { type DatabaseRow, asNullableString } from "../database-row.js";
 import { readProjectionString, readProjectionIsoDate, threadLogUserMessage } from "../thread-log-projection-readers.js";
 import { toolGeneratedImages, toolScreenshotImage, parseRunExecutionSnapshot, type AgentDatabaseContext } from "./context.js";
@@ -17,6 +21,14 @@ export class ThreadLogProjectionStore {
   ) {}
 
   public materializeCollaborationControl(conversationId: string, event: ThreadLogProjectionEvent): boolean {
+    if (event.type === "task_list_updated") {
+      const list = conversationTaskListSchema.nullable().safeParse(event.payload.taskList);
+      if (list.success && (list.data === null || list.data.conversationId === conversationId)) {
+        this.ctx.writeTaskListProjection(conversationId, list.data);
+        if (event.payload.writeAhead === true) this.ctx.runEvents.touchConversation(conversationId, event.createdAt);
+      }
+      return true;
+    }
     if (event.type === "conversation_execution_paused") {
       this.ctx.setConversationExecutionPaused(conversationId, z.boolean().parse(event.payload.paused));
       return true;
@@ -35,7 +47,7 @@ export class ThreadLogProjectionStore {
   public getThreadLogProjectionCursor(
     conversationId: string,
   ): ThreadLogProjectionCursor | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const cursor = this.ctx.projectionCursors.get(conversationId);
     return cursor === undefined ? null : { ...cursor };
   }
@@ -44,7 +56,7 @@ export class ThreadLogProjectionStore {
     conversationId: string,
     source: ThreadLogSourceSignature,
   ): ThreadLogProjectionCursor {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     if (
       !Number.isFinite(source.modifiedAtMs)
       || !Number.isSafeInteger(source.sizeBytes)
@@ -61,7 +73,7 @@ export class ThreadLogProjectionStore {
   }
 
   public getLatestRunExecutionSnapshot(conversationId: string): RunExecutionSnapshot | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     const row = this.ctx.database.prepare(
       `SELECT execution_snapshot_json FROM runs
        WHERE conversation_id = ? AND execution_snapshot_json IS NOT NULL
@@ -76,7 +88,7 @@ export class ThreadLogProjectionStore {
     conversationId: string,
     sequence: number,
   ): string | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     if (!Number.isSafeInteger(sequence) || sequence < 1) {
       throw new Error("ThreadLog event sequence must be a positive integer.");
     }
@@ -87,7 +99,7 @@ export class ThreadLogProjectionStore {
 
   public resetThreadLogProjection(conversationId: string): void {
     this.ctx.userQuestions.reset(conversationId);
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     this.clearThreadLogProjection(conversationId);
   }
 
@@ -130,7 +142,7 @@ export class ThreadLogProjectionStore {
     source?: ThreadLogSourceSignature,
     publishRows?: () => boolean,
   ): ThreadLogProjectionCursor | null {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     if (events.length === 0) return this.getThreadLogProjectionCursor(conversationId);
     if (
       source !== undefined
@@ -189,7 +201,7 @@ export class ThreadLogProjectionStore {
   }
 
   public listProjectedThreadLogEvents(conversationId: string): ThreadLogIndexedEvent[] {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     return structuredClone(this.ctx.projectionEvents.get(conversationId) ?? []);
   }
 
@@ -198,8 +210,8 @@ export class ThreadLogProjectionStore {
     events: readonly ThreadLogProjectionEvent[],
     resolvePaths: ThreadLogAttachmentPathResolver,
   ): void {
-    this.ctx.getConversation(conversationId);
-    const byId = new Map<string, ConversationAttachment>();
+    this.ctx.assertConversationAvailable(conversationId);
+    const byId = new Map<string, ThreadLogAttachmentReference>();
     for (const event of events) {
       if (event.type === "legacy_snapshot_imported" && Array.isArray(event.payload.timeline)) {
         for (const item of event.payload.timeline) {
@@ -223,7 +235,7 @@ export class ThreadLogProjectionStore {
           byId.set(attachment.id, attachment);
         }
       }
-      const references = z.array(conversationAttachmentSchema).safeParse(
+      const references = z.array(threadLogAttachmentReferenceSchema).safeParse(
         event.payload.attachmentRefs,
       );
       if (!references.success) continue;
@@ -236,7 +248,7 @@ export class ThreadLogProjectionStore {
     }
     if (byId.size === 0) return;
 
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       const insert = this.ctx.database.prepare(
         `INSERT OR IGNORE INTO conversation_attachments
            (id, conversation_id, message_id, source, kind, name, mime_type,
@@ -270,12 +282,12 @@ export class ThreadLogProjectionStore {
     conversationId: string,
     events: readonly ThreadLogProjectionEvent[],
   ): boolean {
-    this.ctx.getConversation(conversationId);
+    this.ctx.assertConversationAvailable(conversationId);
     if (events.length === 0 || events.some((event) => event.type === "legacy_snapshot_imported")) {
       return false;
     }
     let projected = false;
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       for (const event of events) {
         if (this.materializeCollaborationControl(conversationId, event)) {
           projected = true;
@@ -382,7 +394,7 @@ export class ThreadLogProjectionStore {
       payload.properties.updatedAt = readProjectionIsoDate(event.payload, "createdAt")
         ?? event.createdAt;
     }
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       this.materializeThreadLogConversationProperties(conversationId, payload);
     });
     return true;
@@ -392,7 +404,7 @@ export class ThreadLogProjectionStore {
     conversationId: string,
     payload: ConversationPropertiesChangedPayload,
   ): void {
-    this.ctx.withTransaction(() => {
+    this.ctx.withProjectionTransaction(() => {
       this.materializeThreadLogConversationProperties(conversationId, payload);
     });
   }
@@ -406,7 +418,7 @@ export class ThreadLogProjectionStore {
     if ((agent?.id ?? null) !== properties.agentId) {
       throw new Error("ThreadLog Conversation Agent snapshot does not match agentId.");
     }
-    this.ctx.assertProjectExistsWhenPresent(properties.projectId);
+    const projectId = this.ctx.resolveRecordedProject(properties.projectId);
     const selection = properties.modelSelection;
     const result = this.ctx.database
       .prepare(
@@ -421,8 +433,8 @@ export class ThreadLogProjectionStore {
          WHERE id = ? AND deletion_pending = 0`,
       )
       .run(
-        properties.projectId,
-        properties.workspaceRootPath,
+        projectId,
+        projectId === properties.projectId ? properties.workspaceRootPath : null,
         selection?.providerId ?? null,
         selection?.modelId ?? null,
         selection?.reasoning === null || selection === null

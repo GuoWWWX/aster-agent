@@ -110,7 +110,8 @@ tmp_dir = target_dir.parent / ("_tmp_" + target_dir.name)
 
 def win_long(p: pathlib.Path) -> str:
     s = str(p.resolve())
-    return s if s.startswith("\\\\?\\\\") else "\\\\?\\\\" + s
+    prefix = chr(92) * 2 + "?" + chr(92)
+    return s if os.name != "nt" or s.startswith(prefix) else prefix + s
 
 if tmp_dir.exists():
     shutil.rmtree(win_long(tmp_dir))
@@ -121,7 +122,10 @@ with zipfile.ZipFile(zip_path, "r") as zf:
         rel = info.filename.lstrip("/")
         if not rel:
             continue
-        dest = pathlib.Path(win_long(tmp_dir / rel))
+        target = (tmp_dir / rel).resolve()
+        if not target.is_relative_to(tmp_dir.resolve()):
+            raise ValueError("Invalid fixture path")
+        dest = pathlib.Path(win_long(target))
         if info.is_dir():
             os.makedirs(str(dest), exist_ok=True)
         else:

@@ -44,6 +44,19 @@ async function render(client: MockAgentClient, activeRunId: string | null): Prom
 }
 const header = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".conversation-run-activity > button")!;
 
+// Model the bridge's listener set. A hidden tab no longer owns the last
+// registered listener, and unsubscription must stop delivery to its old owner.
+function captureRunEvents(client: MockAgentClient) {
+  const listeners = new Set<(event: ConversationRunEvent) => void>();
+  vi.spyOn(client, "onConversationRunEvent").mockImplementation(fn => {
+    listeners.add(fn);
+    return () => { listeners.delete(fn); };
+  });
+  return (event: ConversationRunEvent) => {
+    for (const listener of [...listeners]) listener(event);
+  };
+}
+
 it("keeps cached workspace background menus idle until the workspace becomes active", async () => {
   const client = new MockAgentClient();
   const list = vi.spyOn(client, "listBackgroundCommands").mockResolvedValue([]);
@@ -104,6 +117,150 @@ it("loads only after activation and reconciles a hidden completed result after t
   captured.mockClear();
   await emit(2);
   expect(captured).not.toHaveBeenCalled();
+});
+
+it("reads once on first activation and immediately on later changes without subscription confirmations", async () => {
+  const client = new MockAgentClient();
+  const emit = captureRunEvents(client);
+  const read = vi.spyOn(client, "listConversationTimelinePage").mockResolvedValue({
+    items: [], hasMore: false, nextBeforeSequence: null,
+  });
+  const show = (active: boolean) => act(async () => {
+    root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={session} active={active} /></TooltipProvider>);
+    await flush();
+  });
+  // No idle callback or details_ready will arrive on this host.
+  vi.stubGlobal("requestIdleCallback", () => 1);
+  vi.stubGlobal("cancelIdleCallback", () => {});
+  for (let activation = 1; activation <= 2; activation++) {
+    await show(false);
+    act(() => emit({ type: "tool.activity", conversationId, runId, activity: "completed", tool }));
+    await show(true);
+    expect(read).toHaveBeenCalledTimes(activation);
+  }
+});
+
+it("reuses a confirmed page on reactivation, rechecks changes and falls back if confirmation is missing", async () => {
+  const client = new MockAgentClient();
+  const emit = captureRunEvents(client);
+  const sourceWatermark = { generation: 4, sequence: 22 };
+  const read = vi.spyOn(client, "listConversationTimelinePage").mockResolvedValue({
+    items: [{ ...answer, status: "completed" }], hasMore: false, nextBeforeSequence: null, sourceWatermark,
+  });
+  const show = (active: boolean) => act(async () => {
+    root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={session} active={active} /></TooltipProvider>);
+    await flush();
+  });
+  const confirm = (revision: number, sequence = 22) => act(async () => {
+    emit({ type: "conversation.details_ready", conversationId, revision, sourceWatermark: { generation: 4, sequence } });
+    await flush();
+  });
+  const revisit = async () => {
+    await show(false);
+    act(() => emit({ type: "tool.activity", conversationId, runId, activity: "completed", tool }));
+    await show(true);
+  };
+  await show(true);
+  await confirm(1);
+  read.mockClear();
+  await revisit();
+  await confirm(2);
+  expect(read).not.toHaveBeenCalled();
+  await revisit();
+  await confirm(3, 23);
+  expect(read).toHaveBeenCalledOnce();
+  read.mockClear();
+  vi.useFakeTimers();
+  try {
+    await revisit();
+    await show(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(read).not.toHaveBeenCalled();
+    await show(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("commits the first page while a running conversation is replaying text", async () => {
+  const client = new MockAgentClient();
+  const listeners = new Set<(event: ConversationRunEvent) => void>();
+  vi.spyOn(client, "onConversationRunEvent").mockImplementation(fn => {
+    listeners.add(fn);
+    return () => { listeners.delete(fn); };
+  });
+  const saved = { ...answer, content: "首屏历史", status: "completed" as const };
+  const sourceWatermark = { generation: 2, sequence: 12 };
+  let resolvePage!: () => void;
+  const pending = new Promise<void>(resolve => { resolvePage = resolve; });
+  const read = vi.spyOn(client, "listConversationTimelinePage").mockImplementation(async () => {
+    await pending;
+    return { items: [saved], hasMore: false, nextBeforeSequence: null, sourceWatermark };
+  });
+  const emit = (event: ConversationRunEvent) => { for (const listener of listeners) listener(event); };
+  await render(client, runId);
+  await act(async () => {
+    emit({ type: "conversation.details_ready", conversationId, revision: 1, sourceWatermark });
+    resolvePage();
+    await flush();
+    for (const delta of ["流式", "追更"]) {
+      emit({ type: "assistant.delta", conversationId, messageId: continuationId, runId, modelId: "model", delta });
+    }
+    await flush();
+  });
+  expect(read).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain("首屏历史");
+  expect(container.textContent).toContain("流式追更");
+});
+
+it("releases a distant transcript but restores the retained composer and reply on activation", async () => {
+  const client = new MockAgentClient();
+  const stored = { ...answer, status: "completed" as const, content: "持久化回答" };
+  vi.spyOn(client, "listConversationTimelinePage").mockResolvedValue({
+    items: [stored], hasMore: false, nextBeforeSequence: null,
+  });
+  const show = (active: boolean, releaseTranscript: boolean) => act(async () => {
+    root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null}
+      session={session} active={active} releaseTranscript={releaseTranscript} /></TooltipProvider>);
+    await flush();
+  });
+  await show(true, false);
+  const input = findComposerInput(container);
+  expect(container.textContent).toContain(stored.content);
+  await show(false, false);
+  expect(container.textContent).toContain(stored.content);
+  await show(false, true);
+  expect(container.querySelector(".conversation-workspace__messages-stage")).toBeNull();
+  expect(findComposerInput(container)).toBe(input);
+  await show(true, false);
+  expect(container.textContent).toContain(stored.content);
+  expect(findComposerInput(container)).toBe(input);
+});
+
+it("shows streamed text before the history flush and keeps it through the next model request", async () => {
+  const client = new MockAgentClient();
+  const emit = captureRunEvents(client);
+  vi.spyOn(client, "listConversationTimeline").mockResolvedValue([answer]);
+  await render(client, runId);
+  vi.useFakeTimers();
+  try {
+    const text = (delta: string, reset = false) => emit({
+      type: "assistant.delta", conversationId, runId, messageId: answer.id, modelId: "test", delta, reset,
+    });
+    act(() => text("追加"));
+    expect(container.textContent).toContain(answer.content + "追加");
+    act(() => text("替换", true));
+    act(() => text("继续"));
+    expect(container.textContent).toContain("替换继续");
+    expect(container.textContent).not.toContain("追加");
+    act(() => emit({ type: "model.request_started", conversationId, runId }));
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(container.textContent?.split("替换继续")).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("ticks the processing duration and freezes the completed total when the process collapses", async () => {
@@ -307,8 +464,7 @@ it("retains a cached timeline across switches and refreshes only after backgroun
   const client = new MockAgentClient();
   const usageConversation = await client.createConversation({});
   const cachedUsage = await client.getConversationContextUsage({ conversationId: usageConversation.id, permissionMode: "full_access" });
-  let emit: (event: ConversationRunEvent) => void = () => {};
-  vi.spyOn(client, "onConversationRunEvent").mockImplementation(callback => { emit = callback; return () => {}; });
+  const emit = captureRunEvents(client);
   const history = vi.spyOn(client, "listConversationTimeline").mockResolvedValue([{ ...answer, content: "cached answer", status: "completed" }]);
   const usage = vi.spyOn(client, "getConversationContextUsage").mockResolvedValue(cachedUsage);
   const pending = vi.spyOn(client, "listConversationPendingMessages").mockResolvedValue([]);
@@ -365,8 +521,7 @@ it.each([false, true])("reloads shared group messages only for their coordinator
 
 it.each([true, false])("keeps a stream snapshot when history arrives afterwards (cached question=%s)", async (cachedQuestion) => {
   const client = new MockAgentClient();
-  let emit: (event: ConversationRunEvent) => void = () => {};
-  vi.spyOn(client, "onConversationRunEvent").mockImplementation(callback => { emit = callback; return () => {}; });
+  const emit = captureRunEvents(client);
   const persisted: ConversationTimelineItem[] = [{ ...answer, id: continuationId, role: "user", content: "new question", status: "completed" }];
   const history = vi.spyOn(client, "listConversationTimeline").mockResolvedValue(cachedQuestion ? persisted : []);
   const show = async (active: boolean) => { await act(async () => {

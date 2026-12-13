@@ -9,7 +9,43 @@
 - 新工具在 `ToolHandlerRegistry` 或插件入口注册，声明参数、权限、所需 Skill 和并发策略。工具实现不参与模型重试。
 - 新模型协议通过 `ModelProviderAdapter` 和 `ModelAdapterRegistry` 接入。协议私有状态留在适配器侧，循环只使用项目消息类型。
 - 审批按运行和工具记录绑定，决定落盘后才继续。批准后复查取消、工具可用性和 Skill 快照，再执行原提案。应用重启只恢复排队任务，运行中任务按中断处理。
-- 新运行不写图检查点。SQLite、ThreadLog、原有上下文摘要和旧检查点清理仍保留。LangGraph 仅用于旧存储的兼容性测试，模型适配仍用 LangChain Core 与各供应商包。
+- 主库 v36 移除旧图检查点表，启动不再导入独立的 LangGraph 数据库。ThreadLog、上下文摘要和对话启动检查点继续使用。LangGraph 仅用于旧存储的兼容性测试，模型适配仍用 LangChain Core 与各供应商包。
+
+### 桌面执行进程
+
+桌面启动后由 `initializeServices` 创建 `AgentServer`，窗口加载完成后预启动一个无窗口子进程。主对话、标题、摘要和记忆使用同一进程内的模型适配器。父子进程通过 `fork` 私有 IPC 传输请求、取消、流式片段和结果，没有新增监听端口或 Renderer 可调用的底层命令接口。
+
+| 所在位置 | 当前职责 |
+| --- | --- |
+| Electron Main | `AgentRuntime`、`runAgentLoop`、上下文与任务编排、工具选择、权限与审批、工作区锁、SQLite、ThreadLog、原生窗口和通知 |
+| 共享执行子进程 | 模型协议与网络请求、流式解析、启动已授权的命令、转发标准输出和错误输出、结束命令进程树 |
+
+单次请求使用独立编号。账号令牌按需向主进程发起与进行中请求关联的回调。子进程断开时，未完成的请求失败，已发命令不自动重放。后续新请求可创建新的执行进程。正常退出先停止任务与工具，再关闭执行服务。子进程不打开第二份业务数据库。
+
+### 全量迁移验证范围
+
+独立测试 `benchmarks/isolated-runtime.test.ts` 在临时目录里启动持有 `AgentRuntime`、SQLite 和会话日志的子进程。测试让子进程阻塞，再审批一条只读命令，等命令完成后中止子进程。两次启动都必须保留唯一的工具完成记录，正在运行的轮次标为失败。测试子进程不连接桌面数据库。桌面原生通知、团队状态、历史与其他同步数据消费者接入同一异步服务后，才能切换正式数据的所有权。
+
+### 复测桌面进程隔离
+
+先编译桌面产物，再在项目根目录运行下列 PowerShell 命令。测试使用合成工作区、临时数据库和本地回环流式接口，Windows 下可执行真实的只读命令。比较 `peakGapMs`、`above50ms`、`above200ms` 和 `elapsedMs`。服务预启动耗时单列为 `startupMs`。这些指标测量宿主事件循环，界面渲染需要单独核验。
+
+```powershell
+pnpm --filter @agent/desktop build
+pnpm --filter @agent/desktop exec vitest run benchmarks/isolated-runtime.test.ts
+$env:ASTER_BENCH_COMMANDS = "1"
+try {
+  foreach ($mode in "inline", "server", "server", "inline", "retry") {
+    $env:ASTER_BENCH_EXECUTION = $mode
+    pnpm --filter @agent/desktop exec vitest run benchmarks/runtime-concurrency.test.ts --maxWorkers=1 --reporter=verbose
+    if ($LASTEXITCODE -ne 0) { throw "基准失败 $mode" }
+  }
+} finally {
+  Remove-Item Env:ASTER_BENCH_COMMANDS, Env:ASTER_BENCH_EXECUTION -ErrorAction SilentlyContinue
+}
+```
+
+`inline` 和 `server` 复用同一模型适配器和模拟接口，分别从宿主和子进程执行。默认 `retry` 模式继续验证十路首次超时和恢复逻辑，不依赖模型服务。所有模式都检查每个对话三次成功工具调用、最终输出和角标查询。
 
 ### 本地对照
 

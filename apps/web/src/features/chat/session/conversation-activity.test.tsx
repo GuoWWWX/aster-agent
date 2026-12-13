@@ -55,6 +55,32 @@ it("counts multiple pending subagent tools as one blue parent activity row", asy
   expect(document.querySelectorAll('section[aria-label="待处理"] > div')).toHaveLength(1);
 });
 
+it("shows background tools on open and publishes approvals immediately while closed", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const client = new MockAgentClient();
+  let emit!: (event: ConversationRunEvent) => void;
+  vi.spyOn(client, "onConversationRunEvent").mockImplementation(callback => { emit = callback; return () => {}; });
+  vi.spyOn(client, "listConversationTimelinePage").mockResolvedValue({ items: [], hasMore: false, nextBeforeSequence: null });
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(<ConversationActivity agentClient={client} projects={[]} sessions={[session("a", { activeRunId: "run" })]} onSelect={vi.fn()} />);
+    await Promise.resolve();
+  });
+  const running = { ...tool, status: "running" as const };
+  const start: ConversationRunEvent = { type: "tool.started", conversationId: "a", runId: "run", tool: running };
+  act(() => emit(start));
+  const trigger = container.querySelector("button")!;
+  act(() => trigger.click());
+  expect(document.querySelector('[aria-label="a，执行工具"]')).not.toBeNull();
+  act(() => trigger.click());
+  act(() => emit({ type: "tool.approval_requested", conversationId: "a", runId: "run", tool }));
+  expect(trigger.getAttribute("aria-label")).toContain("1 个审批");
+  act(() => emit(start));
+  expect(trigger.getAttribute("aria-label")).not.toContain("1 个审批");
+});
+
 it("clears approval when tool resumes and removes finished runs", () => {
   const running = updateActivityTools({ tool }, { type: "tool.started", conversationId: "a", runId: "run", tool: { ...tool, status: "running" } });
   expect(conversationActivityRows([session("a", { activeRunId: "run" })], running)[0]?.status).toBe("执行工具");

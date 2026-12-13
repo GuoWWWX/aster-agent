@@ -64,7 +64,7 @@ export class ConversationForkStore {
         : source.workspaceRootPath
     });
 
-    return this.ctx.withTransaction(() => {
+    return this.ctx.withProjectionTransaction(() => {
       this.ctx.database
         .prepare(
           `INSERT INTO conversations
@@ -421,7 +421,7 @@ export class ConversationForkStore {
   }
 
   public listConversationForks(sourceConversationId: string): ConversationSummary[] {
-    this.ctx.getConversation(sourceConversationId);
+    this.ctx.assertConversationAvailable(sourceConversationId);
     const rows = this.ctx.database
       .prepare(
         `${teamWorkItemExecutionTreeCte}

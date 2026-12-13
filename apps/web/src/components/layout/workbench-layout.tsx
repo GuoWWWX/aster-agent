@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactElement, ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import type { ActivityView } from "../../stores/workbench-ui-store.js";
 
@@ -11,7 +11,6 @@ type WorkbenchLayoutProps = {
   isRightSidebarMaximized?: boolean;
   leftDivider?: ReactNode;
   leftSidebar?: ReactNode;
-  projectAccentStyle: CSSProperties | undefined;
   themeMode: "light" | "dark";
   titlebar: ReactNode;
   wallpaperLayer?: ReactNode;
@@ -27,7 +26,6 @@ export function WorkbenchLayout({
   isRightSidebarMaximized = false,
   leftDivider,
   leftSidebar,
-  projectAccentStyle,
   themeMode,
   titlebar,
   wallpaperLayer,
@@ -38,7 +36,6 @@ export function WorkbenchLayout({
       data-has-wallpaper={hasWallpaper ? "true" : undefined}
       data-project-accent={hasProjectAccent || undefined}
       data-theme={themeMode}
-      style={projectAccentStyle}
     >
       {wallpaperLayer}
       {leftSidebar}

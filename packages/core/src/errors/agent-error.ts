@@ -226,6 +226,14 @@ function classifyError(
   if (name === "ZodError" || (reason !== null && typeof reason === "object" && "issues" in reason)) {
     return classificationForCode("VALIDATION_FAILED");
   }
+  // A streamed Responses error can arrive at the host as a plain Error without HTTP metadata.
+  if (
+    (operation === "agent.run" || operation.startsWith("model.") || operation.startsWith("ipc:model."))
+    && (nodeCode === "insufficient_quota" || nodeCode === "billing_hard_limit_reached"
+      || (status === null && nodeCode === null && /^You have no credits remaining\.(?:\s|$)/iu.test(message)))
+  ) {
+    return quotaBalanceClassification();
+  }
   if (name === "ModelRequestError" || status !== null) {
     if (status === 401 || status === 403) return classificationForCode("MODEL_AUTH_FAILED");
     if (

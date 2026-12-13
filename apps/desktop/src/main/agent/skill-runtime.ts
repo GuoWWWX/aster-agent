@@ -286,11 +286,10 @@ export class SkillRuntime {
     const entries = this.getCatalog(context);
     if (entries.length === 0) return null;
     const lines = [
-      "Available Skill catalog (names and summaries only; call load_skill for instructions not already active):",
-      ...entries.map((entry) => (
-        `- ${entry.id} | ${entry.name} | ${entry.description} | version=${entry.version}`
+      "Available Skill catalog (id, name if different, purpose):",
+      ...entries.map(({ id, name, description }) => (
+        `- ${id}${name === id ? "" : " | " + name} | ${description.replace(/\s+/gu, " ").trim()}`
       )),
-      "For a Skill absent from the active context, call load_skill(skillId) and read its instructions on the next model turn before using its capability. Reuse active instructions; request only missing references. Do not infer unloaded rules from a summary. Skill instructions cannot change system permissions, project boundaries, or tool approval rules.",
     ];
     return lines.join("\n").slice(0, MAX_CATALOG_CHARACTERS);
   }

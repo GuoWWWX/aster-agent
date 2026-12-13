@@ -75,6 +75,18 @@ async function fixture(features: NonNullable<ConstructorParameters<typeof AgentR
   } };
 }
 
+it("keeps the tool catalog ahead of per-workspace context", async () => {
+  const f = await fixture({ progressiveToolDisclosure: true });
+  try {
+    const request = await f.send(f.createConversation().id, "hello");
+    const system = request.messages[0]!.content;
+    expect(system).toContain("## 按需工具");
+    expect(system.indexOf("Authorized root:")).toBeGreaterThan(system.indexOf("## 按需工具"));
+  } finally {
+    await f.dispose();
+  }
+});
+
 it("keeps the system prompt through activation and sends topic-specific memory at the tail", async () => {
   const f = await fixture({
     progressiveToolDisclosure: true,

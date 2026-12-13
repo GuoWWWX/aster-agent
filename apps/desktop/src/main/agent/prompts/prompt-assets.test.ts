@@ -118,7 +118,7 @@ describe("prompt assets", () => {
     expect(BASE_SYSTEM_PROMPT).toContain("isolated preview server");
     expect(BASE_SYSTEM_PROMPT).toContain("not an ad hoc static server");
     const ordinary = baseSystemPromptForTools(new Set(["run_command", "write_file", "present_html", "load_skill", "spawn_subagent", "send_agent_message", "read_file", "update_task_context", "update_task_list", "browser_control"]));
-    expect(ordinary.length).toBeLessThan(16000);
+    expect(ordinary.length).toBeLessThan(11500);
     expect(ordinary).not.toContain("# Group Collaboration");
   });
   it("loads the strict context compaction prompt from bundled Markdown", () => {
@@ -132,6 +132,7 @@ describe("prompt assets", () => {
 
   it("guides parallel batching, multi-file verification, same-file edits[], and same-turn spawn_subagent fan-out in BASE_SYSTEM_PROMPT", () => {
     expect(BASE_SYSTEM_PROMPT).toContain("Batch independent read-only searches");
+    expect(BASE_SYSTEM_PROMPT).toContain("independent commands as separate run_command calls in one response");
     expect(BASE_SYSTEM_PROMPT).toContain("verify completeness, totals, and exact ordering");
     expect(BASE_SYSTEM_PROMPT).toContain("same-file edits[]");
     expect(BASE_SYSTEM_PROMPT).toContain("emit all spawn_subagent calls together in one single turn");

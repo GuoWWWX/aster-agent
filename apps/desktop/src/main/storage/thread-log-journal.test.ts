@@ -126,6 +126,20 @@ it("keeps all production callers off the raw compatibility methods", async () =>
   expect(constructors.sort()).toEqual(["bootstrap/desktop-services.ts", "storage/thread-log-reader-worker.ts"]);
 });
 
+it("gives timers and IPC a turn between independent conversation commands", async () => {
+  const log = await journalFixture();
+  const progress: number[] = [];
+  let admitted = 0;
+  const commands = Array.from({ length: 10 }, () => log.journal.enqueueCommand([randomUUID()], () => {
+    admitted++;
+    setImmediate(() => progress.push(admitted));
+    return admitted;
+  }));
+  await Promise.all(commands);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(progress).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+});
+
 it("releases command admission while cancellation completion is still pending", async () => {
   const log = await journalFixture();
   const id = randomUUID();

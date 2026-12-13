@@ -1,3 +1,4 @@
+import { observeRunEvent } from "../../../shared/conversation-events.js";
 import { useEffect, useState, type ReactElement } from "react";
 import { AppWindow, Check, ChevronDown, ChevronUp, MonitorCog, ShieldCheck, X } from "lucide-react";
 import type { ComputerAccessDecision, ComputerAccessRequest } from "@agent/protocol";
@@ -48,7 +49,7 @@ export function ComputerAccessPanel({
         }
       });
 
-    const unsubscribe = agentClient.onConversationRunEvent((event) => {
+    const unsubscribe = observeRunEvent(agentClient, "computer_access.updated", (event) => {
       if (
         event.type !== "computer_access.updated"
         || (event.request.conversationId !== conversationId

@@ -241,6 +241,23 @@ describe("context manager", () => {
     expect(plan.compactionCandidates.some((item) => item.runId === "run-3")).toBe(false);
   });
 
+  it("deduplicates only identical old tool text within each compaction batch", () => {
+    const text = "ABC".repeat(450);
+    const history = [
+      message(1, "user", text),
+      message(2, "tool", text, { toolCallId: "first" }),
+      message(3, "tool", text, { toolCallId: "repeat" }),
+      message(4, "tool", text + "changed", { toolCallId: "different" }),
+    ];
+    const result = createContextCompactionMessages(null, history)[1]!.content;
+    expect(result).toContain("Same tool text as sequence 2");
+    expect(result).toContain('"toolCallId":"repeat"');
+    expect(result).toContain(text + "changed");
+    expect(result.split(text)).toHaveLength(4);
+    expect(history[2]?.content).toBe(text);
+    expect(createContextCompactionMessages(null, history.slice(2))[1]!.content).not.toContain("Same tool text");
+  });
+
   it("keeps final answers while bounding tool output sent to the compaction model", () => {
     const request = createContextCompactionMessages(null, [
       message(1, "user", "检查构建失败原因", { runId: "run-1" }),

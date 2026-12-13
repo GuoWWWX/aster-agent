@@ -14,6 +14,7 @@ import {
   type ComposerQuoteItem,
 } from "../../../components/selection/text-selection-actions.js";
 import type { AgentClient } from "@agent/client";
+import { observeRunEvent } from "../../../shared/conversation-events.js";
 import type { ComposerInputHandle } from "./composer-input-handle.js";
 
 export type SubmitActiveUserQuestionInput = {
@@ -169,7 +170,7 @@ export function useConversationUserQuestions({
       }
     });
 
-    const unsubscribe = agentClient.onConversationRunEvent((event) => {
+    const unsubscribe = observeRunEvent(agentClient, "user_question.updated", (event) => {
       if (
         event.type !== "user_question.updated"
         || (event.question.conversationId !== conversationId && event.question.displayConversationId !== conversationId)

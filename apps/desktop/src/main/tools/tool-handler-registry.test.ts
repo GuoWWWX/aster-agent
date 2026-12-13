@@ -48,7 +48,7 @@ describe("ToolHandlerRegistry", () => {
     let allowed = new Set(["read_file"]);
     const registry = new ToolHandlerRegistry([
       handler(["read_file", "write_file"], execute),
-    ], () => allowed);
+    ], () => ({ allowed }));
     expect(registry.getDefinitions(context).map(tool => tool.name)).toEqual(["read_file"]);
     expect(() => registry.getExecutionPolicy({ context, rawArguments: "{}", toolName: "write_file" })).toThrow("Unknown tool");
     await expect(registry.execute({ context, rawArguments: "{}", toolName: "write_file" })).rejects.toThrow("Unknown tool");
@@ -57,6 +57,24 @@ describe("ToolHandlerRegistry", () => {
     expect(registry.getDefinitions(context).map(tool => tool.name)).toEqual(["write_file"]);
     await expect(registry.execute({ context, rawArguments: "{}", toolName: "write_file" })).resolves.toMatchObject({ content: "changed" });
     expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it("resolves a role once per lookup and rechecks it before dispatch", async () => {
+    let role: "conversation" | "subagent" = "conversation";
+    const resolve = vi.fn(() => ({ allowed: null, role }));
+    const execute = vi.fn(() => Promise.resolve(completed("ok")));
+    const registry = new ToolHandlerRegistry([{
+      ...handler(["one", "two", "three"], execute),
+      isAvailable: (_, current) => current === "conversation",
+    }], resolve);
+    expect(registry.getDefinitions(context)).toHaveLength(3);
+    expect(resolve).toHaveBeenCalledOnce();
+    const input = { context, rawArguments: "{}", toolName: "two" };
+    registry.getExecutionPolicy(input);
+    role = "subagent";
+    await expect(registry.execute(input)).rejects.toThrow("Unknown tool");
+    expect(resolve).toHaveBeenCalledTimes(3);
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("checks per-tool availability while advertising a multi-tool handler", () => {

@@ -13,7 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { rm, rmdir } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 
@@ -22,6 +22,7 @@ import { z } from "zod";
 import type { ModelProviderState } from "@agent/core";
 
 const THREAD_LOG_READ_CHUNK_BYTES = 256 * 1_024;
+const THREAD_LOG_PROBE_BYTES = 8 * 1_024;
 const THREAD_LOG_CONTEXT_CACHE_LIMIT = 4;
 const THREAD_LOG_CONTEXT_CACHE_BYTES = 16 * 1_024 * 1_024;
 const THREAD_LOG_METADATA_CACHE_LIMIT = 64;
@@ -33,6 +34,7 @@ import {
   type ThreadLogContextMessage, type ThreadLogContext,
 } from "./thread-log-contracts.js";
 import { applyContextEvent, contextMessageForEvent, readQueuedAgentContext, readLegacyContextMessages } from "./thread-log-context-projection.js";
+import { ConversationDirectories } from "./conversation-directories.js";
 import { ThreadLogJournal } from "./thread-log-journal.js";
 import { cleanAbandonedThreadLogCreation, publishInitialThreadLog } from "./thread-log-initial-write.js";
 
@@ -67,7 +69,10 @@ export class ThreadLog {
   private readonly contextSnapshotBytes = new WeakMap<ThreadLogContext, number>();
   private readonly contextIndexes = new Map<string, ContextIndex>();
 
+  public readonly directories: ConversationDirectories;
+
   public constructor(private readonly conversationsRootPath: string, private readonly options: { readOnly?: boolean } = {}) {
+    this.directories = new ConversationDirectories(conversationsRootPath);
     this.journal = new ThreadLogJournal({
       initializeLayout: () => this.#migrateLegacyLayout(),
       append: (id, input) => this.#append(id, input),
@@ -189,12 +194,7 @@ export class ThreadLog {
   }
 
   public getPath(conversationId: string): string {
-    const parsedConversationId = z.string().uuid().parse(conversationId);
-    return path.join(
-      this.conversationsRootPath,
-      parsedConversationId,
-      "conversation.jsonl",
-    );
+    return path.join(this.directories.resolve(conversationId), "conversation.jsonl");
   }
 
   public hasConversation(conversationId: string): boolean {
@@ -212,7 +212,9 @@ export class ThreadLog {
   }
 
   async #deleteConversations(conversationIds: readonly string[]): Promise<void> {
-    for (const conversationId of conversationIds) {
+    // Remove children before their containers, without recursively deleting unrelated files.
+    const targets = [...conversationIds].sort((a, b) => this.getPath(b).length - this.getPath(a).length);
+    for (const conversationId of targets) {
       const parsedConversationId = z.string().uuid().parse(conversationId);
       const logPath = this.getPath(parsedConversationId);
       const conversationDirectory = path.dirname(logPath);
@@ -221,12 +223,8 @@ export class ThreadLog {
           if (!entry.isFile() || !isOwnedThreadLogFile(entry.name)) continue;
           await rm(path.join(conversationDirectory, entry.name), { force: true });
         }
-        await rmdir(conversationDirectory).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY" && error.code !== "EEXIST") {
-            throw error;
-          }
-        });
       }
+      await this.directories.removeIfEmpty(parsedConversationId);
       this.lastSequenceByConversation.delete(parsedConversationId);
       this.observeSource(parsedConversationId);
       for (const key of this.uniqueEventCache.keys()) {
@@ -255,11 +253,7 @@ export class ThreadLog {
   }
 
   public listConversationIds(): string[] {
-    if (!existsSync(this.conversationsRootPath)) return [];
-    return readdirSync(this.conversationsRootPath, { withFileTypes: true }).flatMap((entry) => {
-      if (!entry.isDirectory() || !z.string().uuid().safeParse(entry.name).success) return [];
-      return existsSync(this.getPath(entry.name)) ? [entry.name] : [];
-    });
+    return this.directories.list().filter(id => this.hasConversation(id));
   }
 
   public read(conversationId: string): ThreadLogRead | null {
@@ -290,7 +284,7 @@ export class ThreadLog {
     return !exceedsEventBudget && sameThreadLogSource(source, this.getSourceSignature(id)) ? { header, events } : null;
   }
 
-  /** The projection reader already validated this unchanged source off the Main thread. */
+  /** Accept a previously validated checkpoint or replay sequence only for the same file revision. */
   public rememberReplaySequence(id: string, signature: ThreadLogSourceSignature, sequence: number): boolean {
     const current = this.getSourceSignature(id);
     if (!sameThreadLogSource(current, signature)) return false;
@@ -312,19 +306,22 @@ export class ThreadLog {
   }
 
   /** Find a complete startup checkpoint in a bounded tail; older logs use normal replay. */
-  public readLatestStateCheckpoint(conversationId: string): { event: ThreadLogEvent; cursor: ThreadLogScanCursor } | null {
+  public readLatestStateCheckpoint(conversationId: string): {
+    event: ThreadLogEvent; cursor: ThreadLogScanCursor; source: ThreadLogSourceSignature;
+  } | null {
     const logPath = this.getPath(conversationId);
     if (!existsSync(logPath)) return null;
     const generation = this.observeSource(conversationId);
     const { header } = this.readExisting(conversationId, logPath, () => false);
     const descriptor = openSync(logPath, "r");
     try {
-      const size = fstatSync(descriptor).size;
+      const source = threadLogSourceSignature(fstatSync(descriptor));
+      const size = source.sizeBytes;
       const minimum = Math.max(0, size - 8 * 1_024 * 1_024);
       let position = size;
       let pending: Buffer = Buffer.alloc(0);
       while (position > minimum) {
-        const length = Math.min(THREAD_LOG_READ_CHUNK_BYTES, position - minimum);
+        const length = Math.min(position === size ? THREAD_LOG_PROBE_BYTES : THREAD_LOG_READ_CHUNK_BYTES, position - minimum);
         position -= length;
         const chunk = Buffer.allocUnsafe(length);
         let consumed = 0;
@@ -340,7 +337,7 @@ export class ThreadLog {
           if (line.includes('"state_checkpoint"') && position + end < size) {
             const event = threadLogEventSchema.parse(JSON.parse(line.toString("utf8")));
             if (event.conversationId !== conversationId) throw new Error("ThreadLog checkpoint belongs to another conversation.");
-            if (event.type === "state_checkpoint") return { event, cursor: {
+            if (event.type === "state_checkpoint") return { event, source, cursor: {
               header, offset: position + end + 1, sequence: event.sequence, generation,
             } };
           }
@@ -727,7 +724,9 @@ export class ThreadLog {
       let byteCount: number;
       let readPosition = after?.offset ?? 0;
       do {
-        const readable = Math.min(chunk.length, endOffset - readPosition);
+        // Header and first-event lookups normally stop within the first page.
+        const limit = readPosition === 0 && visit !== undefined ? THREAD_LOG_PROBE_BYTES : chunk.length;
+        const readable = Math.min(limit, endOffset - readPosition);
         if (readable <= 0) break;
         byteCount = readSync(descriptor, chunk, 0, readable, readPosition);
         readPosition += byteCount;
