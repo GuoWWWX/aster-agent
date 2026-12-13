@@ -20,6 +20,19 @@ import {
 } from "./project-session-model.js";
 
 describe("project session model", () => {
+  it("keeps unrelated sessions stable and resets stale flags when the last child disappears", () => {
+    const first = createProjectSession(null, [], "first");
+    const other = createProjectSession(null, [], "other");
+    const child = { ...createProjectSession(null, [], "side"), parentConversationId: first.id, hasUnreadResult: true };
+    const initial = aggregateSideConversationState([first, other]);
+    const withChild = aggregateSideConversationState([first, other, child]);
+    expect(withChild[0]?.hasUnreadSideConversationResult).toBe(true);
+    expect(withChild[1]).toBe(initial[1]);
+    const after = aggregateSideConversationState([withChild[0]!, other]);
+    expect(after[0]?.hasUnreadSideConversationResult).toBe(false);
+    expect(after[1]).toBe(initial[1]);
+  });
+
   it("keeps persistent team members' activity and unread results off the leader row", () => {
     const lead = { ...createProjectSession("project-a", [], "lead"), teamId: "default-team", threadKind: "team_lead" as const };
     const member = { ...createProjectSession("project-a", [lead], "member"), teamId: "default-team", threadKind: "agent" as const,

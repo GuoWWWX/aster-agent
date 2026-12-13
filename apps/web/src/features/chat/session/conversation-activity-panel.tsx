@@ -164,14 +164,31 @@ export function ConversationActivityTrigger({
   );
 }
 
+// Keep the popup shell for focus restoration and exit animations. Its portal
+// mounts the expensive list only while the activity panel is actually shown.
 export function ConversationActivityPopoverBody({
+  isCompactEmpty, ...props
+}: Parameters<typeof ActivityList>[0] & { isCompactEmpty: boolean }): ReactElement {
+  return (
+    <PopoverContent
+      align="end"
+      aria-label="对话动态列表"
+      className={`${isCompactEmpty ? "w-[288px]" : "w-[min(368px,calc(100vw-24px))]"} overflow-hidden p-0 text-[length:var(--app-font-size-control)]`}
+      side="bottom"
+      sideOffset={6}
+    >
+      <ActivityList {...props} />
+    </PopoverContent>
+  );
+}
+
+function ActivityList({
   activeFilter,
   agents,
   approvalCount,
   approvalErrors,
   approvingToolIds,
   filtered,
-  isCompactEmpty,
   loadError,
   onApprove,
   onChangeFilter,
@@ -196,7 +213,6 @@ export function ConversationActivityPopoverBody({
   approvalErrors: Readonly<Record<string, string>>;
   approvingToolIds: ReadonlySet<string>;
   filtered: readonly ConversationActivityRow[];
-  isCompactEmpty: boolean;
   loadError: boolean;
   onApprove: (toolId: string, tool: LiveTool | undefined, scope: ApprovalScope) => void;
   onChangeFilter: (filter: ActivityFilter) => void;
@@ -231,13 +247,7 @@ export function ConversationActivityPopoverBody({
   });
 
   return (
-    <PopoverContent
-      align="end"
-      aria-label="对话动态列表"
-      className={`${isCompactEmpty ? "w-[288px]" : "w-[min(368px,calc(100vw-24px))]"} overflow-hidden p-0 text-[length:var(--app-font-size-control)]`}
-      side="bottom"
-      sideOffset={6}
-    >
+    <>
       <div className="border-b border-[var(--app-border)] px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold text-[var(--app-foreground)]">对话动态</span>
@@ -472,7 +482,7 @@ export function ConversationActivityPopoverBody({
           </div>
         ) : null}
       </div>
-    </PopoverContent>
+    </>
   );
 }
 

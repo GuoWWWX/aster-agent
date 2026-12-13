@@ -69,7 +69,26 @@ function expandWorkProcess(container: HTMLElement): void {
 }
 
 beforeEach(() => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  // jsdom has no layout pass. Deliver the initial notification once the
+  // fixture supplies actual dimensions, and ignore a disconnected observer.
+  vi.stubGlobal("ResizeObserver", class implements ResizeObserver {
+    private readonly targets = new Set<Element>();
+    constructor(private readonly notify: ResizeObserverCallback) {}
+    observe(target: Element): void {
+      this.targets.add(target);
+      queueMicrotask(() => {
+        if (!this.targets.has(target)) return;
+        const contentRect = target.getBoundingClientRect();
+        const blockSize = contentRect.height || target.clientHeight;
+        if (blockSize <= 0) return;
+        const size = { blockSize, inlineSize: contentRect.width };
+        this.notify([{ target, contentRect, borderBoxSize: [size], contentBoxSize: [size],
+          devicePixelContentBoxSize: [] }], this);
+      });
+    }
+    unobserve(target: Element): void { this.targets.delete(target); }
+    disconnect(): void { this.targets.clear(); }
+  });
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   useWorkbenchUiStore.setState({ activeActivity: "conversations" });
   useAgentDirectoryStore.getState().hydrate(structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION));

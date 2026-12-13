@@ -1,6 +1,6 @@
 import { Popover } from "@agent/ui";
 import { ShieldAlert, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNativeOverlayContainer } from "@/shared/ui/native-overlay-provider.js";
 import {
@@ -132,7 +132,8 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
   const visibleIdsRef = useRef<ReadonlySet<string>>(visibleConversationIds ?? new Set());
   visibleIdsRef.current = visibleConversationIds ?? new Set();
   const sessionsByIdRef = useRef<ReadonlyMap<string, ProjectSession>>(new Map());
-  sessionsByIdRef.current = new Map(sessions.map((session) => [session.id, session]));
+  const sessionsById = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [sessions]);
+  sessionsByIdRef.current = sessionsById;
   const isConversationVisible = (conversationId: string): boolean => {
     const visibleIds = visibleIdsRef.current;
     if (visibleIds.size === 0) return false;
@@ -205,7 +206,8 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
     hydrationRef.current?.update(JSON.parse(runKey) as [string, string][], retry);
   }, [agentClient, runKey, retry]);
 
-  const rows = conversationActivityRows([...sessions, ...groupSessions], tools);
+  const rows = useMemo(() => conversationActivityRows([...sessions, ...groupSessions], tools),
+    [sessions, groupSessions, tools]);
   const unreadCount = rows.filter((row) => row.group === "未读").length;
   const runningCount = rows.filter((row) => row.group === "进行中").length;
   const hasRunningActivity = runningCount > 0 || rows.some((row) => row.group !== "待处理" && row.session.activeRunId !== null);
@@ -216,7 +218,6 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
 
   // Keep the top-level indicator useful while the session tree is still loading.
   // A Subagent approval can arrive before its child session is projected into the navigator.
-  const sessionsById = new Map(sessions.map((session) => [session.id, session]));
   const representedRoots = new Set(rows.filter((row) => row.approvalToolId !== undefined).map((row) => row.session.id));
   const unresolvedByConversation = new Map<string, typeof liveApprovalTools[number]>();
   for (const entry of liveApprovalTools) {
@@ -230,9 +231,10 @@ export function ConversationActivity({ agentClient, sessions, projects, teamInst
   const approvalCount = rows.filter((row) => row.group === "待处理").length + unresolvedApprovalTools.length;
   const attentionCount = rows.filter((row) => row.group === "未读" || row.group === "待处理").length + unresolvedApprovalTools.length;
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
-  const filtered = rows.filter(({ session }) => `${conversationIdentity(session, agents, teamInstances, sessions).title} ${projectNames.get(session.projectId ?? "") ?? ""}`
+  const search = query.trim().toLocaleLowerCase();
+  const filtered = search === "" ? rows : rows.filter(({ session }) => `${conversationIdentity(session, agents, teamInstances, sessions).title} ${projectNames.get(session.projectId ?? "") ?? ""}`
     .toLocaleLowerCase()
-    .includes(query.trim().toLocaleLowerCase()));
+    .includes(search));
 
   const approvalNoticeSession = approvalNotice === null ? undefined : (() => {
     const source = sessionsById.get(approvalNotice.conversationId);

@@ -14,6 +14,8 @@ import {
   type ModelTurnResult,
 } from "@agent/core";
 import { AgentRuntime } from "../agent/agent-runtime.js";
+import { adaptChatGptPlanRequest } from "../model/chatgpt-plan-fetch.js";
+import { requestFingerprint } from "../model/request-fingerprint.js";
 import { SYSTEM_SKILLS } from "../agent/prompts/prompt-assets.js";
 import { SkillRuntime } from "../agent/skill-runtime.js";
 import { ComputerUseTool } from "../computer-use/computer-use-tool.js";
@@ -35,10 +37,12 @@ import { SkillDocumentStore } from "../settings/skill-document-store.js";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { createVoiceCallToolPlugin } from "../voice/voice-call-tool.js";
 import type { VoiceRuntimeController } from "../voice/voice-runtime-controller.js";
+import { activationInput } from "./deferred-tool-catalog.js";
 import { ProjectToolRegistry } from "./project-tool-registry.js";
 import {
-  HARD_ACTIVE_TOOL_LIMIT,
-  SOFT_ACTIVE_TOOL_LIMIT,
+  compareDeferredTools,
+  MAX_CATALOG_PROMPT_CHARS,
+  resolveDeferredToolCall,
   summarizeActivatedToolkitTools,
   ToolDisclosureManager,
 } from "./tool-disclosure-manager.js";
@@ -117,6 +121,7 @@ function buildFullMockPlugins(options?: {
     }),
   } as unknown as McpToolRuntime;
 
+  const exportMetrics = vi.fn(() => Promise.resolve({ exported: true }));
   const codeTools: RegisteredCodeTool[] = [
     {
       description: "Query project metrics",
@@ -138,10 +143,10 @@ function buildFullMockPlugins(options?: {
     },
     {
       description: "Export metrics",
-      execute: () => Promise.resolve({ exported: true }),
+      execute: exportMetrics,
       localName: "export_metrics",
       parameters: { properties: { target: { type: "string" } }, type: "object" },
-      permissionCategory: "read",
+      permissionCategory: "write",
       pluginId: "demo.pack",
       pluginName: "Demo Analytics",
       qualifiedName: "ext__demo_pack__export_metrics",
@@ -246,7 +251,7 @@ function buildFullMockPlugins(options?: {
     workspaceTerminalTool,
   });
 
-  return { computerExecute, officeService, toolPlugins };
+  return { computerExecute, exportMetrics, officeService, toolPlugins };
 }
 
 async function setupRuntimeFixture(options: {
@@ -337,7 +342,33 @@ async function setupRuntimeFixture(options: {
 }
 
 describe("ToolDisclosureManager & weak-model resilience", () => {
-  it("keeps Turn 1 advertised tools <= 22 with Prompt Cache prefix stability and LRU eviction <= 32", () => {
+  it("only links skills for the tools that need them, even on reuse or direct execution", () => {
+    const manager = new ToolDisclosureManager();
+    const independent = ["list_background_commands", "read_external_file", "present_html"];
+    const options = {
+      allDefinitions: ["activate_toolkit", "get_tool_manual", ...independent, "generate_images", "create_skill"]
+        .map(name => ({ name, description: name, parameters: { type: "object" } })),
+      conversationId: "mixed", pluginDescriptors: [], role: "conversation" as const,
+    };
+    const select = () => manager.selectAdvertisedTools(options);
+    const activeSkills = () => select().activeToolkits.flatMap(kit => kit.linkedSkillIds ?? []);
+    const activate = (...toolkitIds: string[]) => manager.activateToolkits({ ...options, toolkitIds });
+    const initial = select();
+    expect(activate(...independent).linkedSkillIds).toEqual([]);
+    expect(select().activeToolkits.map(kit => kit.toolkitId)).toEqual(["workspace-ops", "media-visual"]);
+    for (const toolName of independent) manager.recordToolUse({ ...options, rawArguments: "{}", toolName });
+    expect(activeSkills()).toEqual([]);
+    expect(activate("create_skill", "generate_images").linkedSkillIds).toEqual(["skill-creator", "imagegen"]);
+    expect(activate("PRESENT_HTML").linkedSkillIds).toEqual([]);
+    expect(activeSkills()).toEqual(["skill-creator", "imagegen"]);
+    expect(select().advertised).toEqual(initial.advertised);
+    manager.deactivateToolkits(options.conversationId, ["workspace-ops", "media-visual"]);
+    manager.recordToolUse({ ...options, rawArguments: "{}", toolName: "list_background_commands" });
+    expect(activeSkills()).toEqual([]);
+    expect(activate("workspace-ops").linkedSkillIds).toEqual(["skill-creator"]);
+  });
+
+  it("keeps native definitions identical across activation, reuse, deactivation and the former 32-tool threshold", () => {
     const manager = new ToolDisclosureManager();
     const coreNames = [
       "activate_toolkit",
@@ -389,61 +420,77 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     });
     expect(turn1.coreCount).toBe(coreNames.length);
     expect(turn1.advertised.length).toBeLessThanOrEqual(20);
-    const tier0Order = turn1.advertised.map((item) => item.name);
-
-    // Activate by tool-name alias ("computer_use" -> "desktop-control") and activate mcp:a -> > SOFT_ACTIVE_TOOL_LIMIT.
-    const act1 = manager.activateToolkits({
-      allDefinitions,
-      conversationId: "conv-1",
-      pluginDescriptors,
-      role: "conversation",
-      toolkitIds: ["computer_use", "mcp:a"],
-    });
-    expect(act1.activated).toEqual(["desktop-control", "mcp:a"]);
-    expect(act1.totalActiveTools).toBe(coreNames.length + 1 + 2 + extraMcpA.length);
-    expect(act1.softLimitExceeded).toBe(true);
-    expect(act1.warning).toContain(String(SOFT_ACTIVE_TOOL_LIMIT));
-
-    // Touching "desktop-control" updates LRU tick without shifting existing Tier 0 or activation prefix order!
-    const actTouch = manager.activateToolkits({
-      allDefinitions,
-      conversationId: "conv-1",
-      pluginDescriptors,
-      role: "conversation",
-      toolkitIds: ["desktop-control", "browser-automation"],
-    });
-    expect(actTouch.alreadyActive).toEqual(["desktop-control"]);
-    const afterTouch = manager.selectAdvertisedTools({
-      allDefinitions,
-      conversationId: "conv-1",
-      pluginDescriptors,
-      role: "conversation",
-    });
-    expect(afterTouch.advertised.slice(0, coreNames.length).map((t) => t.name)).toEqual(tier0Order);
-    expect(afterTouch.activeToolkits.map((k) => k.toolkitId)).toEqual(["desktop-control", "mcp:a", "browser-automation"]);
-
-    // Activating mcp:b would push total > HARD_ACTIVE_TOOL_LIMIT (32), so least-recently-used "mcp:a" is evicted!
-    const actEvict = manager.activateToolkits({
-      allDefinitions,
-      conversationId: "conv-1",
-      pluginDescriptors,
-      role: "conversation",
-      toolkitIds: ["mcp:b"],
-    });
-    expect(actEvict.evicted).toContain("mcp:a");
-    expect(actEvict.totalActiveTools).toBeLessThanOrEqual(HARD_ACTIVE_TOOL_LIMIT);
-    const afterEvict = manager.selectAdvertisedTools({
-      allDefinitions,
-      conversationId: "conv-1",
-      pluginDescriptors,
-      role: "conversation",
-    });
-    expect(afterEvict.activeToolkits.map((k) => k.toolkitId)).toContain("desktop-control");
-    expect(afterEvict.activeToolkits.map((k) => k.toolkitId)).toContain("mcp:b");
-    expect(afterEvict.activeToolkits.map((k) => k.toolkitId)).not.toContain("mcp:a");
+    const options = { allDefinitions, conversationId: "conv-1", pluginDescriptors, role: "conversation" as const };
+    const catalog = manager.buildCatalogPrompt(turn1);
+    const names = [...coreNames].sort((a, b) => a.localeCompare(b));
+    expect(turn1.advertised.map(t => t.name)).toEqual([...names, "call_tool"]);
+    const activate = (toolkitIds: string[]) => manager.activateToolkits({ ...options, toolkitIds });
+    expect(activate(["computer_use", "mcp:a"]).activated).toEqual(["desktop-control", "mcp:a"]);
+    expect(activate(["desktop-control", "browser-automation"]).alreadyActive).toEqual(["desktop-control"]);
+    activate(["mcp:b"]);
+    manager.recordToolUse({ ...options, toolName: "computer_use", rawArguments: "{}" });
+    const active = manager.selectAdvertisedTools(options);
+    expect(active.activeToolkits.map(kit => kit.toolkitId)).toEqual(["desktop-control", "mcp:a", "browser-automation", "mcp:b"]);
+    expect(active.advertised).toEqual(turn1.advertised);
+    expect(manager.buildCatalogPrompt(active)).toEqual(catalog);
+    expect(manager.deactivateToolkits("conv-1", ["mcp:a"])).toEqual(["mcp:a"]);
+    const after = manager.selectAdvertisedTools(options);
+    expect(after.advertised).toEqual(turn1.advertised);
+    expect(manager.buildCatalogPrompt(after)).toEqual(catalog);
+    expect(manager.selectAdvertisedTools({ ...options, conversationId: "conv-2" }).activeToolkits).toEqual([]);
   });
 
-  it("slashes Turn 1 advertised tool bloat from 45+ down to core set and auto-loads linked Skill on activate_toolkit", async () => {
+  it("accepts legacy calls but never combines two lists or exceeds the activation limit", () => {
+    const names = ["office_read_document"];
+    expect(activationInput.parse({ toolNames: names })).toEqual(activationInput.parse({ toolkits: names }));
+    expect(activationInput.parse({ deactivate: ["office-documents"] }).toolkits).toEqual([]);
+    expect(activationInput.safeParse({ toolNames: names, toolkits: names }).success).toBe(false);
+    expect(activationInput.safeParse({ toolNames: [] }).success).toBe(false);
+    expect(activationInput.safeParse({ toolNames: Array(9).fill("read_app_manual") }).success).toBe(false);
+  });
+
+  it("keeps discovery IDs only for omitted tools in ordinary groups", () => {
+    const manager = new ToolDisclosureManager();
+    const names = Array.from({ length: 150 }, (_, i) => `ext__demo__query_${i}`);
+    const catalog = manager.buildCatalogPrompt(manager.selectAdvertisedTools({
+      conversationId: "truncated", role: "conversation",
+      allDefinitions: ["get_tool_manual", "activate_toolkit", ...names]
+        .map(name => ({ name, description: "Query", parameters: { type: "object" } })),
+      pluginDescriptors: [{ toolkitId: "plugin:demo", title: "Demo", summary: "tools", toolNames: names }],
+    }))!;
+    expect(catalog.length).toBeLessThanOrEqual(MAX_CATALOG_PROMPT_CHARS);
+    expect(catalog).toContain("[plugin:demo] …");
+    expect(catalog).toContain(names[0]);
+    expect(catalog).not.toContain(names.at(-1));
+  });
+
+  it("keeps the catalog bounded, filters unavailable tools and freezes newly discovered MCP names per conversation", () => {
+    const manager = new ToolDisclosureManager();
+    const render = (conversationId: string, names: string[]) => {
+      const allDefinitions = ["activate_toolkit", "get_tool_manual", "mcp_list_tools", ...names]
+        .map(name => ({ name, description: "search records\nby keyword", parameters: { type: "object" } }));
+      return manager.buildCatalogPrompt(manager.selectAdvertisedTools({
+        conversationId, role: "conversation", allDefinitions,
+        pluginDescriptors: [{ toolkitId: "mcp:one", title: "Demo", summary: "tools",
+          toolNames: ["mcp_list_tools", "mcp__one__unavailable", ...names] }],
+      }))!;
+    };
+    const first = render("one", ["mcp__one__search"]);
+    expect(first).toContain("mcp__one__search search records by keyword");
+    expect(first).not.toContain("mcp__one__unavailable");
+    expect(render("one", ["mcp__one__search", "mcp__one__later"])).toBe(first);
+    expect(render("one", [])).not.toContain("mcp__one__search");
+    expect(render("two", ["mcp__one__later"])).toContain("mcp__one__later");
+    const many = Array.from({ length: 300 }, (_, i) => `mcp__one__item_${i}`);
+    const bounded = render("many", many);
+    expect(bounded.length).toBeLessThanOrEqual(MAX_CATALOG_PROMPT_CHARS);
+    expect(bounded).toContain("[mcp:one]");
+    expect(bounded).toContain("mcp__one__item_0");
+    expect(bounded).not.toContain("mcp__one__item_299");
+    expect(render("many", [...many, "mcp__one__later"])).toBe(bounded);
+  });
+
+  it("keeps the first turn within the native budget and loads linked skills on activation", async () => {
     const requests: CompleteTurnInput[] = [];
     let turn = 0;
     const fixture = await setupRuntimeFixture({
@@ -459,7 +506,7 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
           }
           if (turn === 2) {
             return Promise.resolve(toolCallResult(
-              { id: "c_start", name: "computer_use", arguments: "{'action':'start'}" },
+              { id: "c_start", name: "call_tool", arguments: '{"tool":"computer_use","arguments":{"action":"start"}}' },
             ));
           }
           return Promise.resolve(finalStopResult);
@@ -473,7 +520,10 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
 
     // Turn 1: full tools exist, but only core Tier 0 tools are advertised alongside compact deferred catalog!
     const turn1Names = requests[0]!.tools.map((t) => t.name);
-    expect(turn1Names.length).toBeLessThanOrEqual(21);
+    expect(turn1Names.length).toBeLessThanOrEqual(20);
+    expect(turn1Names).toContain("call_tool");
+    expect(turn1Names).not.toContain("list_project_operations");
+    expect(turn1Names).not.toContain("wait_for_project_operation");
     expect(turn1Names).toContain("read_file");
     expect(turn1Names).toContain("activate_toolkit");
     expect(turn1Names).toContain("get_tool_manual");
@@ -483,21 +533,19 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     expect(turn1Names).not.toContain("ext__demo_pack__query_metrics");
 
     const systemPrompt = requests[0]!.messages.find((m) => m.role === "system")?.content ?? "";
-    expect(systemPrompt).toContain("## 可按需激活的能力包");
-    expect(systemPrompt).toContain("desktop-control");
-    expect(systemPrompt).toContain("office-documents");
+    expect(systemPrompt).toContain("## 按需工具");
+    expect(systemPrompt).toContain("read_app_manual 查阅 Aster");
+    expect(systemPrompt).toContain("computer_use");
     expect(systemPrompt).toContain("mcp:github");
-    expect(systemPrompt).toContain("plugin:demo.pack");
+    expect(systemPrompt).not.toMatch(/\[(?:desktop-control|office-documents|app-manual|plugin:demo\.pack)\]/u);
 
     // Turn 1 get_tool_manual returned act_element guidance even before activation.
     const manualMsg = requests[1]!.messages.find((m) => m.role === "tool" && m.toolCallId === "c_manual");
     expect(manualMsg?.content).toContain("act_element");
     expect(manualMsg?.content).toContain("windowId");
 
-    // Turn 2: desktop-control tools + linked computer-use Skill body BOTH appeared without extra load_skill turn!
-    const turn2Names = requests[1]!.tools.map((t) => t.name);
-    expect(turn2Names.slice(0, turn1Names.length)).toEqual(turn1Names);
-    expect(turn2Names).toContain("computer_use");
+    expect(requests[1]!.tools).toEqual(requests[0]!.tools);
+    expect(requests[1]!.messages.find(m => m.toolCallId === "c_act")?.content).toContain("computer_use");
     expect(requests[1]!.messages.some((m) => m.role === "user" && m.content.includes("<active-skill"))).toBe(true);
     expect(fixture.computerExecute).toHaveBeenCalledOnce();
   });
@@ -525,10 +573,231 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     const finished = await sendAndWait(fixture.runtime, fixture.conversation.id, "加载桌面技能并读取报告");
     expect(finished.status).toBe("completed");
     expect(requests[0]!.tools.some((t) => t.name === "computer_use")).toBe(false);
-    const turn2Names = requests[1]!.tools.map((t) => t.name);
-    expect(turn2Names).toContain("computer_use");
-    expect(turn2Names).toContain("office_read_document");
-    expect(turn2Names).toContain("office_write_document");
+    expect(requests[1]!.tools).toEqual(requests[0]!.tools);
+    expect(fixture.database.listTimeline(fixture.conversation.id)).toContainEqual(expect.objectContaining({
+      kind: "tool", name: "office_read_document", status: "completed",
+    }));
+  });
+
+  it("rejects ambiguous comparison inputs and incompatible activation operations", () => {
+    const toolNames = ["office_write_document", "office_edit_document"];
+    for (const input of [
+      { toolNames: ["office_write_document"] },
+      { toolNames: ["read_app_manual", " read_app_manual "] },
+      { toolNames: Array.from({ length: 9 }, (_, i) => `tool_${i}`) },
+      { toolNames, deactivate: ["office-documents"] },
+      { toolkits: toolNames },
+    ]) {
+      expect(activationInput.safeParse({ ...input, compareOnly: true }).success).toBe(false);
+    }
+  });
+
+  it("compares full descriptions without activating tools or skills, then permits a direct first use", async () => {
+    const requests: CompleteTurnInput[] = [];
+    const toolNames = ["office_write_document", "office_edit_document"];
+    const sequence = [
+      toolCallResult({ id: "compare", name: "activate_toolkit",
+        arguments: JSON.stringify({ toolNames, compareOnly: true }) }),
+      finalStopResult,
+      toolCallResult({ id: "direct", name: "call_tool",
+        arguments: JSON.stringify({ tool: "read_app_manual", arguments: { topic: "themes" } }) }),
+    ];
+    const f = await setupRuntimeFixture({ model: {
+      completeTurn: input => {
+        requests.push(input);
+        return Promise.resolve(sequence.shift() ?? finalStopResult);
+      },
+    } });
+    expect((await sendAndWait(f.runtime, f.conversation.id, "比较写入和局部编辑的用途")).status).toBe("completed");
+    const result = requests[1]!.messages.find(item => item.toolCallId === "compare")!;
+    expect(result.role).toBe("tool");
+    const definitions = createOfficeToolPlugin(f.officeService).getDefinitions({ projectId: f.project.id });
+    const candidates = toolNames.map(name => ({
+      name, description: definitions.find(tool => tool.name === name)!.description,
+    }));
+    expect(JSON.parse(result.content)).toEqual({ ok: true, value: { candidates } });
+    expect((await sendAndWait(f.runtime, f.conversation.id, "直接查手册")).status).toBe("completed");
+    expect(requests).toHaveLength(4);
+    expect(requests[3]!.messages.find(m => m.toolCallId === "direct")?.content).toContain("contributions.themes");
+    for (const request of requests) {
+      expect(request.tools).toEqual(requests[0]!.tools);
+      expect(request.messages[0]).toEqual(requests[0]!.messages[0]);
+      expect(request.messages.some(m => m.content.includes("<active-skill"))).toBe(false);
+    }
+  });
+
+  it("loads the named tools and linked skill in one turn, then uses their original handlers", async () => {
+    const requests: CompleteTurnInput[] = [];
+    const onOfficeRead = vi.fn(() => ({ format: "docx", path: "report.docx", text: "hello" }));
+    const office = "office_read_document";
+    const plugin = "ext__demo_pack__query_metrics";
+    const sequence = [
+      toolCallResult({ id: "load", name: "activate_toolkit",
+        arguments: JSON.stringify({ toolNames: [office, plugin, office] }) }),
+      toolCallResult({ id: "read", name: "call_tool",
+        arguments: JSON.stringify({ tool: office, arguments: { path: "report.docx" } }) }),
+    ];
+    const f = await setupRuntimeFixture({ onOfficeRead, model: {
+      completeTurn: input => {
+        requests.push(input);
+        return Promise.resolve(sequence.shift() ?? finalStopResult);
+      },
+    } });
+    expect((await sendAndWait(f.runtime, f.conversation.id, "读取文档并准备查询指标")).status).toBe("completed");
+    expect(requests).toHaveLength(3);
+    const first = requests[0]!;
+    const activation = first.tools.find(t => t.name === "activate_toolkit")!;
+    expect(activation.parameters).toHaveProperty("properties.toolNames.maxItems", 8);
+    expect(activation.parameters).not.toHaveProperty("properties.toolkits");
+    const catalog = first.messages[0]!.content.split("## 按需工具").at(-1)!;
+    expect(catalog).toContain("activate_toolkit({toolNames:");
+    expect(catalog).toMatch(/office_read_document[^\n]*读取/u);
+    expect(catalog).toMatch(/ext__demo_pack__query_metrics[^\n]*Query project metrics/u);
+    expect(catalog).toMatch(/mcp__github__search_code[^\n]*GitHub tool 1/u);
+    expect(catalog).not.toContain("Metric name");
+    const loaded = requests[1]!.messages.find(m => m.toolCallId === "load")!;
+    const result = JSON.parse(loaded.content) as { value: { activatedTools: ModelToolDefinition[] } };
+    expect(result.value.activatedTools.map(t => t.name)).toEqual([office, plugin]);
+    expect(result.value.activatedTools[0]!.parameters).toHaveProperty("properties.path");
+    expect(result.value.activatedTools[1]!.parameters).toMatchObject({ required: ["metric"] });
+    expect(requests[1]!.messages.some(m => m.content.includes("<active-skill"))).toBe(true);
+    expect(onOfficeRead).toHaveBeenCalledOnce();
+    expect(requests[2]!.tools).toEqual(first.tools);
+    expect(requests[2]!.messages[0]).toEqual(first.messages[0]);
+
+    sequence.push(toolCallResult({ id: "reuse", name: "call_tool",
+      arguments: JSON.stringify({ tool: office, arguments: { path: "next.docx" } }) }));
+    expect((await sendAndWait(f.runtime, f.conversation.id, "再读取另一份文档")).status).toBe("completed");
+    expect(requests).toHaveLength(5);
+    expect(requests[3]!.messages.filter(m => m.toolCallId === "load")).toMatchObject([
+      { role: "tool", content: loaded.content },
+    ]);
+    expect(requests[3]!.tools).toEqual(first.tools);
+    expect(onOfficeRead).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps native schemas fixed and routes a deferred plugin with its real name and original call ID", async () => {
+    const requests: CompleteTurnInput[] = [];
+    const onCodeToolCall = vi.fn(() => ({ value: 42 }));
+    const name = "ext__demo_pack__query_metrics";
+    const sequence = [
+      toolCallResult({ id: "activate", name: "activate_toolkit", arguments: '{"toolkits":["plugin:demo.pack"]}' }),
+      toolCallResult({ id: "manual", name: "get_tool_manual", arguments: JSON.stringify({ toolName: name }) }),
+      toolCallResult({ id: "metrics", name: "call_tool",
+        arguments: JSON.stringify({ tool: name, arguments: { metric: "latency", days: "7" } }) }),
+      toolCallResult({ id: "deactivate", name: "activate_toolkit", arguments: '{"deactivate":["plugin:demo.pack"]}' }),
+    ];
+    const f = await setupRuntimeFixture({
+      onCodeToolCall,
+      model: {
+        completeTurn: input => {
+          requests.push(input);
+          return Promise.resolve(sequence.shift() ?? finalStopResult);
+        },
+      },
+    });
+    expect((await sendAndWait(f.runtime, f.conversation.id, "查询指标")).status).toBe("completed");
+    expect(requests).toHaveLength(5);
+    const first = requests[0]!;
+    expect(first.tools.map(t => t.name)).toContain("call_tool");
+    expect(first.tools.map(t => t.name)).not.toContain(name);
+    const fingerprints = requests.map(request => {
+      expect(request.tools).toEqual(first.tools);
+      expect(request.messages[0]).toEqual(first.messages[0]);
+      const wire = adaptChatGptPlanRequest(JSON.stringify({
+        input: request.messages.map(({ role, content }) => ({ role, content })),
+        tools: request.tools.map(t => ({ ...t, type: "function" })),
+        prompt_cache_key: request.cacheKey,
+      }));
+      const fp = requestFingerprint(JSON.stringify(wire))!;
+      return [fp.toolsHash, fp.systemHash, fp.settingsHash, fp.messageHashes[0]];
+    });
+    expect(new Set(fingerprints.map(fp => fp.join("/"))).size).toBe(1);
+    const messages = requests.at(-1)!.messages;
+    const manual = messages.find(item => item.toolCallId === "manual")!;
+    expect(JSON.parse(manual.content)).toMatchObject({ value: {
+      toolName: name, parameters: { required: ["metric"], properties: { days: { minimum: 1 } } },
+    } });
+    expect(onCodeToolCall).toHaveBeenCalledExactlyOnceWith({ metric: "latency", days: 7 });
+    expect(messages.flatMap(item => item.toolCalls).find(call => call.id === "metrics")?.name).toBe("call_tool");
+    expect(messages.filter(item => item.toolCallId === "metrics")).toHaveLength(1);
+    expect(f.database.listTimeline(f.conversation.id)).toContainEqual(expect.objectContaining({
+      kind: "tool", name, status: "completed",
+    }));
+  });
+
+  it("limits call_tool to authorized deferred names and leaves native calls and provider arguments intact", () => {
+    const available = ["get_tool_manual", "read_file", "create_skill"].map(name => ({
+      name, description: name, parameters: { type: "object" },
+    }));
+    const selection = new ToolDisclosureManager().selectAdvertisedTools({
+      allDefinitions: available, conversationId: "test", role: "conversation", pluginDescriptors: [],
+    });
+    const tools = { available, advertised: selection.advertised };
+    const request = (tool: string) => ({ id: "original", name: "call_tool",
+      arguments: JSON.stringify({ tool, arguments: { nested: { items: ["a", 2, true, null] } } }) });
+    const call = request("create_skill");
+    expect(resolveDeferredToolCall(call, tools)).toEqual({ id: "original", name: "create_skill",
+      arguments: '{"nested":{"items":["a",2,true,null]}}' });
+    expect(call).toEqual(request("create_skill"));
+    for (const target of ["call_tool", "get_tool_manual", "read_file", "run_command", "unregistered"]) {
+      expect(() => resolveDeferredToolCall(request(target), tools)).toThrow();
+      expect(() => compareDeferredTools(["create_skill", target], tools)).toThrow();
+    }
+    expect(() => resolveDeferredToolCall(call, { advertised: [], available })).toThrow();
+    expect(() => resolveDeferredToolCall(call, { ...tools, available: available.slice(0, 2) })).toThrow();
+    expect(() => resolveDeferredToolCall({ ...call, arguments: '{"tool":"create_skill","arguments":[]}' }, tools)).toThrow();
+  });
+
+  it.each(["allow", "deny", "read_only"] as const)("applies the real plugin permission for call_tool (%s)", async decision => {
+    const target = "ext__demo_pack__export_metrics";
+    let turn = 0;
+    const fixture = await setupRuntimeFixture({
+      model: { completeTurn: () => Promise.resolve(++turn === 1 ? toolCallResult({
+        id: "export", name: "call_tool", arguments: JSON.stringify({ tool: target, arguments: { target: "report" } }),
+      }) : finalStopResult) },
+    });
+    const approvals: string[] = [];
+    const finished = await new Promise<string>(resolve => {
+      fixture.runtime.sendMessage({
+        content: "导出指标", conversationId: fixture.conversation.id,
+        permissionMode: decision === "read_only" ? "read_only" : "request_approval",
+      }, event => {
+        if (event.type === "tool.approval_requested") {
+          approvals.push(event.tool.name);
+          fixture.runtime.approveToolChange({ approved: decision === "allow", runId: event.runId, toolId: event.tool.id });
+        }
+        if (event.type === "run.finished") resolve(event.status);
+      });
+    });
+    expect(finished).toBe("completed");
+    expect(approvals).toEqual(decision === "read_only" ? [] : [target]);
+    expect(fixture.exportMetrics).toHaveBeenCalledTimes(decision === "allow" ? 1 : 0);
+    expect(fixture.database.listTimeline(fixture.conversation.id)).toContainEqual(expect.objectContaining({
+      kind: "tool", name: target, arguments: '{"target":"report"}',
+    }));
+  });
+
+  it("reports invalid dispatches per call without blocking other calls in a batch", async () => {
+    const requests: CompleteTurnInput[] = [];
+    const onCodeToolCall = vi.fn(() => ({ value: 42 }));
+    const target = "ext__demo_pack__query_metrics";
+    const f = await setupRuntimeFixture({ onCodeToolCall, model: {
+      completeTurn: input => {
+        requests.push(input);
+        if (requests.length > 1) return Promise.resolve(finalStopResult);
+        return Promise.resolve(toolCallResult(
+          { id: "missing", name: "call_tool", arguments: '{"tool":"no_such_tool","arguments":{}}' },
+          { id: "bad", name: "call_tool", arguments: JSON.stringify({ tool: target, arguments: { days: -1 } }) },
+          { id: "valid", name: "call_tool", arguments: JSON.stringify({ tool: target, arguments: { metric: "valid" } }) },
+        ));
+      },
+    } });
+    expect((await sendAndWait(f.runtime, f.conversation.id, "校验指标")).status).toBe("completed");
+    const replies = requests[1]!.messages.filter(m => m.role === "tool");
+    expect(replies.map(m => m.toolCallId)).toEqual(["missing", "bad", "valid"]);
+    expect(replies.map(m => (JSON.parse(m.content) as { ok: boolean }).ok)).toEqual([false, false, true]);
+    expect(onCodeToolCall).toHaveBeenCalledExactlyOnceWith({ metric: "valid" });
   });
 
   it("normalizes weak-model inputs across core edits, MCP, code plugins, ENOENT hints, and trips circuit breaker on 3rd validation failure", async () => {
@@ -647,9 +916,13 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     ];
     const previews = summarizeActivatedToolkitTools(definitions, pluginDescriptors, ["mcp:demo"]);
     expect(previews.map((item) => item.name)).toEqual(["mcp__demo__read_doc", "mcp__demo__search_docs"]);
+    expect(previews.some(item => "parameters" in item)).toBe(false);
+    const picked = summarizeActivatedToolkitTools(definitions, pluginDescriptors, ["mcp__demo__search_docs"]);
+    expect(picked).toEqual([definitions[3]]);
+    expect(summarizeActivatedToolkitTools(definitions, pluginDescriptors, ["read_file", "unknown"])).toEqual([]);
   });
 
-  it("auto-warms uncached MCP tools during activate_toolkit so Turn 2 advertises direct tools without mcp_list_tools", async () => {
+  it("warms MCP tools at the tail, without changing the native prefix or needing mcp_list_tools", async () => {
     const requests: CompleteTurnInput[] = [];
     let turn = 0;
     const onMcpCall = vi.fn(() => ({ hits: 3 }));
@@ -671,8 +944,8 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
           if (turn === 2) {
             return Promise.resolve(toolCallResult({
               id: "call-direct",
-              name: "mcp__github__search_code",
-              arguments: JSON.stringify({ query: "batch" }),
+              name: "call_tool",
+              arguments: JSON.stringify({ tool: "mcp__github__search_code", arguments: { query: "batch" } }),
             }));
           }
           return Promise.resolve(finalStopResult);
@@ -686,7 +959,13 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     const activateMsg = requests[1]!.messages.find((m) => m.role === "tool" && m.toolCallId === "act-github");
     const parsedAct = JSON.parse(activateMsg!.content) as { value: { activatedTools: Array<{ name: string }> } };
     expect(parsedAct.value.activatedTools.map((t) => t.name)).toContain("mcp__github__search_code");
-    expect(requests[1]!.tools.map((t) => t.name)).toContain("mcp__github__search_code");
+    expect(requests[1]!.tools).toEqual(requests[0]!.tools);
+    expect(requests[2]!.tools).toEqual(requests[0]!.tools);
+    expect(requests[1]!.messages[0]).toEqual(requests[0]!.messages[0]);
+    await sendAndWait(fixture.runtime, fixture.conversation.id, "继续使用已发现的工具");
+    expect(requests[3]!.tools).toEqual(requests[0]!.tools);
+    expect(requests[3]!.messages[0]).toEqual(requests[0]!.messages[0]);
+    expect(requests[3]!.messages.some(m => m.toolCallId === "act-github" && m.content.includes("mcp__github__search_code"))).toBe(true);
     expect(onMcpCall).toHaveBeenCalledWith("github", "search_code", { query: "batch" });
   });
 });

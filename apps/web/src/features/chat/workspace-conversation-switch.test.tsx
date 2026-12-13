@@ -94,7 +94,7 @@ afterEach(() => {
 });
 
 describe("Conversation switching smoothness", () => {
-  it("keeps header and composer fixed without workbench-view-enter, delays timeline spinner, and preserves retained DOM order", async () => {
+  it("keeps header and composer fixed without workbench-view-enter, shows the timeline spinner, and preserves retained DOM order", async () => {
     const client = new MockAgentClient();
     const convA = await client.createConversation({});
     const convB = await client.createConversation({});
@@ -351,7 +351,20 @@ describe("Conversation switching smoothness", () => {
     expect(cacheMaintenanceCalls.length).toBeLessThanOrEqual(2);
   });
 
-  it("restores scroll position synchronously in useLayoutEffect when messages viewport has height", async () => {
+  it("restores scroll position on layout notification without a forced reflow in the switch commit", async () => {
+    const observed = new Map<Element, Set<() => void>>();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private notify: () => void) {}
+      observe(target: Element): void {
+        const callbacks = observed.get(target) ?? new Set();
+        callbacks.add(this.notify);
+        observed.set(target, callbacks);
+      }
+      unobserve(target: Element): void { observed.get(target)?.delete(this.notify); }
+      disconnect(): void {
+        for (const callbacks of observed.values()) callbacks.delete(this.notify);
+      }
+    });
     const pendingFrames: FrameRequestCallback[] = [];
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       pendingFrames.push(callback);
@@ -418,8 +431,9 @@ describe("Conversation switching smoothness", () => {
     expect(messages).not.toBeNull();
 
     let currentTop = 0;
+    const viewportHeight = vi.fn(() => 500);
     Object.defineProperties(messages, {
-      clientHeight: { configurable: true, value: 500 },
+      clientHeight: { configurable: true, get: viewportHeight },
       scrollHeight: { configurable: true, value: 1400 },
       scrollTop: {
         configurable: true,
@@ -444,6 +458,9 @@ describe("Conversation switching smoothness", () => {
       );
     });
 
+    expect(viewportHeight).not.toHaveBeenCalled();
+    expect(currentTop).toBe(0);
+    act(() => { for (const notify of observed.get(messages) ?? []) notify(); });
     expect(currentTop).toBe(1400);
   });
 });

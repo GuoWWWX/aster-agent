@@ -25,6 +25,7 @@ import {
   BROWSER_TOOL_NAMES,
   browserControlArgumentsSchema,
   browserCreateGroupArgumentsSchema,
+  browserFillText,
   browserGroupReferenceArgumentsSchema,
   browserGroupTabsArgumentsSchema,
   browserInteractionFor,
@@ -75,7 +76,7 @@ export class BrowserToolPlugin {
   public getDefinitions(): readonly ModelToolDefinition[] {
     return [
       {
-        description: "Operate this conversation's HTTP/HTTPS browser. Load browser-use for action details. When the user wants to open a site, inspect the page themselves, or keep the result open, open with background=false (or call show) and leave it open when done. Use open with background=true only for internal/background checks the user does not need to see, and close only those temporary background tabs when done. For multi-tab tasks, organize tabs into Chrome-style groups via create_group or open(groupTitle|groupId), and after completing the task ask or check whether to keep tabs or clean them up with close_group/close_tabs. Reuse browserId; list only to recover unknown IDs. observe returns DOM references AND screenshot; screenshot returns pixels alone, without a preliminary observe or duplicate image.",
+        description: "Operate this conversation's HTTP/HTTPS browser. Load browser-use for action details. When the user wants to open a site, inspect the page themselves, or keep the result open, open with background=false (or call show) and leave it open when done. Use open with background=true only for internal/background checks the user does not need to see, and close only those temporary background tabs when done. For multi-tab tasks, organize tabs into Chrome-style groups via create_group or open(groupTitle|groupId), and after completing the task ask or check whether to keep tabs or clean them up with close_group/close_tabs. Reuse browserId; list only to recover unknown IDs. observe returns DOM references AND screenshot by default. Prefer includeScreenshot=false for forms and routine state checks; screenshot returns pixels alone, without a preliminary observe or duplicate image.",
         name: BROWSER_TOOL_NAMES.control,
         parameters: modelToolParameters(browserControlArgumentsSchema),
       },
@@ -194,7 +195,7 @@ export class BrowserToolPlugin {
           keepTabs: arguments_.keepTabs,
         });
       case "observe":
-        return this.observe(forwarded({ browserId: arguments_.browserId }));
+        return this.observe(forwarded({ browserId: arguments_.browserId }), arguments_.includeScreenshot);
       case "screenshot":
         return this.screenshot(forwarded({ browserId: arguments_.browserId }));
       case "navigate":
@@ -248,7 +249,7 @@ export class BrowserToolPlugin {
         return this.prepareInteraction(forwarded({
           browserId: arguments_.browserId,
           elementId: arguments_.elementId,
-          text: arguments_.text,
+          text: browserFillText(arguments_),
         }), "fill");
       case "type":
         return this.prepareInteraction(forwarded({
@@ -357,10 +358,11 @@ export class BrowserToolPlugin {
     }
   }
 
-  private async observe(input: { conversationId: string; projectId: string; rawArguments: string }): Promise<ToolExecution> {
+  private async observe(input: { conversationId: string; projectId: string; rawArguments: string }, includeScreenshot = true): Promise<ToolExecution> {
     const arguments_ = parseValidatedToolArguments(browserReferenceArgumentsSchema, input.rawArguments, getToolValidationOptions(BROWSER_TOOL_NAMES.observe));
     this.requireOwnedBrowser(input.conversationId, input.projectId, arguments_.browserId);
     const observation = await this.browser.observe({ sessionId: arguments_.browserId });
+    if (!includeScreenshot) return this.success({ ...observation, browserId: arguments_.browserId });
     return this.screenshot(input, observation);
   }
 
@@ -495,6 +497,7 @@ export class BrowserToolPlugin {
     this.requireOwnedBrowser(input.conversationId, input.projectId, arguments_.browserId);
     const hasCondition = arguments_.text !== undefined || arguments_.urlIncludes !== undefined;
     const deadline = Date.now() + arguments_.timeoutMs;
+    if (!hasCondition) await waitFor(arguments_.timeoutMs, input.signal);
     let observation = await this.browser.observe({ sessionId: arguments_.browserId });
     while (hasCondition && !browserWaitMatches(observation, arguments_)) {
       const remaining = deadline - Date.now();
@@ -502,10 +505,6 @@ export class BrowserToolPlugin {
         throw new Error("Browser wait timed out before the requested condition was visible.");
       }
       await waitFor(Math.min(250, remaining), input.signal);
-      observation = await this.browser.observe({ sessionId: arguments_.browserId });
-    }
-    if (!hasCondition) {
-      await waitFor(arguments_.timeoutMs, input.signal);
       observation = await this.browser.observe({ sessionId: arguments_.browserId });
     }
     return this.success({ browserId: arguments_.browserId, title: observation.title, url: observation.url });

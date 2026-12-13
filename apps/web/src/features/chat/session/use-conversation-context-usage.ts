@@ -11,7 +11,7 @@ import type {
   ConversationMention,
   ProjectFileMention,
 } from "../composer/conversation-mentions.js";
-import { scheduleContextUsage } from "./schedule-context-usage.js";
+import { scheduleConversationRead } from "./schedule-context-usage.js";
 
 export function useConversationContextUsage({
   active,
@@ -163,7 +163,7 @@ export function useConversationContextUsage({
 
   useEffect(() => {
     if (!active || !enabled || (groupInstanceId === undefined && isLoadingTimeline)) return;
-    return scheduleContextUsage(loadContextUsage);
+    return scheduleConversationRead(loadContextUsage);
   }, [active, enabled, groupInstanceId, isLoadingTimeline, loadContextUsage]);
 
   return {

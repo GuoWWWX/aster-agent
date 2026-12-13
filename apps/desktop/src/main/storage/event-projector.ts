@@ -142,6 +142,15 @@ export class EventProjector {
     throw new Error("The Conversation log changed while loading its page.");
   }
 
+  public knownTimelineWatermark(conversationId: string): ConversationTimelinePage["sourceWatermark"] {
+    return this.threadLog.knownWatermark(conversationId);
+  }
+
+  public async prepareUsageHistory(conversationId: string) {
+    await this.prepareTimeline(conversationId, { priority: "low" });
+    return this.readIndexes?.readUsageHistory?.(this.threadLog, conversationId);
+  }
+
   public async prepareTimeline(
     conversationId: string,
     options: { includeContext?: boolean; priority?: "high" | "low" } = {},

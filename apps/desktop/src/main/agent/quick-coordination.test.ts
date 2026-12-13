@@ -306,6 +306,94 @@ describe("quick coordination request queue", () => {
     }
   });
 
+  it.each(["before", "during"])("delivers consecutive promotions %s an Agent wait in order while keeping the rest paused", async timing => {
+    const db = new AgentDatabase(":memory:");
+    const parent = db.createConversation(null);
+    const first = deferred();
+    const requests: CompleteTurnInput[] = [];
+    let waiting = false;
+    const runtime = runtimeFor(db, new ProjectRegistry(db), { completeTurn: async input => {
+      requests.push({ ...input, messages: [...input.messages] });
+      if (requests.length === 1) {
+        await first.promise;
+        return tool("wait_for_agent_message", { timeoutMs: 30_000 });
+      }
+      return { content: "已收到", finishReason: "stop", toolCalls: [] };
+    } });
+    const send = (content: string) => runtime.sendMessage({
+      conversationId: parent.id, content, deliveryMode: "queue",
+    }, event => { if (event.type === "tool.started" && event.tool.name === "wait_for_agent_message") waiting = true; });
+    try {
+      send("检查 A 页面");
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      runtime.setPendingQueuePaused(parent.id, true, () => undefined);
+      send("稍后再处理 B 页面");
+      const priority = send("不要继续修改 A 页面");
+      const next = send("同时检查 C 页面");
+      if (priority.kind !== "pending" || next.kind !== "pending") throw new Error("Expected queued messages");
+      if (timing === "during") {
+        first.resolve();
+        await vi.waitFor(() => expect(waiting).toBe(true));
+      }
+      runtime.promotePendingMessage(priority.pendingMessage.id, () => undefined);
+      runtime.promotePendingMessage(next.pendingMessage.id, () => undefined);
+      first.resolve();
+      await vi.waitFor(() => expect(requests).toHaveLength(2), { timeout: 2_000 });
+      const followup = requests[1]!.messages;
+      expect(followup.some(item => item.role === "tool" && item.content.includes("interrupted"))).toBe(true);
+      const instructions = followup.filter(item => item.role === "user" && item.content.includes("[Runtime steer note]"));
+      expect(followup.some(item => item.role === "user" && item.content.includes("检查 A 页面"))).toBe(true);
+      expect(instructions.map(item => item.content)).toEqual([
+        expect.stringContaining("不要继续修改 A 页面"), expect.stringContaining("同时检查 C 页面"),
+      ]);
+      expect(followup.some(item => item.content.includes("稍后再处理 B 页面"))).toBe(false);
+      expect(runtime.isPendingQueuePaused(parent.id)).toBe(true);
+      expect(db.listPendingMessages(parent.id).map(message => message.content)).toEqual(["稍后再处理 B 页面"]);
+    } finally {
+      first.resolve();
+      await runtime.cancelConversation(parent.id);
+      db.close();
+    }
+  });
+
+  it.each([false, true])("keeps unconsumed direct input out of the next task after stop (JSONL: %s)", async jsonl => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "agent-stop-steer-"));
+    const db = new AgentDatabase(":memory:");
+    const parent = db.createConversation(null);
+    const requests: CompleteTurnInput[] = [];
+    const runtime = runtimeFor(db, new ProjectRegistry(db), { completeTurn: async input => {
+      requests.push({ ...input, messages: [...input.messages] });
+      if (requests.length === 1) return hold(input);
+      return { content: "已收到", finishReason: "stop", toolCalls: [] };
+    } }, jsonl ? new ThreadLog(path.join(dir, "conversations")) : undefined);
+    const send = (content: string) => runtime.sendMessage({
+      conversationId: parent.id, content, deliveryMode: "queue",
+    }, () => undefined);
+    try {
+      send("检查 A 页面");
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      send("保留在队列中");
+      const promoted = send("也改 A 页标题");
+      if (promoted.kind !== "pending") throw new Error("Expected a queued message");
+      runtime.promotePendingMessage(promoted.pendingMessage.id, () => undefined);
+      await runtime.cancelConversation(parent.id);
+      expect(db.getPendingMessageRecord(promoted.pendingMessage.id)).toMatchObject({
+        input: { deliveryMode: "queue" }, message: { deliveryMode: "queue" },
+      });
+      send("只检查 B 页面");
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      const next = requests[1]!.messages.filter(item => item.role === "user");
+      expect(next.some(item => item.content.includes("也改 A 页标题"))).toBe(false);
+      expect(next.some(item => item.content.includes("只检查 B 页面"))).toBe(true);
+      expect(runtime.isPendingQueuePaused(parent.id)).toBe(true);
+      expect(db.listPendingMessages(parent.id).map(message => message.content)).toEqual(["保留在队列中", "也改 A 页标题"]);
+    } finally {
+      await runtime.cancelConversation(parent.id);
+      db.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps later requests pending while the current request has no accepted handoff", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "quick-queue-"));
     const db = new AgentDatabase(":memory:");

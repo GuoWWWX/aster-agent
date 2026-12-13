@@ -425,8 +425,13 @@ export class SqliteCheckpointStorage implements CheckpointStorage {
     });
   }
 
-  private deleteThreads(threadIds: readonly string[]): Promise<void> {
-    if (threadIds.length === 0) return Promise.resolve();
+  /** Older installations can retain unfinished graph state in the unified database. */
+  public async deleteThreads(threadIds: readonly string[]): Promise<void> {
+    if (this.closed) throw new Error("Checkpoint saver is closed.");
+    if (threadIds.length === 0) return;
+    if (threadIds.some(id => id.length === 0 || id.length > 512)) {
+      throw new Error("Invalid checkpoint thread ID.");
+    }
     return this.writeCheckpoint(() => {
       const deleteWrites = this.database.prepare("DELETE FROM langgraph_checkpoint_writes WHERE thread_id = ?");
       const deleteCheckpoints = this.database.prepare("DELETE FROM langgraph_checkpoints WHERE thread_id = ?");

@@ -324,11 +324,12 @@ export function CollaborationGraph({
             : "rounded-[var(--app-radius-large,var(--app-radius))] border border-[var(--app-border)]",
           variant === "mini" && "h-[86px] rounded-[var(--app-radius)] border border-[color-mix(in_srgb,var(--app-border)_78%,transparent)] bg-[var(--app-panel-subtle)]",
           variant === "embedded" && "h-full min-h-[190px]",
-          variant === "conversation" && "mx-auto mt-1 mb-3 shrink-0 min-h-[260px] w-[min(960px,calc(100%-12px))] grid-rows-[auto_minmax(220px,300px)] auto-rows-auto shadow-[0_10px_28px_color-mix(in_srgb,var(--app-foreground)_8%,transparent)]",
+          variant === "conversation" && "mx-auto mt-1 mb-3 shrink-0 min-h-[260px] w-[min(960px,calc(100%-12px))] grid-rows-[auto_minmax(220px,auto)] auto-rows-auto",
           variant === "full" && "h-full min-h-[420px]",
         )}
         data-empty={projection.nodes.length === 0}
         data-variant={variant}
+        style={variant === "conversation" ? { gridTemplateRows: `auto ${Math.max(220, Math.min(420, geometry.height))}px` } : undefined}
         aria-label={title ?? "Agent 团队协作图"}
       >
         {isMini || hideHeader ? null : (
@@ -438,6 +439,18 @@ export function CollaborationGraph({
           />
         ) : null}
 
+        {variant === "conversation" && displayNodes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--app-border)] px-3 py-1.5 text-xs tabular-nums text-[var(--app-muted-foreground)]">
+            <span>{displayNodes.length} 名成员</span>
+            {(["running", "queued", "completed", "blocked", "failed"] as const).map(status => {
+              const count = displayNodes.filter(node => node.runStatus === status).length;
+              return count ? <span key={status} className={status === "failed" || status === "blocked"
+                ? "text-[var(--app-status-danger-fg)]" : status === "running" ? "text-[var(--app-accent)]" : undefined}>
+                {count} {runStatusLabel(status)}
+              </span> : null;
+            })}
+          </div>
+        )}
         <ul className="sr-only">
           {displayNodes.map((node) => (
             <li key={node.id}>

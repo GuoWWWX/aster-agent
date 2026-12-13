@@ -7,6 +7,8 @@ import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import type { ProjectSession } from "../projects/sessions/project-session-model.js";
+import { ConversationPendingMessageQueue } from "./composer/conversation-pending-queue.js";
+import { ConversationTaskListPanel } from "./session/conversation-task-list-panel.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
 type OpenChange = NonNullable<ComponentProps<typeof import("@agent/ui").Popover>["onOpenChange"]>;
@@ -69,6 +71,34 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const summary = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".conversation-task-list__summary")!;
+
+it("offers handoff only for available tasks and includes the observed list revision", () => {
+  const handoff = vi.fn();
+  const list = { ...taskList, tasks: [...taskList.tasks, { ...taskList.tasks[0]!, status: "pending" as const, id: "available" }] };
+  act(() => root.render(<TooltipProvider>
+    <ConversationTaskListPanel active fileChanges={undefined} isActioning={false} isRunActive
+      lastRunStatus="running" taskList={list} onClose={() => {}} onOpenReview={() => {}} onHandoff={handoff} />
+  </TooltipProvider>));
+  act(() => summary().click());
+  const actions = document.querySelectorAll<HTMLButtonElement>('button[aria-label="交给子对话"]');
+  expect(actions).toHaveLength(1);
+  act(() => actions[0]?.click());
+  expect(handoff).toHaveBeenCalledWith("available", list.updatedAt);
+});
+
+it("offers queue handoff by message ID without sending or deleting from the renderer", () => {
+  const handoff = vi.fn();
+  const other = vi.fn();
+  act(() => root.render(<TooltipProvider>
+    <ConversationPendingMessageQueue agentClient={client} actioningMessageId={null} editingMessageId={null}
+      paused={false} onTogglePaused={other} onDelete={other} onEdit={other} onPromote={other} onReorder={other} onHandoff={handoff}
+      messages={[{ id: "queued", conversationId, deliveryMode: "queue", content: "report", attachmentIds: [],
+        referencedConversationIds: [], referencedProjectPaths: [], createdAt: taskList.updatedAt }]} />
+  </TooltipProvider>));
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="交给子对话"]')?.click());
+  expect(handoff).toHaveBeenCalledWith("queued");
+  expect(other).not.toHaveBeenCalled();
+});
 
 it("switches directly between complete up and down chevrons with the disclosure state", () => {
   expect(summary().querySelector(".lucide-chevron-down")).not.toBeNull();

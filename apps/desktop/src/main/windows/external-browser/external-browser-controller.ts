@@ -13,7 +13,8 @@ import {
   browserElementPointScript,
   browserObservationScript,
 } from "../managed-browser/page-scripts.js";
-import { buildCursorActionScript, buildCursorVisibilityScript } from "../managed-browser-cursor.js";
+import { buildCursorVisibilityScript } from "../managed-browser-cursor.js";
+import { runningChromeEndpoint } from "./running-chrome.js";
 import {
   discoverInstalledBrowsers,
   selectBrowserExecutable,
@@ -34,6 +35,7 @@ import {
   dispatchCdpScroll,
   dispatchCdpDrag,
   dispatchCdpType,
+  showCdpVirtualCursor,
   type CdpKeyModifier,
   type CdpMouseButton,
 } from "./cdp-input-helpers.js";
@@ -71,6 +73,7 @@ export type ExternalBrowserStatus = {
   readonly browserName: string | null;
   readonly connected: boolean;
   readonly connectionMode: LocalBrowserCdpPluginConfig["connectionMode"];
+  readonly connectionKind?: "current_chrome" | "managed" | "cdp_endpoint" | null;
   readonly ignoreCertificateErrors: boolean;
   readonly installedBrowsers: readonly DetectedLocalBrowser[];
   readonly keepOpenOnFinish: boolean;
@@ -198,6 +201,8 @@ function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T
 export class ExternalBrowserController {
   private cdp: CdpConnection | null = null;
   private activeBrowserName: string | null = null;
+  private connectionConfig: LocalBrowserCdpPluginConfig | null = null;
+  private isUserChrome = false;
   private activeProfileDir: string | null = null;
   private launchedChild: ChildProcess | null = null;
   private appliedIgnoreCertErrors: boolean | null = null;
@@ -208,7 +213,18 @@ export class ExternalBrowserController {
 
   public constructor(private readonly deps: ExternalBrowserControllerDeps) {}
 
+  private releaseChangedConnection(): void {
+    const previous = this.connectionConfig;
+    if (!previous || !this.cdp) return;
+    const next = this.deps.getConfig();
+    if (previous.connectionMode !== next.connectionMode || previous.browserTarget !== next.browserTarget
+      || previous.cdpEndpointUrl !== next.cdpEndpointUrl || previous.customExecutablePath !== next.customExecutablePath) {
+      this.disconnect();
+    }
+  }
+
   public getStatus(): ExternalBrowserStatus {
+    this.releaseChangedConnection();
     const config = this.deps.getConfig();
     const installedBrowsers = discoverInstalledBrowsers({
       customExecutablePath: config.customExecutablePath,
@@ -216,10 +232,12 @@ export class ExternalBrowserController {
     });
     const connected = this.cdp?.isOpen() ?? false;
     return {
-      browserName: connected ? (this.activeBrowserName ?? "Chromium") : (installedBrowsers[0]?.name ?? null),
+      browserName: connected ? (this.activeBrowserName ?? "Chromium")
+        : (config.browserTarget === "auto" ? installedBrowsers[0] : installedBrowsers.find(b => b.id === config.browserTarget))?.name ?? null,
+      connectionKind: connected ? (this.isUserChrome ? "current_chrome" : config.connectionMode) : null,
       connected,
       connectionMode: config.connectionMode,
-      ignoreCertificateErrors: config.ignoreCertificateErrors,
+      ignoreCertificateErrors: !this.isUserChrome && config.ignoreCertificateErrors,
       installedBrowsers,
       keepOpenOnFinish: config.keepOpenOnFinish,
       surface: "external_cdp",
@@ -232,11 +250,13 @@ export class ExternalBrowserController {
     this.appliedIgnoreCertErrors = null;
     this.cdp?.close();
     this.cdp = null;
+    this.connectionConfig = null;
+    this.isUserChrome = false;
     this.activeBrowserName = null;
   }
 
   public async closeManagedBrowserForTest(): Promise<void> {
-    if (this.cdp?.isOpen()) {
+    if (this.cdp?.isOpen() && this.connectionConfig?.connectionMode === "managed") {
       await this.cdp.send("Browser.close").catch(() => undefined);
     }
     this.disconnect();
@@ -255,6 +275,7 @@ export class ExternalBrowserController {
     signal?: AbortSignal,
     preferredBrowser?: Exclude<LocalBrowserTarget, "custom">,
   ): Promise<{ connected: boolean; browserName: string | null; tabs: ExternalBrowserTab[] }> {
+    this.releaseChangedConnection();
     const config = this.deps.getConfig();
     if (!this.cdp?.isOpen()) {
       if (config.connectionMode === "cdp_endpoint") {
@@ -322,15 +343,24 @@ export class ExternalBrowserController {
     };
   }
 
+  public async observeDom(browserId: string, signal?: AbortSignal, includeElements = true): Promise<ManagedBrowserObservation> {
+    const sessionId = await this.requireTargetSession(browserId, signal);
+    return this.readDom(sessionId, signal, includeElements);
+  }
+
+  private async readDom(sessionId: string, signal: AbortSignal | undefined, includeElements = true): Promise<ManagedBrowserObservation> {
+    return managedBrowserObservationSchema.parse(
+      await this.evaluateValue(this.cdp!, sessionId, browserObservationScript(++this.observationSequence, includeElements), signal),
+    );
+  }
+
   public async observe(
     browserId: string,
     signal?: AbortSignal,
   ): Promise<{ browserName: string; observation: ManagedBrowserObservation; snapshot: ManagedBrowserSnapshot }> {
     const sessionId = await this.requireTargetSession(browserId, signal);
     const cdp = this.cdp!;
-    const observation = managedBrowserObservationSchema.parse(
-      await this.evaluateValue(cdp, sessionId, browserObservationScript(++this.observationSequence), signal),
-    );
+    const observation = await this.readDom(sessionId, signal);
     const shot = await cdp.send<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 85 }, sessionId, signal);
     return {
       browserName: this.activeBrowserName ?? "Chromium",
@@ -419,7 +449,7 @@ export class ExternalBrowserController {
   ): Promise<void> {
     const sessionId = await this.requireTargetSession(browserId, signal);
     const point = await this.resolvePoint(sessionId, input.elementId, input.x, input.y, signal);
-    await this.evaluateValue(this.cdp!, sessionId, buildCursorActionScript({ kind: "move", ...point }), signal).catch(() => undefined);
+    await showCdpVirtualCursor(this.cdp!, sessionId, { kind: "move", ...point }, signal);
     await dispatchCdpMouseMove(this.cdp!, sessionId, point.x, point.y, undefined, signal);
   }
 
@@ -453,7 +483,7 @@ export class ExternalBrowserController {
     const point = await this.evaluateValue(this.cdp!, sessionId, browserElementActionScript(elementId, "fill", text), signal);
     const parsed = browserAutomationPointSchema.safeParse(point);
     if (parsed.success) {
-      await this.evaluateValue(this.cdp!, sessionId, buildCursorActionScript({ kind: "click", ...parsed.data }), signal).catch(() => undefined);
+      await showCdpVirtualCursor(this.cdp!, sessionId, { kind: "click", ...parsed.data }, signal);
     }
   }
 
@@ -462,7 +492,7 @@ export class ExternalBrowserController {
     const point = await this.evaluateValue(this.cdp!, sessionId, browserElementActionScript(elementId, "select", value), signal);
     const parsed = browserAutomationPointSchema.safeParse(point);
     if (parsed.success) {
-      await this.evaluateValue(this.cdp!, sessionId, buildCursorActionScript({ kind: "click", ...parsed.data }), signal).catch(() => undefined);
+      await showCdpVirtualCursor(this.cdp!, sessionId, { kind: "click", ...parsed.data }, signal);
     }
   }
 
@@ -507,6 +537,7 @@ export class ExternalBrowserController {
   }
 
   private async ensureOpenConnection(signal?: AbortSignal): Promise<CdpConnection> {
+    this.releaseChangedConnection();
     if (this.cdp?.isOpen()) return this.cdp;
     const { cdp } = await this.ensureConnected(signal);
     return cdp;
@@ -517,6 +548,7 @@ export class ExternalBrowserController {
     preferredBrowser?: Exclude<LocalBrowserTarget, "custom">,
   ): Promise<{ cdp: CdpConnection; freshLaunch: boolean }> {
     if (signal?.aborted) throw new Error("浏览器操作已取消。");
+    this.releaseChangedConnection();
     const config = this.deps.getConfig();
     if (this.cdp?.isOpen()) {
       await this.syncIgnoreCertificateErrors(this.cdp, config.ignoreCertificateErrors, signal);
@@ -541,18 +573,34 @@ export class ExternalBrowserController {
   ): Promise<{ cdp: CdpConnection; freshLaunch: boolean }> {
     if (config.connectionMode === "cdp_endpoint") {
       try {
+        const current = await runningChromeEndpoint(config, this.deps.discoveryDeps);
+        if (current) {
+          const conn = await CdpConnection.connect(current, {
+            createWebSocket: this.deps.cdpDeps?.createWebSocket,
+            timeoutMs: 90_000,
+          });
+          try {
+            const version = await conn.send<{ product?: string }>("Browser.getVersion", undefined, undefined, undefined, 90_000);
+            if (!version.product?.startsWith("Chrome/")) throw new Error("连接目标不是 Google Chrome。");
+            this.bindConnection(conn, "Google Chrome", config, true);
+            return { cdp: conn, freshLaunch: false };
+          } catch (error) {
+            conn.close();
+            throw error;
+          }
+        }
         const version = await fetchCdpVersion(config.cdpEndpointUrl, undefined, this.deps.cdpDeps?.fetchImpl);
         const conn = await CdpConnection.connect(version.webSocketDebuggerUrl, {
           createWebSocket: this.deps.cdpDeps?.createWebSocket,
         });
-        this.bindConnection(conn, version.browser);
+        this.bindConnection(conn, version.browser, config);
         await this.syncIgnoreCertificateErrors(conn, config.ignoreCertificateErrors);
         return { cdp: conn, freshLaunch: false };
       } catch (error) {
         const reason = error instanceof Error ? error.message : "连接失败";
         throw new ExternalBrowserError(
           "EXTERNAL_BROWSER_CDP_UNREACHABLE",
-          `无法连接到本机浏览器调试端口（${config.cdpEndpointUrl}）：${reason}。请确认浏览器已带 --remote-debugging-port 启动，或在插件配置中选择“托管启动”。`,
+          `无法连接到已打开的浏览器：${reason}。请检查本机调试地址。使用日常 Chrome 时，请在 chrome://inspect/#remote-debugging 核对远程调试状态，并在 Chrome 内确认连接。不会另开窗口。`,
         );
       }
     }
@@ -627,7 +675,7 @@ export class ExternalBrowserController {
     const conn = await CdpConnection.connect(wsUrl, {
       createWebSocket: this.deps.cdpDeps?.createWebSocket,
     });
-    this.bindConnection(conn, browser.name);
+    this.bindConnection(conn, browser.name, config);
     await this.syncIgnoreCertificateErrors(conn, config.ignoreCertificateErrors);
     return { cdp: conn, freshLaunch: true };
   }
@@ -653,7 +701,7 @@ export class ExternalBrowserController {
         signal,
         timeoutMs: 1_500,
       });
-      this.bindConnection(conn, browser.name);
+      this.bindConnection(conn, browser.name, config);
       this.activeProfileDir = path.join(this.deps.profilesRootPath, browser.id);
       return true;
     } catch {
@@ -661,8 +709,10 @@ export class ExternalBrowserController {
     }
   }
 
-  private bindConnection(conn: CdpConnection, browserName: string): void {
+  private bindConnection(conn: CdpConnection, browserName: string, config: LocalBrowserCdpPluginConfig, userChrome = false): void {
     this.cdp = conn;
+    this.connectionConfig = { ...config };
+    this.isUserChrome = userChrome;
     this.activeBrowserName = browserName;
     this.appliedIgnoreCertErrors = null;
     this.targetSessions.clear();
@@ -684,7 +734,7 @@ export class ExternalBrowserController {
   }
 
   private async syncIgnoreCertificateErrors(cdp: CdpConnection, ignore: boolean, signal?: AbortSignal): Promise<void> {
-    if (this.appliedIgnoreCertErrors === ignore) return;
+    if (this.isUserChrome || this.appliedIgnoreCertErrors === ignore) return;
     await cdp.send("Security.setIgnoreCertificateErrors", { ignore }, undefined, signal).catch(() => undefined);
     this.appliedIgnoreCertErrors = ignore;
   }
@@ -722,8 +772,10 @@ export class ExternalBrowserController {
       }
       this.targetSessions.set(targetId, sessionId);
       await cdp.send("Page.enable", undefined, sessionId).catch(() => undefined);
-      const ignore = this.deps.getConfig().ignoreCertificateErrors;
-      await cdp.send("Security.setIgnoreCertificateErrors", { ignore }, sessionId).catch(() => undefined);
+      if (!this.isUserChrome) {
+        const ignore = this.deps.getConfig().ignoreCertificateErrors;
+        await cdp.send("Security.setIgnoreCertificateErrors", { ignore }, sessionId).catch(() => undefined);
+      }
       return sessionId;
     })().finally(() => {
       if (this.pendingAttaches.get(targetId) === attachPromise) {

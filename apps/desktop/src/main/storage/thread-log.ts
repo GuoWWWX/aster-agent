@@ -47,6 +47,8 @@ export {
 import { applyContextIndexEvent, createContextIndex, type ThreadLogContextIndex as ContextIndex, type ThreadLogSkillSnapshot } from "./thread-log-context-index.js";
 export { skillSnapshotFromResult, type ThreadLogSkillSnapshot } from "./thread-log-context-index.js";
 
+export type ContextRecord = ContextIndex["locations"][number] & { sequence: number };
+
 /**
  * The append-only durable source for one Conversation. SQLite TEMP tables may
  * index this file while the app is running, but db.sqlite does not own or
@@ -380,6 +382,15 @@ export class ThreadLog {
       : null;
   }
 
+  /** Only advertise an already known end of log. An external change invalidates
+   * the known sequence in observeSource, without scanning history on subscribe. */
+  public knownWatermark(conversationId: string): { generation: number; sequence: number } | undefined {
+    if (!this.lastSequenceByConversation.has(conversationId)) return undefined;
+    const generation = this.observeSource(conversationId);
+    const sequence = this.lastSequenceByConversation.get(conversationId);
+    return sequence === undefined ? undefined : { generation, sequence };
+  }
+
   public canContinueScan(conversationId: string, cursor: ThreadLogScanCursor): boolean {
     return cursor.generation === this.observeSource(conversationId);
   }
@@ -461,17 +472,24 @@ export class ThreadLog {
     return context;
   }
 
-  /** Compilation needs only the uncompressed suffix; historical bodies stay on disk. */
-  public readUncoveredContext(conversationId: string): (ThreadLogContext & { totalMessageCount: number }) | null {
+  /** Select the same checkpoint suffix for model compilation and background usage reads. */
+  public selectUncoveredContext(conversationId: string) {
     const index = this.contextIndex(conversationId);
     if (index === null) return null;
     const covered = index.context.checkpoint?.coveredThroughSequence ?? 0;
     return {
       totalMessageCount: index.context.messages.length,
       checkpoint: index.context.checkpoint === null ? null : { ...index.context.checkpoint },
-      messages: [...this.readContextLocations(conversationId, index,
-        index.context.messages.flatMap((message, position) => message.sequence > covered ? [position] : []))],
+      records: index.context.messages.flatMap(({ sequence }, position) =>
+        sequence > covered ? [{ ...index.locations[position]!, sequence }] : []),
     };
+  }
+
+  public readUncoveredContext(conversationId: string): (ThreadLogContext & { totalMessageCount: number }) | null {
+    const selection = this.selectUncoveredContext(conversationId);
+    if (selection === null) return null;
+    const { records, ...info } = selection;
+    return { ...info, messages: [...this.readContextRecords(conversationId, records)] };
   }
 
   /** Read one execution by file offsets, without materializing other runs' bodies. */
@@ -592,14 +610,19 @@ export class ThreadLog {
     return target;
   }
 
-  private *readContextLocations(conversationId: string, index: ContextIndex, positions: readonly number[]): IterableIterator<ThreadLogContextMessage> {
-    if (positions.length === 0) return;
+  private readContextLocations(conversationId: string, index: ContextIndex, positions: readonly number[]): IterableIterator<ThreadLogContextMessage> {
+    return this.readContextRecords(conversationId, positions.map(position => ({
+      ...index.locations[position]!, sequence: index.context.messages[position]!.sequence,
+    })));
+  }
+
+  public *readContextRecords(conversationId: string, records: readonly ContextRecord[]): IterableIterator<ThreadLogContextMessage> {
+    if (records.length === 0) return;
     const descriptor = openSync(this.getPath(conversationId), "r");
     let previousOffset = -1;
     let recordMessages: ThreadLogContextMessage[] = [];
     try {
-      for (const position of positions) {
-        const location = index.locations[position]!;
+      for (const location of records) {
         if (location.record.offset !== previousOffset) {
           const event = this.readRecordFromDescriptor(descriptor, conversationId, location.record);
           const message = contextMessageForEvent(event, 1);
@@ -610,7 +633,7 @@ export class ThreadLog {
         }
         const message = recordMessages[location.legacyIndex];
         if (message === undefined) throw new Error("ThreadLog context location is no longer available.");
-        yield { ...message, sequence: index.context.messages[position]!.sequence };
+        yield { ...message, sequence: location.sequence };
       }
     } finally {
       closeSync(descriptor);

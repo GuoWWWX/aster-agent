@@ -126,7 +126,7 @@ export function computeConversationContextUsage(
     (total, usage) => total + Math.min(usage.cachedInputTokens ?? 0, usage.inputTokens),
     0,
   );
-  const cacheCreationInputTokens = cacheReportedUsages.reduce(
+  const cacheCreationInputTokens = providerUsages.reduce(
     (total, usage) => total + (usage.cacheCreationInputTokens ?? 0),
     0,
   );

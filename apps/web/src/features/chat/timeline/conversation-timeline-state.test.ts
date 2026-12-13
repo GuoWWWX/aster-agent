@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { getFinalCompletedAssistantMessageIds } from "./conversation-timeline-projection.js";
 import type { ConversationMessageItem } from "@agent/protocol";
 
 import {
@@ -33,6 +34,23 @@ function assistantMessage(
 }
 
 describe("conversation timeline streaming state", () => {
+  it("only marks a completed answer when nothing follows in the same run", () => {
+    const history = Array.from({ length: 5000 }, (_, index) => ({
+      ...assistantMessage(String(index), "answer", "completed"),
+      runId: String(index),
+    }));
+    const ids = getFinalCompletedAssistantMessageIds([
+      ...history,
+      { kind: "tool", id: "tool", runId: "17" },
+      { ...assistantMessage("tail", "in progress"), runId: "36" },
+      { ...assistantMessage("last", "done", "completed"), runId: "100" },
+      { ...assistantMessage("legacy", "old", "completed"), runId: null },
+    ]);
+    expect(ids.size).toBe(4998);
+    expect([...ids].slice(-2)).toEqual(["4999", "last"]);
+    for (const id of ["17", "36", "100", "tail", "legacy"]) expect(ids.has(id)).toBe(false);
+  });
+
   it("replaces a cached partial answer when Main replays its current snapshot", () => {
     const next = appendAssistantDelta([assistantMessage("cached", "old partial")], {
       conversationId, runId, messageId: "cached", modelId: "test-model",

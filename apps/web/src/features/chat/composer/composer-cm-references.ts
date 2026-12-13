@@ -19,6 +19,7 @@ class ComposerQuoteTagWidget extends WidgetType {
   constructor(
     private readonly sourceKind: string,
     private readonly labelText: string,
+    private readonly preview: string | undefined,
     private readonly iconHtml: string | null,
   ) {
     super();
@@ -28,6 +29,7 @@ class ComposerQuoteTagWidget extends WidgetType {
     return (
       other.sourceKind === this.sourceKind
       && other.labelText === this.labelText
+      && other.preview === this.preview
       && other.iconHtml === this.iconHtml
     );
   }
@@ -36,6 +38,7 @@ class ComposerQuoteTagWidget extends WidgetType {
     const span = document.createElement("span");
     span.className = "composer-inline-quote-tag inline-flex items-center px-1.5 py-0.5 align-baseline";
     span.dataset.composerQuoteTag = "true";
+    if (this.preview) span.title = this.preview;
     span.dataset.sourceKind = this.sourceKind;
     if (this.iconHtml !== null) {
       const icon = document.createElement("span");
@@ -105,7 +108,7 @@ function buildComposerReferences(doc: Text, payload: ComposerReferencesPayload):
     if (range.kind === "quote") {
       const labelText = doc.sliceString(range.start + 1, range.end);
       const quoteDecoration = Decoration.replace({
-        widget: new ComposerQuoteTagWidget(range.sourceKind ?? "selection", labelText, iconHtml),
+        widget: new ComposerQuoteTagWidget(range.sourceKind ?? "selection", labelText, range.quotePreview, iconHtml),
       }).range(range.start, range.end);
       decorations.push(quoteDecoration);
       atomics.push(quoteDecoration);

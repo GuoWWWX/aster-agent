@@ -1,4 +1,3 @@
-import { isGraphInterrupt } from "@langchain/langgraph";
 import type { ConversationToolExecutionMode } from "@agent/protocol";
 import {
   isAbortError,
@@ -9,7 +8,7 @@ import {
 } from "@agent/core";
 import { MAX_PARALLEL_COMMAND_TOOL_CALLS, MAX_PARALLEL_READ_TOOL_CALLS, type ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
 import type { RuntimeToolCallLedger } from "./runtime-tool-call-ledger.js";
-import { type LangChainToolResultEnvelope } from "./runtime-tool-results.js";
+import { type ToolCallResult } from "./runtime-tool-results.js";
 
 function chunkResourceAwareCalls(
   entries: readonly { call: ModelToolCall; resourceKey?: string | undefined; resultIndex: number }[],
@@ -33,9 +32,10 @@ function chunkResourceAwareCalls(
 }
 
 export type RuntimeToolBatchOperations = {
+  resolve?(toolCall: ModelToolCall): ModelToolCall;
   getPolicy(toolCall: ModelToolCall): ToolExecutionPolicy;
   prepare(toolCall: ModelToolCall, toolBatchId: string): Promise<void>;
-  invokeToolNode(toolCalls: readonly ModelToolCall[], executionMode: ConversationToolExecutionMode, toolBatchId: string): Promise<Map<string, LangChainToolResultEnvelope>>;
+  executeWindow(toolCalls: readonly ModelToolCall[], executionMode: ConversationToolExecutionMode, toolBatchId: string): Promise<Map<string, ToolCallResult>>;
 };
 
 type RuntimeToolBatchInput = {
@@ -46,20 +46,22 @@ type RuntimeToolBatchInput = {
   toolCalls: readonly ModelToolCall[];
 };
 
-/** Schedules one ToolNode batch; approval, execution and persistence stay behind the Runtime actions. */
+/** Schedules bounded groups. Runtime owns approval, execution and persistence. */
 export async function executeRuntimeToolBatch(
   input: RuntimeToolBatchInput,
 ): Promise<{ messages: ModelMessage[]; successful: boolean }> {
-  const messages = Array<ModelMessage | undefined>(input.toolCalls.length);
+  // Resolve once per uncached call, before policy, batching, approval and execution.
+  const calls = [...input.toolCalls];
+  const messages = Array<ModelMessage | undefined>(calls.length);
   const modelAttachments: ModelMessageAttachment[] = [];
   const policies = new Map<number, ToolExecutionPolicy>();
   let hasSuccessfulToolExecution = false;
-  const batchCallIds = input.toolCalls.map(toolCall => toolCall.id);
+  const batchCallIds = calls.map(toolCall => toolCall.id);
   const toolBatchId = input.ledger.batchId(input.runId, batchCallIds);
 
-  for (let index = 0; index < input.toolCalls.length; index += 1) {
+  for (let index = 0; index < calls.length; index += 1) {
     input.signal.throwIfAborted();
-    const toolCall = input.toolCalls[index];
+    const toolCall = calls[index];
     if (toolCall === undefined) continue;
     const identity = { runId: input.runId, callId: toolCall.id };
     const cached = input.ledger.getCompleted(identity);
@@ -70,9 +72,11 @@ export async function executeRuntimeToolBatch(
       continue;
     }
     try {
-      policies.set(index, input.operations.getPolicy(toolCall));
+      const resolved = input.operations.resolve?.(toolCall) ?? toolCall;
+      calls[index] = resolved;
+      policies.set(index, input.operations.getPolicy(resolved));
     } catch (error) {
-      if (input.signal.aborted || isAbortError(error) || isGraphInterrupt(error)) {
+      if (input.signal.aborted || isAbortError(error)) {
         throw error;
       }
       input.ledger.rememberPrepared(identity, {
@@ -87,8 +91,8 @@ export async function executeRuntimeToolBatch(
   // Prepare every file change from this model turn before applying the first
   // one. A later call targeting the same file therefore keeps the original
   // expectedContent and becomes FILE_CHANGED instead of being re-based.
-  for (let index = 0; index < input.toolCalls.length; index += 1) {
-    const toolCall = input.toolCalls[index];
+  for (let index = 0; index < calls.length; index += 1) {
+    const toolCall = calls[index];
     const policy = policies.get(index);
     if (
       toolCall !== undefined
@@ -100,9 +104,9 @@ export async function executeRuntimeToolBatch(
   }
 
   let index = 0;
-  while (index < input.toolCalls.length) {
+  while (index < calls.length) {
     input.signal.throwIfAborted();
-    const toolCall = input.toolCalls[index];
+    const toolCall = calls[index];
     if (toolCall === undefined) {
       index += 1;
       continue;
@@ -114,10 +118,10 @@ export async function executeRuntimeToolBatch(
     }
     const policy = policies.get(index) ?? { kind: "serial" as const };
     if (policy.kind !== "parallel") {
-      const envelopes = await input.operations.invokeToolNode([toolCall], "serial", toolBatchId);
+      const envelopes = await input.operations.executeWindow([toolCall], "serial", toolBatchId);
       const result = envelopes.get(toolCall.id);
       if (result === undefined) {
-        throw new Error(`ToolNode did not return a result for ${toolCall.name}.`);
+        throw new Error(`tool window did not return a result for ${toolCall.name}.`);
       }
       const message: ModelMessage = {
         attachments: [],
@@ -137,8 +141,8 @@ export async function executeRuntimeToolBatch(
     // Coalesce contiguous parallel tool calls only within the same policy group so command barriers stay ordered.
     let spanEnd = index;
     const entries: Array<{ call: ModelToolCall; resourceKey?: string | undefined; resultIndex: number }> = [];
-    while (spanEnd < input.toolCalls.length) {
-      const nextCall = input.toolCalls[spanEnd];
+    while (spanEnd < calls.length) {
+      const nextCall = calls[spanEnd];
       const nextPolicy = policies.get(spanEnd);
       if (
         nextCall === undefined
@@ -155,10 +159,10 @@ export async function executeRuntimeToolBatch(
     const maxConcurrency = policy.group === "read"
       ? MAX_PARALLEL_READ_TOOL_CALLS
       : MAX_PARALLEL_COMMAND_TOOL_CALLS;
-    const envelopes = new Map<string, LangChainToolResultEnvelope>();
+    const envelopes = new Map<string, ToolCallResult>();
     for (const chunk of chunkResourceAwareCalls(entries, maxConcurrency)) {
       input.signal.throwIfAborted();
-      const chunkResults = await input.operations.invokeToolNode(
+      const chunkResults = await input.operations.executeWindow(
         chunk.map((entry) => entry.call),
         "parallel",
         toolBatchId,
@@ -168,7 +172,7 @@ export async function executeRuntimeToolBatch(
     for (const entry of entries) {
       const result = envelopes.get(entry.call.id);
       if (result === undefined) {
-        throw new Error(`ToolNode did not return a result for ${entry.call.name}.`);
+        throw new Error(`tool window did not return a result for ${entry.call.name}.`);
       }
       const message: ModelMessage = {
         attachments: [],

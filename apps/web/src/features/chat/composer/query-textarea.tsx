@@ -150,6 +150,7 @@ export function QueryTextarea({ enableMarkdownHighlight = false, minHeight = 58,
             className={segment.range.kind === "quote" ? "composer-inline-quote-tag" : "text-[var(--app-accent)]"}
             data-composer-query={segment.range.kind === "quote" ? undefined : "true"}
             data-composer-quote-tag={segment.range.kind === "quote" ? "true" : undefined}
+            title={segment.range.quotePreview}
             data-source-kind={segment.range.kind === "quote" ? (segment.range.sourceKind ?? "selection") : undefined}>
             {icons.has(segment.range.start) ? <><span className="relative" data-composer-reference-icon>
               <span className="invisible">{"\u3000"}</span>

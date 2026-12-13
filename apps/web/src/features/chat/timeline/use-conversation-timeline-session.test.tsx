@@ -33,11 +33,13 @@ function makeSession(overrides: Partial<ProjectSession> & Pick<ProjectSession, "
 
 function SessionHarness({
   agentClient,
+  refreshUsage,
   onReady,
   relatedSessions,
   session,
 }: {
   agentClient: MockAgentClient;
+  refreshUsage?: () => void;
   onReady: (handle: SessionHookHandle) => void;
   relatedSessions: readonly ProjectSession[];
   session: ProjectSession;
@@ -57,7 +59,7 @@ function SessionHarness({
     contextUsageDirtyRef,
     groupInstanceId: undefined,
     inactiveTimelineDirtyRef,
-    loadContextUsage,
+    loadContextUsage: refreshUsage ?? loadContextUsage,
     loadTimeline,
     relatedSessions,
     session,
@@ -94,6 +96,34 @@ afterEach(() => {
 });
 
 describe("useConversationTimelineSession", () => {
+  it("keeps the stream subscription when context usage changes and hydrates controls only once at the barrier", async () => {
+    const client = new MockAgentClient();
+    const session = makeSession({ id: "main-1" });
+    let emit!: (event: ConversationRunEvent) => void;
+    const subscribe = vi.spyOn(client, "onConversationRunEvent").mockImplementation((listener) => {
+      emit = listener;
+      return () => {};
+    });
+    const tasks = vi.spyOn(client, "getConversationTaskList").mockResolvedValue(null);
+    const queue = vi.spyOn(client, "listConversationPendingMessages").mockResolvedValue([]);
+    vi.spyOn(client, "getConversationPendingQueuePaused").mockResolvedValue(false);
+    const render = (refreshUsage: () => void) => act(() => root?.render(
+      <SessionHarness agentClient={client} session={session} relatedSessions={[]} refreshUsage={refreshUsage} onReady={() => {}} />,
+    ));
+    const before = vi.fn(), after = vi.fn();
+    render(before);
+    render(after);
+    expect(subscribe).toHaveBeenCalledOnce();
+    await act(async () => {
+      emit({ type: "conversation.details_ready", conversationId: session.id, revision: 1 });
+      emit({ type: "conversation.details_ready", conversationId: session.id, revision: 1 });
+      await flushMicrotasks();
+    });
+    expect(tasks).toHaveBeenCalledOnce();
+    expect(queue).toHaveBeenCalledOnce();
+    expect(subscribe).toHaveBeenCalledOnce();
+  });
+
   it("does not re-subscribe run events or re-fetch subagents when unrelated sessions update", async () => {
     const client = new MockAgentClient();
     let capturedListener: ((event: ConversationRunEvent) => void) | undefined;
@@ -188,6 +218,46 @@ describe("useConversationTimelineSession", () => {
     });
     expect(latestHandle.subagentApprovals).toHaveLength(1);
     expect(latestHandle.subagentApprovals[0]?.childConversationId).toBe("sub-1");
+  });
+
+  it("keeps tool output off the workspace render path and releases it when the run changes", async () => {
+    const client = new MockAgentClient();
+    let listener!: (event: ConversationRunEvent) => void;
+    const unsubscribe = vi.fn();
+    vi.spyOn(client, "onConversationRunEvent").mockImplementation(callback => {
+      listener = callback;
+      return unsubscribe;
+    });
+    const ready = vi.fn<(handle: SessionHookHandle) => void>();
+    const render = async (activeRunId: string | null) => {
+      await act(async () => {
+        root?.render(<SessionHarness agentClient={client} relatedSessions={[]}
+          session={makeSession({ id: "main-1", activeRunId })} onReady={ready} />);
+        await flushMicrotasks();
+      });
+    };
+    await render("run-1");
+    const outputs = ready.mock.calls.at(-1)![0].liveToolOutputs;
+    const chunk = "output line\n".repeat(30);
+    const append = (stream: "stdout" | "stderr", delta: string, reset = false) => {
+      act(() => listener({
+        type: "tool.output_delta", conversationId: "main-1", runId: "run-1", toolId: "command",
+        commandId: "command", delta, stream, reset, done: false, status: "running",
+        timedOut: false, truncated: false, exitCode: null,
+      }));
+    };
+    ready.mockClear();
+    for (let index = 0; index < 80; index++) append("stdout", chunk);
+    append("stderr", "warning");
+    expect(ready).not.toHaveBeenCalled();
+    expect(outputs.getState().command).toMatchObject({ stdout: chunk.repeat(80), stderr: "warning" });
+    append("stdout", "replayed", true);
+    expect(outputs.getState().command).toMatchObject({ stdout: "replayed", stderr: "warning" });
+    await render(null);
+    expect(outputs.getState()).toEqual({});
+    act(() => root?.unmount());
+    root = null;
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
   it("keeps a stable empty subagentSessions reference across unrelated renders", async () => {

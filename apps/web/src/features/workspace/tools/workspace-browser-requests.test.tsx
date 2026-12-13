@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
+  ManagedBrowserEvent,
   WorkspaceBrowserTabCloseRequest,
   WorkspaceBrowserTabGroupsSyncEvent,
   WorkspaceBrowserTabOpenRequest,
@@ -24,7 +25,7 @@ beforeEach(() => {
     sideBrowserUrlRequest: null,
   });
 });
-afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); act(() => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it.each([false, true])("registers and closes a browser for the active projectless conversation (background=%s)", async (background) => {
   const client = new MockAgentClient();
@@ -162,6 +163,14 @@ it("renders Chrome-style browser tab groups, toggles collapse state, and closes 
   let openListener!: (request: WorkspaceBrowserTabOpenRequest) => void;
   let groupsListener!: (event: WorkspaceBrowserTabGroupsSyncEvent) => void;
   const port: AgentClient = client;
+  const browserListeners = new Set<(event: ManagedBrowserEvent) => void>();
+  vi.spyOn(port, "onManagedBrowserEvent").mockImplementation(listener => {
+    browserListeners.add(listener);
+    return () => { browserListeners.delete(listener); };
+  });
+  const interact = (sessionId: string) => act(() => {
+    browserListeners.forEach(listener => listener({ type: "agentInteraction", sessionId }));
+  });
   vi.spyOn(port, "onWorkspaceBrowserTabOpenRequested").mockImplementation((listener) => {
     openListener = listener;
     return () => {};
@@ -214,14 +223,33 @@ it("renders Chrome-style browser tab groups, toggles collapse state, and closes 
 
   const pill = groupEl?.querySelector<HTMLButtonElement>("button.right-sidebar-workspace__tab-group-pill");
   expect(pill?.getAttribute("aria-expanded")).toBe("true");
+  vi.useFakeTimers();
+  const pointer = 'svg[aria-label="AI 正在操作"]';
+  expect(groupEl?.querySelector(pointer)).toBeNull();
+  interact(s1);
+  expect(groupEl?.querySelector(pointer)?.closest("button")?.textContent).toBe("标签一");
+  interact(s2);
+  expect(groupEl?.querySelectorAll(pointer)).toHaveLength(1);
+  expect(groupEl?.querySelector(pointer)?.closest("button")?.textContent).toBe("标签二");
   await act(async () => { pill?.click(); await Promise.resolve(); });
   expect(pill?.getAttribute("aria-expanded")).toBe("false");
+  expect(pill?.querySelector(pointer)).not.toBeNull();
+  expect(pill?.getAttribute("aria-label")).toContain("AI 正在操作 标签二");
   expect(container.querySelector(".right-sidebar-workspace__tab-group-count")?.textContent).toBe("2");
   expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
 
   await act(async () => { pill?.click(); await Promise.resolve(); });
   expect(pill?.getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelectorAll('[role="tab"]')).toHaveLength(2);
+
+  act(() => { vi.advanceTimersByTime(2000); });
+  interact(s2);
+  act(() => { vi.advanceTimersByTime(2000); });
+  expect(groupEl?.querySelectorAll(pointer)).toHaveLength(1);
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(groupEl?.querySelector(pointer)).toBeNull();
+  expect(container.querySelectorAll('[role="tab"] svg')).toHaveLength(2);
+  vi.useRealTimers();
 
   const closeGroupBtn = groupEl?.querySelector<HTMLButtonElement>("button.right-sidebar-workspace__tab-group-close");
   await act(async () => {

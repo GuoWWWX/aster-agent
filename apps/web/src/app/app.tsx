@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useTransition, type ReactElement, type Ref } from "react";
 import { MessageViewport } from "@agent/ui";
 import type { ConversationSearchResult } from "@agent/protocol";
 import { AppShell } from "../components/layout/app-shell.js";
 import { SplitLayoutControl } from "../components/layout/split-layout-control.js";
 import { MediaPreviewDialogHost } from "../components/media/image-viewer.js";
+import { useConversationFileRoot } from "../features/chat/session/conversation-file-root.js";
 import type { WorkspaceFileRevealTarget } from "../components/markdown/workspace-file-link.js";
 import { ConversationActivity } from "../features/chat/session/conversation-activity.js";
 import { ConversationWorkProvider } from "../features/chat/session/conversation-work-state.js";
@@ -54,7 +55,23 @@ export function App(): ReactElement {
   );
 }
 
+type BeginSwitch = (select: () => void) => void;
+
+// Keep pending feedback out of WorkbenchApp's render path. The selection itself
+// remains interruptible, including when another tab is picked before it commits.
+function ConversationSwitchProgress({ ref }: { ref: Ref<BeginSwitch> }): ReactElement | null {
+  const [pending, begin] = useTransition();
+  useImperativeHandle(ref, () => begin, [begin]);
+  return pending ? (
+    <div className="conversation-workspace__switch-progress" role="progressbar" aria-label="正在切换对话" />
+  ) : null;
+}
+
 function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactElement {
+  const switchProgress = useRef<BeginSwitch>(null);
+  const beginSwitch = useCallback((select: () => void) => {
+    (switchProgress.current ?? startTransition)(select);
+  }, []);
   const setFilePanelOpenForConversation = useWorkbenchUiStore(
     (state) => state.setFilePanelOpenForConversation,
   );
@@ -185,15 +202,17 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
   const temporaryWorkspaceConversation = resolvedTeamChat === null
     && sidebarSession !== null
     && sidebarSession.projectId === null
-    && sidebarSession.workspaceRootPath !== null
+    && (sidebarSession.workspaceRootPath !== null || fileOpenRequest?.projectId === sidebarSession.id)
     ? sidebarSession
     : undefined;
   const fallbackWorkspaceConversation = groupFileConversation ?? temporaryWorkspaceConversation;
+  const defaultFileRoot = useConversationFileRoot(agentClient,
+    fallbackWorkspaceConversation && !fallbackWorkspaceConversation.workspaceRootPath ? fallbackWorkspaceConversation.id : null);
   const sidebarProject = (temporaryWorkspaceConversation === undefined ? sidebarBaseProject : null)
     ?? (fallbackWorkspaceConversation === undefined ? null : {
       id: fallbackWorkspaceConversation.id,
       name: `${fallbackWorkspaceConversation.title} 工作区`,
-      rootPath: fallbackWorkspaceConversation.workspaceRootPath ?? "",
+      rootPath: fallbackWorkspaceConversation.workspaceRootPath ?? defaultFileRoot ?? "",
       isPinned: false,
     });
 
@@ -482,7 +501,7 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
           onCloseAllConversationTabs={tabs.closeAllConversationTitlebarTabs}
           onCloseConversationTab={tabs.closeConversationTitlebarTab}
           onCloseOtherConversationTabs={tabs.closeOtherConversationTitlebarTabs}
-          onSelectConversationTab={tabs.selectSession}
+          onSelectConversationTab={(id) => beginSwitch(() => tabs.selectSession(id))}
           onKeepConversationTab={tabs.keepConversationTab}
           onMoveConversationTab={tabs.moveConversationTab}
           projectNavigator={(
@@ -560,10 +579,10 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
               }}
               onReorderTeamInstances={teamState.reorderTeamInstances}
               onUpsertSession={(conversation) => projectSessions.updateSession(conversation)}
-              onSelectSession={(sessionId) => {
+              onSelectSession={(sessionId) => beginSwitch(() => {
                 setNavigatorLocateRequest(null);
                 tabs.selectSession(sessionId);
-              }}
+              })}
               onSelectSideSession={openSideConversation}
               onKeepSession={tabs.keepConversationTab}
               onSetSessionArchived={(sessionId, archived) => projectSessions.setSessionArchived(sessionId, archived)}
@@ -571,7 +590,8 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
               onSetTeamInstanceArchived={teamState.setTeamInstanceArchived}
             />
           )}
-          mainContent={(
+          mainContent={<>
+            <ConversationSwitchProgress ref={switchProgress} />
             <WorkbenchSplitGrid
               activeProject={projectTree.activeProject}
               activeSession={projectSessions.activeSession}
@@ -635,7 +655,7 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
               onSessionViewed={(sessionId) => projectSessions.markSessionResultViewed(sessionId, true)}
               onSplitPane={tabs.splitSpecificPane}
             />
-          )}
+          </>}
           filePanel={(
             <RightSidebarWorkspace
               activeProject={sidebarProject}

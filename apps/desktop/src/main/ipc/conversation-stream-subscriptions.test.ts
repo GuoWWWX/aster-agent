@@ -13,6 +13,16 @@ afterEach(() => { streams.dispose(); vi.useRealTimers(); });
 const target = () => ({ send: vi.fn<(channel: string, event: ConversationRunEvent) => void>(), isDestroyed: () => false });
 
 describe("ConversationStreamSubscriptions", () => {
+  it("announces optional page versions after subscribing and rejects invalid revisions", () => {
+    const view = target();
+    const sourceWatermark = { generation: 2, sequence: 34 };
+    streams.subscribe(view, [conversationId], () => sourceWatermark);
+    const event = view.send.mock.calls[0]?.[1];
+    expect(event).toEqual({ type: "conversation.details_ready", conversationId, revision: 1, sourceWatermark });
+    expect(conversationRunEventSchema.safeParse(event).success).toBe(true);
+    expect(conversationRunEventSchema.safeParse({ ...event, sourceWatermark: { generation: 2, sequence: -1 } }).success).toBe(false);
+  });
+
   it("keeps unopened output in Main and replays the complete text when a view subscribes", () => {
     const view = target();
     streams.publish(view, delta("hello "));

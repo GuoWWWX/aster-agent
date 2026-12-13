@@ -10,6 +10,7 @@ import { conversationIdentity } from "../../chat/session/conversation-identity.j
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
 import { buildSidebarTabRenderItems, type UiBrowserTabGroup } from "./browser-tab-groups.js";
 import { scrollWorkspaceTabsOnWheel } from "./sidebar-tab-model.js";
+import { BrowserControlPointer, useOperatingBrowserTab } from "./browser-tab-activity.js";
 import "./browser-tab-groups.css";
 import { SidebarTabIcon, sidebarTabTitle } from "./sidebar-tab-presentation.js";
 import type { SidebarTab } from "./sidebar-workspace-types.js";
@@ -85,10 +86,13 @@ export function SidebarWorkspaceTabs({
     }
   }, [activeTabId, tabs.length]);
 
+  const operatingId = useOperatingBrowserTab();
   const renderItems = buildSidebarTabRenderItems(tabs, browserTabGroups);
 
   const renderTabShell = (tab: SidebarTab, group?: UiBrowserTabGroup): ReactElement => {
     const displayTitle = sidebarTabTitle(tab, agentProfiles, teamInstances, sessions);
+    const label = tab.kind === "managed-browser" && tab.session?.sessionId === operatingId
+      ? `${tab.name} · AI 正在操作` : tab.name;
     return (
       <div
         className="right-sidebar-workspace__tab-shell reorderable-tab"
@@ -98,9 +102,9 @@ export function SidebarWorkspaceTabs({
         data-sidebar-tab-id={tab.id}
         key={tab.id}
       >
-        <TooltipAnchor content={tab.kind === "file" || tab.kind === "configuration-file" ? tab.path : tab.name} delay={300} interactive side="bottom">
+        <TooltipAnchor content={tab.kind === "file" || tab.kind === "configuration-file" ? tab.path : label} delay={300} interactive side="bottom">
           <button
-            aria-label={tab.name}
+            aria-label={label}
             aria-selected={activeTabId === tab.id}
             className="right-sidebar-workspace__tab"
             role="tab"
@@ -153,6 +157,8 @@ export function SidebarWorkspaceTabs({
         if (item.kind === "tab") return renderTabShell(item.tab);
         const { group, tabs: groupTabs } = item;
         const groupLabel = group.title.trim() || "分组";
+        const controlled = group.collapsed && groupTabs.find(tab => tab.kind === "managed-browser" && tab.session?.sessionId === operatingId);
+        const summary = controlled ? `${groupLabel} · AI 正在操作 ${controlled.name}` : groupLabel;
         const hasActiveTab = groupTabs.some((candidate) => candidate.id === activeTabId);
         return (
           <div
@@ -163,15 +169,19 @@ export function SidebarWorkspaceTabs({
             key={`group:${group.groupId}`}
           >
             <div className="right-sidebar-workspace__tab-group-header">
-              <TooltipAnchor content={`${groupLabel} (${groupTabs.length})`} delay={300} side="bottom">
+              <TooltipAnchor content={`${summary} (${groupTabs.length})`} delay={300} side="bottom">
                 <button
                   aria-expanded={!group.collapsed}
-                  aria-label={`${group.collapsed ? "展开" : "折叠"}标签组 ${groupLabel}`}
+                  aria-label={`${group.collapsed ? "展开" : "折叠"}标签组 ${summary}`}
                   className="right-sidebar-workspace__tab-group-pill"
                   type="button"
                   onClick={() => onToggleGroupCollapsed?.(group.groupId)}
                 >
-                  <span aria-hidden="true" className="right-sidebar-workspace__tab-group-dot" />
+                  {group.collapsed ? (
+                    <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
+                      {controlled ? <BrowserControlPointer /> : <span aria-hidden="true" className="right-sidebar-workspace__tab-group-dot" />}
+                    </span>
+                  ) : <span aria-hidden="true" className="right-sidebar-workspace__tab-group-dot" />}
                   <span className="right-sidebar-workspace__tab-group-title">{groupLabel}</span>
                   {group.collapsed ? <span className="right-sidebar-workspace__tab-group-count">{groupTabs.length}</span> : null}
                 </button>

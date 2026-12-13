@@ -103,3 +103,48 @@ it("preserves a conflicting draft instead of replacing it with a failed save", a
   await act(async () => { expect(await f.current().flushFileSave(tab)).toBe(false); });
   expect(f.current().filePreviews[tab.id]).toMatchObject({ conflict: "stale", draft: "unsaved edit", isDirty: true, isSaving: false, savedContent: "original" });
 });
+
+it("opens folders directly, including empty directories, and never saves them as documents", async () => {
+  const client = new MockAgentClient();
+  const folder = { ...tab, isDirectory: true, path: "src" };
+  const read = vi.spyOn(client, "readProjectFile");
+  const save = vi.spyOn(client, "writeProjectFile");
+  const list = vi.spyOn(client, "listProjectEntries").mockResolvedValue({
+    projectId: folder.projectId, directoryPath: "src", entries: [], truncated: false,
+  });
+  const f = await fixture(client);
+  await act(async () => f.current().loadFile(folder));
+  expect(list).toHaveBeenCalledExactlyOnceWith({ projectId: folder.projectId, directoryPath: "src" });
+  expect(read).not.toHaveBeenCalled();
+  expect(f.current().filePreviews[tab.id]).toMatchObject({ directory: { entries: [] }, error: null, file: null });
+  await act(async () => { expect(await f.current().flushFileSave(folder)).toBe(true); });
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("resolves extensionless files and dotted directories using the project service", async () => {
+  const client = new MockAgentClient();
+  vi.spyOn(client, "listProjectEntries").mockRejectedValueOnce(new Error("not a directory"))
+    .mockResolvedValueOnce({ directoryPath: "dist.v1", entries: [], projectId: tab.projectId, truncated: false });
+  vi.spyOn(client, "readProjectFile").mockResolvedValueOnce(file("hello")).mockRejectedValueOnce(new Error("not a file"));
+  const f = await fixture(client);
+  await act(async () => f.current().loadFile({ ...tab, path: "NOTES", isDirectory: true }));
+  expect(f.current().filePreviews[tab.id]?.draft).toBe("hello");
+  await act(async () => f.current().loadFile({ ...tab, path: "dist.v1" }));
+  expect(f.current().filePreviews[tab.id]?.directory?.directoryPath).toBe("dist.v1");
+});
+
+it("ignores stale directory responses after a new request for the same tab", async () => {
+  const client = new MockAgentClient();
+  const folder = { ...tab, path: "src", isDirectory: true };
+  let finish!: () => void;
+  const listing = { directoryPath: "src", entries: [], projectId: tab.projectId, truncated: false };
+  vi.spyOn(client, "listProjectEntries")
+    .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ ...listing, truncated: true }); }))
+    .mockResolvedValueOnce(listing);
+  const f = await fixture(client);
+  let pending!: Promise<void>;
+  act(() => { pending = f.current().loadFile(folder); });
+  await act(async () => f.current().loadFile(folder));
+  await act(async () => { finish(); await pending; });
+  expect(f.current().filePreviews[tab.id]?.directory).toEqual(listing);
+});

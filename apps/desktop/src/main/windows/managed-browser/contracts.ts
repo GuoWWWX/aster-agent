@@ -87,6 +87,16 @@ export const browserAutomationElementSchema = z.object({
   role: z.string().max(80),
   tagName: z.string().max(80),
   text: z.string().max(1_200),
+  inputType: z.string().max(40).optional(),
+  hasValue: z.boolean().optional(),
+  disabled: z.boolean().optional(),
+  readOnly: z.boolean().optional(),
+  required: z.boolean().optional(),
+  checked: z.boolean().optional(),
+  expanded: z.boolean().optional(),
+  selected: z.string().max(160).optional(),
+  options: z.array(z.string().max(100)).max(16).optional(),
+  optionsTruncated: z.boolean().optional(),
 }).strict();
 
 export const managedBrowserObservationSchema = z.object({

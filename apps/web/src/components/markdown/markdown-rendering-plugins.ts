@@ -59,12 +59,12 @@ export function normalizeInlineCodeFenceOpenings(markdown: string): string {
   return normalized.join("\n");
 }
 import { parseMarkdownInlineHtmlTag, markdownInlineHtmlPlugin } from "@agent/markdown";
-import { markdownCalloutIcon } from "./markdown-callout-icon.js";
+import { markdownCalloutIcon } from "./markdown-callout-icons.js";
 import { parseMarkdownCalloutHeader, type MarkdownCalloutHeader } from "@agent/markdown";
 import { parseUnnumberedHeadingText } from "@agent/markdown";
 import { parseMarkdownTable } from "../editor/cm/markdown-table.js";
 import { markdownCaptionText, mermaidFenceCaption } from "@agent/markdown";
-import { isMermaidLanguage } from "../../lib/mermaid.js";
+import { isMermaidLanguage } from "../../lib/mermaid-theme-settings.js";
 
 export function markdownCaptionPlugin(md: MarkdownIt): void {
   md.core.ruler.after("inline", "aster_captions", (state) => {

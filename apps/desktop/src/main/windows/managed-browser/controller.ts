@@ -301,6 +301,7 @@ export class ManagedBrowserController {
   public async interact(input: ManagedBrowserInteraction & ManagedBrowserReferenceInput): Promise<void> {
     const page = this.requireSession(input.sessionId).page;
     if (page.interact === undefined) throw new Error("The managed browser automation surface is unavailable.");
+    this.emit({ type: "agentInteraction", sessionId: input.sessionId });
     await page.interact(input);
   }
 

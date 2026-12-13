@@ -170,6 +170,7 @@ function withoutSupersededToolScreenshots(messages: readonly ModelMessage[]): Mo
 export function toLangChainMessages(
   messages: readonly ModelMessage[],
   input: CompleteTurnInput,
+  onRuntimeContextTail?: (texts: string[]) => void,
 ): BaseMessage[] {
   const withPermission = input.permissionMode === undefined
     ? messages
@@ -189,6 +190,9 @@ export function toLangChainMessages(
     || input.configuration.apiFormat === "openai-responses"
     ? orderToolResultsBeforeInterleavedMessages(boundedMessages)
     : boundedMessages;
+  if (onRuntimeContextTail !== undefined) {
+    onRuntimeContextTail(orderedMessages.filter(isTextRuntimeContext).map((message) => message.content));
+  }
   const converted = orderedMessages.map((message) => toLangChainMessage(message, input));
   if (input.configuration.apiFormat !== "anthropic-messages" || input.cacheKey === undefined) return converted;
   // Explicit block markers avoid caching a rebuilt runtime/image suffix. Keep a

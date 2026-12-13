@@ -26,6 +26,7 @@ import {
   conversationModelRetryItemSchema,
   conversationPendingMessageListSchema,
   conversationPendingMessageSchema,
+  conversationSourceWatermarkSchema,
   conversationToolItemSchema,
 } from "./timeline.js";
 
@@ -376,6 +377,7 @@ const toolActivityEventSchema = z.object({
 const conversationDetailsReadyEventSchema = z.object({
   conversationId: conversationIdSchema,
   revision: z.number().int().positive(),
+  sourceWatermark: conversationSourceWatermarkSchema.optional(),
   type: z.literal("conversation.details_ready"),
 }).strict();
 export const conversationRunEventSchema = z.discriminatedUnion("type", [

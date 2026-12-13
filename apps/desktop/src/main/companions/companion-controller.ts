@@ -220,6 +220,10 @@ export class CompanionController {
     const input = saveCompanionWatcherInputSchema.parse(rawInput);
     const companion = this.requireCompanion(input.companionId);
     const existing = input.id === undefined ? undefined : this.snapshot.watchers.find((w) => w.id === input.id);
+    if (existing && existing.companionId !== input.companionId) throw new Error("无法修改其他助手的监听器。");
+    if (input.projectId && companion.projectScope.mode === "selected" && !companion.projectScope.projectIds.includes(input.projectId)) {
+      throw new Error("目标项目不在当前智能助手的授权范围内。");
+    }
     if (existing === undefined && this.snapshot.watchers.length >= 200) throw new Error("最多可创建 200 个监听器。");
     const status = !input.enabled || !companion.enabled ? "disabled" : companion.quotaCircuitOpen ? "paused_quota" : "listening";
     const saved: CompanionWatcher = {
@@ -262,6 +266,7 @@ export class CompanionController {
     const companion = this.snapshot.companions.find((item) => item.id === watcher.companionId);
     if (companion === undefined || !companion.enabled || companion.quotaCircuitOpen) return;
 
+    if (watcher.projectId && companion.projectScope.mode === "selected" && !companion.projectScope.projectIds.includes(watcher.projectId)) return;
     const conversation = this.ensureConversation({ id: companion.id });
     const status = this.deps.credentials.getStatus();
     const preflight = this.quotaGuard.checkPreflightQuota(status, conversation.modelSelection);
@@ -351,6 +356,13 @@ export class CompanionController {
       this.snapshot.watchers,
       this.disposed,
       (watcherId, payload, sender) => this.dispatchWatcherEvent(watcherId, payload, sender),
+      (id, lastError) => {
+        const current = this.snapshot.watchers.find(watcher => watcher.id === id);
+        const status = lastError === null ? "listening" : "error";
+        if (!current || (current.status === status && current.lastError === lastError)) return;
+        this.commit({ ...this.snapshot, watchers: this.snapshot.watchers.map(watcher =>
+          watcher.id === id ? { ...watcher, status, lastError } : watcher) });
+      },
     );
     if (result.dirty) this.commit({ ...this.snapshot, watchers: result.watchers });
   }

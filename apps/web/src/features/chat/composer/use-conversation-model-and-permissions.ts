@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION,
   isChatModel,
@@ -21,6 +21,8 @@ import {
   subscribeModelStatus,
 } from "@agent/client";
 import {
+  getCachedCapabilities,
+  getCachedContextCompressionConfiguration,
   loadCachedCapabilities,
   loadCachedContextCompressionConfiguration,
 } from "@agent/client";
@@ -32,6 +34,10 @@ import {
   resolveInitialConversationModelSelection,
 } from "./conversation-mentions.js";
 import { readConversationAgentSelection } from "../session/conversation-team-summary.js";
+
+// Settings writes publish immediately. Rapid tab switches can reuse a recent
+// snapshot instead of repeatedly reading the same provider configuration.
+const MODEL_STATUS_MAX_AGE_MS = 15_000;
 
 export function useConversationModelAndPermissions({
   agentClient,
@@ -100,10 +106,11 @@ export function useConversationModelAndPermissions({
   const messageDeliveryMode: ConversationMessageDeliveryMode = coordinationMode === "parallel_queue"
     ? "queue" : defaultMessageDeliveryMode;
 
-  const [isMockRuntime, setIsMockRuntime] = useState(false);
+  const [isMockRuntime, setIsMockRuntime] = useState(() => getCachedCapabilities(agentClient)?.mode === "mock");
   const [isSavingTeamPermission, setIsSavingTeamPermission] = useState(false);
   const [contextCompressionConfiguration, setContextCompressionConfiguration] =
-    useState<ContextCompressionConfiguration>(DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION);
+    useState<ContextCompressionConfiguration>(() =>
+      getCachedContextCompressionConfiguration(agentClient) ?? DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION);
 
   const initialModelStatus = getCachedModelStatus(agentClient);
   const initialModelSelection = resolveInitialConversationModelSelection(
@@ -152,7 +159,7 @@ export function useConversationModelAndPermissions({
     }
   }, [session.modelSelection]);
 
-  const modelOptions: readonly ModelProfile[] =
+  const modelOptions = useMemo<readonly ModelProfile[]>(() =>
     modelStatus?.models.length
       ? modelStatus.models.filter(isChatModel)
       : isMockRuntime
@@ -169,8 +176,13 @@ export function useConversationModelAndPermissions({
           providerName: "浏览器预览",
           reasoningOptions: [],
         }]
-        : [];
-  const enabledAgentProfiles = agentProfiles.filter((agent) => agent.enabled);
+        : [],
+    [isMockRuntime, modelStatus],
+  );
+  const enabledAgentProfiles = useMemo(
+    () => agentProfiles.filter((agent) => agent.enabled),
+    [agentProfiles],
+  );
   const selectedAgent = groupChat === null && session.agentId !== null && effectiveAgentId === session.agentId
     ? agentProfiles.find((agent) => agent.id === effectiveAgentId)
       ?? enabledAgentProfiles.find((agent) => agent.id === effectiveAgentId)
@@ -192,8 +204,10 @@ export function useConversationModelAndPermissions({
     (model) => modelKey(model) === selectedModelKey,
   ) ?? defaultModel;
   const activeModelKey = activeModel === undefined ? "" : modelKey(activeModel);
-  const activeReasoningOptions = (activeModel?.reasoningOptions ?? [])
-    .filter(isReasoningOptionEnabled);
+  const activeReasoningOptions = useMemo(
+    () => (activeModel?.reasoningOptions ?? []).filter(isReasoningOptionEnabled),
+    [activeModel?.reasoningOptions],
+  );
   const selectedReasoningOption = activeReasoningOptions.find(
     (option) => modelReasoningOptionKey(option) === selectedReasoningOptionKey,
   );
@@ -237,7 +251,7 @@ export function useConversationModelAndPermissions({
 
     void Promise.all([
       loadCachedCapabilities(agentClient),
-      loadModelStatus(agentClient),
+      loadModelStatus(agentClient, MODEL_STATUS_MAX_AGE_MS),
       loadCachedContextCompressionConfiguration(agentClient)
         .catch(() => DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION),
     ])

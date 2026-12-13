@@ -11,7 +11,7 @@ import {
 import type { StoredContextMessage } from "../storage/agent-database.js";
 import { ToolOutputStore } from "../storage/tool-output-store.js";
 import { buildManagedContext, normalizeModelFacingToolOutputs } from "./context-manager.js";
-import { LangGraphExecutor } from "./langgraph-executor.js";
+import { runAgentLoop } from "./agent-loop.js";
 import { isContextOverflowError } from "./runtime-model-retry.js";
 import {
   emergencyShrinkMessagesForOverflow,
@@ -161,7 +161,7 @@ describe("tool output spill, batch offload, and context overflow self-healing", 
     expect(JSON.stringify(bounded).length).toBeLessThan(8_000);
   });
 
-  it("detects overflow errors accurately and recovers inside LangGraphExecutor", async () => {
+  it("detects overflow errors accurately and recovers inside runAgentLoop", async () => {
     expect(isContextOverflowError(new ModelRequestError(400, "maximum context length exceeded (context_length_exceeded)"))).toBe(true);
     expect(isContextOverflowError(new ModelRequestError(413, "Payload too large"))).toBe(true);
     expect(isContextOverflowError(new Error("prompt is too long: 210000 tokens"))).toBe(true);
@@ -174,7 +174,7 @@ describe("tool output spill, batch offload, and context overflow self-healing", 
     let attemptIndex = 0;
     const result: ModelTurnResult = { content: "recovered answer", finishReason: "stop", toolCalls: [] };
 
-    const state = await new LangGraphExecutor().invoke({
+    const state = await runAgentLoop({
       callbacks: {
         beforeModel: () => Promise.resolve({ hasFollowUpInput: false, messages: [] }),
         callModel: (messages) => {
@@ -205,7 +205,6 @@ describe("tool output spill, batch offload, and context overflow self-healing", 
         wait: () => Promise.resolve(),
       },
       signal: new AbortController().signal,
-      threadId: "overflow-recovery-run",
     });
 
     expect(attemptIndex).toBe(2);

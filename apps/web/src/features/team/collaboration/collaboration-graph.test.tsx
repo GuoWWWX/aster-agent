@@ -502,7 +502,7 @@ describe("CollaborationGraph", () => {
     ));
 
     expect(container.querySelector("section")?.className).toContain("shrink-0");
-    expect(container.textContent).toContain("已完成");
+    expect(container.textContent).toContain("等待验收");
     expect(container.querySelector('[data-collaboration-result-summary="true"]')).toBeNull();
     expect(container.textContent).not.toContain("团队交付汇总");
     expect(container.querySelector('g[data-agent-node="lead"] rect[height="2.5"]')).toBeNull();
@@ -608,7 +608,7 @@ describe("CollaborationGraph", () => {
       });
 
       expect(container.textContent).toContain("延迟落盘的最终结论");
-      expect(container.textContent).toContain("已完成");
+      expect(container.textContent).toContain("等待验收");
 
       await act(async () => {
         resolveStale({ ...base, isLive: true, resultSummary: null, workItemStatus: "running" });
@@ -616,7 +616,7 @@ describe("CollaborationGraph", () => {
       });
 
       expect(container.textContent).toContain("延迟落盘的最终结论");
-      expect(container.textContent).toContain("已完成");
+      expect(container.textContent).toContain("等待验收");
     } finally {
       vi.useRealTimers();
     }

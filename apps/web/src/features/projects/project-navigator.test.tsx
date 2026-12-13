@@ -663,7 +663,7 @@ describe("ProjectNavigator", () => {
     expect(onOpenGlobalSearch).toHaveBeenCalledTimes(1);
   });
 
-  it("sorts all conversations by most recent activity including side conversations and lazy loads on downward scroll and wheel", () => {
+  it("sorts all conversations by most recent activity including side conversations and preloads one small batch per frame before the bottom", () => {
     vi.useFakeTimers();
     try {
       const project = createProject();
@@ -698,31 +698,37 @@ describe("ProjectNavigator", () => {
       expect(renderedRows()[1]!.dataset.navigatorKey).toBe("session:conv-39");
       expect(allSection.querySelector(".project-navigator__load-more")?.textContent).toContain("15 / 40");
 
-      // Scroll near the bottom loads the next 15 items (30 total).
+      // Schedule well before the old 48px threshold. One burst is one small commit.
       Object.defineProperty(body, "clientHeight", { configurable: true, value: 300 });
       Object.defineProperty(body, "scrollHeight", { configurable: true, value: 600 });
-      body.scrollTop = 260;
+      body.scrollTop = 40;
+      act(() => {
+        for (let i = 0; i < 12; i++) body.dispatchEvent(new Event("scroll"));
+      });
+      expect(renderedRows()).toHaveLength(15);
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(renderedRows()).toHaveLength(19);
+      expect(allSection.querySelector(".project-navigator__load-more")?.textContent).toContain("19 / 40");
+
+      // A second frame can continue immediately, without waiting for a cooldown.
+      body.scrollTop = 150;
       act(() => {
         body.dispatchEvent(new Event("scroll"));
+        vi.advanceTimersToNextFrame();
       });
-      expect(renderedRows()).toHaveLength(30);
-      expect(allSection.querySelector(".project-navigator__load-more")?.textContent).toContain("30 / 40");
-
-      // Scroll again during cooldown does not jump multiple pages at once.
-      Object.defineProperty(body, "scrollHeight", { configurable: true, value: 960 });
-      body.scrollTop = 630;
+      expect(renderedRows()).toHaveLength(23);
+      Object.defineProperty(body, "scrollHeight", { configurable: true, value: 1400 });
       act(() => {
         body.dispatchEvent(new Event("scroll"));
+        vi.advanceTimersToNextFrame();
       });
-      expect(renderedRows()).toHaveLength(30);
+      expect(renderedRows()).toHaveLength(23);
 
-      // Advance past cooldown and scroll downward via wheel at bottom to load remaining items (all 40).
-      act(() => {
-        vi.advanceTimersByTime(220);
-      });
-      act(() => {
-        body.dispatchEvent(new WheelEvent("wheel", { deltaY: 120 }));
-      });
+      // Manual pagination still works when the user clicks the button.
+      const more = allSection.querySelector<HTMLButtonElement>(".project-navigator__load-more")!;
+      act(() => more.click());
+      expect(renderedRows()).toHaveLength(38);
+      act(() => more.click());
       expect(renderedRows()).toHaveLength(40);
       expect(allSection.querySelector(".project-navigator__load-more")).toBeNull();
 
@@ -734,6 +740,113 @@ describe("ProjectNavigator", () => {
         allSection.querySelector<HTMLButtonElement>('button[aria-label="展开 所有对话"]')?.click();
       });
       expect(renderedRows()).toHaveLength(15);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preloads from the last button after layout without measuring the list on scroll", () => {
+    const sizes: Array<(height: number) => void> = [];
+    const intersections: Array<{ options?: IntersectionObserverInit; notify: (visible: boolean) => void }> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        if (!element.classList.contains("project-navigator__body")) return;
+        sizes.push((height) => this.callback([{ target: element, contentRect: { height } } as ResizeObserverEntry],
+          this));
+      }
+      disconnect() {}
+      unobserve() {}
+    });
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private callback: IntersectionObserverCallback, private options: IntersectionObserverInit) {}
+      observe(element: Element) {
+        if (!element.classList.contains("project-navigator__load-more")) return;
+        intersections.push({
+          options: this.options,
+          notify: (visible) => this.callback([{ target: element, isIntersecting: visible } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver),
+        });
+      }
+      disconnect() {}
+      unobserve() {}
+    });
+    vi.useFakeTimers();
+    try {
+      const sessions = Array.from({ length: 40 }, (_, i) => createProjectSession(null, [], `session-${i}`));
+      const host = renderNavigator(createProject(), sessions);
+      const body = host.querySelector<HTMLElement>(".project-navigator__body")!;
+      const more = host.querySelector<HTMLButtonElement>(".project-navigator__load-more")!;
+      const measure = vi.fn(() => 800);
+      Object.defineProperty(body, "scrollHeight", { configurable: true, get: measure });
+      act(() => { sizes.forEach(notify => notify(480)); });
+      const first = intersections.at(-1)!;
+      expect(first.options?.root).toBe(body);
+      expect(first.options?.rootMargin).toBe("0px 0px 480px");
+      act(() => {
+        body.dispatchEvent(new Event("scroll"));
+        vi.advanceTimersToNextFrame();
+        first.notify(false);
+      });
+      expect(measure).not.toHaveBeenCalled();
+      expect(more.textContent).toContain("15 / 40");
+      act(() => first.notify(true));
+      expect(more.textContent).toContain("19 / 40");
+      act(() => first.notify(true));
+      expect(more.textContent).toContain("19 / 40");
+      act(() => { sizes.forEach(notify => notify(640)); });
+      const next = intersections.at(-1)!;
+      expect(next.options?.rootMargin).toBe("0px 0px 640px");
+      act(() => next.notify(true));
+      expect(more.textContent).toContain("23 / 40");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fills a short panel without wheel input and releases distant blocks without losing focus or height", () => {
+    const observers = new Map<Element, (visible: boolean) => void>();
+    const margins = new Map<Element, string>();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private callback: IntersectionObserverCallback, private options: IntersectionObserverInit) {}
+      observe(element: Element) {
+        margins.set(element, this.options.rootMargin ?? "");
+        observers.set(element, (visible) => this.callback([{ isIntersecting: visible, boundingClientRect: { height: 223 } } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+      }
+      disconnect() {}
+      unobserve() {}
+    });
+    vi.useFakeTimers();
+    try {
+      const sessions = Array.from({ length: 50 }, (_, index) =>
+        createProjectSession(null, [], `session-${index}`));
+      const host = renderNavigator(createProject(), sessions);
+      const body = host.querySelector<HTMLElement>(".project-navigator__body")!;
+      const all = host.querySelector<HTMLElement>(".project-navigator__all-conversations")!;
+      const buttons = () => all.querySelectorAll<HTMLButtonElement>(".project-navigator__session");
+      Object.defineProperty(body, "clientHeight", { configurable: true, value: 800 });
+      Object.defineProperty(body, "scrollHeight", { configurable: true, value: 800 });
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(buttons()).toHaveLength(19);
+      const first = buttons()[0]!;
+      const block = [...observers.keys()].find((element) => element.contains(first)) as HTMLElement;
+      const intersect = observers.get(block)!;
+      const retainedDistance = parseInt(margins.get(block)!, 10);
+      act(() => first.focus());
+      act(() => intersect(false));
+      expect(first.isConnected).toBe(true);
+      act(() => first.blur());
+      act(() => intersect(false));
+      expect(buttons()).toHaveLength(11);
+      expect(block.style.height).toBe("223px");
+      expect(parseInt(margins.get(block)!, 10)).toBeLessThan(retainedDistance);
+      // A late notification from the detached observer must not remount the block.
+      act(() => intersect(true));
+      expect(buttons()).toHaveLength(11);
+      act(() => observers.get(block)!(true));
+      expect(buttons()).toHaveLength(19);
+      expect(buttons()[0]!.dataset.navigatorKey).toBe(first.dataset.navigatorKey);
+      expect(block.style.height).toBe("");
     } finally {
       vi.useRealTimers();
     }

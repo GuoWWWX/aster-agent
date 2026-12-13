@@ -478,14 +478,19 @@ export function readContainerSelection(
     if (firstClientRect === undefined) return null;
     rect = firstClientRect;
   }
-  const anchorElement =
-    selection.anchorNode instanceof Element ? selection.anchorNode : selection.anchorNode?.parentElement ?? null;
-  const roleAttr = anchorElement?.closest<HTMLElement>("[data-role]")?.dataset.role;
-  const chatRole = roleAttr === "user" || roleAttr === "assistant" ? roleAttr : undefined;
+  const start = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+  const end = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
+  const startRole = start?.closest<HTMLElement>("[data-role]")?.dataset.role;
+  const endRole = end?.closest<HTMLElement>("[data-role]")?.dataset.role;
+  // A mixed selection cannot be attributed entirely to the person who started dragging.
+  const chatRole = startRole === endRole && (startRole === "user" || startRole === "assistant") ? startRole : undefined;
+  const first = start?.closest<HTMLElement>("[data-quote-location]")?.dataset.quoteLocation;
+  const last = end?.closest<HTMLElement>("[data-quote-location]")?.dataset.quoteLocation;
+  const location = cmSelection?.lineRange ?? (first && last ? first === last ? first : `${first} – ${last}` : undefined);
   return {
     text,
     rect,
-    ...(cmSelection?.lineRange === undefined ? {} : { lineRange: cmSelection.lineRange }),
+    ...(location === undefined ? {} : { lineRange: location }),
     ...(chatRole === undefined ? {} : { chatRole }),
   };
 }

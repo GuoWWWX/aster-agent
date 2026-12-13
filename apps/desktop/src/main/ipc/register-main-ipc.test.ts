@@ -149,6 +149,7 @@ describe("result viewed IPC notification", () => {
     const unsubscribe = () => undefined;
     // Only subscription owners and the handler's lifecycle owner are used at registration.
     dependencies = {
+      eventProjector: { knownTimelineWatermark: () => ({ generation: 2, sequence: 45 }) },
       appUpdates: { subscribe: () => unsubscribe },
       localControl: {
         getStatus: vi.fn(() => Promise.resolve({
@@ -636,6 +637,10 @@ describe("result viewed IPC notification", () => {
   it("validates conversation stream subscriptions and rejects untrusted senders", async () => {
     const subscribe = electron.handle.mock.calls.find(([channel]) => channel === IPC_CHANNELS.conversationSetStreamSubscriptions)![1];
     await expect(subscribe(event, [conversation.id])).resolves.toBeUndefined();
+    expect(send).toHaveBeenCalledWith(IPC_CHANNELS.conversationRunEvent, {
+      type: "conversation.details_ready", conversationId: conversation.id, revision: 1,
+      sourceWatermark: { generation: 2, sequence: 45 },
+    });
     await expect(subscribe({ ...event, senderFrame: {} } as IpcMainInvokeEvent, [])).rejects.toThrow();
     await expect(subscribe(event, ["invalid"])).rejects.toThrow();
     await expect(subscribe(event, [], "extra")).rejects.toThrow();

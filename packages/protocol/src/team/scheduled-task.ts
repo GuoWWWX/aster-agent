@@ -35,6 +35,8 @@ export const scheduledTaskExecutionSchema = z.object({
 }).strict();
 export const scheduledTaskSchema = z.object({
   id: z.string().uuid(), ...configurationShape,
+  // Assigned by the companion tool only. Ordinary editor saves preserve the original owner.
+  ownerCompanionId: z.string().min(1).max(200).optional(),
   createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
   nextRunAt: z.iso.datetime().nullable(),
   executions: z.array(scheduledTaskExecutionSchema).max(20),

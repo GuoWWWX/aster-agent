@@ -51,6 +51,33 @@ function PagingHarness({
 }
 
 describe("useConversationTimelinePaging", () => {
+  it("rechecks the authoritative page at a subscription barrier without replacing an unchanged timeline", async () => {
+    const client = new MockAgentClient();
+    let handle!: PagingHandle;
+    let sequence = 11;
+    const read = vi.spyOn(client, "listConversationTimelinePage").mockImplementation(() => Promise.resolve({
+      hasMore: false, items: [], nextBeforeSequence: null, sourceWatermark: { generation: 1, sequence },
+    }));
+    act(() => root?.render(<PagingHarness agentClient={client} sessionId="same" onReady={next => { handle = next; }} />));
+    await act(() => handle.loadTimeline());
+    const first = handle.timeline;
+    await act(() => handle.loadTimeline(false, true, { generation: 1, sequence }));
+    expect(read).toHaveBeenCalledOnce();
+    expect(handle.timeline).toBe(first);
+    await act(() => handle.loadTimeline(false, true));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(handle.timeline).toBe(first);
+    handle.timelineRevisionRef.current++;
+    await act(() => handle.loadTimeline(false, true, { generation: 1, sequence }));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(handle.timeline).not.toBe(first);
+    const refreshed = handle.timeline;
+    sequence++;
+    await act(() => handle.loadTimeline(false, true, { generation: 1, sequence }));
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(handle.timeline).not.toBe(refreshed);
+  });
+
   it("caps concurrent-revision retries with timer backoff and settles loading state", async () => {
     const client = new MockAgentClient();
     let handle!: PagingHandle;

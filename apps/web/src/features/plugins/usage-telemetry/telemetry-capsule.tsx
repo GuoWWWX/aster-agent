@@ -349,7 +349,10 @@ function TelemetryDashboard({
                     </div>
                   </>
                 ) : (
-                  <p className="usage-telemetry-footnote">Provider 未上报本次缓存命中明细。</p>
+                  <p className="usage-telemetry-footnote">
+                    Provider 未上报本次缓存命中明细。
+                    {breakdown.writeTokens > 0 ? ` 本次写入 ${formatReportedTokenCount(breakdown.writeTokens)} tokens。` : null}
+                  </p>
                 )}
               </div>
 
@@ -369,8 +372,8 @@ function TelemetryDashboard({
                 </div>
                 {breakdown.cumulativeRequestCount > 1 ? (
                   <div className="usage-telemetry-transfer__sub">
-                    会话累计输入 {formatReportedTokenCount(breakdown.cumulativeInputTokens)} · 累计命中{" "}
-                    {formatReportedTokenCount(breakdown.cumulativeCachedTokens)} · 有效响应{" "}
+                    统计输入 {formatReportedTokenCount(breakdown.cumulativeInputTokens)} · 累计命中{" "}
+                    {formatReportedTokenCount(breakdown.cumulativeCachedTokens)} · 读缓存上报{" "}
                     {breakdown.cumulativeReportedCount}/{breakdown.cumulativeRequestCount} 次
                     {breakdown.cumulativeWriteTokens > 0
                       ? ` · 写入 ${formatReportedTokenCount(breakdown.cumulativeWriteTokens)}`
@@ -378,7 +381,7 @@ function TelemetryDashboard({
                   </div>
                 ) : breakdown.cumulativeRequestCount === 1 ? (
                   <div className="usage-telemetry-transfer__sub">
-                    有效响应 {breakdown.cumulativeReportedCount}/{breakdown.cumulativeRequestCount} 次包含缓存明细
+                    读缓存上报 {breakdown.cumulativeReportedCount}/{breakdown.cumulativeRequestCount} 次
                   </div>
                 ) : null}
               </div>

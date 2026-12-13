@@ -3,21 +3,22 @@ import { expect, it, vi } from "vitest";
 import {
   createPastedTextAttachment,
   PASTED_TEXT_ATTACHMENT_MAX_CHARS,
-  PASTED_TEXT_ATTACHMENT_MAX_LINES,
 } from "./pasted-text-attachment.js";
 
-it("keeps short text native and converts text above either threshold", () => {
+it("keeps up to 20,000 characters editable, regardless of line count", () => {
+  expect(PASTED_TEXT_ATTACHMENT_MAX_CHARS).toBe(20_000);
   expect(createPastedTextAttachment("字".repeat(PASTED_TEXT_ATTACHMENT_MAX_CHARS))).toBeNull();
   expect(createPastedTextAttachment("字".repeat(PASTED_TEXT_ATTACHMENT_MAX_CHARS + 1))?.type).toBe("text/plain");
-  expect(createPastedTextAttachment(Array(PASTED_TEXT_ATTACHMENT_MAX_LINES).fill("行").join("\r\n"))).toBeNull();
   for (const newline of ["\n", "\r\n", "\r"]) {
-    expect(createPastedTextAttachment(Array(PASTED_TEXT_ATTACHMENT_MAX_LINES + 1).fill("行").join(newline))?.name).toMatch(/\.txt$/);
+    const text = ("行😀" + newline).repeat(6_666) + "结束";
+    expect(createPastedTextAttachment(text)).toBeNull();
+    expect(createPastedTextAttachment(text + "！")?.name).toMatch(/\.txt$/);
   }
 });
 
 it("preserves UTF-8 text, whitespace and line endings in the TXT bytes", async () => {
   vi.spyOn(Date, "now").mockReturnValue(123);
-  const text = `  中文 😀\r\n${"完整原文\n".repeat(PASTED_TEXT_ATTACHMENT_MAX_LINES + 1)}末尾  `;
+  const text = `  中文 😀\r\n${"完整原文\n".repeat(4_001)}末尾  `;
   try {
     const file = createPastedTextAttachment(text)!;
     expect(file.name).toBe("粘贴文本-123.txt");

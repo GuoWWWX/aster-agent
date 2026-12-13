@@ -162,11 +162,16 @@ export const conversationTimelinePageInputSchema = z.object({
 }).strict().refine((input) => [input.afterSequence, input.aroundItemId, input.beforeSequence]
   .filter((value) => value !== undefined).length <= (input.view === undefined ? 1 : 0), "Only one timeline cursor may be supplied, and active-state views have none.");
 
+export const conversationSourceWatermarkSchema = z.object({
+  generation: z.number().int().nonnegative(),
+  sequence: z.number().int().nonnegative(),
+}).strict();
+
 export const conversationTimelinePageSchema = z.object({
   hasMore: z.boolean(),
   items: z.array(conversationTimelineItemSchema).max(200),
   nextBeforeSequence: z.number().int().positive().nullable(),
-  sourceWatermark: z.object({ generation: z.number().int().nonnegative(), sequence: z.number().int().nonnegative() }).strict().optional(),
+  sourceWatermark: conversationSourceWatermarkSchema.optional(),
   nextAfterSequence: z.number().int().positive().nullable().optional(),
 }).strict();
 

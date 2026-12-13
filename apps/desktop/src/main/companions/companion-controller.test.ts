@@ -10,6 +10,8 @@ import type {
   ProjectSummary,
 } from "@agent/protocol";
 import type { RuntimeToolContext } from "../agent/runtime-tool-context.js";
+import { ScheduledTaskStore } from "../schedules/scheduled-task-store.js";
+import { ScheduledTaskController } from "../schedules/scheduled-task-controller.js";
 import { CompanionController } from "./companion-controller.js";
 import { CompanionStore } from "./companion-store.js";
 import { createCompanionToolPlugin } from "./companion-tool-plugin.js";
@@ -159,6 +161,28 @@ function createHarness(options?: {
 }
 
 describe("CompanionController", () => {
+  it("reports a failed HTTP poll, recovers and does not dispatch the first successful baseline", async () => {
+    vi.useFakeTimers();
+    const fetchFn = vi.fn().mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockResolvedValue(new Response("baseline"));
+    const { controller, sendMessage } = createHarness({ fetchFn });
+    try {
+      controller.start();
+      controller.saveWatcher({ companionId: controller.getState().companions[0]!.id, enabled: true,
+        name: "巡检", projectId: null, promptTemplate: "检查变化",
+        trigger: { kind: "http_poll", intervalSeconds: 60, url: "https://example.com" } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(controller.getState().watchers[0]?.status).toBe("error");
+      expect(controller.getState().watchers[0]?.lastError).toContain("503");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(controller.getState().watchers[0]).toMatchObject({ status: "listening", lastError: null, triggerCount: 0 });
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("seeds one default global companion bound to a parallel_queue conversation", () => {
     const { controller, conversations } = createHarness();
     controller.start();
@@ -367,9 +391,15 @@ describe("CompanionController", () => {
       trigger: { channel: "custom", kind: "channel_webhook" },
     });
 
+    const scheduled = new ScheduledTaskController(new ScheduledTaskStore(path.join(createTempDir(), "schedules.json")),
+      { validate: vi.fn(), createConversation: vi.fn(), start: vi.fn(), outcome: vi.fn() }, vi.fn(), vi.fn());
+    const foreignPlan = scheduled.save({
+      name: "Private schedule B", prompt: "report", agentId: null, projectId: null, enabled: false,
+      permissionMode: "read_only", recurrence: { kind: "daily", time: "12:00", timezone: "UTC" },
+    }, companionB.id);
     const plugin = createCompanionToolPlugin({
       getController: () => controller,
-      getScheduledTasks: () => null,
+      getScheduledTasks: () => scheduled,
       projects: { listProjects: () => [projectA, projectB] },
     });
 
@@ -393,6 +423,16 @@ describe("CompanionController", () => {
       runId: "r1",
       signal: new AbortController().signal,
     };
+
+    const list = await plugin.execute({ context: baseCtx, rawArguments: JSON.stringify({ action: "list" }),
+      toolName: "manage_companion_watchers" });
+    expect(list.isError).toBe(false);
+    expect(list.content).not.toContain(foreignPlan.name);
+    const otherSchedule = await plugin.execute({ context: baseCtx,
+      rawArguments: JSON.stringify({ action: "delete_schedule", scheduleId: foreignPlan.id }),
+      toolName: "manage_companion_watchers" });
+    expect(otherSchedule.isError).toBe(true);
+    expect(scheduled.list()).toEqual([foreignPlan]);
 
     const readOnlyBlocked = await plugin.execute({
       context: { ...baseCtx, permissionMode: "read_only" },

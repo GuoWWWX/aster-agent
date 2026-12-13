@@ -10,6 +10,7 @@ import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { createProjectSession } from "../projects/sessions/project-session-model.js";
 import { findComposerInput, getComposerValue, setComposerValue } from "./composer/composer-test-utils.js";
+import { PASTED_TEXT_ATTACHMENT_MAX_CHARS } from "./composer/pasted-text-attachment.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
 let root: Root | undefined;
@@ -96,10 +97,20 @@ async function fixture(withSentMessage = false) {
   return { client, container, importer, paste, remove, setText, target, textarea, sentMessage, getDrafts: () => drafts };
 }
 
+it("pastes hundreds of lines and more than 4,000 characters into the editable draft", async () => {
+  const view = await fixture();
+  const text = Array.from({ length: 180 }, (_, i) => `const line${i} = "一段可以直接编辑的示例文本";`).join("\n");
+  await view.paste(text);
+  expect(view.importer).not.toHaveBeenCalled();
+  expect(getComposerValue(view.textarea)).toBe(text);
+  expect(view.container.querySelector('[data-multiline="true"]')).not.toBeNull();
+  expect(view.getDrafts()).toHaveLength(0);
+});
+
 it("imports long Unicode paste as one removable TXT while keeping the typed prompt", async () => {
   const view = await fixture();
   view.setText("请分析附件");
-  const text = `  中文 😀\r\n${"日志内容\n".repeat(41)}尾部  `;
+  const text = `  中文 😀\r\n${"日志内容\n".repeat(4_001)}尾部  `;
   const event = await view.paste(text);
   expect(event.defaultPrevented).toBe(true);
   const input = view.importer.mock.calls[0]?.[0];
@@ -123,7 +134,7 @@ it("keeps short paste native and gives existing clipboard files priority over lo
   await view.paste("简短文本");
   expect(view.importer).not.toHaveBeenCalled();
   expect(getComposerValue(view.textarea)).toBe("简短文本");
-  await view.paste("字".repeat(4_001), [new File(["source"], "source.txt", { type: "text/plain" })]);
+  await view.paste("字".repeat(PASTED_TEXT_ATTACHMENT_MAX_CHARS + 1), [new File(["source"], "source.txt", { type: "text/plain" })]);
   expect(view.importer).toHaveBeenCalledExactlyOnceWith({ base64: btoa("source"), conversationId: view.target.id,
     mimeType: "text/plain", name: "source.txt" });
 });
@@ -132,7 +143,7 @@ it("restores the pasted text and error if attachment storage fails", async () =>
   const view = await fixture();
   view.importer.mockRejectedValueOnce(new Error("磁盘写入失败"));
   view.setText("已有提示");
-  const text = "原文\n".repeat(41);
+  const text = "原文\n".repeat(6_667);
   await view.paste(text);
   expect(getComposerValue(view.textarea)).toBe(`已有提示\n${text}`);
   expect(document.querySelector('[data-slot="app-message"]')?.textContent).toContain("磁盘写入失败");
@@ -150,7 +161,7 @@ it("waits for TXT import before sending its attachment ID with the prompt", asyn
     id: crypto.randomUUID(), conversationId: view.target.id, content: "请分析附件", attachmentIds: [],
     createdAt: "2026-10-14T00:00:00.000Z", deliveryMode: "queue", referencedConversationIds: [], referencedProjectPaths: [] } });
   view.setText("请分析附件");
-  await view.paste("字".repeat(4_001));
+  await view.paste("字".repeat(PASTED_TEXT_ATTACHMENT_MAX_CHARS + 1));
   const form = view.container.querySelector<HTMLFormElement>("form.conversation-workspace__composer")!;
   await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
   expect(send).not.toHaveBeenCalled();
@@ -168,7 +179,7 @@ it("retains existing attachments when pasting TXT while editing the latest messa
     view.container.querySelector<HTMLButtonElement>('[aria-label="编辑并重新生成"]')?.click();
     await flush();
   });
-  await view.paste("字".repeat(4_001));
+  await view.paste("字".repeat(PASTED_TEXT_ATTACHMENT_MAX_CHARS + 1));
   expect(getComposerValue(view.textarea)).toBe("原消息");
   expect(view.container.textContent).toContain(view.getDrafts()[0]!.name);
   await act(async () => {
@@ -185,7 +196,7 @@ it("leaves long text available for native paste when the ten-attachment limit is
   for (let index = 0; index < 10; index += 1) {
     await view.paste("", [new File(["file"], `file-${index}.txt`, { type: "text/plain" })]);
   }
-  const longText = "字".repeat(4_001);
+  const longText = "字".repeat(PASTED_TEXT_ATTACHMENT_MAX_CHARS + 1);
   await view.paste(longText);
   expect(view.importer).toHaveBeenCalledTimes(10);
   expect(getComposerValue(view.textarea)).toBe(longText);

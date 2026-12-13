@@ -213,8 +213,8 @@ const MANUAL_SPECS: Readonly<Record<string, ToolManualSpec>> = {
     defaultExample: '{"query":"electron frameless window","maxResults":5}',
   },
   activate_toolkit: {
-    summary: "按需激活尚未挂载的能力包（内置/MCP/代码插件），使其工具定义进入当前上下文。",
-    defaultExample: '{"toolkits":["browser-automation"]}',
+    summary: "参数和技能已就绪时直接用 call_tool。缺少时按具体工具名加载。仅当多个候选难以区分时用 compareOnly=true 查看各自的简介。",
+    defaultExample: '{"toolNames":["office_read_document","office_edit_document"]}',
   },
   get_tool_manual: {
     summary: "按需查阅指定工具或动作的参数结构、必填项与调用示例（Tier 2 详尽手册）。",

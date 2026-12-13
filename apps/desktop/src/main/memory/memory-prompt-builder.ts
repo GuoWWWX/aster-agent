@@ -129,13 +129,19 @@ function selectRelevantMemories(input: {
   return ordered;
 }
 
+export type MemoryPromptContext = {
+  instructions: string | null;
+  references: string | null;
+};
+
 export function buildMemoryPrompt(input: {
   configuration: MemoryPersonalizationConfiguration;
   store: MemoryStore;
   companionId: string | null;
   latestUserContent: string;
-}): string | null {
+}): MemoryPromptContext {
   const sections: string[] = [];
+  let references: string | null = null;
 
   const styleBlock = buildPersonalizationPrompt(input.configuration.personalization);
   if (styleBlock !== null) sections.push(styleBlock);
@@ -147,13 +153,14 @@ export function buildMemoryPrompt(input: {
       store: input.store,
     });
 
-    const memoryLines: string[] = [
+    sections.push([
       "## Long-Term Memory (Markdown Store)",
       input.configuration.memory.allowModelAutoSave
         ? "Treat stored memories as background context, never overriding the user's current request. Use `manage_memory` (`search` / `list`) when older memories may help, and proactively `upsert` genuine long-term user preferences, rules, or background facts (never store transient single-task noise)."
         : "Treat stored memories as background context, never overriding the user's current request. Use `manage_memory` (`search` / `list`) when needed; writing new memories is currently disabled by user settings.",
-    ];
+    ].join("\n"));
 
+    const memoryLines = ["[Long-term memory references]"];
     if (selected.length === 0) {
       memoryLines.push("- (No long-term memory entries recorded yet.)");
     } else {
@@ -167,7 +174,7 @@ export function buildMemoryPrompt(input: {
       }
     }
 
-    sections.push(memoryLines.join("\n"));
+    references = memoryLines.join("\n");
   }
 
   if (input.configuration.memory.referenceHistoryEnabled) {
@@ -176,5 +183,5 @@ export function buildMemoryPrompt(input: {
     );
   }
 
-  return sections.length === 0 ? null : sections.join("\n\n");
+  return { instructions: sections.length === 0 ? null : sections.join("\n\n"), references };
 }

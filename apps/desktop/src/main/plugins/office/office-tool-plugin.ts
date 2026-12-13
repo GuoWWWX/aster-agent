@@ -43,7 +43,7 @@ const OFFICE_DEFINITIONS: readonly ModelToolDefinition[] = [
     parameters: modelToolParameters(officeRunScriptArgumentsSchema),
   },
   {
-    description: "Render rendered preview images (up to 6 pages/slides/sheet slices per call) for a workspace .docx, .pptx, or .xlsx document so the model can visually inspect layout, typography, colors, spacing, and formatting after creating or editing.",
+    description: "Render preview images (up to 4 pages/slides/sheet slices per call; inspect remaining pages in a subsequent call) for a workspace .docx, .pptx, or .xlsx document so the model can visually inspect layout, typography, colors, spacing, and formatting after creating or editing.",
     name: OFFICE_PREVIEW_PAGES_TOOL_NAME,
     parameters: modelToolParameters(officePreviewPagesArgumentsSchema),
   },
@@ -129,7 +129,9 @@ export function createOfficeToolPlugin(
                 format: preview.format,
                 coordinateSpace: preview.coordinateSpace,
                 totalPages: preview.totalPages,
-                hasMorePages: preview.hasMorePages,
+                hasMorePages: preview.hasMorePages || (args.pages !== undefined && new Set(args.pages).size > preview.renderedPages.length),
+                ...(args.pages && new Set(args.pages).size > preview.renderedPages.length
+                  ? { remainingPages: [...new Set(args.pages)].slice(preview.renderedPages.length) } : {}),
                 renderedPages: preview.renderedPages,
               },
             }),

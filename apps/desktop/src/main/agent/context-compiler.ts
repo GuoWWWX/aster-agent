@@ -14,6 +14,7 @@ import type {
 import { AgentDatabase, type StoredContextMessage } from "../storage/agent-database.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
 import { ThreadLog } from "../storage/thread-log.js";
+import { sameThreadLogSource, type UsageHistory } from "../storage/thread-log-read-index.js";
 import type { ToolOutputStore } from "../storage/tool-output-store.js";
 import { buildManagedContext, type ManagedContextSourceMessage } from "./context-manager.js";
 
@@ -36,6 +37,7 @@ export type ContextCompilerInput = {
   reservedTaskListTokens?: number;
   reservedSkillTokens: number;
   systemMessage: ModelMessage;
+  memoryReferences?: string | null;
   toolDefinitions: readonly ModelToolDefinition[];
 };
 
@@ -64,9 +66,11 @@ export class ContextCompiler {
     private readonly toolOutputStore: ToolOutputStore | null = null,
   ) {}
 
-  public compile(input: ContextCompilerInput): CompiledContext {
+  public compile(input: ContextCompilerInput, preview?: UsageHistory): CompiledContext {
     // A corrupt canonical log must fail visibly, never silently use a stale SQL history.
-    const threadContext = this.threadLog?.readUncoveredContext(input.conversationId) ?? null;
+    const currentPreview = preview !== undefined && preview.conversationId === input.conversationId
+      && this.threadLog !== null && sameThreadLogSource(preview.source, this.threadLog.getSourceSignature(input.conversationId));
+    const threadContext = currentPreview ? preview.context : this.threadLog?.readUncoveredContext(input.conversationId) ?? null;
     const databaseMessages = threadContext === null
       ? this.database.listContextMessages(input.conversationId)
       : [];
@@ -84,6 +88,16 @@ export class ContextCompiler {
     ) ?? [];
     const transientImageMessage = transientImageContextMessage(currentImageAttachments);
     const transientMessages = transientImageMessage === null ? [] : [transientImageMessage];
+    if (input.memoryReferences != null) {
+      transientMessages.push({
+        attachments: [],
+        content: input.memoryReferences,
+        role: "user",
+        runtimeContext: "memory",
+        toolCallId: null,
+        toolCalls: [],
+      });
+    }
     const coveredMatches = threadContext === null ? [] : this.threadLog?.searchCoveredContext(
       input.conversationId, sourceMessages.findLast((message) => message.role === "user")?.content ?? "",
     ) ?? [];
@@ -199,7 +213,10 @@ function sanitizeStoredModelMessages<T extends StoredContextMessage>(messages: r
       });
       if (message.content.trim().length === 0 && toolCalls.length === 0) return [];
       const sanitized = { ...message, toolCalls };
-      if (toolCalls.length === 0 || toolCalls.length !== message.toolCalls.length) {
+      if (
+        toolCalls.length !== message.toolCalls.length
+        || (toolCalls.length === 0 && message.providerState?.apiFormat !== "openai-responses")
+      ) {
         delete sanitized.providerState;
       }
       return [sanitized];

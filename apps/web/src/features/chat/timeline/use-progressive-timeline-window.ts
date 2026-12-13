@@ -11,8 +11,8 @@ import {
 import type { TimelineDisplayItem } from "./conversation-timeline-projection.js";
 import { TIMELINE_LOCATE_MOUNT_LIMIT } from "./conversation-timeline-cache.js";
 
-export const INITIAL_VISIBLE_DISPLAY_ITEMS = 8;
-export const BACKGROUND_BUFFER_STEP = 6;
+export const INITIAL_VISIBLE_DISPLAY_ITEMS = 4;
+export const BACKGROUND_BUFFER_STEP = 2;
 export const BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS = 18;
 export const SCROLL_REVEAL_STEP = 16;
 
@@ -179,73 +179,58 @@ export function useProgressiveTimelineWindow({
   useEffect(() => {
     if (!active || isLoadingTimeline || nextState.expandedForSearch) return;
 
-    if (hiddenTopCount > 0 && nextState.visibleCount < BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS) {
-      const targetVisibleCount = Math.min(
-        totalCount,
-        BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS,
-        nextState.visibleCount + BACKGROUND_BUFFER_STEP,
-      );
-      if (targetVisibleCount <= nextState.visibleCount) return;
-      const runBufferStep = (): void => {
-        const messages = messagesRef.current;
-        if (messages !== null && !shouldStickToBottomRef.current) {
-          pendingScrollCompensationRef.current = {
-            messages,
-            previousScrollHeight: messages.scrollHeight,
-            previousScrollTop: messages.scrollTop,
-          };
-        }
-        startTransition(() => {
-          setState((current) => {
-            if (current.sessionId !== sessionId || current.expandedForSearch) return current;
-            if (current.visibleCount >= targetVisibleCount) return current;
-            return { ...current, visibleCount: targetVisibleCount };
-          });
-        });
-      };
-      if (typeof window.requestIdleCallback === "function") {
-        const idleId = window.requestIdleCallback(runBufferStep, { timeout: 180 });
-        return () => window.cancelIdleCallback(idleId);
-      }
-      const timeoutId = window.setTimeout(runBufferStep, 60);
-      return () => window.clearTimeout(timeoutId);
-    }
+    const canReveal = hiddenTopCount > 0 && nextState.visibleCount < BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS;
+    const canFetch = hiddenTopCount === 0 && timelineHasMore && didBackgroundTopUpSessionRef.current !== sessionId;
+    if (!canReveal && !canFetch) return;
 
-    if (
-      hiddenTopCount === 0
-      && timelineHasMore
-      && didBackgroundTopUpSessionRef.current !== sessionId
-    ) {
+    // An idle callback may run while the first page still consists of short
+    // Markdown placeholders. Avoid filling the same space with older messages
+    // until the page settles, and yield to scrolling anywhere in the workbench.
+    const started = performance.now();
+    let lastWheel = -Infinity;
+    let timeout: number | undefined;
+    let disposed = false;
+    const markWheel = (event: WheelEvent): void => {
+      // A wheel inside this chat can itself be a request for more history.
+      if (event.target instanceof Node && messagesRef.current?.contains(event.target)) return;
+      lastWheel = performance.now();
+    };
+    const fill = (): void => {
+      window.removeEventListener("wheel", markWheel, true);
       const messages = messagesRef.current;
-      if (
-        messages === null
-        || messages.clientHeight <= 0
-        || messages.scrollHeight >= messages.clientHeight * 1.25
-      ) {
+      if (disposed || !messages || !shouldStickToBottomRef.current) return;
+      const now = performance.now();
+      // Offscreen placeholders may never activate. A busy Markdown host, however,
+      // is already loading. Its temporary height cannot tell us whether to fetch.
+      const pending = now - started < 500 ? "[data-markdown-pending]" : ".agent-markdown[data-markdown-pending]";
+      if (now - lastWheel < 80 || messages.querySelector(pending)) {
+        window.addEventListener("wheel", markWheel, { capture: true, passive: true });
+        timeout = window.setTimeout(fill, 80);
         return;
       }
-      const runUnderfillTopUp = (): void => {
-        if (didBackgroundTopUpSessionRef.current === sessionId) return;
-        const currentMessages = messagesRef.current;
-        if (
-          currentMessages === null
-          || currentMessages.clientHeight <= 0
-          || currentMessages.scrollHeight >= currentMessages.clientHeight * 1.25
-        ) {
-          return;
-        }
+      if (messages.clientHeight <= 0 || messages.scrollHeight >= messages.clientHeight * 1.25) return;
+      if (canReveal) {
+        const target = Math.min(totalCount, BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS,
+          nextState.visibleCount + BACKGROUND_BUFFER_STEP);
+        startTransition(() => {
+          setState((current) => current.sessionId !== sessionId || current.expandedForSearch || current.visibleCount >= target
+            ? current : { ...current, visibleCount: target });
+        });
+      } else if (didBackgroundTopUpSessionRef.current !== sessionId) {
         didBackgroundTopUpSessionRef.current = sessionId;
         void loadOlderTimeline();
-      };
-      if (typeof window.requestIdleCallback === "function") {
-        const idleId = window.requestIdleCallback(runUnderfillTopUp, { timeout: 180 });
-        return () => window.cancelIdleCallback(idleId);
       }
-      const timeoutId = window.setTimeout(runUnderfillTopUp, 60);
-      return () => window.clearTimeout(timeoutId);
-    }
-
-    return undefined;
+    };
+    window.addEventListener("wheel", markWheel, { capture: true, passive: true });
+    const idle = typeof window.requestIdleCallback === "function"
+      ? window.requestIdleCallback(fill, { timeout: 180 }) : undefined;
+    if (idle === undefined) timeout = window.setTimeout(fill, 60);
+    return () => {
+      disposed = true;
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+      window.clearTimeout(timeout);
+      window.removeEventListener("wheel", markWheel, true);
+    };
   }, [
     active,
     hiddenTopCount,

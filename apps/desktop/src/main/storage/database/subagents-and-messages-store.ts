@@ -6,6 +6,12 @@ import { type DatabaseRow, asString, asNullableString, asNumber, parseJson } fro
 import { toSubagentTask } from "../conversation-row-mappers.js";
 import type { TaskListTaskInput, AgentDatabaseContext } from "./context.js";
 
+function preserveTaskHandoff(task: TaskListTaskInput, previous: TaskListTaskInput | undefined) {
+  const delegatedConversationId = task.delegatedConversationId
+    ?? (previous?.title === task.title ? previous.delegatedConversationId : undefined);
+  return delegatedConversationId === undefined ? {} : { delegatedConversationId };
+}
+
 export class SubagentsAndMessagesStore {
   public constructor(
     private readonly ctx: AgentDatabaseContext,
@@ -756,6 +762,7 @@ export class SubagentsAndMessagesStore {
       createdAt: previous?.createdAt ?? now,
       status: "active",
       tasks: tasks.map((task, index) => ({
+        ...preserveTaskHandoff(task, previous?.tasks[index]),
         description: task.description ?? null,
         id:
           previous?.tasks[index]?.title === task.title

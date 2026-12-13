@@ -7,6 +7,7 @@ import {
   INITIAL_TIMELINE_PAGE_SIZE,
   prefetchConversationTimeline,
   rememberConversationTimelinePage,
+  startSelectedTimelineRead,
 } from "./conversation-timeline-cache.js";
 
 function createPage(id: string): ConversationTimelinePage {
@@ -32,6 +33,26 @@ function createPage(id: string): ConversationTimelinePage {
 }
 
 describe("conversation-timeline-cache", () => {
+  it("starts a cold selection before mount and consumes its result only for the same revision", async () => {
+    let sequence = 0;
+    const listConversationTimelinePage = vi.fn(() => Promise.resolve(createPage(String(++sequence))));
+    const client = { listConversationTimelinePage } as unknown as AgentClient;
+    startSelectedTimelineRead(client, "first", "t1");
+    expect(listConversationTimelinePage).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    expect(getCachedConversationTimelinePage(client, "first")).toBeNull();
+    const first = await fetchLatestConversationTimelinePage(client, "first", { sessionUpdatedAt: "t1" });
+    expect(first.items[0]?.id).toBe("item-1");
+    startSelectedTimelineRead(client, "first", "t1");
+    expect(listConversationTimelinePage).toHaveBeenCalledOnce();
+    startSelectedTimelineRead(client, "second", "old");
+    const second = await fetchLatestConversationTimelinePage(client, "second", { sessionUpdatedAt: "new" });
+    expect(second.items[0]?.id).toBe("item-3");
+    startSelectedTimelineRead(client, "third", "t1");
+    const third = await fetchLatestConversationTimelinePage(client, "third", { sessionUpdatedAt: "t1", forceRefresh: true });
+    expect(third.items[0]?.id).toBe("item-5");
+  });
+
   it("deduplicates concurrent fetches and returns isolated clones from LRU cache", async () => {
     const listConversationTimelinePage = vi.fn(() => Promise.resolve(createPage("1")));
     const client = { listConversationTimelinePage } as unknown as AgentClient;

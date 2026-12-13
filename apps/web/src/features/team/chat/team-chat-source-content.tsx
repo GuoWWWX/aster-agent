@@ -8,10 +8,16 @@ import { TooltipAnchor } from "@agent/ui";
 import { AgentAvatar, SubagentAvatar } from "../avatar/agent-avatar.js";
 
 const receiptPrefix = "[Team group request receipt | reference data]\n";
+const groupInputPrefix = /^\[Team group input;[^\r\n]*\]\r?\n/u;
+
+export function hasTeamChatSource(message: ConversationMessageItem): boolean {
+  return message.role === "user" && (message.groupSource != null || groupInputPrefix.test(message.content));
+}
+
 export function groupReference(content: string) {
   try {
     // Model instructions can change; the envelope marker and validated source identify the display.
-    const prefix = content.startsWith(receiptPrefix) ? receiptPrefix : /^\[Team group input;[^\r\n]*\]\r?\n/u.exec(content)?.[0] ?? null;
+    const prefix = content.startsWith(receiptPrefix) ? receiptPrefix : groupInputPrefix.exec(content)?.[0] ?? null;
     if (prefix === null) return null;
     const value: unknown = JSON.parse(content.slice(prefix.length));
     if (typeof value !== "object" || value === null || !("roomId" in value)) return null;

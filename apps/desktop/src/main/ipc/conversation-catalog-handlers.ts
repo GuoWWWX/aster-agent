@@ -117,32 +117,49 @@ export function registerConversationCatalogHandlers(
     getTrustedWindow(event, getMainWindow);
     const [input] = forkConversationIpcArgumentsSchema.parse(args);
     await eventProjector.ensureConversationHistoryProjectedAsync(input.conversationId);
-    let conversation = database.forkConversation(
-      input.conversationId,
-      input.throughMessageId === undefined ? "side" : "sibling",
-      input.throughMessageId,
-    );
-    if (conversation.modelSelection === null) {
-      const inheritedSelection = resolveInheritedConversationModelSelection(
-        database,
+    const handoff = input.handoff;
+    let createdId: string | undefined;
+    const fork = () => {
+      let conversation = database.forkConversation(
         input.conversationId,
-        credentials.getPreferredSelection(),
+        input.throughMessageId === undefined ? "side" : "sibling",
+        input.throughMessageId,
       );
-      if (inheritedSelection !== null) {
-        conversation = conversationLifecycle.setConversationModelSelection(
-          conversation.id,
-          inheritedSelection,
+      createdId = conversation.id;
+      if (conversation.modelSelection === null) {
+        const inheritedSelection = resolveInheritedConversationModelSelection(
+          database,
+          input.conversationId,
+          credentials.getPreferredSelection(),
+        );
+        if (inheritedSelection !== null) {
+          conversation = conversationLifecycle.setConversationModelSelection(
+            conversation.id,
+            inheritedSelection,
+          );
+        }
+      }
+      threadLogLegacyImporter.importConversationIfMissing(conversation.id);
+      if (conversation.workspaceRootPath !== null) {
+        projectRegistry.inheritConversationWorkspace(
+          input.conversationId,
+          conversation.id
         );
       }
+      return conversationSummarySchema.parse(conversation);
+    };
+    if (!handoff) return fork();
+    try {
+      const child = await conversationLifecycle.runAwaitableCommand([input.conversationId],
+        () => agentRuntime.handoffToSideConversation(input.conversationId, handoff, fork, emitConversationRunEvent));
+      emitConversationRunEvent({ type: "conversation.updated", conversation: child });
+      return conversationSummarySchema.parse(child);
+    } catch (error) {
+      if (createdId && database.getConversation(createdId).activeRunId === null) {
+        await conversationDeletion.requestDeletion(createdId);
+      }
+      throw error;
     }
-    threadLogLegacyImporter.importConversationIfMissing(conversation.id);
-    if (conversation.workspaceRootPath !== null) {
-      projectRegistry.inheritConversationWorkspace(
-        input.conversationId,
-        conversation.id
-      );
-    }
-    return conversationSummarySchema.parse(conversation);
   });
 
   ipcMain.handle(IPC_CHANNELS.conversationListForks, (event, ...args: unknown[]) => {
@@ -338,9 +355,9 @@ export function registerConversationCatalogHandlers(
     async (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = conversationContextUsageIpcArgumentsSchema.parse(args);
-      await eventProjector.prepareTimeline(input.conversationId);
+      const history = await eventProjector.prepareUsageHistory(input.conversationId);
       return conversationContextUsageSchema.parse(
-        agentRuntime.getContextUsage(input)
+        agentRuntime.getContextUsage(input, history)
       );
     }
   );

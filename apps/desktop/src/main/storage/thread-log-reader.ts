@@ -3,13 +3,15 @@ import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { ConversationTimelinePage } from "@agent/protocol";
+import { sameThreadLogSource } from "./thread-log-contracts.js";
 import type { ThreadLogTimelinePageSelection } from "./thread-log-timeline.js";
-import type { ThreadLog } from "./thread-log.js";
+import type { ThreadLog, ThreadLogContextMessage } from "./thread-log.js";
 import type {
   ThreadLogReadIndexLoader,
   ThreadLogReadIndexes,
   ThreadLogReplaySnapshot,
   ThreadLogReadPriority,
+  UsageHistory,
 } from "./thread-log-read-index.js";
 import type { ThreadLogReaderOperation, ThreadLogReaderResponse, ThreadLogReaderResult } from "./thread-log-reader-worker.js";
 
@@ -82,6 +84,34 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
     return promise;
   }
 
+  public async readUsageHistory(log: ThreadLog, conversationId: string): Promise<UsageHistory | undefined> {
+    const source = log.getSourceSignature(conversationId);
+    if (!source || source.sizeBytes <= 64 * 1024) return undefined;
+    const selection = log.selectUncoveredContext(conversationId);
+    if (!selection) return undefined;
+    const { records, ...info } = selection;
+    const root = path.dirname(path.dirname(log.getPath(conversationId)));
+    const messages: ThreadLogContextMessage[] = [];
+    // Keep foreground timeline reads ahead of each usage batch. The limit is
+    // on source bytes, with at least one complete record per request.
+    for (let start = 0; start < records.length;) {
+      let end = start;
+      let bytes = 0;
+      while (end < records.length && end - start < 256) {
+        const length = records[end]!.record.length;
+        if (end > start && bytes + length > 2 * 1024 * 1024) break;
+        bytes += length;
+        end++;
+      }
+      const batch = await this.enqueue("usage:" + ++this.jobSequence, root, conversationId, "low",
+        { kind: "usage", records: records.slice(start, end) }, "usage");
+      if (!sameThreadLogSource(source, log.getSourceSignature(conversationId))) return undefined;
+      messages.push(...batch);
+      start = end;
+    }
+    return { conversationId, source, context: { ...info, messages } };
+  }
+
   public readPage(log: ThreadLog, selection: ThreadLogTimelinePageSelection): Promise<ConversationTimelinePage> {
     const root = path.dirname(path.dirname(log.getPath(selection.conversationId)));
     return this.enqueue("page:" + ++this.jobSequence, root, selection.conversationId, "high", { kind: "page", selection }, "page");
@@ -113,6 +143,8 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
     kind: "index"): Promise<ThreadLogReadIndexes | null>;
   private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
     kind: "page"): Promise<ConversationTimelinePage>;
+  private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
+    kind: "usage"): Promise<ThreadLogContextMessage[]>;
   private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
     kind: "replay"): Promise<ThreadLogReplaySnapshot | null>;
   private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,

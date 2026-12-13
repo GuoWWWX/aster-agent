@@ -1,5 +1,5 @@
 import type { ConversationMessageItem, ConversationTimelineItem } from "@agent/protocol";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
 
 import { TooltipAnchor } from "@agent/ui";
 import {
@@ -7,6 +7,7 @@ import {
   subscribeWorkbenchPanelResizeEnd,
 } from "../../../components/layout/live-panel-resize.js";
 
+import { scheduleViewportWork } from "@/shared/ui/use-viewport-activation.js";
 import { TURN_MARKER_GAP_PX, useConversationTurnRailWindow } from "./use-conversation-turn-rail-window.js";
 
 const QUESTION_SUMMARY_CHARACTERS = 58;
@@ -73,18 +74,16 @@ function indexConversationTurns(timeline: readonly ConversationTimelineItem[]): 
   return { answersByRunId, ids, indexById, questions };
 }
 
-function previewConversationTurn(index: TurnPreviewIndex, item: ConversationMessageItem): ConversationTurnPreview {
+function answerSummary(index: TurnPreviewIndex, item: ConversationMessageItem): string {
   const answer = item.runId === null ? undefined : index.answersByRunId.get(item.runId);
-  return {
-    answer: answer === undefined ? "暂无模型输出" : shortenConversationText(answer.content, ANSWER_SUMMARY_CHARACTERS),
-    id: item.id,
-    question: userQuestionSummary(item),
-  };
+  return answer === undefined ? "暂无模型输出" : shortenConversationText(answer.content, ANSWER_SUMMARY_CHARACTERS);
 }
 
 export function createConversationTurnPreviews(timeline: readonly ConversationTimelineItem[]): ConversationTurnPreview[] {
   const index = indexConversationTurns(timeline);
-  return index.questions.map(item => previewConversationTurn(index, item));
+  return index.questions.map(item => ({
+    answer: answerSummary(index, item), id: item.id, question: userQuestionSummary(item),
+  }));
 }
 
 export function findConversationTurnAnchor(root: HTMLElement, id: string): HTMLElement | null {
@@ -271,8 +270,13 @@ export const ConversationTurnNavigator = memo(function ConversationTurnNavigator
     !hidden && !hiddenByWidth && turns.length > 0);
   const { syncWindow } = railWindow;
   const previews = useMemo(() => railWindow.renderedIndexes.map(index => ({
-    index, turn: previewConversationTurn(turnIndex, turns[index]!),
-  })), [railWindow.renderedIndexes, turnIndex, turns]);
+    index, turn: turns[index]!, question: userQuestionSummary(turns[index]!),
+  })), [railWindow.renderedIndexes, turns]);
+  // Do not strip Markdown from all the assistant replies just to draw markers.
+  const hoveredAnswer = useMemo(() => {
+    const item = hoveredIndex === null ? undefined : turns[hoveredIndex];
+    return item ? answerSummary(turnIndex, item) : null;
+  }, [hoveredIndex, turnIndex, turns]);
 
   useEffect(() => {
     if (hidden || turnIdsKey.length === 0) return undefined;
@@ -451,7 +455,7 @@ export const ConversationTurnNavigator = memo(function ConversationTurnNavigator
         className="relative min-h-full w-full"
         style={{ height: `max(100%, ${turns.length * TURN_MARKER_GAP_PX}px)` }}
       >
-        {previews.map(({ index, turn }) => {
+        {previews.map(({ index, turn, question }) => {
           const active = dragMarker === null
             ? visibleTurnIds.has(turn.id)
             : dragMarker.index === index;
@@ -467,20 +471,20 @@ export const ConversationTurnNavigator = memo(function ConversationTurnNavigator
                 else if (dragPointerRef.current === null) setHoveredIndex(null);
               }}
               side="right"
-              content={(
+              content={hoveredIndex !== index ? null : (
                 <span className="grid min-w-0 max-w-[22rem] gap-1 overflow-hidden text-left">
                   <strong className="block min-w-0 truncate whitespace-nowrap font-semibold">
-                    {turn.question}
+                    {question}
                   </strong>
                   <span className="line-clamp-3 min-w-0 max-w-full overflow-hidden break-words font-normal opacity-75 [overflow-wrap:anywhere]">
-                    {turn.answer}
+                    {hoveredAnswer}
                   </span>
                 </span>
               )}
             >
               <button
                 aria-current={active ? "true" : undefined}
-                aria-label={`跳到提问：${turn.question}`}
+                aria-label={`跳到提问：${question}`}
                 className="group absolute left-0 flex h-[10px] w-10 -translate-y-1/2 cursor-ns-resize items-center border-0 bg-transparent p-0 focus-visible:rounded-[var(--app-radius-small)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] focus-visible:outline-offset-1"
                 style={{
                   top: dragMarker?.index === index
@@ -575,4 +579,17 @@ function stringSetsEqual(current: ReadonlySet<string>, next: ReadonlySet<string>
     if (!current.has(id)) return false;
   }
   return true;
+}
+
+/** Keep mounting the navigation controls out of the first message commit. */
+export function DeferredConversationTurnNavigator(
+  props: ComponentProps<typeof ConversationTurnNavigator>,
+): ReactElement | null {
+  const [ready, setReady] = useState(false);
+  const hasTimeline = !props.hidden && props.timeline.length > 0;
+  useEffect(() => {
+    if (ready || !hasTimeline) return;
+    return scheduleViewportWork(() => setReady(true));
+  }, [hasTimeline, ready]);
+  return ready ? <ConversationTurnNavigator {...props} /> : null;
 }

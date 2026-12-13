@@ -110,7 +110,7 @@ type CommunicationToolExecution = {
 type MessageWaiter = {
   fromConversationId: string | undefined;
   recipientConversationId: string;
-  resolve: (message: ConversationAgentMessageItem) => void;
+  resolve: (message: ConversationAgentMessageItem | "interrupted") => void;
 };
 
 export function isAgentCommunicationToolName(name: string): boolean {
@@ -351,6 +351,7 @@ export class AgentCommunicationTool {
             signal: input.signal,
             timeoutMs: parsed.timeoutMs,
           });
+          if (message === "interrupted") return success({ message: null, status: "interrupted", reason: "New user input is ready. Check the current conversation before waiting again." });
           if (message === null) return success({ message: null, status: "timeout" });
           this.database.markAgentMessagesRead([message.id]);
           input.onMessagesRead?.([message.id]);
@@ -366,6 +367,12 @@ export class AgentCommunicationTool {
         isError: true,
         kind: "completed",
       };
+    }
+  }
+
+  public interruptWait(conversationId: string): void {
+    for (const waiter of this.messageWaiters) {
+      if (waiter.recipientConversationId === conversationId) waiter.resolve("interrupted");
     }
   }
 
@@ -387,9 +394,13 @@ export class AgentCommunicationTool {
     recipientConversationId: string;
     signal: AbortSignal;
     timeoutMs: number;
-  }): Promise<ConversationAgentMessageItem | null> {
+  }): Promise<ConversationAgentMessageItem | "interrupted" | null> {
     if (input.signal.aborted) {
       return Promise.reject(toAbortError(input.signal.reason));
+    }
+    // The user may have promoted a message while the model was requesting this wait.
+    if (this.database.getNextPendingMessageRecord(input.recipientConversationId)?.message.deliveryMode === "steer") {
+      return Promise.resolve("interrupted");
     }
     return new Promise((resolve, reject) => {
       const cleanup = (): void => {

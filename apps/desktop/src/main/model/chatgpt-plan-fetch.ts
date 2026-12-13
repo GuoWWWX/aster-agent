@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ModelRequestError, ModelResponseError } from "@agent/core";
 
+import type { RequestFingerprintContext } from "./request-fingerprint.js";
+
 const requestSchema = z.object({
   input: z.array(z.unknown()),
   tools: z.array(z.object({ type: z.enum(["function", "custom"]) }).passthrough()).optional(),
@@ -22,13 +24,15 @@ export type ChatGptPlanWebSocketSender = {
     accessToken: (signal?: AbortSignal) => Promise<string>;
     payload: AdaptedChatGptPlanRequest;
     sessionId: string;
+    runtimeContextTail?: readonly string[];
     signal?: AbortSignal;
     onRequestBody?: (body: string) => void;
   }): Promise<Response | null>;
 };
 
 export type ChatGptPlanFetchOptions = {
-  onRequestBody?: (body: string) => void;
+  onRequestBody?: (body: string, context?: RequestFingerprintContext) => void;
+  runtimeContextTail?: readonly string[];
   sessionId?: string;
   webSocketPool?: ChatGptPlanWebSocketSender;
 };
@@ -159,8 +163,14 @@ export function createChatGptPlanFetch(
         accessToken,
         payload: wsPayload,
         sessionId,
+        ...(options.runtimeContextTail === undefined ? {} : { runtimeContextTail: options.runtimeContextTail }),
         ...(init.signal == null ? {} : { signal: init.signal }),
-        ...(options.onRequestBody === undefined ? {} : { onRequestBody: options.onRequestBody }),
+        ...(options.onRequestBody === undefined ? {} : {
+          onRequestBody: (body: string) => options.onRequestBody?.(body, {
+            request: wsPayload,
+            sourceBytes: typeof init.body === "string" ? Buffer.byteLength(init.body) : 0,
+          }),
+        }),
       });
       if (wsResponse !== null) return wsResponse;
     }

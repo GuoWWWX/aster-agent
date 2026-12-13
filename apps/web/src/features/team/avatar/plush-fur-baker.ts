@@ -10,7 +10,6 @@ export { evaluatePresetPlushSdf, type PlushPaletteColors, type PlushShapeSample 
 
 const CANVAS_PX = 160;
 const WORLD_SIZE = 64;
-const bakedPresetCache = new Map<string, string | null>();
 const bakedMascotCache = new Map<string, string | null>();
 
 function clamp01(v: number): number {
@@ -154,31 +153,16 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function bakeShapeToDataUrl(
+function bakeShape<T extends HTMLCanvasElement | OffscreenCanvas>(
+  createLayer: () => { canvas: T; context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null },
   sampleShape: (x: number, y: number) => PlushShapeSample,
   palette: PlushPaletteColors,
   seed: number,
   drawShadow: boolean,
-): string | null {
-  if (typeof document === "undefined") return null;
-  if (typeof navigator !== "undefined" && /jsdom/iu.test(navigator.userAgent)) return null;
-  let canvas: HTMLCanvasElement;
-  let ctx: CanvasRenderingContext2D | null;
-  try {
-    canvas = document.createElement("canvas");
-    canvas.width = CANVAS_PX;
-    canvas.height = CANVAS_PX;
-    ctx = canvas.getContext("2d");
-  } catch {
-    return null;
-  }
-  if (ctx === null || typeof ctx.createImageData !== "function") return null;
-
-  const offscreen = document.createElement("canvas");
-  offscreen.width = CANVAS_PX;
-  offscreen.height = CANVAS_PX;
-  const offCtx = offscreen.getContext("2d");
-  if (offCtx === null) return null;
+): T | null {
+  const { canvas, context: ctx } = createLayer();
+  const { canvas: offscreen, context: offCtx } = createLayer();
+  if (!ctx || !offCtx) return null;
 
   const image = offCtx.createImageData(CANVAS_PX, CANVAS_PX);
   const data = image.data;
@@ -264,29 +248,39 @@ function bakeShapeToDataUrl(
     }
   }
 
-  return canvas.toDataURL("image/png");
+  return canvas;
 }
 
-/** Returns cached 3D wool-felt PNG data URL for a preset character, or null in headless test DOMs. */
-export function getBakedPlushAvatarUrl(
+/** Runs in the avatar worker. Both rasterization and PNG encoding stay off the UI thread. */
+export async function bakePlushAvatar(
   preset: AgentAvatarPreset,
   palette: PlushPaletteColors,
-  toolbar = false,
-): string | null {
-  const key = `${preset}:${toolbar ? "tb" : "full"}`;
-  if (bakedPresetCache.has(key)) return bakedPresetCache.get(key) ?? null;
+  toolbar: boolean,
+): Promise<Blob | null> {
   let seed = 7;
   for (const ch of preset) seed = (Math.imul(seed, 31) + (ch.codePointAt(0) ?? 0)) | 0;
-  const url = bakeShapeToDataUrl((x, y) => evaluatePresetPlushSdf(preset, x, y), palette, seed, !toolbar);
-  bakedPresetCache.set(key, url);
-  return url;
+  const canvas = bakeShape(
+    () => {
+      const layer = new OffscreenCanvas(CANVAS_PX, CANVAS_PX);
+      return { canvas: layer, context: layer.getContext("2d") };
+    },
+    (x, y) => evaluatePresetPlushSdf(preset, x, y), palette, seed, !toolbar,
+  );
+  return canvas?.convertToBlob({ type: "image/png" }) ?? null;
 }
 
 /** Bakes a fuzzy 3D wool-felt mascot body shell for generic icon companions. */
 export function getBakedMascotFeltUrl(palette: PlushPaletteColors): string | null {
   const key = `${palette.furMid}:${palette.furShadow}:${palette.furHighlight}`;
   if (bakedMascotCache.has(key)) return bakedMascotCache.get(key) ?? null;
-  const url = bakeShapeToDataUrl(evaluateMascotPlushSdf, palette, 919, false);
+  if (typeof document === "undefined" || /jsdom/iu.test(navigator.userAgent)) return null;
+  const canvas = bakeShape(() => {
+    const layer = document.createElement("canvas");
+    layer.width = CANVAS_PX;
+    layer.height = CANVAS_PX;
+    return { canvas: layer, context: layer.getContext("2d") };
+  }, evaluateMascotPlushSdf, palette, 919, false);
+  const url = canvas?.toDataURL("image/png") ?? null;
   bakedMascotCache.set(key, url);
   return url;
 }

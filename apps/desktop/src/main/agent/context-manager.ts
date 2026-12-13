@@ -446,7 +446,9 @@ function calculateUsage(
       toolCalls: message.toolCalls
     });
     estimatedAttachmentTokens += estimate.attachmentTokens;
-    if (message.role === "tool") {
+    if ("runtimeContext" in message && message.runtimeContext === "memory") {
+      estimatedReferenceTokens += estimate.contentTokens;
+    } else if (message.role === "tool") {
       estimatedToolTokens += estimate.contentTokens;
     } else {
       estimatedConversationTokens += estimate.contentTokens;

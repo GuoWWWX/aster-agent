@@ -1,4 +1,5 @@
-import type { DragEvent } from "react";
+import { useCallback, type DragEvent } from "react";
+import { useChatCallback } from "../../chat/session/use-chat-callback.js";
 import type { ProjectSummary, TeamInstanceView } from "@agent/protocol";
 import type { ProjectSession } from "../sessions/project-session-model.js";
 import type { NavigatorDragItem, NavigatorDropIndicator, NavigatorSortOption } from "./navigator-types.js";
@@ -136,11 +137,17 @@ export function useProjectNavigatorDnd({
     };
   }
 
-  function getSessionDragProps(
+  // Row presentation depends on drag state, while callbacks must see the
+  // latest committed project, sort order and conversation list at drop time.
+  const endSessionDrag = useChatCallback(finishDrag);
+  const moveSessionDrag = useChatCallback(updateDropIndicator);
+  const startSessionDrag = useChatCallback(startDrag);
+  const dropSession = useChatCallback(dropItem);
+  const getSessionDragProps = useCallback((
     session: ProjectSession,
     groupKey: string,
     groupIds: readonly string[],
-  ): ProjectNavigatorItemDragProps {
+  ): ProjectNavigatorItemDragProps => {
     return {
       draggable: !session.isArchived,
       dragging: dragItem?.kind === "session" && dragItem.id === session.id,
@@ -148,24 +155,24 @@ export function useProjectNavigatorDnd({
         dropIndicator?.kind === "session" && dropIndicator.id === session.id
           ? dropIndicator.position
           : null,
-      onDragEnd: finishDrag,
-      onDragOver: (event) => updateDropIndicator(event, {
+      onDragEnd: endSessionDrag,
+      onDragOver: (event) => moveSessionDrag(event, {
         groupKey,
         id: session.id,
         kind: "session",
       }),
-      onDragStart: (event) => startDrag(event, {
+      onDragStart: (event) => startSessionDrag(event, {
         groupKey,
         id: session.id,
         kind: "session",
       }, ".project-navigator__session-actions"),
-      onDrop: (event) => dropItem(event, {
+      onDrop: (event) => dropSession(event, {
         groupKey,
         id: session.id,
         kind: "session",
       }, groupIds),
     };
-  }
+  }, [dragItem, dropIndicator, endSessionDrag, moveSessionDrag, startSessionDrag, dropSession]);
 
   function getTeamDragProps(
     instance: TeamInstanceView,

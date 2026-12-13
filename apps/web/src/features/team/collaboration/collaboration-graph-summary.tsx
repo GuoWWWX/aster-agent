@@ -16,7 +16,14 @@ export function CollaborationStatusChip({
       </span>
     );
   }
-  if (workItemStatus === "completed" || workItemStatus === "waiting_user") {
+  if (workItemStatus === "waiting_user") {
+    return (
+      <span className="inline-flex shrink-0 items-center rounded-[var(--app-radius-small)] bg-[var(--app-status-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--app-status-warning-fg)]">
+        等待验收
+      </span>
+    );
+  }
+  if (workItemStatus === "completed") {
     return (
       <span className="inline-flex shrink-0 items-center rounded-[var(--app-radius-small)] bg-[var(--app-status-success-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--app-status-success-fg)]">
         已完成

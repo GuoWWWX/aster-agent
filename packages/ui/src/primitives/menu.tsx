@@ -147,20 +147,21 @@ export function PointMenu<T extends { x: number; y: number; trigger?: Element }>
   point: T | null;
   onDismiss: () => void;
   children: (point: T) => ReactNode;
-}): ReactElement {
+}): ReactElement | null {
   const location = useLastOpenValue(point);
+  // Keep the last location during the exit animation. Until the first open,
+  // a message with several context menus needs no floating menu roots.
+  if (location === null) return null;
   return (
     <Menu open={point !== null} onOpenChange={(open) => { if (!open) onDismiss(); }}>
-      {location === null ? null : (
-        <MenuContent
-          anchor={{ getBoundingClientRect: () => new DOMRect(location.x, location.y, 0, 0) }}
-          finalFocus={(interaction) => interaction === "keyboard" && (location.trigger instanceof HTMLElement ? location.trigger : true)}
-          sideOffset={0}
-          {...props}
-        >
-          <PointMenuItems point={location} render={children} />
-        </MenuContent>
-      )}
+      <MenuContent
+        anchor={{ getBoundingClientRect: () => new DOMRect(location.x, location.y, 0, 0) }}
+        finalFocus={(interaction) => interaction === "keyboard" && (location.trigger instanceof HTMLElement ? location.trigger : true)}
+        sideOffset={0}
+        {...props}
+      >
+        <PointMenuItems point={location} render={children} />
+      </MenuContent>
     </Menu>
   );
 }

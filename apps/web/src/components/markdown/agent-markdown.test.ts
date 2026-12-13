@@ -9,6 +9,8 @@ import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { AgentMarkdown, AgentMarkdownWorkspaceScope, renderAgentMarkdown } from "./agent-markdown.js";
+import { renderAgentMarkdownParts } from "./markdown-renderer.js";
+import * as queue from "./markdown-render-queue.js";
 import { clearExternalLinkFaviconCache } from "./external-link.js";
 import agentMarkdownStyles from "./agent-markdown.css?inline";
 import workspaceContentStyles from "../../features/chat/workspace-content.css?inline";
@@ -78,6 +80,22 @@ describe("AgentMarkdown", () => {
     await act(async () => { container.querySelector<HTMLButtonElement>("[data-action='copy-code']")?.click(); await Promise.resolve(); });
     expect(writeText).toHaveBeenCalledWith(source);
     act(() => root.unmount()); container.remove(); vi.unstubAllGlobals();
+  });
+  it("holds a large code slot open while CodeMirror creates its wrapper", () => {
+    const style = document.createElement("style");
+    style.setAttribute("data-test-markdown-style", "true");
+    style.textContent = agentMarkdownStyles.replaceAll("var(--app-code-block-max-height)", "520px");
+    document.head.append(style);
+    const host = document.createElement("div");
+    host.className = "agent-markdown";
+    host.innerHTML = renderAgentMarkdown("~~~ts\n" + "const a = 1;\n".repeat(500) + "~~~", false, true);
+    document.body.append(host);
+    const slot = host.querySelector<HTMLElement>("[data-code-source-slot]")!;
+    expect(getComputedStyle(slot).minHeight).toBe("520px");
+    slot.innerHTML = '<div data-virtual-code-source><div class="cm-editor"></div></div>';
+    expect(getComputedStyle(slot).minHeight).toBe("520px");
+    slot.querySelector(".cm-editor")!.append(Object.assign(document.createElement("div"), { className: "cm-content" }));
+    expect(getComputedStyle(slot).minHeight).not.toBe("520px");
   });
   it("uses a separate header, terminal command colors and copies only original code", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -163,6 +181,150 @@ describe("AgentMarkdown", () => {
     expect(html).toContain("<td>1</td>");
     expect(html).not.toContain('style="text-align:right"');
     expect(html).not.toContain('style="text-align:left"');
+  });
+
+  it("defers large settled messages, preserves cross-block links and cancels obsolete content", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    const mount = document.createElement("div");
+    document.body.append(mount);
+    const root = createRoot(mount);
+    const blocks = Array.from({ length: 100 }, (_, i) =>
+      `### 第 ${i} 节\n\n- 第一项\n- [代码](src/file${i}.ts)\n\n`).join("");
+    const content = "[引用][ref]\n\n" + blocks + "\n[ref]: https://example.org";
+    try {
+      act(() => root.render(createElement(AgentMarkdown, { content: blocks + "旧消息" })));
+      expect(mount.querySelector("[data-markdown-pending]")).not.toBeNull();
+      act(() => { vi.advanceTimersToNextFrame(); });
+      act(() => root.render(createElement(AgentMarkdown, { content })));
+      act(() => { vi.advanceTimersToNextFrame(); });
+      const first = mount.querySelector("ul");
+      expect(first).not.toBeNull();
+      expect(mount.querySelectorAll("ul").length).toBeLessThan(100);
+      for (let i = 0; i < 60 && mount.querySelector("[data-markdown-pending]"); i++) {
+        act(() => { vi.advanceTimersToNextFrame(); });
+      }
+      expect(mount.querySelector("[data-markdown-pending]")).toBeNull();
+      expect(mount.textContent).not.toContain("旧消息");
+      expect(mount.querySelector("ul")).toBe(first);
+      expect(mount.querySelectorAll("ul")).toHaveLength(100);
+      expect(mount.querySelectorAll("li")).toHaveLength(200);
+      expect(mount.querySelectorAll("a.agent-markdown__file-link")).toHaveLength(100);
+      expect(mount.querySelector("a")?.getAttribute("href")).toContain("https://example.org");
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the end of a chat reply first and appends nested list items in order", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    const mount = document.createElement("div");
+    mount.setAttribute("data-deferred-scroll-root", "");
+    document.body.append(mount);
+    const root = createRoot(mount);
+    const items = Array.from({ length: 85 }, (_, i) =>
+      `${i + 7}. parent ${i} [code](src/file${i}.ts)\n    - child ${i}`);
+    const content = ["Before", "", ...items, "", "After"].join("\n");
+    vi.spyOn(queue, "requestMarkdown").mockImplementation((input, receive) => {
+      receive(Array.from(renderAgentMarkdownParts(...input)));
+      return () => {};
+    });
+    try {
+      act(() => root.render(createElement(AgentMarkdown, { content })));
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(mount.textContent).toContain("After");
+      expect(mount.textContent).not.toContain("Before");
+      const first = mount.querySelector("ol > li:first-child");
+      expect(first?.textContent).toContain("parent 0");
+      expect(mount.querySelectorAll("ol > li").length).toBeLessThan(85);
+      for (let i = 0; i < 20 && mount.querySelector("[data-markdown-pending]"); i++) {
+        act(() => { vi.advanceTimersToNextFrame(); });
+      }
+      expect(mount.querySelector("[data-markdown-pending]")).toBeNull();
+      expect(mount.querySelector("ol")?.start).toBe(7);
+      expect(mount.querySelectorAll("ol")).toHaveLength(1);
+      expect(mount.querySelectorAll("ol > li")).toHaveLength(85);
+      expect(mount.querySelector("ol > li:first-child")).toBe(first);
+      expect(mount.querySelector("ol > li:last-child ul > li")?.textContent).toBe("child 84");
+      expect(mount.textContent?.trim()).toMatch(/^Before[\s\S]*After$/u);
+      expect(mount.querySelector("ol > li:first-child ul > li")?.textContent).toBe("child 0");
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+
+  it("appends long tables one group of rows at a time and only enables copying once complete", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    const mount = document.createElement("div");
+    document.body.append(mount);
+    const root = createRoot(mount);
+    const rows = Array.from({ length: 160 }, (_, i) => `| row ${i} | [file](src/item${i}.js) |`);
+    const content = ["Before", "", "| Name | Source |", "| --- | --- |", ...rows, "", "After"].join("\n");
+    try {
+      act(() => root.render(createElement(AgentMarkdown, { content })));
+      act(() => { vi.advanceTimersToNextFrame(); });
+      const first = mount.querySelector("tbody tr");
+      expect(first?.textContent).toContain("row 0");
+      expect(mount.querySelectorAll("tbody tr").length).toBeLessThan(160);
+      const copy = mount.querySelector<HTMLButtonElement>('[data-action="copy-table"]');
+      expect(copy?.disabled).toBe(true);
+      for (let i = 0; i < 30 && mount.querySelector("[data-markdown-pending]"); i++) {
+        act(() => { vi.advanceTimersToNextFrame(); });
+      }
+      expect(mount.querySelector("[data-markdown-pending]")).toBeNull();
+      expect(mount.querySelector("tbody tr")).toBe(first);
+      expect(mount.querySelectorAll("tbody tr")).toHaveLength(160);
+      expect(mount.querySelector("tbody tr:last-child")?.textContent).toContain("row 159");
+      expect(mount.querySelectorAll("tbody a")).toHaveLength(160);
+      expect(copy?.disabled).toBe(false);
+      expect(mount.textContent?.trim()).toMatch(/^Before[\s\S]*After$/u);
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders local basenames and absolute path hints without sharing roots or reading folders on render", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const client = new MockAgentClient();
+    const read = vi.spyOn(client, "readProjectFile");
+    const list = vi.spyOn(client, "listProjectEntries");
+    const mount = document.createElement("div");
+    document.body.append(mount);
+    const root = createRoot(mount);
+    const open = vi.fn();
+    const content = "[源码](src/app.ts#L9) [报告](docs/%E6%8A%A5%E5%91%8A/) [项目文件](file:///D:/demo/src/) [外部](file:///D:/outside/private/)";
+    const render = (projectRootPath: string) => act(() => {
+      root.render(createElement(AgentMarkdownWorkspaceScope, {
+        projectRootPath, agentClient: client, onOpenFile: open,
+        children: createElement(AgentMarkdown, { content }),
+      }));
+    });
+    try {
+      render("D:\\demo");
+      const links = mount.querySelectorAll<HTMLAnchorElement>("[data-file-ref-href]");
+      expect(links[0]?.title).toBe("D:\\demo\\src\\app.ts");
+      expect(links[0]?.textContent).toBe("app.ts#L9");
+      expect(links[1]?.title).toBe("D:\\demo\\docs\\报告");
+      expect(links[1]?.textContent).toBe("报告");
+      expect(links[1]?.dataset.directoryRef).toBe("true");
+      expect(links[2]?.title).toBe("D:\\demo\\src");
+      expect(read).not.toHaveBeenCalled();
+      expect(list).not.toHaveBeenCalled();
+      act(() => { links[0]!.click(); links[1]!.click(); links[2]!.click(); links[3]!.click(); });
+      expect(open).toHaveBeenCalledTimes(3);
+      expect(open).toHaveBeenCalledWith("src/app.ts", expect.objectContaining({ startLine: 9 }));
+      expect(open).toHaveBeenCalledWith("docs/报告", { directoryHint: true });
+      expect(open).toHaveBeenCalledWith("src", { directoryHint: true });
+      render("/tmp/other");
+      expect(mount.querySelector("a")?.title).toBe("/tmp/other/src/app.ts");
+    } finally {
+      act(() => root.unmount());
+    }
   });
 
   it("decorates file links with type icons and external web links with favicon slots", () => {

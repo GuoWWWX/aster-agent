@@ -573,6 +573,10 @@ describe("Office backend plugin", () => {
       expect(pptPreview.slides[1]?.elements?.[0]?.kind === "shape").toBe(true);
       const pptSlices = buildPptxPreviewPageHtmls(pptPreview);
       expect(pptSlices).toHaveLength(3);
+      const six = [...pptSlices, ...pptSlices].map((page, i) => ({ ...page, pageNumber: i + 1 }));
+      expect(selectPreviewPages(six, { pages: [1, 2, 3, 4, 5, 6] }).map(page => page.pageNumber)).toEqual([1, 2, 3, 4]);
+      expect(selectPreviewPages(six, { startPage: 1, endPage: 6 })).toHaveLength(4);
+      expect(selectPreviewPages(six, { startPage: 5 })).toHaveLength(2);
       expect(selectPreviewPages(pptSlices, { pages: [1, 3] }).map((s) => s.pageNumber)).toEqual([1, 3]);
     }
 

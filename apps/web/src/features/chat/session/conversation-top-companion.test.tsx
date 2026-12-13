@@ -137,6 +137,20 @@ describe("ConversationTopCompanion", () => {
     expect(topCompanion).not.toBeNull();
     // Standalone top companion floats above messages inside .conversation-workspace__surface without occupying a full-width bar
     expect(topCompanion.hasAttribute("data-floating-top-companion")).toBe(true);
+    const forks = vi.spyOn(client, "listConversationForks").mockResolvedValue([
+      { ...conv, id: crypto.randomUUID(), title: "检查报表", parentConversationId: conv.id, activeRunId: crypto.randomUUID() },
+    ]);
+    vi.spyOn(client, "getConversationTaskList").mockResolvedValue({
+      conversationId: conv.id, status: "active", closedAt: null, updatedAt: new Date().toISOString(),
+      tasks: ["completed", "running"].map((status, index) => ({ id: crypto.randomUUID(), title: `校验${index}`,
+        status: status as "completed" | "running", reason: null, description: null })),
+    });
+    const progress = topCompanion.querySelector<HTMLButtonElement>('[aria-label="查看后台任务进度"]')!;
+    expect(forks).not.toHaveBeenCalled();
+    await act(async () => { progress.click(); await flush(); });
+    expect(document.body.textContent).toContain("检查报表");
+    expect(document.body.textContent).toContain("1/2 步");
+    await act(async () => { progress.click(); await flush(); });
     expect(topCompanion.className).toContain("absolute");
     expect(topCompanion.className).toContain("pointer-events-none");
     expect(topCompanion.className).not.toContain("border-b");

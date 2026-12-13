@@ -37,7 +37,7 @@ export function deriveCompanionPresence(
 ): AgentPresenceState {
   if (!companion.enabled || companion.quotaCircuitOpen) {
     return {
-      actionLabel: companion.quotaPausedReason ?? "模型无额度，已暂停自动回复",
+      actionLabel: !companion.enabled ? "助手已停用" : companion.quotaPausedReason ?? "模型无额度，已暂停自动回复",
       phase: "paused",
     };
   }
@@ -49,6 +49,9 @@ export function deriveCompanionPresence(
       activeTaskCount: Math.max(1, activeSubagents),
       phase: "working",
     };
+  }
+  if (session?.lastRunStatus === "failed" && session.hasUnreadResult) {
+    return { actionLabel: "任务失败，请查看详情", phase: "failed" };
   }
   if (session?.hasUnreadResult) {
     return {

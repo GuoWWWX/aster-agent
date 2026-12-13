@@ -1,5 +1,5 @@
 /** Give the first message paint priority; switching/closing cancels the queued read. */
-export function scheduleContextUsage(refresh: () => void): () => void {
+export function scheduleConversationRead(refresh: () => void): () => void {
   let cancelled = false;
   if (typeof window.requestIdleCallback !== "function") {
     queueMicrotask(() => { if (!cancelled) refresh(); });

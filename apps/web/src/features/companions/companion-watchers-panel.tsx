@@ -124,6 +124,9 @@ export function CompanionWatchersPanel({
                   <span className="rounded border border-[var(--app-border)] bg-[var(--app-panel)] px-1.5 py-0.5 text-[10px] text-[var(--app-muted-foreground)]">{STATUS_LABEL[watcher.status]}</span>
                 </div>
                 <span className="truncate text-[11px] text-[var(--app-muted-foreground)]">{describeTrigger(watcher)} · 已触发 {watcher.triggerCount} 次</span>
+                {watcher.lastTriggeredAt && <span className="text-[11px] text-[var(--app-muted-foreground)]">
+                  最近触发 {new Date(watcher.lastTriggeredAt).toLocaleString("zh-CN", { hour12: false })}
+                </span>}
                 {watcher.status === "error" && watcher.lastError !== null && watcher.lastError.length > 0 ? (
                   <span className="truncate text-[11px] text-[var(--app-destructive)]">{watcher.lastError}</span>
                 ) : null}
@@ -131,7 +134,7 @@ export function CompanionWatchersPanel({
               <div className="flex shrink-0 items-center gap-1.5">
                 {webhookTrigger !== null ? (
                   <Button
-                    disabled={!watcher.enabled}
+                    disabled={!watcher.enabled || !companion.enabled || companion.quotaCircuitOpen}
                     size="xs"
                     variant="secondary"
                     onClick={() => {

@@ -60,6 +60,14 @@
     );
 }
 
+[data-variant="conversation"] .collaboration-graph__canvas {
+  background: var(--app-panel-subtle);
+}
+
+[data-variant="conversation"] .collaboration-graph__canvas g[data-agent-node] > rect {
+  filter: none;
+}
+
 .collaboration-node-avatar {
   color: var(--app-muted-foreground);
 }

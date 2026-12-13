@@ -53,6 +53,13 @@ export function ProjectNavigatorCompanionsSection({
   async function handleActivateCompanion(companion: CompanionProfile): Promise<void> {
     if (agentClient === undefined) return;
     try {
+      // A bound, live conversation is already in the navigator. Opening it is
+      // ordinary selection. Only the create/rebind path needs a full snapshot.
+      const session = companion.conversationId === null ? undefined : sessionsById.get(companion.conversationId);
+      if (session && !session.isArchived && session.agentId === companion.id) {
+        onSelectSession(session.id);
+        return;
+      }
       const conversation = await openCompanion(agentClient, companion.id);
       useWorkbenchUiStore.getState().closeTeamChat();
       useWorkbenchUiStore.getState().setActiveActivity("conversations");
@@ -108,6 +115,11 @@ export function ProjectNavigatorCompanionsSection({
                     >
                       <AgentAvatar avatar={companion.avatar} frameless size="toolbar" />
                       <span className="project-navigator__session-title">{companion.name}</span>
+                      {session && (session.activeSubagentCount ?? 0) > 0 && (
+                        <span className="shrink-0 text-[11px] tabular-nums text-[var(--app-accent)]" title="并行子任务">
+                          {session.activeSubagentCount} 执行中
+                        </span>
+                      )}
                       {companion.quotaCircuitOpen ? (
                         <span
                           aria-label="无额度已暂停"

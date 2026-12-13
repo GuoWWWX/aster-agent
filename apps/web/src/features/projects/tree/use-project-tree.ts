@@ -183,13 +183,11 @@ export function useProjectTree(
   }, [activeProjectId]);
 
   useEffect(() => {
-    if (activeProjectId === null) {
-      setDirectories({});
-      return;
-    }
-
-    setDirectories({});
-    setExpandedDirectories(new Set());
+    // With the file panel closed, switching projects usually has nothing to
+    // clear. Preserve those references to avoid a second workbench commit.
+    setDirectories((current) => Object.keys(current).length === 0 ? current : {});
+    if (activeProjectId === null) return;
+    setExpandedDirectories((current) => current.size === 0 ? current : new Set());
     expandAllRequestIdRef.current += 1;
     setLocatedPath(null);
     setQuery("");

@@ -1,5 +1,6 @@
 import { Archive, ArchiveRestore, MessageSquareText, MoreHorizontal, Scale } from "lucide-react";
-import type { DragEvent, MouseEvent, ReactElement } from "react";
+import { memo, useLayoutEffect, useRef, type DragEvent, type MouseEvent, type ReactElement, type RefObject } from "react";
+import { shallow } from "zustand/vanilla/shallow";
 import { IconButton } from "@agent/ui";
 import type { AgentClient } from "@agent/client";
 import { isManagedTeamWorkItemSession } from "../sessions/conversation-mode.js";
@@ -29,7 +30,34 @@ export type SessionButtonProps = {
   onKeep?: (sessionId: string) => void;
 };
 
-export function SessionButton({
+type SessionButtonViewProps = Pick<SessionButtonProps,
+  "active" | "agentClient" | "duplicateActive" | "menuOpen" | "archived" | "draggable"
+  | "dragging" | "dropPosition" | "located" | "session"
+> & { handlers: RefObject<SessionButtonProps> };
+
+export function SessionButton(props: SessionButtonProps & { onCreateTeam?: () => void }): ReactElement {
+  // Row actions capture the current drag group, menu and tab selection. Keep the
+  // committed handlers fresh without rebuilding every tooltip on each switch.
+  const handlers = useRef<SessionButtonProps>(props);
+  useLayoutEffect(() => { handlers.current = props; });
+  return (
+    <SessionButtonView
+      active={props.active}
+      agentClient={props.agentClient}
+      archived={props.archived ?? false}
+      draggable={props.draggable}
+      dragging={props.dragging}
+      dropPosition={props.dropPosition}
+      duplicateActive={props.duplicateActive}
+      handlers={handlers}
+      located={props.located}
+      menuOpen={props.menuOpen ?? false}
+      session={props.session}
+    />
+  );
+}
+
+const SessionButtonView = memo(function SessionButtonView({
   active,
   agentClient,
   duplicateActive = false,
@@ -38,19 +66,10 @@ export function SessionButton({
   draggable,
   dragging,
   dropPosition,
+  handlers,
   located,
   session,
-  onArchive,
-  onContextMenu,
-  onDragEnd,
-  onDragOver,
-  onDragStart,
-  onDrop,
-  onSelect,
-  onKeep,
-}: SessionButtonProps & {
-  onCreateTeam?: () => void;
-}): ReactElement {
+}: SessionButtonViewProps): ReactElement {
   const archiveDisabled = isSessionRunning(session) || (isManagedTeamWorkItemSession(session) && !archived);
   return (
     <div
@@ -60,10 +79,10 @@ export function SessionButton({
       data-drop-position={dropPosition ?? undefined}
       data-pinned={session.isPinned}
       draggable={draggable}
-      onDragEnd={onDragEnd}
-      onDragOver={onDragOver}
-      onDragStart={onDragStart}
-      onDrop={onDrop}
+      onDragEnd={() => handlers.current.onDragEnd()}
+      onDragOver={(event) => handlers.current.onDragOver(event)}
+      onDragStart={(event) => handlers.current.onDragStart(event)}
+      onDrop={(event) => handlers.current.onDrop(event)}
     >
       <SessionPreviewTooltip agentClient={agentClient} session={session}>
         <button
@@ -75,9 +94,9 @@ export function SessionButton({
           data-navigator-key={`session:${session.id}`}
           data-run-status={session.lastRunStatus ?? "idle"}
           type="button"
-          onClick={() => onSelect(session.id)}
-          onDoubleClick={() => onKeep?.(session.id)}
-          onContextMenu={onContextMenu}
+          onClick={() => handlers.current.onSelect(session.id)}
+          onDoubleClick={() => handlers.current.onKeep?.(session.id)}
+          onContextMenu={(event) => handlers.current.onContextMenu(event)}
         >
           {session.threadKind === "team_lead" ? (
             <Scale aria-label="Team Lead 对话" className="shrink-0" size={16} strokeWidth={1.7} />
@@ -96,18 +115,20 @@ export function SessionButton({
           disabled={archiveDisabled}
           onClick={(event) => {
             event.stopPropagation();
-            onArchive(!archived);
+            handlers.current.onArchive(!archived);
           }}
         >
           {archived ? <ArchiveRestore aria-hidden="true" size={15} /> : <Archive aria-hidden="true" size={15} />}
         </IconButton>
         <IconButton iconMotion="pulse" label={`更多 ${session.title}`} tooltip="更多" aria-haspopup="menu" aria-expanded={menuOpen} onClick={(event) => {
           event.stopPropagation();
-          onContextMenu(event);
+          handlers.current.onContextMenu(event);
         }}>
           <MoreHorizontal aria-hidden="true" size={15} />
         </IconButton>
       </div>
     </div>
   );
-}
+}, ({ session: previous, ...before }, { session: next, ...after }) =>
+  shallow(previous, next) && shallow(before, after),
+);

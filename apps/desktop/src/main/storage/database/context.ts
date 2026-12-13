@@ -39,6 +39,7 @@ export function remapToolScreenshot(item: ConversationToolItem, conversationId: 
 }
 
 export type TaskListTaskInput = Pick<ConversationTask, "status" | "title"> & {
+  delegatedConversationId?: string | undefined;
   description?: ConversationTask["description"] | undefined;
   reason?: ConversationTask["reason"] | undefined;
 };

@@ -36,7 +36,7 @@ export function useSidebarFileNavigation({
     reveal?: WorkspaceFileRevealTarget,
   ): Promise<void> => {
     await openProjectFile({
-      kind: "file",
+      kind: reveal?.directoryHint ? "directory" : "file",
       name: path.replaceAll("\\", "/").split("/").at(-1) ?? path,
       path,
     });

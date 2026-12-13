@@ -1,11 +1,54 @@
-import { parseResilientJsonObject, type ModelToolDefinition } from "@agent/core";
+import { modelToolParameters, parseResilientJsonObject, parseValidatedToolArguments, ToolArgumentsError,
+  type ModelToolCall, type ModelToolDefinition } from "@agent/core";
+import { z } from "zod";
 import type { AgentToolRole } from "../agent/agent-tool-scope.js";
 import type { DeferredToolkitDescriptor } from "../plugins/tool-plugin.js";
+import { activationDefinition, buildDeferredCatalog } from "./deferred-tool-catalog.js";
 
-export const SOFT_ACTIVE_TOOL_LIMIT = 24;
-export const HARD_ACTIVE_TOOL_LIMIT = 32;
-export const MAX_CATALOG_PROMPT_CHARS = 2_800;
+export { MAX_CATALOG_PROMPT_CHARS } from "./deferred-tool-catalog.js";
 export const MAX_TRACKED_CONVERSATIONS = 256;
+
+const deferredCallSchema = z.object({
+  tool: z.string().trim().min(1).max(160),
+  arguments: z.record(z.string(), z.unknown()),
+}).strict();
+
+const deferredCall: ModelToolDefinition = {
+  name: "call_tool",
+  description: "Execute a deferred tool by exact name and arguments, including on first use. No prior lookup needed when inputs and required skills are ready. Call native tools directly.",
+  parameters: modelToolParameters(deferredCallSchema),
+};
+
+type DeferredToolAccess = {
+  advertised: readonly ModelToolDefinition[];
+  available: readonly ModelToolDefinition[];
+};
+
+function requireDeferredTool(name: string, tools: DeferredToolAccess, path: Array<string | number>): ModelToolDefinition {
+  const definition = tools.available.find(tool => tool.name === name);
+  if (!definition || !tools.advertised.some(tool => tool.name === deferredCall.name)
+    || tools.advertised.some(tool => tool.name === name)) {
+    const message = "Only available deferred tools can be selected here. Use native tools directly.";
+    throw new ToolArgumentsError(message, [{ code: "invalid_deferred_tool", message, path }]);
+  }
+  return definition;
+}
+
+/** Inspect only the named candidates without activating their plugins, schemas or skills. */
+export function compareDeferredTools(names: readonly string[], tools: DeferredToolAccess) {
+  return names.map((name, index) => {
+    const { description } = requireDeferredTool(name, tools, ["toolNames", index]);
+    return { name, description };
+  });
+}
+
+/** Only the execution copy is unwrapped. The provider must see its own call and ID on replay. */
+export function resolveDeferredToolCall(call: ModelToolCall, tools: DeferredToolAccess): ModelToolCall {
+  if (call.name !== deferredCall.name) return call;
+  const parsed = parseValidatedToolArguments(deferredCallSchema, call.arguments, { toolName: deferredCall.name });
+  requireDeferredTool(parsed.tool, tools, ["tool"]);
+  return { id: call.id, name: parsed.tool, arguments: JSON.stringify(parsed.arguments) };
+}
 
 const BUILTIN_DEFERRED_TEMPLATES: readonly DeferredToolkitDescriptor[] = [
   {
@@ -39,6 +82,12 @@ const BUILTIN_DEFERRED_TEMPLATES: readonly DeferredToolkitDescriptor[] = [
     ],
   },
   {
+    toolkitId: "project-operations",
+    title: "项目操作冲突",
+    summary: "查看其他对话正在占用的项目操作或等待其结束",
+    toolNames: ["list_project_operations", "wait_for_project_operation"],
+  },
+  {
     toolkitId: "workspace-ops",
     title: "工作区扩展操作",
     summary: "读取工作区外文件、查看全部后台命令与创建新的个人 Skill",
@@ -47,27 +96,29 @@ const BUILTIN_DEFERRED_TEMPLATES: readonly DeferredToolkitDescriptor[] = [
   },
 ];
 
+// These members of mixed built-in groups do not require the group's authoring skill.
+const independentTools = new Set(["list_background_commands", "read_external_file", "present_html"]);
+
 type ConversationDisclosureState = {
-  activationOrder: string[];
-  lastUsedTick: Map<string, number>;
+  activations: Map<string, { linkSkills: boolean }>;
+  initialMcpNames?: ReadonlySet<string>;
 };
 
 export type DisclosureSelectionResult = {
+  readonly conversationId: string;
+  readonly definitions: ReadonlyMap<string, ModelToolDefinition>;
   readonly activeToolkits: readonly DeferredToolkitDescriptor[];
   readonly advertised: readonly ModelToolDefinition[];
   readonly coreCount: number;
   readonly inactiveToolkits: readonly DeferredToolkitDescriptor[];
+  readonly availableToolkits: readonly DeferredToolkitDescriptor[];
 };
 
 export type ActivateToolkitsResult = {
   readonly activated: readonly string[];
   readonly alreadyActive: readonly string[];
-  readonly evicted: readonly string[];
   readonly linkedSkillIds: readonly string[];
-  readonly softLimitExceeded: boolean;
-  readonly totalActiveTools: number;
   readonly unknown: readonly string[];
-  readonly warning?: string;
 };
 
 function dedupeStrings(values: readonly string[]): string[] {
@@ -121,41 +172,41 @@ function mergeDescriptors(
   return [...merged.values()];
 }
 
-export type ActivatedToolkitToolPreview = {
-  readonly description: string;
-  readonly name: string;
-};
+export type ActivatedToolkitToolPreview = Pick<ModelToolDefinition, "name" | "description">
+  & Partial<Pick<ModelToolDefinition, "parameters">>;
 
-/** Summarizes direct tool names & short descriptions belonging to newly activated toolkits. */
+/** A concrete name loads only that schema. A package ID still discovers its members. */
 export function summarizeActivatedToolkitTools(
   allDefinitions: readonly ModelToolDefinition[],
   pluginDescriptors: readonly DeferredToolkitDescriptor[],
-  toolkitIds: readonly string[],
+  queries: readonly string[],
 ): ActivatedToolkitToolPreview[] {
-  if (toolkitIds.length === 0) return [];
   const descriptors = mergeDescriptors(pluginDescriptors);
-  const definitionByName = new Map(allDefinitions.map((def) => [def.name, def]));
-  const targetToolNames: string[] = [];
-  for (const toolkitId of toolkitIds) {
-    const matched = descriptors.find((item) => item.toolkitId === toolkitId);
-    if (matched === undefined) continue;
-    const hasDirectMcpTools = toolkitId.startsWith("mcp:")
-      && matched.toolNames.some((name) => name.startsWith("mcp__"));
-    for (const toolName of matched.toolNames) {
-      if (hasDirectMcpTools && (toolName === "mcp_list_tools" || toolName === "mcp_call_tool")) {
+  const definitions = new Map(allDefinitions.map(def => [def.name, def]));
+  const selected = new Set<string>();
+  const previews = new Set<string>();
+  for (const query of queries) {
+    for (const kit of resolveToolkitQuery(query, descriptors)) {
+      if (kit.toolkitId.toLowerCase() !== query.toLowerCase()) {
+        const name = kit.toolNames.find(candidate => candidate.toLowerCase() === query.toLowerCase());
+        if (name && definitions.has(name)) selected.add(name);
         continue;
       }
-      targetToolNames.push(toolName);
+      const directMcp = kit.toolkitId.startsWith("mcp:") && kit.toolNames.some(name => name.startsWith("mcp__"));
+      for (const name of kit.toolNames) {
+        if (directMcp && (name === "mcp_list_tools" || name === "mcp_call_tool")) continue;
+        if (definitions.has(name)) previews.add(name);
+      }
     }
   }
-  const previews: ActivatedToolkitToolPreview[] = [];
-  for (const name of dedupeStrings(targetToolNames).slice(0, 30)) {
-    const def = definitionByName.get(name);
-    if (def === undefined) continue;
-    const clipped = def.description.length > 120 ? `${def.description.slice(0, 117)}...` : def.description;
-    previews.push({ description: clipped, name: def.name });
-  }
-  return previews;
+  return [...new Set([...selected, ...previews])].slice(0, 30).map(name => {
+    const definition = definitions.get(name)!;
+    return {
+      name,
+      description: definition.description.slice(0, 120),
+      ...(selected.has(name) ? { parameters: definition.parameters } : {}),
+    };
+  });
 }
 
 function resolveToolkitQuery(
@@ -174,10 +225,9 @@ function resolveToolkitQuery(
   );
 }
 
-/** Manages Tier 0 fixed-prefix core tools and Tier 1 LRU-bounded deferred toolkits per conversation. */
+/** Track skill links separately from the fixed native definitions sent to the provider. */
 export class ToolDisclosureManager {
   private readonly conversations = new Map<string, ConversationDisclosureState>();
-  private tickCounter = 0;
 
   public disposeConversation(conversationId: string): void {
     this.conversations.delete(conversationId);
@@ -194,7 +244,7 @@ export class ToolDisclosureManager {
       const oldestKey = this.conversations.keys().next().value;
       if (oldestKey !== undefined) this.conversations.delete(oldestKey);
     }
-    const created: ConversationDisclosureState = { activationOrder: [], lastUsedTick: new Map() };
+    const created: ConversationDisclosureState = { activations: new Map() };
     this.conversations.set(conversationId, created);
     return created;
   }
@@ -237,32 +287,24 @@ export class ToolDisclosureManager {
     );
     const tier0 = input.allDefinitions
       .filter((def) => !deferredToolNames.has(def.name))
+      .map(def => def.name === activationDefinition.name ? activationDefinition : def)
       .sort((left, right) => left.name.localeCompare(right.name));
 
     const descriptorById = new Map(descriptors.map((item) => [item.toolkitId, item]));
     const state = this.conversations.get(input.conversationId);
-    const activeIds = state?.activationOrder.filter((id) => descriptorById.has(id)) ?? [];
-    const activeIdSet = new Set(activeIds);
-
-    const advertised: ModelToolDefinition[] = [...tier0];
-    const emittedNames = new Set(tier0.map((def) => def.name));
     const activeToolkits: DeferredToolkitDescriptor[] = [];
-
-    for (const id of activeIds) {
-      const descriptor = descriptorById.get(id);
-      if (descriptor === undefined) continue;
-      activeToolkits.push(descriptor);
-      for (const toolName of descriptor.toolNames) {
-        if (emittedNames.has(toolName)) continue;
-        const definition = definitionMap.get(toolName);
-        if (definition === undefined) continue;
-        emittedNames.add(toolName);
-        advertised.push(definition);
-      }
+    for (const [id, activation] of state?.activations ?? []) {
+      const kit = descriptorById.get(id);
+      if (kit) activeToolkits.push(activation.linkSkills ? kit : { ...kit, linkedSkillIds: [] });
     }
 
-    const inactiveToolkits = descriptors.filter((item) => !activeIdSet.has(item.toolkitId));
-    return { activeToolkits, advertised, coreCount: tier0.length, inactiveToolkits };
+    // Activation changes the tool result at the end of history, never the native prefix.
+    // Only roles with discovery tools can use the adapter. It is not a registered handler.
+    const advertised = descriptors.length > 0 && definitionMap.has("get_tool_manual")
+      ? [...tier0, deferredCall] : tier0;
+    const inactiveToolkits = descriptors.filter(item => !state?.activations.has(item.toolkitId));
+    return { activeToolkits, advertised, coreCount: tier0.length, inactiveToolkits,
+      conversationId: input.conversationId, definitions: definitionMap, availableToolkits: descriptors };
   }
 
   public activateToolkits(input: {
@@ -281,7 +323,6 @@ export class ToolDisclosureManager {
     const activated: string[] = [];
     const alreadyActive: string[] = [];
     const unknown: string[] = [];
-    const protectedIds = new Set<string>();
     const linkedSkills: string[] = [];
 
     for (const rawId of input.toolkitIds) {
@@ -290,72 +331,31 @@ export class ToolDisclosureManager {
         unknown.push(rawId);
         continue;
       }
+      const linkSkills = !independentTools.has(rawId.trim().toLowerCase());
       for (const descriptor of matched) {
-        protectedIds.add(descriptor.toolkitId);
-        this.tickCounter += 1;
-        state.lastUsedTick.set(descriptor.toolkitId, this.tickCounter);
-        if (descriptor.linkedSkillIds !== undefined) {
-          linkedSkills.push(...descriptor.linkedSkillIds);
-        }
-        if (state.activationOrder.includes(descriptor.toolkitId)) {
-          if (!alreadyActive.includes(descriptor.toolkitId) && !activated.includes(descriptor.toolkitId)) {
-            alreadyActive.push(descriptor.toolkitId);
-          }
+        const id = descriptor.toolkitId;
+        if (linkSkills && descriptor.linkedSkillIds) linkedSkills.push(...descriptor.linkedSkillIds);
+        const previous = state.activations.get(id);
+        // A later tool may need the skill even when another member was already used.
+        if (!previous) {
+          activated.push(id);
+          state.activations.set(id, { linkSkills });
         } else {
-          state.activationOrder.push(descriptor.toolkitId);
-          activated.push(descriptor.toolkitId);
+          if (!alreadyActive.includes(id) && !activated.includes(id)) alreadyActive.push(id);
+          if (linkSkills) previous.linkSkills = true;
         }
       }
     }
 
-    const evicted: string[] = [];
-    while (true) {
-      const selection = this.selectAdvertisedTools(input);
-      if (selection.advertised.length <= HARD_ACTIVE_TOOL_LIMIT) break;
-      let victimId: string | null = null;
-      let lowestTick = Number.POSITIVE_INFINITY;
-      for (const candidateId of state.activationOrder) {
-        if (protectedIds.has(candidateId)) continue;
-        const tick = state.lastUsedTick.get(candidateId) ?? 0;
-        if (tick < lowestTick) {
-          lowestTick = tick;
-          victimId = candidateId;
-        }
-      }
-      if (victimId === null) break;
-      state.activationOrder = state.activationOrder.filter((id) => id !== victimId);
-      state.lastUsedTick.delete(victimId);
-      evicted.push(victimId);
-    }
-
-    const finalSelection = this.selectAdvertisedTools(input);
-    const totalActiveTools = finalSelection.advertised.length;
-    const softLimitExceeded = totalActiveTools > SOFT_ACTIVE_TOOL_LIMIT;
-    return {
-      activated,
-      alreadyActive,
-      evicted,
-      linkedSkillIds: dedupeStrings(linkedSkills),
-      softLimitExceeded,
-      totalActiveTools,
-      unknown,
-      ...(softLimitExceeded
-        ? {
-            warning: `当前已激活 ${totalActiveTools} 个工具（超过建议上限 ${SOFT_ACTIVE_TOOL_LIMIT}），建议用 activate_toolkit({ toolkits: [...], deactivate: [...] }) 停用暂不需要的能力包。`,
-          }
-        : {}),
-    };
+    return { activated, alreadyActive, linkedSkillIds: dedupeStrings(linkedSkills), unknown };
   }
 
   public deactivateToolkits(conversationId: string, toolkitIds: readonly string[]): string[] {
     const state = this.conversations.get(conversationId);
     if (state === undefined || toolkitIds.length === 0) return [];
     const targetLower = new Set(toolkitIds.map((id) => id.trim().toLowerCase()).filter(Boolean));
-    const removed = state.activationOrder.filter((id) => targetLower.has(id.toLowerCase()));
-    if (removed.length === 0) return [];
-    const removedSet = new Set(removed);
-    state.activationOrder = state.activationOrder.filter((id) => !removedSet.has(id));
-    for (const id of removed) state.lastUsedTick.delete(id);
+    const removed = [...state.activations.keys()].filter(id => targetLower.has(id.toLowerCase()));
+    for (const id of removed) state.activations.delete(id);
     return removed;
   }
 
@@ -410,35 +410,24 @@ export class ToolDisclosureManager {
         .filter((item) => item.toolNames.includes(input.toolName))
         .map((item) => item.toolkitId);
       if (matching.length === 0) return;
-      const state = this.conversations.get(input.conversationId);
-      const alreadyActiveMatches = matching.filter((id) => state?.activationOrder.includes(id));
-      targetIds = alreadyActiveMatches.length > 0 ? alreadyActiveMatches : [matching[0]!];
+      if (matching.length === 1) {
+        targetIds = [input.toolName];
+      } else {
+        const state = this.conversations.get(input.conversationId);
+        const alreadyActiveMatches = matching.filter(id => state?.activations.has(id));
+        targetIds = alreadyActiveMatches.length > 0 ? alreadyActiveMatches : [matching[0]!];
+      }
     }
     this.activateToolkits({ ...input, toolkitIds: targetIds });
   }
 
   public buildCatalogPrompt(selection: DisclosureSelectionResult): string | null {
-    if (selection.inactiveToolkits.length === 0) return null;
-    const header = [
-      "## 可按需激活的能力包（Deferred Toolkits）",
-      "除核心工具与已加载能力外，以下能力包默认仅展示目录；需要时调用 activate_toolkit({ toolkits: [\"<toolkitId>\"] }) 加载工具，参数细节可随时查 get_tool_manual({ toolName })。",
-    ];
-    let usedChars = header.join("\n").length;
-    const lines = [...header];
-    let omitted = 0;
-
-    for (const item of selection.inactiveToolkits) {
-      const line = `- ${item.toolkitId} (${item.toolNames.length} tools): ${item.summary}`;
-      if (usedChars + line.length + 1 > MAX_CATALOG_PROMPT_CHARS - 60) {
-        omitted += 1;
-        continue;
-      }
-      lines.push(line);
-      usedChars += line.length + 1;
-    }
-    if (omitted > 0) {
-      lines.push(`- ... 另有 ${omitted} 个能力包，请使用已知 toolkitId 调用 activate_toolkit 加载。`);
-    }
-    return lines.join("\n");
+    if (!selection.availableToolkits.length || !selection.advertised.includes(deferredCall)) return null;
+    const state = this.getOrCreateState(selection.conversationId);
+    // Discoveries made during this conversation belong to its tool results.
+    // Keep already cached names visible from the first request, subject to current permissions.
+    const catalog = buildDeferredCatalog(selection.availableToolkits, selection.definitions, state.initialMcpNames);
+    state.initialMcpNames ??= catalog.mcpNames;
+    return catalog.text;
   }
 }

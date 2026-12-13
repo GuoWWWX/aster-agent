@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type DragEvent, type ReactElement } from 
 import {
   Check,
   CircleAlert,
+  GitFork,
   GripVertical,
   ListEnd,
   Paperclip,
@@ -148,6 +149,7 @@ export function ConversationPendingMessageQueue({
   onEdit,
   onReorder,
   onPromote,
+  onHandoff,
 }: {
   agentClient: AgentClient;
   actioningMessageId: string | null;
@@ -162,6 +164,7 @@ export function ConversationPendingMessageQueue({
     pendingMessageId: string,
   ) => Promise<void>;
   onPromote: (pendingMessageId: string) => Promise<void>;
+  onHandoff?: (pendingMessageId: string) => void;
 }): ReactElement {
   const [draggedMessageId, setDraggedMessageId] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{
@@ -281,6 +284,18 @@ export function ConversationPendingMessageQueue({
                     >
                       <Pencil aria-hidden="true" size={14} />
                     </IconButton>
+                    {message.deliveryMode === "queue" && onHandoff ? (
+                      <IconButton
+                        disabled={isEditing || actioningMessageId !== null}
+                        label="交给子对话"
+                        size="compact"
+                        type="button"
+                        variant="quiet"
+                        onClick={() => onHandoff(message.id)}
+                      >
+                        <GitFork aria-hidden="true" size={14} />
+                      </IconButton>
+                    ) : null}
                     {message.deliveryMode === "queue" ? (
                       <IconButton
                         label="直接发送"

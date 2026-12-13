@@ -715,10 +715,13 @@ describe("ManagedBrowserController", () => {
     );
     const session = await controller.open({});
 
+    const events = vi.fn();
+    controller.onEvent(events);
     await expect(controller.observe({ sessionId: session.sessionId })).resolves.toMatchObject({
       title: "Example",
       viewport: { height: 600, width: 900 },
     });
+    expect(events).not.toHaveBeenCalledWith(expect.objectContaining({ type: "agentInteraction" }));
     await controller.interact({
       button: "left",
       clickCount: 2,
@@ -732,6 +735,7 @@ describe("ManagedBrowserController", () => {
     await controller.reload({ sessionId: session.sessionId });
     controller.stop({ sessionId: session.sessionId });
 
+    expect(events).toHaveBeenCalledWith({ type: "agentInteraction", sessionId: session.sessionId });
     expect(page.interact).toHaveBeenCalledWith({
       button: "left",
       clickCount: 2,

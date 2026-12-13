@@ -335,6 +335,10 @@ export const workspaceBrowserTabGroupsSyncEventSchema = z.object({
 
 export const managedBrowserEventSchema = z.discriminatedUnion("type", [
   z.object({
+    sessionId: sessionIdSchema,
+    type: z.literal("agentInteraction"),
+  }).strict(),
+  z.object({
     session: managedBrowserSessionSchema,
     type: z.literal("state"),
   }).strict(),

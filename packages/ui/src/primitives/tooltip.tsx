@@ -1,4 +1,5 @@
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+import { useRender } from "@base-ui/react/use-render";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 
 import { cn } from "../lib/cn.js";
@@ -69,10 +70,6 @@ export function TooltipAnchor({
     && (typeof content !== "string" || content.trim().length > 0);
   const canOpen = hasContent || (onOpenChange !== undefined && content !== false && (typeof content !== "string" || content.trim().length > 0));
   const isOpen = hasContent && (open ?? visible);
-  const [portalMounted, setPortalMounted] = useState(isOpen);
-  if (isOpen && !portalMounted) {
-    setPortalMounted(true);
-  }
   const clearHoverTimer = useCallback((): void => {
     if (hoverTimerRef.current !== null) {
       window.clearTimeout(hoverTimerRef.current);
@@ -154,112 +151,118 @@ export function TooltipAnchor({
     dismissedByTrigger.current = true;
     changeOpen(false);
   };
-  const trigger = disabled ? <span className="inline-flex">{children}</span> : children;
-  return (
-    <TooltipPrimitive.Root open={isOpen} onOpenChange={changeOpen}>
-      {/* The workbench tracks hover across two documents, including the gap between them. */}
-      <TooltipPrimitive.Trigger
-        disabled
-        ref={triggerRef}
-        render={trigger}
-        aria-describedby={isOpen ? tooltipId : undefined}
-        onFocus={() => {
-          if (!canOpen) return;
-          clearHoverTimer();
+  // Hover and focus are already controlled here across both documents. Keep
+  // the trigger mounted and create positioning machinery only for open hints.
+  const trigger = useRender({
+    render: disabled ? <span className="inline-flex">{children}</span> : children,
+    ref: triggerRef,
+    props: {
+      "aria-describedby": isOpen ? tooltipId : undefined,
+      "data-popup-open": isOpen ? "" : undefined,
+      onFocus: () => {
+        if (!canOpen) return;
+        clearHoverTimer();
+        changeOpen(true);
+      },
+      onPointerDown: dismissFromTrigger,
+      onClick: dismissFromTrigger,
+      onKeyDown: (event) => {
+        if (event.key === "Tab") dismissedByTrigger.current = false;
+      },
+      onPointerMove: (event) => {
+        if (event.pointerType === "touch") return;
+        event.preventDefault();
+        pointerRef.current = { clientX: event.clientX, clientY: event.clientY };
+        if (!canOpen || isOpen || dismissedByTrigger.current) return;
+        if (delay <= 0) {
           changeOpen(true);
-        }}
-        onPointerDown={dismissFromTrigger}
-        onClick={dismissFromTrigger}
-        onKeyDown={(event) => {
-          if (event.key === "Tab") dismissedByTrigger.current = false;
-        }}
-        onPointerMove={(event) => {
-          if (event.pointerType === "touch") return;
-          event.preventDefault();
-          pointerRef.current = { clientX: event.clientX, clientY: event.clientY };
-          if (!canOpen || isOpen || dismissedByTrigger.current) return;
-          if (delay <= 0) {
+          return;
+        }
+        if (hoverTimerRef.current === null) {
+          hoverTimerRef.current = window.setTimeout(() => {
+            hoverTimerRef.current = null;
             changeOpen(true);
-            return;
-          }
-          if (hoverTimerRef.current === null) {
-            hoverTimerRef.current = window.setTimeout(() => {
-              hoverTimerRef.current = null;
-              changeOpen(true);
-            }, delay);
-          }
-        }}
-        onBlur={(event) => {
-          clearHoverTimer();
-          if (interactive && pointerRef.current !== null && pointerWithin(contentRef.current, { ...pointerRef.current, target: event.relatedTarget })) event.preventDefault();
-          else changeOpen(false);
-        }}
-        onPointerLeave={(event) => {
-          clearHoverTimer();
-          dismissedByTrigger.current = false;
-          event.preventDefault();
-          if (!interactive || !withinTooltip(triggerRef.current, contentRef.current, { target: event.relatedTarget, clientX: event.clientX, clientY: event.clientY })) {
-            changeOpen(false);
-          }
-        }}
-      />
-      {portalMounted ? (
-        <TooltipPrimitive.Portal container={container}>
-          <TooltipPrimitive.Positioner
-            className={interactive ? undefined : "pointer-events-none"}
-            style={{ zIndex }}
-            collisionPadding={5}
-            side={side ?? defaultSide ?? "top"}
-            sideOffset={sideOffset}
-          >
-            <TooltipPrimitive.Popup
-              ref={contentRef}
-              id={tooltipId}
-              role="tooltip"
-              onPointerDown={interactive ? (event) => {
-                event.stopPropagation();
-                setSelecting(true);
-                if (event.button === 0) draggingSelectionRef.current = true;
-              } : undefined}
-              onMouseDown={interactive ? (event) => {
-                event.stopPropagation();
-              } : undefined}
-              onClick={interactive ? (event) => {
-                event.stopPropagation();
-              } : undefined}
-              onDoubleClick={interactive ? (event) => {
-                event.stopPropagation();
-              } : undefined}
-              onContextMenu={interactive ? (event) => {
-                event.stopPropagation();
-              } : undefined}
-              onPointerLeave={interactive ? (event) => {
-                if (draggingSelectionRef.current && event.buttons !== 0) return;
-                if (!withinTooltip(triggerRef.current, contentRef.current, { target: event.relatedTarget, clientX: event.clientX, clientY: event.clientY })) changeOpen(false);
-              } : undefined}
-              data-native-view-overlay=""
-              data-native-overlay-tooltip=""
-              data-ui-tooltip=""
-              data-native-overlay-interactive={interactive && selecting ? "true" : "false"}
-              className={cn(
-                "rounded-[var(--app-radius)] border border-[var(--app-tooltip-background)] bg-[var(--app-tooltip-background)] px-2 py-1 text-[length:var(--app-font-size-caption)] font-medium leading-4 text-[var(--app-tooltip-foreground)] shadow-md break-words",
-                interactive
-                  ? "max-w-[min(420px,calc(100vw-24px))] cursor-text select-text [overflow-wrap:anywhere]"
-                  : "pointer-events-none max-w-64 select-none",
-                contentClassName,
-              )}
+          }, delay);
+        }
+      },
+      onBlur: (event) => {
+        clearHoverTimer();
+        if (interactive && pointerRef.current !== null && pointerWithin(contentRef.current, { ...pointerRef.current, target: event.relatedTarget })) event.preventDefault();
+        else changeOpen(false);
+      },
+      onPointerLeave: (event) => {
+        clearHoverTimer();
+        dismissedByTrigger.current = false;
+        event.preventDefault();
+        if (!interactive || !withinTooltip(triggerRef.current, contentRef.current, { target: event.relatedTarget, clientX: event.clientX, clientY: event.clientY })) {
+          changeOpen(false);
+        }
+      },
+    } satisfies ComponentProps<"button"> & { "data-popup-open"?: string | undefined },
+  });
+  return (
+    <>
+      {trigger}
+      {isOpen ? (
+        <TooltipPrimitive.Root open onOpenChange={changeOpen}>
+          <TooltipPrimitive.Portal container={container}>
+            <TooltipPrimitive.Positioner
+              anchor={triggerRef}
+              className={interactive ? undefined : "pointer-events-none"}
+              style={{ zIndex }}
+              collisionPadding={5}
+              side={side ?? defaultSide ?? "top"}
+              sideOffset={sideOffset}
             >
-              {content}
-              {hideArrow ? null : (
-                <TooltipPrimitive.Arrow className="size-2 data-[side=top]:-bottom-1 data-[side=bottom]:-top-1 data-[side=left]:-right-1 data-[side=right]:-left-1">
-                  <span className="block size-full rotate-45 bg-[var(--app-tooltip-background)]" />
-                </TooltipPrimitive.Arrow>
-              )}
-            </TooltipPrimitive.Popup>
-          </TooltipPrimitive.Positioner>
-        </TooltipPrimitive.Portal>
+              <TooltipPrimitive.Popup
+                ref={contentRef}
+                id={tooltipId}
+                role="tooltip"
+                onPointerDown={interactive ? (event) => {
+                  event.stopPropagation();
+                  setSelecting(true);
+                  if (event.button === 0) draggingSelectionRef.current = true;
+                } : undefined}
+                onMouseDown={interactive ? (event) => {
+                  event.stopPropagation();
+                } : undefined}
+                onClick={interactive ? (event) => {
+                  event.stopPropagation();
+                } : undefined}
+                onDoubleClick={interactive ? (event) => {
+                  event.stopPropagation();
+                } : undefined}
+                onContextMenu={interactive ? (event) => {
+                  event.stopPropagation();
+                } : undefined}
+                onPointerLeave={interactive ? (event) => {
+                  if (draggingSelectionRef.current && event.buttons !== 0) return;
+                  if (!withinTooltip(triggerRef.current, contentRef.current, { target: event.relatedTarget, clientX: event.clientX, clientY: event.clientY })) changeOpen(false);
+                } : undefined}
+                data-native-view-overlay=""
+                data-native-overlay-tooltip=""
+                data-ui-tooltip=""
+                data-native-overlay-interactive={interactive && selecting ? "true" : "false"}
+                className={cn(
+                  "rounded-[var(--app-radius)] border border-[var(--app-tooltip-background)] bg-[var(--app-tooltip-background)] px-2 py-1 text-[length:var(--app-font-size-caption)] font-medium leading-4 text-[var(--app-tooltip-foreground)] shadow-md break-words",
+                  interactive
+                    ? "max-w-[min(420px,calc(100vw-24px))] cursor-text select-text [overflow-wrap:anywhere]"
+                    : "pointer-events-none max-w-64 select-none",
+                  contentClassName,
+                )}
+              >
+                {content}
+                {hideArrow ? null : (
+                  <TooltipPrimitive.Arrow className="size-2 data-[side=top]:-bottom-1 data-[side=bottom]:-top-1 data-[side=left]:-right-1 data-[side=right]:-left-1">
+                    <span className="block size-full rotate-45 bg-[var(--app-tooltip-background)]" />
+                  </TooltipPrimitive.Arrow>
+                )}
+              </TooltipPrimitive.Popup>
+            </TooltipPrimitive.Positioner>
+          </TooltipPrimitive.Portal>
+        </TooltipPrimitive.Root>
       ) : null}
-    </TooltipPrimitive.Root>
+    </>
   );
 }
 

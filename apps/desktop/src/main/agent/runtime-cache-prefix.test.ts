@@ -16,7 +16,7 @@ import { ThreadLogLegacyImporter } from "../storage/thread-log-legacy-importer.j
 import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 
-async function fixture() {
+async function fixture(features: NonNullable<ConstructorParameters<typeof AgentRuntime>[21]> = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "agent-cache-prefix-"));
   const db = new AgentDatabase(":memory:");
   const projects = new ProjectRegistry(db);
@@ -40,6 +40,12 @@ async function fixture() {
   const requests: CompleteTurnInput[] = [];
   const model = { completeTurn(input: CompleteTurnInput) {
     requests.push(input);
+    if (features.progressiveToolDisclosure && input.messages.some(message => message.content === "activate audit tools")
+      && !input.messages.some(message => message.toolCallId === "activate-audit")) {
+      return Promise.resolve({ content: "", finishReason: "tool_calls", toolCalls: [{
+        name: "activate_toolkit", id: "activate-audit", arguments: JSON.stringify({ toolkits: ["workspace-ops"] }),
+      }] });
+    }
     if (input.tools.some(tool => tool.name === "select_team_chat_members")) {
       const reference = input.messages.findLast(message => message.content.startsWith("[群聊协调参考上下文"));
       const context = z.object({ message: z.object({ id: z.string() }).nullable() }).parse(JSON.parse(reference?.content.split("\n")[1] ?? "null"));
@@ -53,7 +59,8 @@ async function fixture() {
   } };
   const tools = new ProjectToolRegistry(projects);
   const runtime = new AgentRuntime(db, { getConfiguration: (): ModelConfiguration => ({ apiFormat: "openai-responses", apiKey: "fixture", baseUrl: "https://fixture.invalid/v1", modelId: "fixture", reasoningOptions: [] }) },
-    projects, tools, model, undefined, undefined, null, null, { getConfiguration: () => directory }, null, null, undefined, null, log, new EventProjector(db, log));
+    projects, tools, model, undefined, undefined, null, null, { getConfiguration: () => directory }, null, null, undefined, null, log,
+    new EventProjector(db, log), null, null, null, null, null, features);
   runtime.setTeamWorkItemDispatcher({ submit() { throw new Error("No dispatch is expected in a cache test."); } });
   const send = async (id: string, content: string) => {
     await new Promise<void>(resolve => runtime.sendMessage({ conversationId: id, content, permissionMode: "full_access" }, event => {
@@ -62,10 +69,41 @@ async function fixture() {
     await vi.waitFor(() => expect(db.getConversation(id).activeRunId).toBeNull());
     return requests.findLast(input => input.cacheKey === `aster:${id}`)!;
   };
-  return { db, log, instance, lead, member, createMember, requests, runtime, lifecycle, send, async dispose() {
+  return { db, log, instance, lead, member, createMember, requests, runtime, lifecycle, send,
+    createConversation: () => lifecycle.createConversation(project.id), async dispose() {
     await runtime.stopAllRuns(); await tools.dispose(); db.close(); await rm(root, { recursive: true, force: true });
   } };
 }
+
+it("keeps the system prompt through activation and sends topic-specific memory at the tail", async () => {
+  const f = await fixture({
+    progressiveToolDisclosure: true,
+    memoryPromptFor: ({ latestUserContent }) => ({
+      instructions: "Use memories as background facts.",
+      references: latestUserContent.includes("activate") ? "Memory on topic one" : "Memory on topic two",
+    }),
+  });
+  try {
+    const id = f.createConversation().id;
+    const activated = await f.send(id, "activate audit tools");
+    const followUp = await f.send(id, "review the second topic");
+    const beforeActivation = f.requests.find(request => request.cacheKey === activated.cacheKey)!;
+    expect(activated.tools).toEqual(beforeActivation.tools);
+    expect(activated.tools.map(tool => tool.name)).toContain("call_tool");
+    expect(activated.messages.find(message => message.toolCallId === "activate-audit")?.content)
+      .toContain("list_background_commands");
+    expect(beforeActivation.tools.map(tool => tool.name)).not.toContain("list_background_commands");
+    expect(followUp.tools).toEqual(activated.tools);
+    expect(followUp.messages[0]).toEqual(activated.messages[0]);
+    expect(followUp.messages[0]).toEqual(beforeActivation.messages[0]);
+    expect(followUp.messages[0]?.content).toContain("Use memories as background facts.");
+    expect(followUp.messages[0]?.content).not.toContain("Memory on topic");
+    expect(toLangChainMessages(activated.messages, activated).at(-1)?.content).toBe("Memory on topic one");
+    expect(toLangChainMessages(followUp.messages, followUp).at(-1)?.content).toBe("Memory on topic two");
+  } finally {
+    await f.dispose();
+  }
+});
 
 it("reuses the group's own coordinator history and cache scope while its discussion reference changes", async () => {
   const f = await fixture();

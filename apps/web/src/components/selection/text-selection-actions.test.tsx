@@ -378,6 +378,21 @@ describe("text-selection-actions", () => {
 });
 
 describe("TextSelectionOverlay", () => {
+  it("retains the Office location on a selected excerpt", async () => {
+    const onQuote = vi.fn();
+    renderOverlay({ onQuote });
+    const paragraph = container!.querySelector('[data-testid="selectable"]')!;
+    paragraph.setAttribute("data-quote-location", "预算!B7");
+    selectNodeText(paragraph);
+    await act(async () => {
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+      await Promise.resolve();
+    });
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button'))
+      .find(item => item.textContent?.includes("引用"));
+    act(() => button?.click());
+    expect(onQuote.mock.calls[0]?.[2]).toMatchObject({ lineRange: "预算!B7" });
+  });
   it("shows floating selection actions and invokes quote, side-ask, and copy", async () => {
     const { onCopy, onQuote, onSideAsk } = renderOverlay();
     const paragraph = container!.querySelector('[data-testid="selectable"]')!;

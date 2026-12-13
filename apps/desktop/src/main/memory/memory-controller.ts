@@ -14,7 +14,7 @@ import {
   type MemoryStateSnapshot,
   type SaveMemoryEntryInput,
 } from "@agent/protocol";
-import { buildMemoryPrompt } from "./memory-prompt-builder.js";
+import { buildMemoryPrompt, type MemoryPromptContext } from "./memory-prompt-builder.js";
 import type { MemoryConsolidator } from "./memory-consolidator.js";
 import type { MemoryStore } from "./memory-store.js";
 
@@ -106,7 +106,7 @@ export class MemoryController {
   public buildPromptContext(input: {
     companionId: string | null;
     latestUserContent: string;
-  }): string | null {
+  }): MemoryPromptContext {
     return buildMemoryPrompt({
       companionId: input.companionId,
       configuration: this.store.getConfiguration(),

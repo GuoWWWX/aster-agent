@@ -4,6 +4,7 @@ import type { AgentProfile, TeamInstanceView } from "@agent/protocol";
 import type { AppTitlebarConversationTab } from "../components/layout/app-titlebar.js";
 import { useNavigationHistory } from "../components/layout/use-navigation-history.js";
 import { useArePluginsSynced, useIsActivityPageEnabled } from "../shared/extensions/index.js";
+import { startSelectedTimelineRead } from "../features/chat/timeline/conversation-timeline-cache.js";
 import { conversationIdentity, ConversationIdentityIcon } from "../features/chat/session/conversation-identity.js";
 import {
   allOpenTabIds,
@@ -278,11 +279,14 @@ export function useWorkbenchTabs({
       openTeamMemberSession(session);
       return;
     }
+    if (session?.updatedAt !== undefined && !isProjectSessionRunning(session) && session.id !== projectSessions.activeSessionId) {
+      startSelectedTimelineRead(agentClient, session.id, session.updatedAt);
+    }
     if (session?.projectId !== null && session?.projectId !== undefined) {
       projectTree.selectProject(session.projectId);
     }
     projectSessions.selectSession(sessionId);
-  }, [openTeamMemberSession, projectSessions, projectTree, sessionsById, setActiveActivity]);
+  }, [agentClient, openTeamMemberSession, projectSessions, projectTree, sessionsById, setActiveActivity]);
 
   useEffect(() => agentClient.onConversationRunEvent((event) => {
     if (event.type === "notification.activated") selectSession(event.conversationId);

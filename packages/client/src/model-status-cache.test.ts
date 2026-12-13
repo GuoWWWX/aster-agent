@@ -46,6 +46,42 @@ describe("model status cache", () => {
     expect(getCachedModelStatus(client)).toBe(status);
   });
 
+  it("reuses fresh snapshots for tab switches while explicit refresh and saved settings take precedence", async () => {
+    vi.useFakeTimers();
+    try {
+      const getModelStatus = vi.fn().mockResolvedValue(structuredClone(status));
+      const client = { getModelStatus } as unknown as AgentClient;
+      const initial = await loadModelStatus(client, 15_000);
+      await expect(loadModelStatus(client, 15_000)).resolves.toBe(initial);
+      expect(getModelStatus).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(15_000);
+      await expect(loadModelStatus(client, 15_000)).resolves.toBe(initial);
+      expect(getModelStatus).toHaveBeenCalledTimes(2);
+      const saved = rememberModelStatus(client, { ...status, configured: true });
+      await expect(loadModelStatus(client, 15_000)).resolves.toBe(saved);
+      await loadModelStatus(client);
+      expect(getModelStatus).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps identical IPC snapshots stable and still publishes a changed configuration", async () => {
+    const getModelStatus = vi.fn().mockResolvedValueOnce(structuredClone(status))
+      .mockResolvedValueOnce({ ...status, configured: true });
+    const client = { getModelStatus } as unknown as AgentClient;
+    rememberModelStatus(client, status);
+    const listener = vi.fn();
+    const unsubscribe = subscribeModelStatus(client, listener);
+    await expect(loadModelStatus(client)).resolves.toBe(status);
+    expect(listener).toHaveBeenCalledTimes(1);
+    const next = await loadModelStatus(client);
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenLastCalledWith(next);
+    expect(next.configured).toBe(true);
+    unsubscribe();
+  });
+
   it("does not let an older request overwrite a newer remembered status", async () => {
     let resolveRequest: ((value: ModelRuntimeStatus) => void) | undefined;
     const oldStatus = { configured: false, models: [] } as unknown as ModelRuntimeStatus;

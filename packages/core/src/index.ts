@@ -42,6 +42,7 @@ export {
   writeTextDocument,
 } from "./config/json-configuration-file.js";
 export {
+  MODEL_RUNTIME_CONTEXT_KINDS,
   modelImageAttachmentCaption,
   type CompleteTurnInput,
   type ModelAuthentication,

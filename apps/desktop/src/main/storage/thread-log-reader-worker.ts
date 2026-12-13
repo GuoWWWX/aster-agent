@@ -1,7 +1,7 @@
 import { parentPort } from "node:worker_threads";
 import { z } from "zod";
 import { conversationAgentBindingSchema, type ConversationSummary, type ConversationTimelinePage } from "@agent/protocol";
-import { ThreadLog } from "./thread-log.js";
+import { ThreadLog, type ContextRecord, type ThreadLogContextMessage } from "./thread-log.js";
 import { readThreadLogTimelineSelection, type ThreadLogTimelinePageSelection } from "./thread-log-timeline.js";
 import { buildThreadLogReadIndexes, sameThreadLogSource, type ThreadLogReadIndexes, type ThreadLogReplaySnapshot } from "./thread-log-read-index.js";
 import {
@@ -12,8 +12,9 @@ import {
 import type { AgentDatabase } from "./agent-database.js";
 import type { ThreadLogRead } from "./thread-log-contracts.js";
 
+const recordSchema = z.object({ offset: z.number().int().nonnegative(), length: z.number().int().positive() }).strict();
 const entrySchema = z.object({
-  id: z.string().min(1), location: z.object({ offset: z.number().int().nonnegative(), length: z.number().int().positive() }).strict(),
+  id: z.string().min(1), location: recordSchema,
   patch: z.record(z.string(), z.unknown()), slot: z.number().int().nonnegative(),
 });
 const selectionSchema = z.object({
@@ -24,12 +25,17 @@ const requestBase = z.object({ requestId: z.number().int().positive(), root: z.s
 const requestSchema = z.discriminatedUnion("kind", [
   requestBase.extend({ kind: z.literal("index") }).strict(),
   requestBase.extend({ kind: z.literal("page"), selection: selectionSchema }).strict(),
+  requestBase.extend({ kind: z.literal("usage"), records: z.array(z.object({
+    record: recordSchema, legacyIndex: z.number().int().nonnegative(), sequence: z.number().int().nonnegative(),
+  }).strict()).max(256) }).strict(),
   requestBase.extend({ kind: z.literal("staged-replay"), token: z.string().uuid() }).strict(),
   requestBase.extend({ kind: z.literal("replay"), projectLocalHistory: z.boolean() }).strict(),
 ]);
 export type ThreadLogReaderOperation = { kind: "index" } | { kind: "replay"; projectLocalHistory: boolean }
+  | { kind: "usage"; records: ContextRecord[] }
   | { kind: "page"; selection: ThreadLogTimelinePageSelection } | { kind: "staged-replay"; token: string };
 export type ThreadLogReaderResult = { kind: "index"; value: ThreadLogReadIndexes | null }
+  | { kind: "usage"; value: ThreadLogContextMessage[] }
   | { kind: "page"; value: ConversationTimelinePage }
   | { kind: "replay"; value: ThreadLogReplaySnapshot | null }
   | { kind: "staged-replay"; value: ThreadLogStagedReplayManifest | null };
@@ -108,6 +114,16 @@ async function respond(message: unknown): Promise<void> {
     let result: ThreadLogReaderResult;
     switch (request.kind) {
       case "index": result = { kind: "index", value: buildThreadLogReadIndexes(log, request.conversationId) }; break;
+      case "usage": {
+        // Actual usage comes from the metadata index. Opaque provider payloads
+        // play no part in the token estimate and can dwarf the visible text.
+        const value = Array.from(log.readContextRecords(request.conversationId, request.records), message => {
+          delete message.providerState;
+          return message;
+        });
+        result = { kind: "usage", value };
+        break;
+      }
       case "page": {
         if (request.selection.conversationId !== request.conversationId) throw new Error("Invalid page Conversation.");
         result = { kind: "page", value: readThreadLogTimelineSelection(log, request.selection) };

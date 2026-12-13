@@ -254,6 +254,26 @@ describe("providerCacheInlineMetrics", () => {
     ]);
   });
 
+  it("shows a reported cache write separately from the missing read rate", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(createElement(TooltipProvider, null, createElement(ProviderCacheStatus, {
+        usage: usage({ providerCache: {
+          cumulative: { cacheCreationInputTokens: 24, cachedInputTokens: 0, hitRate: null,
+            inputTokens: 0, reportedRequestCount: 0, requestCount: 1 },
+          latest: { cacheCreationInputTokens: 24, cachedInputTokens: null, hitRate: null,
+            inputTokens: 100, outputTokens: 10, trendDelta: null },
+        } }),
+      })));
+    });
+    act(() => { container.querySelector<HTMLButtonElement>('[data-telemetry-trigger="true"]')?.click(); });
+    expect(document.body.querySelector('[data-cache-detail="本次命中率"]')?.textContent).toBe("未上报");
+    expect(document.body.textContent).toContain("本次写入 24 tokens");
+    expect(document.body.textContent).toContain("读缓存上报 0/1 次");
+  });
+
   it("renders a single telemetry capsule trigger that opens the unified performance dashboard", () => {
     const container = document.createElement("div");
     document.body.append(container);
@@ -321,7 +341,7 @@ describe("providerCacheInlineMetrics", () => {
     expect(document.body.querySelector('[data-token-direction="down"][data-tone="danger"]')?.textContent).toBe("120 tokens");
     expect(document.body.querySelector('[data-token-direction="up"] svg')?.getAttribute("class")).toContain("usage-telemetry-tone--success");
     expect(document.body.querySelector('[data-token-direction="down"] svg')?.getAttribute("class")).toContain("usage-telemetry-tone--danger");
-    expect(document.body.textContent).toContain("会话累计输入 2,000 · 累计命中 1,700 · 有效响应 2/2 次");
+    expect(document.body.textContent).toContain("统计输入 2,000 · 累计命中 1,700 · 读缓存上报 2/2 次");
   });
 
   it("supports configurable inline telemetry segments via plugin config", () => {

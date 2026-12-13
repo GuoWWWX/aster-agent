@@ -52,6 +52,29 @@ describe("requestFingerprint", () => {
     expect(JSON.stringify(first)).not.toContain("private history");
   });
 
+  it("hashes translated system and tool items, including the full request behind a WebSocket delta", () => {
+    const instructions = { type: "message", role: "developer", content: "private system instruction" };
+    const tools = { type: "additional_tools", role: "developer", tools: [{ type: "function", name: "example" }] };
+    const fullRequest = { input: [tools, instructions, { role: "user", content: "initial request" }] };
+    const full = requestFingerprint(JSON.stringify(fullRequest));
+    const withOtherSystem = requestFingerprint(JSON.stringify({
+      input: [tools, { ...instructions, content: "new instruction" }, fullRequest.input[2]],
+    }));
+    const withOtherTools = requestFingerprint(JSON.stringify({
+      input: [{ ...tools, tools: [] }, instructions, fullRequest.input[2]],
+    }));
+    const delta = requestFingerprint(JSON.stringify({
+      input: [{ role: "user", content: "follow-up" }], previous_response_id: "resp-1",
+    }), { request: fullRequest, sourceBytes: 1000 });
+    expect(withOtherSystem?.systemHash).not.toEqual(full?.systemHash);
+    expect(withOtherTools?.toolsHash).not.toEqual(full?.toolsHash);
+    expect(withOtherTools?.systemHash).toEqual(full?.systemHash);
+    expect(delta?.systemHash).toEqual(full?.systemHash);
+    expect(delta?.toolsHash).toEqual(full?.toolsHash);
+    expect(delta?.bodyHash).not.toEqual(full?.bodyHash);
+    expect(JSON.stringify(full)).not.toContain("private system instruction");
+  });
+
   it("supports Responses and Anthropic system fields without storing their contents", () => {
     const responses = requestFingerprint(JSON.stringify({ instructions: "private instructions", input: messages }));
     const anthropic = requestFingerprint(JSON.stringify({ system: "private instructions", messages }));

@@ -288,7 +288,7 @@ export function SplitPaneBody({
             ? null
             : projects.find((project) => project.id === session.projectId) ?? null;
           const projectId = session.projectId;
-          const fileProjectId = session.projectId ?? (session.workspaceRootPath ? session.id : null);
+          const fileProjectId = session.projectId ?? session.id;
           return (
             <div
               aria-hidden={!isActive}
@@ -324,14 +324,10 @@ export function SplitPaneBody({
                     ? undefined
                     : (path) => onOpenGitReview(projectId, path)
                 }
-                onOpenProjectFile={
-                  fileProjectId === null
-                    ? undefined
-                    : (path, reveal) => {
-                        if (reveal === undefined) onOpenProjectFile(fileProjectId, path);
-                        else onOpenProjectFile(fileProjectId, path, reveal);
-                      }
-                }
+                onOpenProjectFile={(path, reveal) => {
+                  if (reveal === undefined) onOpenProjectFile(fileProjectId, path);
+                  else onOpenProjectFile(fileProjectId, path, reveal);
+                }}
                 onOpenTeamConversation={onOpenTeamConversation}
                 onProjectSelected={onProjectSelected}
                 onRefreshSessions={onRefreshSessions}

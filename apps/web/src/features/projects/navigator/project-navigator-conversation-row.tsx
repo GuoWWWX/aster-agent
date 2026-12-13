@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactElement } from "react";
+import { memo, type MouseEvent, type ReactElement } from "react";
 import type { TeamInstanceView } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import type {
@@ -14,13 +14,26 @@ import { SessionTreeItem } from "./navigator-session-tree-item.js";
 import { TeamInstanceTreeItem } from "./navigator-team-tree-item.js";
 import type { ProjectNavigatorDndController } from "./use-project-navigator-dnd.js";
 
+// A selection outside this branch must not invalidate its buttons or children.
+export function rowSelection(
+  id: string | null | undefined,
+  session: ProjectSession,
+  children?: readonly ProjectSession[],
+  teams?: readonly TeamInstanceNavigatorGroup[],
+): string | null {
+  if (id == null) return null;
+  return session.id === id || children?.some((child) => child.id === id)
+    || teams?.some((team) => team.members.some((member) => member.session?.id === id))
+    ? id : null;
+}
+
 /** Renders a conversation row with drag-and-drop, menu highlight, and optional conversation teams. */
-export function ProjectNavigatorConversationRow({
+export const ProjectNavigatorConversationRow = memo(function ProjectNavigatorConversationRow({
   activeSessionId,
   activeSideSessionId = null,
   agentClient,
   contextMenu,
-  dnd,
+  getSessionDragProps,
   duplicateActive = false,
   expandedSessionIds,
   expandedTeamIds,
@@ -48,7 +61,7 @@ export function ProjectNavigatorConversationRow({
   activeSideSessionId?: string | null | undefined;
   agentClient?: AgentClient | undefined;
   contextMenu: NavigatorContextMenu | null;
-  dnd: ProjectNavigatorDndController;
+  getSessionDragProps: ProjectNavigatorDndController["getSessionDragProps"];
   duplicateActive?: boolean | undefined;
   expandedSessionIds: ReadonlySet<string>;
   expandedTeamIds?: ReadonlySet<string>;
@@ -60,7 +73,7 @@ export function ProjectNavigatorConversationRow({
   session: ProjectSession;
   sideSessions?: readonly ProjectSession[] | undefined;
   teamGroups?: readonly TeamInstanceNavigatorGroup[];
-  onCreateTeam?: () => void;
+  onCreateTeam?: (sessionId: string) => void;
   onKeepSession?: ((sessionId: string) => void) | undefined;
   onOpenContextMenu: (event: MouseEvent, target: NavigatorMenuTarget) => void;
   onOpenTeamMember?: (
@@ -79,7 +92,7 @@ export function ProjectNavigatorConversationRow({
   onToggleSessionExpansion: (sessionId: string) => void;
   onToggleTeamExpansion?: (instanceId: string) => void;
 }): ReactElement {
-  const dragProps = dnd.getSessionDragProps(
+  const dragProps = getSessionDragProps(
     session,
     groupKey,
     groupIds,
@@ -124,7 +137,7 @@ export function ProjectNavigatorConversationRow({
       {...(onKeepSession === undefined ? {} : { onKeep: onKeepSession })}
       {...(teamGroups === undefined ? {} : { teamGroups })}
       {...(expandedTeamIds === undefined ? {} : { expandedTeamIds })}
-      {...(onCreateTeam === undefined ? {} : { onCreateTeam })}
+      {...(onCreateTeam === undefined ? {} : { onCreateTeam: () => onCreateTeam(session.id) })}
       {...(onOpenTeamMember === undefined ? {} : { onOpenTeamMember })}
       {...(onToggleTeamExpansion === undefined ? {} : { onToggleTeam: onToggleTeamExpansion })}
       {...(onSetTeamInstanceArchived === undefined
@@ -141,7 +154,7 @@ export function ProjectNavigatorConversationRow({
           })}
     />
   );
-}
+});
 
 /** Renders a team instance row with optional top-level drag reordering and member actions. */
 export function ProjectNavigatorTeamRow({

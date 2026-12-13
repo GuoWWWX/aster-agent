@@ -32,12 +32,14 @@
   --agent-md-code-bg: #f8fafc;
   --agent-md-code-text: #111827;
   --agent-md-code-label: #64748b;
-  --agent-md-code-keyword: #7c3aed;
-  --agent-md-code-string: #15803d;
+  --agent-md-code-keyword: #be123c;
+  --agent-md-code-literal: #7c3aed;
+  --agent-md-code-type: #0f766e;
+  --agent-md-code-string: #047857;
   --agent-md-code-comment: #64748b;
   --agent-md-code-number: #b45309;
-  --agent-md-code-function: #0369a1;
-  --agent-md-code-operator: #be185d;
+  --agent-md-code-function: #1d4ed8;
+  --agent-md-code-operator: #475569;
   --agent-md-table-border: #e2e8f0;
   --agent-md-table-text: #1e293b;
   --agent-md-table-heading-bg: #f1f5f9;
@@ -88,12 +90,14 @@
   --agent-md-code-bg: rgba(24, 24, 27, 0.72);
   --agent-md-code-text: #e2e8f0;
   --agent-md-code-label: #a1a1aa;
-  --agent-md-code-keyword: #c084fc;
+  --agent-md-code-keyword: #fda4af;
+  --agent-md-code-literal: #c4b5fd;
+  --agent-md-code-type: #5eead4;
   --agent-md-code-string: #86efac;
-  --agent-md-code-comment: #94a3b8;
+  --agent-md-code-comment: #a1a1aa;
   --agent-md-code-number: #fbbf24;
-  --agent-md-code-function: #67e8f9;
-  --agent-md-code-operator: #f9a8d4;
+  --agent-md-code-function: #93c5fd;
+  --agent-md-code-operator: #d4d4d8;
   --agent-md-table-border: rgba(212, 212, 216, 0.22);
   --agent-md-table-text: #d4d4d8;
   --agent-md-table-heading-bg: rgba(39, 39, 42, 0.8);
@@ -261,6 +265,12 @@
   color: var(--agent-md-code-text);
 }
 
+/* CodeMirror measures its wrapper before inserting the content. Keep the slot
+   tall until then, so the browser cannot clamp the chat scroll position to zero. */
+.agent-markdown [data-code-source-slot]:not(:has(.cm-content)) {
+  min-height: var(--app-code-block-max-height);
+}
+
 .agent-markdown__code-block pre {
   margin: 0;
   max-height: var(--app-code-block-max-height);
@@ -371,8 +381,24 @@
   color: var(--agent-md-code-comment);
 }
 
+.agent-markdown__code-block .hljs-addition,
+.agent-markdown__code-block .hljs-deletion {
+  color: var(--app-status-success-fg);
+  background: var(--app-status-success-bg);
+  box-decoration-break: clone;
+}
+
+.agent-markdown__code-block .hljs-deletion {
+  color: var(--app-status-danger-fg);
+  background: var(--app-status-danger-bg);
+}
+
+.agent-markdown__code-block .hljs-literal {
+  color: var(--agent-md-code-literal);
+}
+
+.agent-markdown__code-block .hljs-name,
 .agent-markdown__code-block .hljs-keyword,
-.agent-markdown__code-block .hljs-literal,
 .agent-markdown__code-block .hljs-meta,
 .agent-markdown__code-block .hljs-selector-tag {
   color: var(--agent-md-code-keyword);
@@ -385,16 +411,20 @@
 }
 
 .agent-markdown__code-block .hljs-number,
-.agent-markdown__code-block .hljs-symbol,
+.agent-markdown__code-block .hljs-symbol {
+  color: var(--agent-md-code-number);
+}
+
+.agent-markdown__code-block .hljs-title.class_,
+.agent-markdown__code-block .hljs-type,
 .agent-markdown__code-block .hljs-variable,
 .agent-markdown__code-block .hljs-template-variable {
-  color: var(--agent-md-code-number);
+  color: var(--agent-md-code-type);
 }
 
 .agent-markdown__code-block .hljs-title,
 .agent-markdown__code-block .hljs-title.function_,
-.agent-markdown__code-block .hljs-title.class_,
-.agent-markdown__code-block .hljs-type,
+.agent-markdown__code-block .hljs-attribute,
 .agent-markdown__code-block .hljs-attr,
 .agent-markdown__code-block .hljs-property {
   color: var(--agent-md-code-function);
@@ -707,6 +737,52 @@
   border: 1px solid var(--agent-md-table-border);
   border-radius: var(--app-radius);
   cursor: zoom-in;
+}
+
+.agent-markdown__image-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(164px, 100%), 1fr));
+  gap: 8px;
+  margin-block: 8px;
+  max-width: 100%;
+}
+
+.agent-markdown__image-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.agent-markdown__image-cell > img {
+  width: 100%;
+  max-height: min(54vh, 460px);
+  object-fit: contain;
+  background: var(--app-panel-subtle);
+}
+
+.agent-markdown__image-cell > img[hidden] { display: none; }
+.agent-markdown__image-cell:not(:only-child) > img { aspect-ratio: 4 / 3; }
+.agent-markdown__image-cell > img[data-image-key]:not([src]) {
+  aspect-ratio: 16 / 9;
+  color: transparent;
+  cursor: progress;
+}
+
+.agent-markdown__image-row[data-inline] {
+  display: inline-flex;
+  margin: 0;
+  vertical-align: middle;
+}
+
+.agent-markdown__image-row[data-inline] .agent-markdown__image-cell {
+  flex-direction: row;
+}
+
+.agent-markdown__image-row[data-inline] .agent-markdown__image-cell img {
+  width: 48px;
+  height: 34px;
 }
 
 .agent-markdown__labeled-divider {

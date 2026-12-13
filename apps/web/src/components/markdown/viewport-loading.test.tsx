@@ -51,6 +51,7 @@ it("does not parse or highlight offscreen Markdown, activates near the viewport 
   expect(host.querySelector(".agent-markdown")).toBeNull();
   const target = [...targets.keys()][0]!;
   await intersect(target, true);
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
   const content = host.querySelector(".agent-markdown");
   expect(content?.textContent).toContain("const x");
   expect(resized).not.toHaveBeenCalled();

@@ -2,7 +2,6 @@ import { m, useReducedMotion } from "motion/react";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactElement,
@@ -46,12 +45,10 @@ function measureRelativeRect(
   container: HTMLElement,
   target: HTMLElement,
 ): IndicatorRect | null {
+  if (target.closest(HIDDEN_ANCESTOR_SELECTOR) !== null) return null;
   const width = target.offsetWidth;
   const height = target.offsetHeight;
   if (width <= 0 || height <= 0) return null;
-  if (target.closest(HIDDEN_ANCESTOR_SELECTOR) !== null) {
-    return null;
-  }
   const containerRect = container.getBoundingClientRect();
   const targetRect = target.getBoundingClientRect();
   if (targetRect.width <= 0 || targetRect.height <= 0) {
@@ -116,7 +113,9 @@ export function SlidingActiveIndicator({
       }
       const animate = shouldAnimate && hasVisibleRectRef.current;
       hasVisibleRectRef.current = true;
-      container.setAttribute("data-sliding-indicator", "active");
+      if (!container.hasAttribute("data-sliding-indicator")) {
+        container.setAttribute("data-sliding-indicator", "active");
+      }
       setRect((prev) => {
         if (
           prev !== null
@@ -133,51 +132,49 @@ export function SlidingActiveIndicator({
     [activeKey, containerRef, targetSelector],
   );
 
-  useLayoutEffect(() => {
-    if (containerRef.current === null) return;
-    const keyChanged =
-      prevActiveKeyRef.current !== undefined && prevActiveKeyRef.current !== activeKey;
-    prevActiveKeyRef.current = activeKey;
-    measure(keyChanged);
-  }, [activeKey, containerRef, layoutKey, measure]);
-
-  useEffect(() => {
-    if (containerRef.current === null) return;
-    if (prevActiveKeyRef.current === undefined) {
-      prevActiveKeyRef.current = activeKey;
-      measure(false);
-    } else if (!hasVisibleRectRef.current && activeKey !== null) {
-      measure(false);
-    }
-  }, [activeKey, containerRef, layoutKey, measure]);
-
+  // The container belongs to the parent. Its ref is attached after child
+  // layout effects on the first mount.
   useEffect(() => {
     const container = containerRef.current;
-    if (container === null) return undefined;
-
-    const handleTransitionEnd = (): void => {
+    if (container === null) return;
+    const changed = prevActiveKeyRef.current !== undefined && prevActiveKeyRef.current !== activeKey;
+    prevActiveKeyRef.current = activeKey;
+    if (activeKey === null) {
       measure(false);
-    };
-    container.addEventListener("transitionend", handleTransitionEnd);
-
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => measure(false));
-      observer.observe(container);
-      const contentNode = contentRef?.current;
-      if (contentNode !== null && contentNode !== undefined) {
-        observer.observe(contentNode);
-      }
-      const match =
-        activeKey === null ? null : findVisibleTarget(container, targetSelector);
-      if (match !== null) {
-        observer.observe(match.target);
-      }
+      return;
     }
 
+    // Reading offsets while the new pane is being committed forces layout of
+    // the whole window. The initial ResizeObserver delivery already has layout.
+    let animate = changed;
+    let disposed = false;
+    const update = (): void => {
+      if (disposed) return;
+      measure(animate);
+      animate = false;
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    if (!changed || observer === null) update();
+    if (observer !== null) {
+      observer.observe(container);
+      if (contentRef?.current != null) observer.observe(contentRef.current);
+      for (const candidate of container.querySelectorAll<HTMLElement>(targetSelector)) {
+        observer.observe(candidate);
+      }
+    }
+    // Scrolling moves the pointer across many rows. Their color, opacity and
+    // icon transitions cannot change the location of the selected row.
+    const onTransitionEnd = (event: TransitionEvent): void => {
+      if (event.propertyName === "opacity" || event.propertyName === "color"
+        || event.propertyName === "background-color" || event.propertyName === "transform"
+        || event.propertyName === "scale" || event.propertyName === "box-shadow") return;
+      update();
+    };
+    container.addEventListener("transitionend", onTransitionEnd);
     return () => {
+      disposed = true;
       observer?.disconnect();
-      container.removeEventListener("transitionend", handleTransitionEnd);
+      container.removeEventListener("transitionend", onTransitionEnd);
     };
   }, [activeKey, containerRef, contentRef, layoutKey, measure, targetSelector]);
 

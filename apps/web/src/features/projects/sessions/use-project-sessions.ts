@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUndoStore } from "../../../stores/undo-store.js";
 
 import type { ConversationSummary } from "@agent/protocol";
@@ -114,6 +114,8 @@ export function useProjectSessions(
 ): ProjectSessionsController {
   const [activeSessionId, setActiveSessionId] = useState<string | null | undefined>(undefined);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
+  // Guard the IPC immediately, even before the non-blocking spinner render commits.
+  const creatingSession = useRef(false);
   const [isLoadingSessions, setIsLoadingSessions] = useState(true);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ProjectSession[]>([]);
@@ -154,27 +156,35 @@ export function useProjectSessions(
     sessionsRef.current = sessions;
   }, [sessions]);
 
+  // Selection and the first visible frame can acknowledge the same result.
+  // Key by snapshot so a newer unread run can still be acknowledged.
+  const acknowledgedResults = useRef(new WeakSet<ProjectSession>());
   const markSessionResultViewed = useCallback(
     async (sessionId: string, onlySelected = false): Promise<void> => {
       const familyIds = onlySelected ? [sessionId] : getSessionFamilyResultIds(sessionsRef.current, sessionId);
       const familyIdSet = new Set(familyIds);
-      if (!sessionsRef.current.some(
-        (session) => familyIdSet.has(session.id) && session.hasUnreadResult,
-      )) return;
-      const viewedSessions = (await Promise.all(familyIds.map(async (conversationId) => {
+      const targets = sessionsRef.current.filter((session) =>
+        familyIdSet.has(session.id) && session.hasUnreadResult && !acknowledgedResults.current.has(session));
+      if (targets.length === 0) return;
+      const viewed = new Set<ProjectSession>();
+      await Promise.all(targets.map(async (session) => {
+        acknowledgedResults.current.add(session);
         try {
-          return toProjectSession(await agentClient.markConversationResultViewed({
-            conversationId,
-          }));
+          const result = await agentClient.markConversationResultViewed({ conversationId: session.id });
+          if (!result.hasUnreadResult) viewed.add(session);
+          else acknowledgedResults.current.delete(session);
         } catch {
-          return null;
+          // A later visibility change can retry the acknowledgement.
+          acknowledgedResults.current.delete(session);
         }
-      }))).filter((session): session is ProjectSession => session !== null);
-      if (viewedSessions.length === 0) return;
-      const viewedById = new Map(viewedSessions.map((session) => [session.id, session]));
-      setSessions((current) => current.map(
-        (candidate) => viewedById.get(candidate.id) ?? candidate,
-      ));
+      }));
+      if (viewed.size === 0) return;
+      startTransition(() => {
+        setSessions((current) => {
+          if (!current.some((session) => viewed.has(session))) return current;
+          return current.map((session) => viewed.has(session) ? { ...session, hasUnreadResult: false } : session);
+        });
+      });
     },
     [agentClient],
   );
@@ -256,38 +266,43 @@ export function useProjectSessions(
   }, [agentClient, loadSessions]);
 
   const createSession = useCallback(async (projectId: string | null): Promise<void> => {
-    if (isCreatingSession) {
+    if (creatingSession.current) {
       return;
     }
 
-    setIsCreatingSession(true);
+    creatingSession.current = true;
+    startTransition(() => setIsCreatingSession(true));
     setOperationError(null);
     try {
       const conversation = await agentClient.createConversation({
         projectId,
       });
       const session = toProjectSession(conversation);
-      setSessions((current) => [
-        session,
-        ...current.filter((candidate) => candidate.id !== session.id),
-      ]);
       activeSessionIdRef.current = session.id;
-      setActiveSessionId(session.id);
+      startTransition(() => {
+        setSessions((current) => [
+          session,
+          ...current.filter((candidate) => candidate.id !== session.id),
+        ]);
+        setActiveSessionId(session.id);
+      });
     } catch {
       setOperationError("无法创建会话");
     } finally {
-      setIsCreatingSession(false);
+      creatingSession.current = false;
+      startTransition(() => setIsCreatingSession(false));
     }
-  }, [agentClient, isCreatingSession]);
+  }, [agentClient]);
 
   const createSideSession = useCallback(async (
     parentSessionId: string,
   ): Promise<ProjectSession | null> => {
-    if (isCreatingSession) {
+    if (creatingSession.current) {
       return null;
     }
 
-    setIsCreatingSession(true);
+    creatingSession.current = true;
+    startTransition(() => setIsCreatingSession(true));
     setOperationError(null);
     try {
       const conversation = await agentClient.forkConversation({
@@ -303,9 +318,10 @@ export function useProjectSessions(
       setOperationError("无法创建子对话");
       return null;
     } finally {
-      setIsCreatingSession(false);
+      creatingSession.current = false;
+      startTransition(() => setIsCreatingSession(false));
     }
-  }, [agentClient, isCreatingSession]);
+  }, [agentClient]);
 
   const updateSession = useCallback((conversation: ConversationSummary): void => {
     if (conversation.coordinationTeamInstanceId !== undefined) {

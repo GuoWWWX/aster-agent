@@ -335,6 +335,7 @@ export class AgentDatabase {
   public listPendingMessageRecords( conversationId: string, deliveryMode?: "queue" | "steer" ): StoredPendingMessage[] { return this.pendingMessages.listPendingMessageRecords(conversationId, deliveryMode); }
   public getNextPendingMessageRecord(conversationId: string): StoredPendingMessage | null { return this.pendingMessages.getNextPendingMessageRecord(conversationId); }
   public listConversationIdsWithPendingMessages(): string[] { return this.pendingMessages.listConversationIdsWithPendingMessages(); }
+  public returnPendingSteersToQueue(conversationId: string): void { this.pendingMessages.returnPendingSteersToQueue(conversationId); }
   public promotePendingMessage(pendingMessageId: string): ConversationPendingMessage[] { return this.pendingMessages.promotePendingMessage(pendingMessageId); }
   public updatePendingMessage( pendingMessageId: string, content: string ): ConversationPendingMessage[] { return this.pendingMessages.updatePendingMessage(pendingMessageId, content); }
   public reorderPendingMessages( conversationId: string, pendingMessageIds: readonly string[] ): ConversationPendingMessage[] { return this.pendingMessages.reorderPendingMessages(conversationId, pendingMessageIds); }

@@ -161,6 +161,14 @@ export class PendingMessagesStore {
     return this.listPendingMessages(record.message.conversationId);
   }
 
+  public returnPendingSteersToQueue(conversationId: string): void {
+    this.ctx.database.prepare(
+      `UPDATE conversation_pending_messages
+       SET delivery_mode = 'queue', payload_json = json_set(payload_json, '$.deliveryMode', 'queue'), updated_at = ?
+       WHERE conversation_id = ? AND status = 'pending' AND delivery_mode = 'steer'`,
+    ).run(new Date().toISOString(), conversationId);
+  }
+
   public updatePendingMessage(
     pendingMessageId: string,
     content: string

@@ -32,6 +32,12 @@ beforeEach(() => {
 });
 afterEach(() => { controller.dispose(); rmSync(directory, { recursive: true, force: true }); });
 describe("scheduled tasks lifecycle", () => {
+  it("retains the creator across normal edits without adopting unrelated schedules", () => {
+    const task = controller.save(input, "companion-a");
+    controller.save({ ...input, id: task.id, enabled: false });
+    expect(store.read()[0]?.ownerCompanionId).toBe("companion-a");
+    expect(controller.save(input).ownerCompanionId).toBeUndefined();
+  });
   it("persists create/edit/pause/delete without losing execution records", () => {
     const task = controller.save(input);
     expect(store.read()[0]?.nextRunAt).toBe("2026-10-14T09:00:00.000Z");

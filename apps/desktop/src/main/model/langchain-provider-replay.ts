@@ -198,6 +198,20 @@ export function providerReplayFields(
       output: payload.outputItems,
     };
   }
+  if (apiFormat === "openai-responses" && payload.version === 2 && Array.isArray(responseMetadata?.output)) {
+    // The streaming converter can expose encrypted reasoning only in the terminal output.
+    // The ChatGPT plan SDK's zero-data-retention mode replays it through additional_kwargs.
+    const output: readonly unknown[] = responseMetadata.output;
+    const reasoning = output.findLast((item) => isRecord(item)
+      && item.type === "reasoning" && typeof item.encrypted_content === "string" && item.encrypted_content.length > 0);
+    if (isRecord(reasoning)) {
+      const summary: readonly unknown[] = Array.isArray(reasoning.summary) ? reasoning.summary : [];
+      additionalKwargs = {
+        ...additionalKwargs,
+        reasoning: { ...reasoning, summary },
+      };
+    }
+  }
   if (apiFormat === "anthropic-messages" && content === undefined) {
     content = restoreContent(payload.contentBlocks);
     if (content !== undefined) {

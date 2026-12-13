@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { scheduleContextUsage } from "./schedule-context-usage.js";
+import { scheduleConversationRead } from "./schedule-context-usage.js";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 it("waits for a paint and an idle slot, and cancels a superseded conversation's pending read", () => {
@@ -10,7 +10,7 @@ it("waits for a paint and an idle slot, and cancels a superseded conversation's 
   vi.stubGlobal("requestIdleCallback", vi.fn((callback: IdleRequestCallback) => { idle = callback; return 2; }));
   const cancelIdle = vi.fn(); vi.stubGlobal("cancelIdleCallback", cancelIdle);
   const refresh = vi.fn();
-  const cancel = scheduleContextUsage(refresh);
+  const cancel = scheduleConversationRead(refresh);
   expect(refresh).not.toHaveBeenCalled();
   paint?.(0);
   expect(refresh).not.toHaveBeenCalled();
@@ -18,7 +18,7 @@ it("waits for a paint and an idle slot, and cancels a superseded conversation's 
   idle?.({ didTimeout: false, timeRemaining: () => 10 });
   expect(refresh).not.toHaveBeenCalled();
   expect(cancelIdle).toHaveBeenCalledWith(2);
-  scheduleContextUsage(refresh);
+  scheduleConversationRead(refresh);
   paint?.(1); idle?.({ didTimeout: false, timeRemaining: () => 10 });
   expect(refresh).toHaveBeenCalledTimes(1);
 });

@@ -39,8 +39,11 @@ export function useConversationTurnRailWindow(
   useLayoutEffect(() => {
     const rail = railRef.current;
     if (rail === null || !enabled) return;
-    syncWindow();
-    if (typeof ResizeObserver === "undefined") return;
+    // The first resize notification supplies the initial size after layout.
+    if (typeof ResizeObserver === "undefined") {
+      syncWindow();
+      return;
+    }
     const observer = new ResizeObserver(syncWindow);
     observer.observe(rail);
     return () => observer.disconnect();

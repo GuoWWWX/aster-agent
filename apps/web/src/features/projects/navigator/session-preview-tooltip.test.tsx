@@ -10,6 +10,7 @@ import {
   extractLatestConversationPreview,
 } from "../sessions/conversation-preview-cache.js";
 import type { ProjectSession } from "../sessions/project-session-model.js";
+import { SessionButton } from "./navigator-session-button.js";
 import { SessionPreviewTooltip } from "./session-preview-tooltip.js";
 
 const DEFAULT_MODAL_BACKDROP: CSSProperties = { inset: 0 };
@@ -233,4 +234,35 @@ describe("SessionPreviewTooltip", () => {
     expect(onClick).toHaveBeenCalledOnce();
     expect(document.querySelector("[role=tooltip]")).toBeNull();
   });
+});
+
+it("keeps the latest row actions when a session is re-projected with the same fields", () => {
+  const session = createSession();
+  const first = vi.fn();
+  const select = vi.fn();
+  const drop = vi.fn();
+  const render = (onSelect: () => void, onDrop: () => void, active: boolean) => {
+    act(() => root.render(
+      <TooltipProvider>
+        <SessionButton
+          active={active} draggable dragging={false} dropPosition={null} located={false}
+          session={{ ...session }} onSelect={onSelect} onDrop={onDrop}
+          onArchive={vi.fn()} onContextMenu={vi.fn()} onDragEnd={vi.fn()}
+          onDragOver={vi.fn()} onDragStart={vi.fn()} onPin={vi.fn()}
+        />
+      </TooltipProvider>,
+    ));
+  };
+  render(first, first, false);
+  const row = mount.querySelector<HTMLButtonElement>(".project-navigator__session")!;
+  render(select, drop, false);
+  act(() => {
+    row.click();
+    row.dispatchEvent(new Event("drop", { bubbles: true }));
+  });
+  expect(first).not.toHaveBeenCalled();
+  expect(select).toHaveBeenCalledWith(session.id);
+  expect(drop).toHaveBeenCalledOnce();
+  render(select, drop, true);
+  expect(row.getAttribute("aria-current")).toBe("page");
 });

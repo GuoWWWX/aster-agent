@@ -1,13 +1,20 @@
 import { TooltipAnchor } from "@agent/ui";
-import { useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { OfficeDocxPreview } from "@agent/protocol";
 import { ListTree } from "lucide-react";
+import { lastVisibleStart } from "./office-navigation.js";
 import { OfficeDocxNavCard } from "./office-docx-nav-card.js";
 import { buildDocxDocumentLayout } from "./office-docx-pagination.js";
 import { OfficeHeaderToolbar, type OfficeHeaderToolbarProps } from "./office-header-toolbar.js";
 import { OfficeZoomControls } from "./office-zoom-controls.js";
 import { useOfficeSidebarResize } from "./use-office-sidebar-resize.js";
 import { useOfficeZoom } from "./use-office-zoom.js";
+
+// Keep parsed headings attached across page indicators, zoom and outline search updates.
+const OfficePageBody = memo(function OfficePageBody({ html }: { html: string }) {
+  // Sanitized through the OfficeDocumentService allowlist.
+  return <article dangerouslySetInnerHTML={{ __html: html }} />;
+});
 
 const DOCX_NAV_MIN_WIDTH = 180;
 const DOCX_NAV_MAX_WIDTH = 400;
@@ -44,21 +51,27 @@ export function OfficeDocxView({
   });
   const safeActivePageIndex = Math.min(activePageIndex, Math.max(0, pages.length - 1));
 
-  const scrollToHeading = (headingIndex: number): void => {
-    setActiveHeadingIndex(headingIndex);
+  const headings = useRef<Element[]>([]);
+  useEffect(() => {
     const desk = deskRef.current;
     if (desk === null) return;
-    const headingElements = Array.from(
+    pageRefs.current.length = pages.length;
+    headings.current = Array.from(
       desk.querySelectorAll(
         ".office-docx-sheet h1, .office-docx-sheet h2, .office-docx-sheet h3, .office-docx-sheet h4, .office-docx-sheet h5, .office-docx-sheet h6",
       ),
     ).filter((element) => (element.textContent?.trim().length ?? 0) > 0);
-    const target = headingElements[headingIndex];
-    target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    setActiveHeadingIndex(headings.current.length > 0 ? 0 : null);
+  }, [pages]);
+
+  const scrollToHeading = (headingIndex: number): void => {
+    setActiveHeadingIndex(headingIndex);
+    const target = headings.current[headingIndex];
     const containerSheet = target?.closest(".office-docx-sheet");
     if (containerSheet !== null && containerSheet !== undefined) {
       const sheetIndex = pageRefs.current.indexOf(containerSheet as HTMLDivElement);
       if (sheetIndex >= 0) {
+        target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
         setActivePageIndex(sheetIndex);
         return;
       }
@@ -66,6 +79,7 @@ export function OfficeDocxView({
     const outlineEntry = outlineItems[headingIndex];
     if (outlineEntry !== undefined) {
       setActivePageIndex(outlineEntry.pageIndex);
+      pageRefs.current[outlineEntry.pageIndex]?.scrollIntoView?.({ block: "start" });
     }
   };
 
@@ -76,16 +90,12 @@ export function OfficeDocxView({
 
   const handleDeskScroll = (): void => {
     const desk = deskRef.current;
-    if (desk === null || pages.length <= 1) return;
-    const threshold = desk.scrollTop + 48;
-    let nextActive = 0;
-    for (let i = 0; i < pages.length; i += 1) {
-      const sheet = pageRefs.current[i];
-      if (sheet !== null && sheet !== undefined && sheet.offsetTop <= threshold) {
-        nextActive = i;
-      }
-    }
-    setActivePageIndex(nextActive);
+    if (desk === null) return;
+    const atEnd = desk.scrollHeight > desk.clientHeight && desk.scrollTop + desk.clientHeight >= desk.scrollHeight - 1;
+    const threshold = desk.getBoundingClientRect().top + (atEnd ? desk.clientHeight : Math.min(120, desk.clientHeight / 3));
+    setActivePageIndex(Math.max(0, lastVisibleStart(pageRefs.current, threshold)));
+    const index = lastVisibleStart(headings.current, threshold);
+    if (headings.current.length) setActiveHeadingIndex(Math.max(0, index));
   };
 
   return (
@@ -155,6 +165,7 @@ export function OfficeDocxView({
             {pages.map((page) => (
               <div
                 key={page.index}
+                data-quote-location={`第 ${page.index + 1} 页`}
                 ref={(element) => {
                   pageRefs.current[page.index] = element;
                 }}
@@ -164,10 +175,7 @@ export function OfficeDocxView({
                 {preview.header ? (
                   <header className="office-docx-page-header">{preview.header}</header>
                 ) : null}
-                <article
-                  // Sanitized through parse5 allowlist in OfficeDocumentService.
-                  dangerouslySetInnerHTML={{ __html: page.html }}
-                />
+                <OfficePageBody html={page.html} />
                 {preview.footer || pages.length > 1 ? (
                   <footer className="office-docx-page-footer flex items-center justify-between gap-4">
                     <span className="truncate">{preview.footer ?? ""}</span>

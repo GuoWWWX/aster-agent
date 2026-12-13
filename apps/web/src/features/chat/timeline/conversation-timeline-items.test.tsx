@@ -116,6 +116,14 @@ describe("TimelineItem memo isolation", () => {
     });
     expect(metaRenderSpy).toHaveBeenCalledTimes(1);
 
+    // IPC returns fresh records even when this row and its empty attachment list did not change.
+    await renderWith({
+      ...initialProps,
+      item: createMessage("msg-1", "已完成回答"),
+      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [stableFile] } }],
+    });
+    expect(metaRenderSpy).toHaveBeenCalledTimes(1);
+
     // Streaming updates recreate liveToolOutputs, modelActivity, runIds, and changeCards wrapper arrays.
     await renderWith({
       ...initialProps,
@@ -149,5 +157,13 @@ describe("TimelineItem memo isolation", () => {
     });
     expect(metaRenderSpy).toHaveBeenCalledTimes(2);
     expect(metaRenderSpy).toHaveBeenLastCalledWith("已完成回答", true);
+
+    await renderWith({
+      ...initialProps,
+      copiedMessageId: "msg-1",
+      item: createMessage("msg-1", "更新回答"),
+      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [stableFile] } }],
+    });
+    expect(metaRenderSpy).toHaveBeenLastCalledWith("更新回答", true);
   });
 });
