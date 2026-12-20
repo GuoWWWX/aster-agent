@@ -27,10 +27,7 @@ export function createVoiceCallToolPlugin(
     getPromptSummary: () =>
       "你可以使用 voice_call 工具控制当前对话的语音通话：action=\"start\" 拨打并开启语音通话，action=\"hang_up\" 立即挂断当前通话，action=\"status\" 查看通话和本地模型状态。当用户说“挂断”“结束通话”或要求“给我打电话/语音聊”时直接调用该工具。",
     id: BUILTIN_TOOL_PLUGIN_IDS.voiceCall,
-    isAvailable: () => {
-      const status = voice.getStatus();
-      return status.supported || status.sttReady === true || status.ttsReady === true;
-    },
+    isAvailable: () => voice.isCallToolAvailable(),
     name: "voice_call",
     parameters: voiceCallParametersSchema,
     async execute({ args, context }) {

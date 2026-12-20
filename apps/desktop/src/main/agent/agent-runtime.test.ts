@@ -1819,7 +1819,7 @@ describe("AgentRuntime", () => {
     const terminalSessions = {
       close: vi.fn(),
       isActive: vi.fn(() => true),
-      open: vi.fn(() => ({
+      open: vi.fn(() => Promise.resolve({
         projectId: project.id,
         sessionId: "00000000-0000-4000-8000-000000000003",
         shellLabel: "PWSH（PowerShell 7）",
@@ -8163,7 +8163,7 @@ describe("AgentRuntime", () => {
     } finally { database.close(); }
   });
 
-  it("keeps image data at the request tail across tools without changing next-run history", async () => {
+  it("sends upload pixels once, retaining a re-readable path across tools and next-run history", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-runtime-image-prefix-"));
     temporaryDirectories.push(root);
     writeFileSync(path.join(root, "large.txt"), "image evidence", "utf8");
@@ -8194,9 +8194,13 @@ describe("AgentRuntime", () => {
       });
       await send("查看图片并读取证据", [attachment.id]);
       expect(model.requests).toHaveLength(2);
-      const afterTools = model.requests[1]?.messages ?? [];
-      expect(afterTools.at(-1)?.attachments[0]?.kind).toBe("image");
-      const stablePrefix = afterTools.slice(0, -1);
+      const readPath = `attachments/${attachment.id}.png`;
+      const upload = model.requests[0]?.messages.at(-1)?.attachments[0];
+      expect(upload).toMatchObject({ kind: "image", readPath });
+      expect(upload?.kind === "image" && upload.data).toEqual(expect.any(String));
+      const stablePrefix = model.requests[1]?.messages ?? [];
+      const ref = stablePrefix.flatMap(m => m.attachments).find(item => item.readPath === readPath);
+      expect(ref?.kind === "text" && ref.content).toContain(readPath);
       expect(stablePrefix.some((message) => message.role === "tool")).toBe(true);
       expect(stablePrefix.flatMap((message) => message.attachments).every((item) => item.kind !== "image")).toBe(true);
       await send("接着解释结果", []);

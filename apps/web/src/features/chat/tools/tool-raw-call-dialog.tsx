@@ -1,6 +1,6 @@
 import { getToolDisplayName, type ConversationToolItem } from "@agent/protocol";
 import { X } from "lucide-react";
-import { useRef, type ReactElement } from "react";
+import { useRef, type ReactElement, type ReactNode } from "react";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@agent/ui";
 import { createDiffPresentation, DiffView } from "../../../components/diff/diff-view.js";
 import { useUiLanguage } from "@/shared/i18n/ui-language.js";
@@ -9,11 +9,13 @@ import { formatToolPayload } from "./tool-result-payload.js";
 
 export function ToolRawCallDialog({
   item,
+  placeholder,
   open,
   onOpenChange,
   onOpenChangeComplete,
 }: {
   item: ConversationToolItem;
+  placeholder?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onOpenChangeComplete: (open: boolean) => void;
@@ -25,7 +27,11 @@ export function ToolRawCallDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
       <DialogContent aria-label={ariaLabel} className="tool-raw-dialog max-w-none" showCloseButton={false}>
-        <ToolRawCallBody item={item} />
+        {placeholder ? <>
+          <DialogTitle>{ariaLabel}</DialogTitle>
+          {placeholder}
+          <DialogClose aria-label="关闭原始调用" type="button"><X size={16} /></DialogClose>
+        </> : <ToolRawCallBody item={item} />}
       </DialogContent>
     </Dialog>
   );

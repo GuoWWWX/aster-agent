@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DEFAULT_VOICE_CONFIGURATION, type VoiceEvent } from "@agent/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeToolContext } from "../agent/runtime-tool-context.js";
 import type { ModelConfiguration } from "@agent/core";
 import { SettingsJsoncFile } from "../settings/settings-jsonc-file.js";
@@ -85,6 +85,24 @@ describe("voice_call built-in tool", () => {
   afterEach(async () => {
     await Promise.all(tempDirs.map((dir) => rm(dir, { force: true, recursive: true })));
     tempDirs.length = 0;
+  });
+
+  it("does not inspect installed model files when listing voice tools", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "aster-voice-discovery-"));
+    tempDirs.push(dir);
+    const voiceConfiguration = new VoiceConfigurationStore(new SettingsJsoncFile(path.join(dir, "config.jsonc")));
+    for (const supported of [true, false]) {
+      const controller = new VoiceRuntimeController({
+        createWorker: createFakeWorker, modelsRootPath: path.join(dir, "voice-models"), supported, voiceConfiguration,
+      });
+      const status = vi.spyOn(controller, "getStatus");
+      const inventory = vi.spyOn(controller, "getConfiguration");
+      const plugin = createVoiceCallToolPlugin(controller);
+      for (let i = 0; i < 10; i++) expect(plugin.isAvailable?.({ projectId: undefined })).toBe(supported);
+      expect(status).not.toHaveBeenCalled();
+      expect(inventory).not.toHaveBeenCalled();
+      await controller.dispose();
+    }
   });
 
   it("reports missing STT gracefully and starts / hangs up calls cleanly when models exist", async () => {

@@ -44,6 +44,7 @@ type DesktopOnlyBridgeKeys =
   | "sendTeamMessage";
 
 type OptionalBridgeKeys =
+  | "conversationImageFileAction"
   | "getAppUpdateState"
   | "checkAppUpdate"
   | "downloadAppUpdate"
@@ -75,5 +76,7 @@ export interface AgentClient
   onConversationRunEvent(
     listener: ConversationRunEventListener,
     streamingConversationIds?: readonly string[],
+    /** Observe already-visible streams without requesting any additional conversations. */
+    visibleStreams?: boolean,
   ): () => void;
 }

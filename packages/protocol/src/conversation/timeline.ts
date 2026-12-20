@@ -67,6 +67,7 @@ export const conversationToolItemSchema = z
     batchId: z.string().uuid().nullable().optional().transform((value) => value ?? null),
     conversationId: conversationIdSchema,
     createdAt: isoTimestampSchema,
+    deferredPayload: z.enum(["raw", "command", "detail"]).optional(),
     diff: z.string().max(MAX_TOOL_PAYLOAD_LENGTH).nullable(),
     id: timelineItemIdSchema,
     kind: z.literal("tool"),
@@ -153,13 +154,22 @@ export const conversationTimelineResponseSchema = z.array(
 );
 
 export const conversationTimelinePageInputSchema = z.object({
+  // Omitted = normal timeline, null = all changes, UUID = changes in that run.
+  reviewRunId: runIdSchema.nullable().optional(),
   afterSequence: z.number().int().positive().optional(),
+  rawTool: z.literal(true).optional(),
+  displayTool: z.literal(true).optional(),
   aroundItemId: z.string().uuid().optional(),
   beforeSequence: z.number().int().positive().optional(),
   conversationId: conversationIdSchema,
   limit: z.number().int().min(20).max(200).default(120),
   view: z.enum(["active_tools", "child_approvals"]).optional(),
-}).strict().refine((input) => [input.afterSequence, input.aroundItemId, input.beforeSequence]
+}).strict().refine(input => input.reviewRunId === undefined || (
+  input.view === undefined && input.aroundItemId === undefined && input.afterSequence === undefined
+), "Review pages support only a backwards cursor.")
+  .refine(input => !(input.rawTool && input.displayTool)
+  && (!(input.rawTool || input.displayTool) || input.aroundItemId !== undefined), "Tool requests need one mode and an item ID.")
+  .refine((input) => [input.afterSequence, input.aroundItemId, input.beforeSequence]
   .filter((value) => value !== undefined).length <= (input.view === undefined ? 1 : 0), "Only one timeline cursor may be supplied, and active-state views have none.");
 
 export const conversationSourceWatermarkSchema = z.object({

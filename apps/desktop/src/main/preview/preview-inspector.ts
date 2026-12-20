@@ -22,7 +22,7 @@ export class PreviewInspector {
       const session = await this.browser.open({ url: preview.url }, { isolated: true, background: { width: input.width, height: input.height }, signal: input.signal });
       sessionId = session.sessionId;
       input.signal.addEventListener("abort", close, { once: true });
-      await setTimeout(100, undefined, { signal: input.signal });
+      // The isolated browser resolves open only after the preview has painted.
       const reference = { sessionId: session.sessionId };
       for (const action of input.actions ?? []) {
         input.signal.throwIfAborted();
@@ -44,10 +44,10 @@ export class PreviewInspector {
         input.signal.throwIfAborted();
         modelAttachments.push(browserScreenshotAttachment(snapshot, `preview-phase-${frame + 1}.jpg`));
       }
-      return { kind: "completed", isError: false, content: JSON.stringify({ ok: true, value: { inspected: true, width: input.width, height: input.height,
+      return { kind: "completed", isError: false, content: JSON.stringify({ ok: true, value: { captured: true, width: input.width, height: input.height,
         frames: input.frames, intervalMs: input.intervalMs, actions: input.actions ?? [], coordinateSpace: "screenshot_css_pixels", mimeType: modelAttachments[0]?.mimeType,
         observation: { text: observation.text, title: observation.title, viewport: observation.viewport },
-        note: "Snapshot-only inspection; the page is now closed. No reusable URL, browserId or element references exist. To verify another state/size, inspect the same source with actions/viewport. Inspect these images before claiming correctness; no final presentation was delivered." } }), modelAttachments };
+        note: "Headless browser screenshots only. Page closed. No reusable URL, browserId or element references. No final presentation was delivered." } }), modelAttachments };
     } finally {
       input.signal.removeEventListener("abort", close);
       try { close(); } finally { this.previews.release(preview.id, input.source.conversationId); }

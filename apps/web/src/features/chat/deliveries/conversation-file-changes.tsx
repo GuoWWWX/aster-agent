@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { ChevronDown, ChevronUp, FileDiff } from "lucide-react";
 import { cn, Popover, PopoverContent, TooltipAnchor } from "@agent/ui";
+import { joinProjectAbsolutePath } from "../../../components/markdown/workspace-file-link.js";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import {
   useAgentMarkdownWorkspace,
@@ -15,7 +16,44 @@ import type { TaskFileChange, TaskFileChangeSummary } from "./task-file-change-s
 function ChangeStats({ additions, deletions }: Pick<TaskFileChange, "additions" | "deletions">): ReactElement {
   return <span className="inline-flex shrink-0 gap-[5px] whitespace-nowrap tabular-nums"><span className="text-[var(--app-status-success-fg)]">+{additions}</span><span className="text-[var(--app-destructive)]">-{deletions}</span></span>;
 }
-const rowClass = "flex w-full min-w-0 items-center gap-[6px] rounded-[var(--app-radius)] border-0 bg-transparent px-2 py-1.5 text-left text-[length:var(--app-font-size-control)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)]";
+function ChangedFileRow({ file, workspace, onReview, onMenu, onClose }: {
+  file: TaskFileChange;
+  workspace: AgentMarkdownWorkspaceContextValue;
+  onReview: (path: string) => void;
+  onMenu: (target: WorkspaceFileContextMenuTarget) => void;
+  onClose?: () => void;
+}): ReactElement {
+  const { path } = file;
+  return <div data-changed-file={path}
+    className="flex min-w-0 items-center gap-[6px] px-2 py-1 text-[length:var(--app-font-size-control)]">
+    <FileTypeIcon path={path} size={15} className="shrink-0" />
+    <TooltipAnchor content={joinProjectAbsolutePath(workspace.projectRootPath, path) ?? path} delay={300} interactive>
+      <button type="button" data-change-name aria-label={workspace.onOpenFile ? "打开文件 " + path : path}
+        aria-disabled={!workspace.onOpenFile}
+        className="min-w-0 truncate py-0.5 text-left hover:underline aria-disabled:no-underline aria-disabled:cursor-default"
+        onClick={event => {
+          event.stopPropagation();
+          if (!workspace.onOpenFile) return;
+          onClose?.();
+          workspace.onOpenFile(path);
+        }}
+        onContextMenu={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          onMenu({ inWorkspace: true, path, x: event.clientX, y: event.clientY });
+        }}>{path}</button>
+    </TooltipAnchor>
+    <TooltipAnchor content="查看此文件的变更" delay={300} interactive>
+      <button type="button" data-change-review aria-label={"查看变更 " + path}
+        className="ml-auto inline-flex shrink-0 items-center rounded-[var(--app-radius)] px-1 py-0.5 hover:bg-[var(--app-hover)]"
+        onClick={event => {
+          event.stopPropagation();
+          onClose?.();
+          onReview(path);
+        }}><ChangeStats additions={file.additions} deletions={file.deletions} /></button>
+    </TooltipAnchor>
+  </div>;
+}
 
 export function ConversationChangesBadge({
   summary,
@@ -65,24 +103,13 @@ export function ConversationChangesBadge({
         anchor={anchor} initialFocus={false} finalFocus={false} data-native-overlay-interactive="false"
         className="max-h-[min(320px,45vh)] w-[min(320px,calc(100vw-20px))] overflow-y-auto rounded-[var(--app-radius-large)] border border-[var(--app-border)] bg-[var(--app-panel)] p-[5px] shadow-lg">
         {summary.files.map(file => (
-          <TooltipAnchor content={file.path} delay={300} interactive key={file.path}>
-            <button
-              className={rowClass}
-              type="button"
-              onClick={() => { setOpen(false); onReview(file.path); }}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                cancelClose();
-                contextMenuOpenRef.current = true;
-                setContextMenu({ inWorkspace: true, path: file.path, x: event.clientX, y: event.clientY });
-              }}
-            >
-              <FileTypeIcon path={file.path} size={15} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{file.path}</span>
-              <ChangeStats additions={file.additions} deletions={file.deletions} />
-            </button>
-          </TooltipAnchor>
+          <ChangedFileRow key={file.path} file={file} workspace={resolvedWorkspace} onReview={onReview}
+            onClose={() => { cancelClose(); setOpen(false); }}
+            onMenu={target => {
+              cancelClose();
+              contextMenuOpenRef.current = true;
+              setContextMenu(target);
+            }} />
         ))}
       </PopoverContent>
     </Popover>
@@ -93,6 +120,11 @@ export function ConversationChangesBadge({
         contextMenuOpenRef.current = false;
         setContextMenu(null);
       }}
+      onPreview={resolvedWorkspace.onOpenFile && (path => {
+        contextMenuOpenRef.current = false;
+        setOpen(false);
+        resolvedWorkspace.onOpenFile?.(path, { preview: true });
+      })}
       onOpenFile={resolvedWorkspace.onOpenFile === undefined
         ? undefined
         : (path, reveal) => {
@@ -136,10 +168,10 @@ export function ConversationChangesCard({
         aria-controls={filesId}
         aria-expanded={expanded}
         onClick={() => setExpanded(value => !value)}
-        className="flex min-w-0 flex-1 items-center gap-[6px] rounded-[var(--app-radius)] border-0 bg-transparent px-1 py-0.5 text-left text-[length:var(--app-font-size-body)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)]"
+        className="group/change-toggle flex min-w-0 flex-1 items-center gap-[6px] rounded-[var(--app-radius)] border-0 bg-transparent px-1 py-0.5 text-left text-[length:var(--app-font-size-body)] text-[var(--app-muted-foreground)] hover:bg-transparent focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)]"
       >
         <FileDiff size={16} className="shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate font-medium">已编辑 {summary.files.length} 个文件</span>
+        <span className="min-w-0 truncate font-medium transition-colors group-hover/change-toggle:text-[var(--app-foreground)] group-focus-visible/change-toggle:text-[var(--app-foreground)]">已编辑 {summary.files.length} 个文件</span>
         <ChangeStats additions={summary.additions} deletions={summary.deletions} />
         {expanded
           ? <ChevronUp size={16} className="shrink-0 text-[var(--app-muted-foreground)]" aria-hidden="true" />
@@ -150,23 +182,7 @@ export function ConversationChangesCard({
     {expanded ? (
       <div id={filesId} className="max-h-72 overflow-y-auto p-[5px]">
         {summary.files.map(file => (
-          <TooltipAnchor content={file.path} delay={300} interactive key={file.path}>
-            <button
-              type="button"
-              data-changed-file={file.path}
-              className={rowClass}
-              onClick={() => onReview(file.path)}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                setContextMenu({ inWorkspace: true, path: file.path, x: event.clientX, y: event.clientY });
-              }}
-            >
-              <FileTypeIcon path={file.path} size={15} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{file.path}</span>
-              <ChangeStats additions={file.additions} deletions={file.deletions} />
-            </button>
-          </TooltipAnchor>
+          <ChangedFileRow key={file.path} file={file} workspace={resolvedWorkspace} onReview={onReview} onMenu={setContextMenu} />
         ))}
       </div>
     ) : null}
@@ -175,6 +191,7 @@ export function ConversationChangesCard({
       agentClient={resolvedWorkspace.agentClient}
       onDismiss={() => setContextMenu(null)}
       onOpenFile={resolvedWorkspace.onOpenFile}
+      onPreview={resolvedWorkspace.onOpenFile && (path => resolvedWorkspace.onOpenFile?.(path, { preview: true }))}
       onOpenReview={(path) => onReview(path)}
       projectId={resolvedWorkspace.projectId}
       projectRootPath={resolvedWorkspace.projectRootPath}

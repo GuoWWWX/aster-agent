@@ -8,7 +8,10 @@ export const taskSourceSchema = z.object({
   runId: z.string().uuid().nullable().default(null),
   purpose: z.enum(["request", "decision", "progress", "result", "verification"]).default("progress"),
 }).strict();
+const taskKeywords = z.array(z.string().trim().min(1).max(48)).max(6).optional();
+
 export const taskContextSchema = z.object({
+  keywords: taskKeywords,
   id: z.string().uuid(), title: z.string().trim().min(1).max(300),
   goal: z.string().trim().min(1).max(4000), summary: z.string().max(4000),
   decisions: z.string().max(4000), nextStep: z.string().max(2000),
@@ -39,6 +42,7 @@ export const taskContextDetailSchema = z.object({
   nextBeforeSourceSequence: z.number().int().positive().nullable(),
 }).strict();
 export const updateTaskContextInputSchema = z.object({
+  keywords: taskKeywords,
   id: z.string().uuid().optional(), expectedRevision: z.number().int().positive().optional(),
   conversationId: z.string().uuid(), title: z.string().trim().min(1).max(300),
   goal: z.string().trim().min(1).max(4000), summary: z.string().max(4000).default(""),

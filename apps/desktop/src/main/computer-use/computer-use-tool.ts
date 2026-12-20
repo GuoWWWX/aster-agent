@@ -120,7 +120,7 @@ export class ComputerUseTool {
   public releaseRun(signal: AbortSignal): void { this.controller.releaseRun(signal); }
 
   public getDefinitions(): ModelToolDefinition[] {
-    if (!this.configuration.getConfiguration().enabled || !this.controller.getStatus().supported) return [];
+    if (!this.configuration.getConfiguration().enabled || !this.controller.supported) return [];
     return [{
       name: "computer_use",
       parameters: modelToolParameters(modelArguments),

@@ -1,3 +1,8 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { ProjectRegistry } from "@agent/core";
 import { describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_TERMINAL_CONFIGURATION } from "@agent/protocol";
@@ -30,6 +35,36 @@ function createFakePty() {
 }
 
 describe("TerminalSessionController", () => {
+  it("creates a new conversation workspace before spawning and never opens an unknown workspace", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "aster-terminal-"));
+    const projects = new ProjectRegistry(undefined, base);
+    const workspace = projects.registerDefaultConversationWorkspace(projectId);
+    const spawn = vi.fn((_file: string, _args: readonly string[], options: { cwd: string }) => {
+      if (!existsSync(options.cwd)) throw new Error("missing cwd");
+      return createFakePty().process;
+    });
+    const controller = new TerminalSessionController(projects, { getConfiguration: () => DEFAULT_TERMINAL_CONFIGURATION }, spawn);
+    try {
+      expect(existsSync(workspace.rootPath)).toBe(false);
+      const input = { columns: 80, projectId, rows: 24 };
+      await expect(controller.open({ ...input, projectId: "unknown" })).rejects.toThrow(/not registered/u);
+      const abort = new AbortController();
+      const opening = controller.open(input, abort.signal);
+      abort.abort();
+      await expect(opening).rejects.toMatchObject({ name: "AbortError" });
+      expect(spawn).not.toHaveBeenCalled();
+      const fresh = projects.registerDefaultConversationWorkspace("00000000-0000-4000-8000-000000000002");
+      expect(existsSync(fresh.rootPath)).toBe(false);
+      await controller.open({ ...input, projectId: fresh.id });
+      expect(spawn).toHaveBeenCalledWith(expect.any(String), expect.any(Array),
+        expect.objectContaining({ cwd: fresh.rootPath }));
+      expect(existsSync(fresh.rootPath)).toBe(true);
+    } finally {
+      await controller.dispose();
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("owns an interactive PTY lifecycle and emits bounded data and exit events", async () => {
     const fake = createFakePty();
     let launchOptions: {
@@ -48,14 +83,14 @@ describe("TerminalSessionController", () => {
       return fake.process;
     });
     const controller = new TerminalSessionController(
-      { getProject: () => ({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
+      { ensureWorkspaceRoot: () => Promise.resolve({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
       { getConfiguration: () => DEFAULT_TERMINAL_CONFIGURATION },
       createPty,
     );
     const events: unknown[] = [];
     controller.onEvent((event) => events.push(event));
 
-    const session = controller.open({ columns: 120, projectId, rows: 32 });
+    const session = await controller.open({ columns: 120, projectId, rows: 32 });
     expect(session).toMatchObject({ initialSize: { columns: 120, rows: 32 } });
     expect(controller.isActive({ sessionId: session.sessionId })).toBe(true);
     controller.write({ data: "git status\r", sessionId: session.sessionId });
@@ -89,14 +124,14 @@ describe("TerminalSessionController", () => {
   it("coalesces PTY output received during the same event-loop turn", async () => {
     const fake = createFakePty();
     const controller = new TerminalSessionController(
-      { getProject: () => ({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
+      { ensureWorkspaceRoot: () => Promise.resolve({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
       { getConfiguration: () => DEFAULT_TERMINAL_CONFIGURATION },
       () => fake.process,
     );
     const events: unknown[] = [];
     controller.onEvent((event) => events.push(event));
 
-    const session = controller.open({ columns: 80, projectId, rows: 24 });
+    const session = await controller.open({ columns: 80, projectId, rows: 24 });
     fake.emitData("first ");
     fake.emitData("prompt");
     fake.emitData("\r\n");
@@ -114,11 +149,11 @@ describe("TerminalSessionController", () => {
   it("kills active PTYs during application disposal", async () => {
     const fake = createFakePty();
     const controller = new TerminalSessionController(
-      { getProject: () => ({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
+      { ensureWorkspaceRoot: () => Promise.resolve({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
       { getConfiguration: () => DEFAULT_TERMINAL_CONFIGURATION },
       () => fake.process,
     );
-    controller.open({ columns: 80, projectId, rows: 24 });
+    await controller.open({ columns: 80, projectId, rows: 24 });
 
     await controller.dispose();
 
@@ -130,12 +165,12 @@ describe("TerminalSessionController", () => {
     let finishTree: () => void = () => undefined;
     const stopTree = vi.fn(() => new Promise<void>((resolve) => { finishTree = resolve; }));
     const controller = new TerminalSessionController(
-      { getProject: () => ({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
+      { ensureWorkspaceRoot: () => Promise.resolve({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
       { getConfiguration: () => DEFAULT_TERMINAL_CONFIGURATION },
       () => ({ ...fake.process, pid: 12345 }),
       stopTree,
     );
-    const session = controller.open({ columns: 80, projectId, rows: 24 });
+    const session = await controller.open({ columns: 80, projectId, rows: 24 });
     const disposed = controller.dispose();
     try {
       expect(stopTree).toHaveBeenCalledExactlyOnceWith(12345);
@@ -150,13 +185,13 @@ describe("TerminalSessionController", () => {
   it("keeps event cursors aligned with the transcript across bounded chunks", async () => {
     const fake = createFakePty();
     const controller = new TerminalSessionController(
-      { getProject: () => ({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
+      { ensureWorkspaceRoot: () => Promise.resolve({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
       { getConfiguration: () => DEFAULT_TERMINAL_CONFIGURATION },
       () => fake.process,
     );
     const chunks: { data: string; nextCursor: number }[] = [];
     controller.onEvent((event) => { if (event.type === "data") chunks.push(event); });
-    const session = controller.open({ columns: 120, projectId, rows: 32 });
+    const session = await controller.open({ columns: 120, projectId, rows: 32 });
     const data = "\x1b[H" + "x".repeat(70_000) + "\r\n";
     fake.emitData(data);
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -169,11 +204,11 @@ describe("TerminalSessionController", () => {
     await controller.dispose();
   });
 
-  it("prefers the configured executable path for the selected shell", () => {
+  it("prefers the configured executable path for the selected shell", async () => {
     const fake = createFakePty();
     const createPty = vi.fn(() => fake.process);
     const controller = new TerminalSessionController(
-      { getProject: () => ({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
+      { ensureWorkspaceRoot: () => Promise.resolve({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
       {
         getConfiguration: () => ({
           ...DEFAULT_TERMINAL_CONFIGURATION,
@@ -187,7 +222,7 @@ describe("TerminalSessionController", () => {
       createPty,
     );
 
-    const session = controller.open({ columns: 80, projectId, rows: 24 });
+    const session = await controller.open({ columns: 80, projectId, rows: 24 });
 
     expect(session.shellLabel).toBe("PWSH（PowerShell 7）");
     expect(createPty).toHaveBeenCalledWith(
@@ -197,16 +232,16 @@ describe("TerminalSessionController", () => {
     );
   });
 
-  it("returns an actionable error when the PTY cannot be created", () => {
+  it("returns an actionable error when the PTY cannot be created", async () => {
     const controller = new TerminalSessionController(
-      { getProject: () => ({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
+      { ensureWorkspaceRoot: () => Promise.resolve({ id: projectId, isPinned: false, name: "Agent", rootPath: "D:\\Agent" }) },
       { getConfiguration: () => DEFAULT_TERMINAL_CONFIGURATION },
       () => {
         throw new Error("File not found");
       },
     );
 
-    expect(() => controller.open({ columns: 80, projectId, rows: 24 })).toThrow(
+    await expect(controller.open({ columns: 80, projectId, rows: 24 })).rejects.toThrow(
       expect.objectContaining({
         code: "TERMINAL_LAUNCH_FAILED",
         message: "无法启动Windows PowerShell。请检查设置中的终端启动路径和项目目录。",

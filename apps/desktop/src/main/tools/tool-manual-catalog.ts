@@ -14,6 +14,14 @@ export type ToolManualSpec = {
 };
 
 const MANUAL_SPECS: Readonly<Record<string, ToolManualSpec>> = {
+  update_task_context: {
+    summary: "持久任务。新建传 title、goal。更新传 id、expectedRevision 和变化字段。每项字段放在同一层，完成用 status=completed，由原有策略决定是否需要确认。",
+    examples: [
+      '{"updates":[{"title":"交付交互组件","goal":"实现组件并验证","status":"running"}]}',
+      '{"updates":[{"id":"<已有任务ID>","expectedRevision":1,"summary":"已验证","status":"completed"}]}',
+    ],
+    notes: ["替换示例中的 ID 和版本号。不要提交 changes 或 completionRequested。上次失败时只修正参数，勿重复创建。"],
+  },
   read_file: {
     summary: "读取工作区内的 UTF-8 文本文件（只读，按行分页，单次最多 400 行 / 250KB）。",
     defaultExample: '{"path":"src/index.ts","startLine":1,"lineCount":120}',

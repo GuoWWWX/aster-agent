@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import type { ProjectEntry } from "@agent/protocol";
+import { previewFileLanguage, type ProjectEntry } from "@agent/protocol";
 import type { WorkspaceFileRevealTarget } from "../../../components/markdown/workspace-file-link.js";
 import type { ProjectTreeController } from "../../projects/tree/use-project-tree.js";
 import {
@@ -25,11 +25,14 @@ export function useSidebarFileNavigation({
   openFile: (entry: ProjectEntry) => void;
   onRevealFile?: (path: string, reveal: WorkspaceFileRevealTarget) => void;
 }) {
-  const openProjectFile = useCallback(async (entry: ProjectEntry): Promise<void> => {
+  const openProjectFile = useCallback(async (entry: ProjectEntry, reveal?: WorkspaceFileRevealTarget): Promise<void> => {
     if (activeConfigurationTab !== null && !await flushConfigurationFile({ ...activeConfigurationTab })) return;
     if (activeFileTab !== null && !await flushFileSave({ ...activeFileTab })) return;
     openFile(entry);
-  }, [activeConfigurationTab, activeFileTab, flushConfigurationFile, flushFileSave, openFile]);
+    if (entry.kind === "file" && reveal && (reveal.startLine !== undefined || reveal.fragment !== undefined || previewFileLanguage(entry.path))) {
+      onRevealFile?.(entry.path, reveal);
+    }
+  }, [activeConfigurationTab, activeFileTab, flushConfigurationFile, flushFileSave, openFile, onRevealFile]);
 
   const openProjectFilePath = useCallback(async (
     path: string,
@@ -39,11 +42,8 @@ export function useSidebarFileNavigation({
       kind: reveal?.directoryHint ? "directory" : "file",
       name: path.replaceAll("\\", "/").split("/").at(-1) ?? path,
       path,
-    });
-    if (reveal !== undefined && (reveal.startLine !== undefined || reveal.fragment !== undefined)) {
-      onRevealFile?.(path, reveal);
-    }
-  }, [onRevealFile, openProjectFile]);
+    }, reveal ?? {});
+  }, [openProjectFile]);
 
   return { openProjectFile, openProjectFilePath };
 }

@@ -1,7 +1,12 @@
 import { getToolDisplayName, isRecord, type ConversationToolItem, type UiLanguage } from "@agent/protocol";
-import { parseCommandResult } from "./command-tool-result-model.js";
+import { commandReceiptSummary } from "./command-tool-result-model.js";
 import { parseToolPayload, parseToolValue } from "./tool-result-payload.js";
 import { fileNameFromPath, parseViewedImageItems } from "./workspace-tool-result-model.js";
+
+export function isPreviewCapture(raw: string | null | undefined): boolean {
+  const action = raw ? parseToolPayload(raw)?.action : null;
+  return action === "capture" || action === "inspect";
+}
 
 const COMPUTER_KEY_MODIFIER_LABELS: Record<string, string> = {
   control: "Ctrl",
@@ -117,49 +122,23 @@ export function computerUseTargetText(item: ConversationToolItem, locale: UiLang
   }
 }
 
-function collectViewedImageNames(item: ConversationToolItem, args: Record<string, unknown> | null): string[] {
-  const fromPaths = Array.isArray(args?.paths)
-    ? args.paths.filter((value): value is string => typeof value === "string" && value.trim().length > 0).map(fileNameFromPath)
-    : [];
-  if (fromPaths.length > 0) return fromPaths;
-  if (typeof args?.path === "string" && args.path.trim().length > 0) {
-    return [fileNameFromPath(args.path)];
-  }
-  if (item.result !== null) {
-    const items = parseViewedImageItems(item.result);
-    if (items !== null) {
-      return items.map((entry) => entry.kind === "project_image" ? fileNameFromPath(entry.path) : entry.attachment.name);
-    }
-  }
-  return [];
-}
-
 function formatViewedImagesLabel(
   item: ConversationToolItem,
   args: Record<string, unknown> | null,
   completed: boolean,
   locale: UiLanguage,
 ): string {
-  const names = collectViewedImageNames(item, args);
-  if (names.length === 1) {
-    return `${pickCompletion(locale, completed, ["查看图片", "Viewing image"], ["已查看图片", "Viewed image"])} · ${names[0]}`;
+  const count = (Array.isArray(args?.paths) ? args.paths.length : 0)
+    || (item.result && parseViewedImageItems(item.result)?.length)
+    || 0;
+  if (!count && Array.isArray(args?.attachment_ids)) {
+    const total = args.attachment_ids.length;
+    return locale === "en-US" ? `${completed ? "Viewed" : "Viewing"} ${total} attachments`
+      : `${completed ? "已查看" : "查看"} ${total} 个附件`;
   }
-  if (names.length === 2) {
-    return locale === "en-US"
-      ? `${completed ? "Viewed" : "Viewing"} 2 images · ${names[0]}, ${names[1]}`
-      : `${completed ? "已查看" : "查看"} 2 张图片 · ${names[0]}、${names[1]}`;
-  }
-  if (names.length >= 3) {
-    return locale === "en-US"
-      ? `${completed ? "Viewed" : "Viewing"} ${names.length} images · ${names[0]}, ${names[1]}, ...`
-      : `${completed ? "已查看" : "查看"} ${names.length} 张图片 · ${names[0]}、${names[1]} 等`;
-  }
-  if (item.name === "view_attachments" && Array.isArray(args?.attachment_ids)) {
-    const count = args.attachment_ids.length;
-    return locale === "en-US"
-      ? `${completed ? "Viewed" : "Viewing"} ${count} attachments`
-      : `${completed ? "已查看" : "查看"} ${count} 个附件`;
-  }
+  if (count > 1) return locale === "en-US"
+    ? `${completed ? "Viewed" : "Viewing"} ${count} images`
+    : `${completed ? "已查看" : "查看"} ${count} 张图片`;
   return pickCompletion(locale, completed, ["查看图片", "Viewing image"], ["已查看图片", "Viewed image"]);
 }
 
@@ -207,7 +186,7 @@ const BROWSER_ACTION_PAIRS: Readonly<Record<string, { active: LocalizedPair; don
   open: { active: ["打开网页", "Opening page"], done: ["网页已打开", "Page opened"] },
   list: { active: ["查看网页标签列表", "Listing browser tabs"], done: ["已查看网页标签列表", "Listed browser tabs"] },
   observe: { active: ["查看页面", "Inspecting page"], done: ["已查看页面", "Inspected page"] },
-  screenshot: { active: ["截取页面", "Capturing page"], done: ["已截取页面", "Page captured"] },
+  screenshot: { active: ["正在截取网页", "Capturing page"], done: ["已截取网页", "Page captured"] },
   navigate: { active: ["跳转网页", "Navigating page"], done: ["已跳转网页", "Navigated"] },
   back: { active: ["后退网页", "Going back"], done: ["网页已后退", "Went back"] },
   forward: { active: ["前进网页", "Going forward"], done: ["网页已前进", "Went forward"] },
@@ -265,6 +244,17 @@ const COMPUTER_USE_ACTION_PAIRS: Readonly<Record<string, LocalizedPair>> = {
   sequence: ["执行连续电脑操作", "Run computer sequence"],
 };
 
+function names(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((name): name is string => typeof name === "string" && !!name.trim()) : [];
+}
+
+// Only a successful receipt can confirm that a tool loaded a prerequisite skill.
+export function activatedSkillNames(result?: string | null): string[] {
+  if (!result?.includes('"activatedSkills"')) return [];
+  const payload = parseToolPayload(result);
+  return payload?.ok === true && isRecord(payload.value) ? names(payload.value.activatedSkills) : [];
+}
+
 export function resolveToolActionLabel(
   item: ConversationToolItem,
   teamManaged: boolean,
@@ -290,7 +280,7 @@ export function resolveToolActionLabel(
       const description = typeof argumentsValue?.description === "string" ? argumentsValue.description.trim() : "";
       if (description.length > 0) return description;
       const command = typeof argumentsValue?.command === "string" ? argumentsValue.command : null;
-      const commandResult = item.result === null ? null : parseCommandResult(item.result);
+      const commandResult = commandReceiptSummary(item).result;
       const mode = argumentsValue?.mode === "service"
         || commandResult?.mode === "service"
         || (argumentsValue?.mode === undefined && typeof argumentsValue?.serviceName === "string")
@@ -373,12 +363,29 @@ export function resolveToolActionLabel(
         ? `${completed ? "Generated" : "Generating"} ${count} images`
         : `${completed ? "已生成" : "生成"} ${count} 张图片`;
     }
+    case "activate_toolkit": {
+      const targets = names(argumentsValue?.toolNames ?? argumentsValue?.toolkits);
+      const release = names(argumentsValue?.deactivate);
+      const skills = activatedSkillNames(item.result);
+      const parts: string[] = [];
+      if (skills.length) parts.push(pick(locale, "已加载技能", "Loaded skill") + " · " + skills.join(", "));
+      if (targets.length || !release.length) {
+        const action = argumentsValue?.compareOnly === true
+          ? pickCompletion(locale, completed, ["比较工具", "Comparing tools"], ["已比较工具", "Compared tools"])
+          : pickCompletion(locale, completed, ["加载工具", "Loading tools"], ["已加载工具", "Loaded tools"]);
+        parts.push(targets.length ? action + " · " + targets.join(", ") : action);
+      }
+      if (release.length) parts.push(pickCompletion(locale, completed, ["停用工具", "Disabling tools"],
+        ["已停用工具", "Disabled tools"]) + " · " + release.join(", "));
+      return parts.join(" / ");
+    }
     case "load_skill": {
       const result = item.result === null ? null : parseToolPayload(item.result);
       const value = isRecord(result?.value) ? result.value : null;
       const skill = isRecord(value?.skill) ? value.skill : null;
       const base = pickCompletion(locale, completed, ["加载技能", "Loading skill"], ["已加载技能", "Loaded skill"]);
-      return `${base}${typeof skill?.name === "string" ? ` · ${skill.name}` : ""}`;
+      const name = typeof skill?.name === "string" ? skill.name : argumentsValue?.skillId;
+      return typeof name === "string" && name.trim() ? base + " · " + name.trim() : base;
     }
     case "present_html": {
       const value = item.result === null ? null : parseToolValue(item.result);
@@ -386,8 +393,10 @@ export function resolveToolActionLabel(
       const reuseLabel = typeof argumentsValue?.sourceRef === "string" ? pick(locale, " · 复用源码", " · Reuse source") : "";
       const sourceLanguage = argumentsValue?.language ?? value?.language ?? presentation?.language;
       const language = sourceLanguage === "react" ? "React" : sourceLanguage === "vue" ? "Vue" : "HTML";
-      if (argumentsValue?.action === "inspect") {
-        return `${pickCompletion(locale, completed, ["检查", "Inspecting"], ["已检查", "Inspected"])} ${language}${pick(locale, " 预览", " preview")}${reuseLabel}`;
+      if (isPreviewCapture(item.arguments)) {
+        const count = value?.frames ?? argumentsValue?.frames;
+        const frames = typeof count === "number" && count > 1 ? pick(locale, ` · ${count} 帧`, ` · ${count} frames`) : "";
+        return `${pick(locale, "网页截图", "Page screenshot")} · ${language}${frames}${reuseLabel}`;
       }
       const pages = argumentsValue?.pages ?? presentation?.pages;
       if (Array.isArray(pages)) {
@@ -419,11 +428,12 @@ export function resolveToolActionLabel(
       const pair = COMPUTER_USE_ACTION_PAIRS[action];
       return pair !== undefined ? (locale === "en-US" ? pair[1] : pair[0]) : pick(locale, "执行电脑操作", "Computer use");
     }
+    case "local_browser_control":
     case "browser_control": {
       const action = typeof argumentsValue?.action === "string" ? argumentsValue.action : null;
       const pair = action !== null && Object.hasOwn(BROWSER_ACTION_PAIRS, action) ? BROWSER_ACTION_PAIRS[action]! : null;
       if (pair !== null) return pickCompletion(locale, completed, pair.active, pair.done);
-      return `${pickCompletion(locale, completed, ["执行浏览器调用", "Running browser action"], ["浏览器调用已结束", "Browser action done"])} · ${action ?? pick(locale, "未记录操作类型", "unknown")}`;
+      return pickCompletion(locale, completed, ["操作浏览器", "Using browser"], ["已操作浏览器", "Used browser"]);
     }
     case "write_file": {
       const overwrites = argumentsValue?.overwrite === true;

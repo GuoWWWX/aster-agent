@@ -125,6 +125,22 @@ function buildDownloadFileName(fileName: string, hasAnnotations: boolean): strin
   return `${base}${hasAnnotations ? "-annotated" : ""}.png`;
 }
 
+export async function copyPreviewImage(image: HTMLImageElement, entries: readonly ImageAnnotationEntry[] = []): Promise<void> {
+  const win = image.ownerDocument.defaultView;
+  const clipboard = win?.navigator.clipboard;
+  const ClipboardItemCtor = win?.ClipboardItem ?? (typeof ClipboardItem !== "undefined" ? ClipboardItem : undefined);
+  try {
+    if (clipboard?.write === undefined || ClipboardItemCtor === undefined) {
+      throw new Error("当前环境不支持复制图片到剪贴板。");
+    }
+    const blob = await renderCompositePngBlob(image, entries);
+    await clipboard.write([new ClipboardItemCtor({ "image/png": blob })]);
+    appMessage.success("已复制图片");
+  } catch {
+    appMessage.error("复制图片失败，请重试");
+  }
+}
+
 export function ImagePreviewViewer({
   appearance = "panel",
   currentIndex,
@@ -520,22 +536,9 @@ export function ImagePreviewViewer({
   const handleCopyImage = async (): Promise<void> => {
     const image = imageRef.current;
     if (!image || exporting) return;
-    const win = image.ownerDocument.defaultView;
-    const clipboard = win?.navigator.clipboard;
-    const ClipboardItemCtor = win?.ClipboardItem ?? (typeof ClipboardItem !== "undefined" ? ClipboardItem : undefined);
     setExporting(true);
-    try {
-      if (clipboard?.write === undefined || ClipboardItemCtor === undefined) {
-        throw new Error("当前环境不支持复制图片到剪贴板。");
-      }
-      const blob = await renderCompositePngBlob(image, history.present);
-      await clipboard.write([new ClipboardItemCtor({ "image/png": blob })]);
-      appMessage.success("已复制图片");
-    } catch {
-      appMessage.error("复制图片失败，请重试");
-    } finally {
-      setExporting(false);
-    }
+    try { await copyPreviewImage(image, history.present); }
+    finally { setExporting(false); }
   };
 
   const handleDownloadImage = async (): Promise<void> => {

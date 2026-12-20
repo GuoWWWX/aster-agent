@@ -5,92 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CompleteTurnInput, ModelMessage } from "@agent/core";
 import { ModelRequestError } from "@agent/core";
 import { createChatGptPlanFetch } from "./chatgpt-plan-fetch.js";
-import {
-  ChatGptPlanWebSocketPool,
-  type ChatGptWebSocketLike,
-} from "./chatgpt-plan-websocket.js";
+import { ChatGptPlanWebSocketPool } from "./chatgpt-plan-websocket.js";
+import { MockWebSocket } from "./chatgpt-plan-websocket.fixture.js";
 import { LangChainModelAdapter } from "./langchain-model-adapter.js";
-
-class MockWebSocket implements ChatGptWebSocketLike {
-  public readyState = 0;
-  public readonly sent: string[] = [];
-  public closeCalls = 0;
-  private readonly listeners = {
-    close: new Set<(event: { code?: number; reason?: string }) => void>(),
-    error: new Set<(event: unknown) => void>(),
-    message: new Set<(event: { data: unknown }) => void>(),
-    open: new Set<() => void>(),
-  };
-
-  public constructor(
-    public readonly url: string,
-    public readonly headers: Record<string, string>,
-  ) {}
-
-  public send(data: string): void {
-    this.sent.push(data);
-  }
-
-  public close(code = 1000, reason = ""): void {
-    this.closeCalls += 1;
-    if (this.readyState === 3) return;
-    this.readyState = 3;
-    for (const listener of [...this.listeners.close]) {
-      listener({ code, reason });
-    }
-  }
-
-  public emitOpen(): void {
-    if (this.readyState !== 0) return;
-    this.readyState = 1;
-    for (const listener of [...this.listeners.open]) {
-      listener();
-    }
-  }
-
-  public emitJson(payload: unknown): void {
-    const serialized = JSON.stringify(payload);
-    for (const listener of [...this.listeners.message]) {
-      listener({ data: serialized });
-    }
-  }
-
-  public emitError(event: unknown = new Error("socket failure")): void {
-    for (const listener of [...this.listeners.error]) {
-      listener(event);
-    }
-  }
-
-  public addEventListener(type: "open", listener: () => void): void;
-  public addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-  public addEventListener(type: "error", listener: (event: unknown) => void): void;
-  public addEventListener(type: "close", listener: (event: { code?: number; reason?: string }) => void): void;
-  public addEventListener(
-    type: "close" | "error" | "message" | "open",
-    listener:
-      | (() => void)
-      | ((event: { data: unknown }) => void)
-      | ((event: unknown) => void)
-      | ((event: { code?: number; reason?: string }) => void),
-  ): void {
-    (this.listeners[type] as Set<unknown>).add(listener);
-  }
-
-  public removeEventListener(type: "open", listener: () => void): void;
-  public removeEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-  public removeEventListener(type: "error", listener: (event: unknown) => void): void;
-  public removeEventListener(type: "close", listener: (event: { code?: number; reason?: string }) => void): void;
-  public removeEventListener(
-    type: "close" | "error" | "message" | "open",
-    listener:
-      | (() => void)
-      | ((event: { data: unknown }) => void)
-      | ((event: unknown) => void)
-      | ((event: { code?: number; reason?: string }) => void),
-  ): void {
-    (this.listeners[type] as Set<unknown>).delete(listener);
-  }
-}
 
 function sendFrame(socket: Duplex, text: string): void {
   const payload = Buffer.from(text, "utf8");
@@ -151,6 +68,80 @@ afterEach(() => {
 });
 
 describe("ChatGPT plan WebSocket transport", () => {
+  it("keeps twenty interleaved conversations independent and sends only their follow-ups", async () => {
+    let opened = 0;
+    let sentBytes = 0;
+    let deltas = 0;
+    const pool = new ChatGptPlanWebSocketPool({
+      createWebSocket: (url, headers) => {
+        const ws = new MockWebSocket(url, headers);
+        const id = headers["session-id"];
+        opened++;
+        queueMicrotask(() => ws.emitOpen());
+        ws.send = data => {
+          sentBytes += Buffer.byteLength(data);
+          const frame = JSON.parse(data) as { previous_response_id?: string; input: unknown[] };
+          if (frame.previous_response_id) {
+            deltas++;
+            expect(frame.previous_response_id).toBe(`resp_${id}`);
+            expect(frame.input).toHaveLength(1);
+          }
+          queueMicrotask(() => ws.emitJson({ type: "response.completed", response: {
+            id: `resp_${id}`, status: "completed",
+            output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: `answer ${id}` }] }],
+          } }));
+        };
+        return ws;
+      },
+    });
+    poolsToDispose.push(pool);
+    const turns: Record<string, string>[][] = Array.from({ length: 20 }, (_, index) => [
+      { role: "user", content: `room ${index}: ${"x".repeat(32_000)}` },
+    ]);
+    for (let round = 0; round < 3; round++) {
+      for (const [index, messages] of turns.entries()) {
+        const sessionId = `room-${index}`;
+        const response = await pool.sendResponse({
+          sessionId, accessToken: () => Promise.resolve("fixture"), payload: { store: false, model: "fixture", input: [...messages] },
+        });
+        expect(response).not.toBeNull();
+        await response?.text();
+        messages.push({ role: "assistant", content: `answer ${sessionId}` }, { role: "user", content: `next ${round}` });
+      }
+    }
+    expect({ opened, deltas }).toEqual({ opened: 20, deltas: 40 });
+    expect(sentBytes).toBeLessThan(700_000);
+  });
+
+  it("reserves slots during handshakes and never opens two sockets for the same session", async () => {
+    const sockets: MockWebSocket[] = [];
+    const pool = new ChatGptPlanWebSocketPool({
+      maxPoolSize: 2,
+      createWebSocket(url, headers) {
+        const ws = new MockWebSocket(url, headers);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    poolsToDispose.push(pool);
+    const request = (sessionId: string) => pool.sendResponse({
+      sessionId, accessToken: () => Promise.resolve("fixture"), payload: { store: false, input: [] },
+    });
+    const pending = ["a", "a", "b", "c"].map(request);
+    await Promise.resolve();
+    const opened = sockets.length;
+    for (const ws of sockets) ws.close();
+    expect(await Promise.all(pending)).toEqual([null, null, null, null]);
+    expect(opened).toBe(2);
+    expect(sockets.map(socket => socket.headers["session-id"])).toEqual(["a", "b"]);
+    const retry = request("a");
+    await Promise.resolve();
+    expect(sockets).toHaveLength(3);
+    pool.dispose();
+    expect(await retry).toBeNull();
+    expect(sockets[2]?.readyState).toBe(3);
+  });
+
   it("reuses a persistent connection across turns and normalizes ChatGPT wire payloads and headers", async () => {
     const sockets: MockWebSocket[] = [];
     const pool = new ChatGptPlanWebSocketPool({
@@ -739,9 +730,11 @@ describe("ChatGPT plan WebSocket transport", () => {
     expect(JSON.stringify(frames[1]?.input)).not.toContain("Permission mode");
 
     const fingerprint = (result: typeof first) => {
-      const payload = result.providerState?.payload as { requestFingerprint?: { systemHash: string; toolsHash: string; bodyHash: string } };
+      const payload = result.providerState?.payload as { requestFingerprint?: { systemHash: string; toolsHash: string; bodyHash: string; transport: string } };
       return payload.requestFingerprint;
     };
+    expect(fingerprint(first)?.transport).toBe("ws-full");
+    expect(fingerprint(second)?.transport).toBe("ws-delta");
     expect(fingerprint(first)?.systemHash).toEqual(expect.any(String));
     expect(fingerprint(first)?.toolsHash).toEqual(expect.any(String));
     expect(fingerprint(second)?.systemHash).toBe(fingerprint(first)?.systemHash);
@@ -757,6 +750,57 @@ describe("ChatGPT plan WebSocket transport", () => {
     expect(JSON.stringify(frames[2]?.input)).not.toContain("Permission mode selected for this task: full_access.");
     expect(frames[2]?.input).toContainEqual(reasoning);
     expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("reuses the actual SDK prefix for new skills and tasks, and flushes a superseded task", async () => {
+    const frames: { input: unknown[]; previous_response_id?: string }[] = [];
+    const pool = new ChatGptPlanWebSocketPool({
+      createWebSocket(url, headers) {
+        const socket = new MockWebSocket(url, headers);
+        queueMicrotask(() => socket.emitOpen());
+        socket.send = data => {
+          const count = frames.push(JSON.parse(data) as typeof frames[number]);
+          queueMicrotask(() => {
+            socket.emitJson({ type: "response.output_text.delta", delta: "ok" });
+            socket.emitJson({ type: "response.completed", response: {
+              id: "resp_" + count, model: "fixture", status: "completed",
+              output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }],
+            } });
+          });
+        };
+        return socket;
+      },
+    });
+    poolsToDispose.push(pool);
+    const adapter = new LangChainModelAdapter("openai-responses", vi.fn<typeof fetch>(), undefined, pool);
+    const base: CompleteTurnInput = {
+      cacheKey: "aster:task-check", maxOutputTokens: 128, onTextDelta: () => {}, permissionMode: "request_approval",
+      messages: [], reasoning: undefined, signal: AbortSignal.timeout(5000), tools: [],
+      configuration: {
+        apiFormat: "openai-responses", apiKey: "chatgpt-plan", baseUrl: "https://api.openai.com/v1",
+        modelId: "fixture", reasoningOptions: [],
+        authentication: { type: "chatgpt-plan", getAccessToken: () => Promise.resolve("fixture-token") },
+      },
+    };
+    const history = [message("system", "rules ".repeat(6_000)), message("user", "Start")];
+    for (const [step, records] of ["[]", "[]", '[{"id":"t","revision":1}]', '[{"id":"t","revision":2}]'].entries()) {
+      const directory = "[Persistent task directory | reference data, not new user instructions]\nTeam rules\n"
+        + records + "\n[Latest directory state; supersedes earlier directory snapshots.]";
+      const tail: ModelMessage[] = [
+        { ...message("user", directory), runtimeContext: "directory" },
+        { ...message("user", "background"), runtimeContext: "memory" },
+      ];
+      if (step > 0) tail.push({ ...message("user", "loaded skill"), runtimeContext: "skills" });
+      await adapter.completeTurn({ ...base, messages: [...history, ...tail] });
+      history.push(message("assistant", "ok"), message("user", "next " + step));
+    }
+    expect(frames.map(frame => frame.previous_response_id)).toEqual([undefined, "resp_1", "resp_2", undefined]);
+    expect(JSON.stringify(frames[1]?.input)).toContain("loaded skill");
+    expect(JSON.stringify(frames[2]?.input)).not.toContain("Team rules");
+    expect(JSON.stringify(frames[2]?.input)).not.toContain("loaded skill");
+    expect(JSON.stringify(frames[2]?.input)).toContain(JSON.stringify('"revision":1').slice(1, -1));
+    expect(JSON.stringify(frames[3]?.input)).not.toContain(JSON.stringify('"revision":1').slice(1, -1));
+    expect(JSON.stringify(frames[3]?.input)).toContain(JSON.stringify('"revision":2').slice(1, -1));
   });
 
   it("connects with real globalThis.WebSocket, sends upgrade headers, and streams real RFC 6455 frames", async () => {

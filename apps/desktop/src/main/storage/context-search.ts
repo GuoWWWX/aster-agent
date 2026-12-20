@@ -14,6 +14,33 @@ function isDistinctiveContextTerm(term: string): boolean {
     || /[a-z][A-Z]|_/u.test(term);
 }
 
+/** Automatic recall shares a small token budget across the whole question.
+ * A long Chinese instruction must not consume every slot with its bigrams. */
+export function coveredSearchTerms(query: string): string[] {
+  const runs = contextSearchRuns(query.toLowerCase()).filter(run => run.length >= 2);
+  const budget = 96;
+  const terms = new Set<string>();
+  // Keep both ends when a pasted list exceeds the budget. Prefer exact phrases
+  // before expanding any one phrase, then interleave its Chinese bigrams.
+  const selected = runs.length <= budget ? runs : [...runs.slice(0, budget / 2), ...runs.slice(-budget / 2)];
+  const chinese: string[] = [];
+  for (const run of selected) {
+    if (/^[\p{Script=Han}]+$/u.test(run)) chinese.push(run);
+    terms.add(run);
+  }
+  for (let offset = 0; terms.size < budget; offset++) {
+    let remaining = false;
+    for (const run of chinese) {
+      if (offset + 2 > run.length) continue;
+      remaining = true;
+      terms.add(run.slice(offset, offset + 2));
+      if (terms.size === budget) break;
+    }
+    if (!remaining) break;
+  }
+  return [...terms];
+}
+
 export function contextSearchTerms(query: string): string[] {
   const runs = contextSearchRuns(query);
   const terms: string[] = [];

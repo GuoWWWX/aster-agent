@@ -65,11 +65,22 @@ it("opens completed historical code at the beginning", () => {
   act(() => root.render(<AgentMarkdown content={markdown(20)} />));
   expect(mount.querySelector("pre")?.scrollTop).toBe(0);
 });
-it("keeps long streaming code visible and renders the final line when switching to a virtual viewport", async () => {
+it("retains the live editor through appends and rewrites, and reveals the final line on completion", async () => {
   const content = "```javascript\n" + Array.from({ length: 320 }, (_, index) => `console.log('ROW_${index + 1}');`).join("\n");
   act(() => root.render(<AgentMarkdown content={content} streaming />));
-  expect(mount.querySelector(".cm-editor")).toBeNull();
-  expect(mount.querySelector("pre")?.textContent).toContain("ROW_320");
+  const initial = mount.querySelector<HTMLElement>(".cm-editor")!;
+  expect(initial).not.toBeNull();
+  const live = EditorView.findFromDOM(initial)!;
+  expect(live.state.doc.toString()).toContain("ROW_320");
+  const extra = "\nconsole.log('NEXT');";
+  act(() => root.render(<AgentMarkdown content={content + extra} streaming />));
+  expect(mount.querySelector(".cm-editor")).toBe(initial);
+  expect(live.state.doc.toString().endsWith(extra)).toBe(true);
+  const changed = content.replace("ROW_10'", "REVISED'");
+  act(() => root.render(<AgentMarkdown content={changed} streaming />));
+  expect(mount.querySelector(".cm-editor")).toBe(initial);
+  expect(live.state.doc.toString()).toBe(changed.split("\n").slice(1).join("\n"));
+  expect(mount.querySelector<HTMLTemplateElement>("template[data-code-source]")?.content.textContent).toContain("REVISED");
   await act(async () => {
     root.render(<AgentMarkdown content={content} streaming={false} />);
     await new Promise(resolve => setTimeout(resolve, 50));

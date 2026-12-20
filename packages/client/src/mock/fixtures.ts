@@ -162,6 +162,14 @@ export function createDefaultMockPlugins(): PluginCatalogEntry[] {
       version: "1.0.0",
     },
     {
+      author: "Aster 官方", contentHash: "0".repeat(64), enabled: false,
+      description: "按需下载并复用已校验的 Ant Design、Element Plus、ECharts 和 Day.js。",
+      id: "builtin.preview-libraries", name: "预览组件库", keywords: ["npm", "react", "vue"],
+      grantedPermissions: [], requestedPermissions: [], mcpCount: 0, skillCount: 0, templateCount: 0,
+      themeCount: 0, themes: [], source: { kind: "local" }, trustTier: "builtin",
+      updatedAt: "2026-12-20T00:00:00.000Z", version: "1.0.0",
+    },
+    {
       author: "Aster 官方",
       contentHash: "0".repeat(64),
       description: "内置安全浏览器引擎与网页交互工具，支持在工作区标签页打开网页、读取结构、点击填表与截图检查。",

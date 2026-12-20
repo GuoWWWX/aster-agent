@@ -96,6 +96,16 @@ it("pins to bottom on send and stays sticky across layout growth while disengagi
   expect(stickRef.current).toBe(true);
   expect(currentScrollTop).toBe(740);
 
+  // Small trackpad deltas must win before the next stream resize can force a bottom snap.
+  act(() => { messages.dispatchEvent(new WheelEvent("wheel", { deltaY: -4, bubbles: true })); });
+  expect(stickRef.current).toBe(false);
+  currentScrollTop -= 4;
+  act(() => api.handleMessagesScroll());
+  expect(stickRef.current).toBe(false);
+  expect(currentScrollTop).toBe(736);
+  currentScrollTop = 740;
+  act(() => api.handleMessagesScroll());
+  expect(stickRef.current).toBe(true);
   // 3. Explicit upward scroll by user disengages sticky bottom.
   currentScrollTop = 200;
   act(() => {

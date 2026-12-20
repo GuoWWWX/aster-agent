@@ -279,8 +279,10 @@ export const officeReadArgumentsSchema = z.object({
   endSlide: z.number().int().positive().optional()
     .describe("Optional 1-based inclusive end slide number for .pptx."),
   maxRows: z.number().int().min(1).max(500).default(200)
-    .describe("Maximum rows per worksheet when reading .xlsx files."),
-  path: officePathSchema.describe("Workspace-relative path to a .docx, .xlsx, or .pptx file."),
+    .describe("Maximum rows per worksheet or CSV file."),
+  path: relativeProjectPathSchema.refine(value => /\.(docx|xlsx|pptx|csv|pdf)$/iu.test(value), "Unsupported document format.")
+    .describe("Workspace-relative .docx, .xlsx, .pptx, .csv or .pdf path."),
+  startPage: z.number().int().positive().optional().describe("First PDF page (1-based, up to 5 pages per call)."),
   sheetName: z.string().trim().min(1).max(120).optional()
     .describe("Optional exact worksheet name to read from .xlsx."),
   startSlide: z.number().int().positive().optional()

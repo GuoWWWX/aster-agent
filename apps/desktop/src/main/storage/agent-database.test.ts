@@ -167,7 +167,7 @@ describe("AgentDatabase", () => {
 
     const persisted = new DatabaseSync(databasePath);
     expect(persisted.prepare("SELECT name FROM sqlite_master WHERE name = 'conversations'").get()).toBeUndefined();
-    expect(persisted.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()?.version).toBe(39);
+    expect(persisted.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()?.version).toBe(40);
     persisted.close();
     const reopened = new AgentDatabase(databasePath);
     expect(reopened.listProjects()).toEqual([project]);
@@ -217,10 +217,10 @@ describe("AgentDatabase", () => {
       .all() as Array<Record<string, unknown>>;
     secondMetadata.close();
 
-    expect(firstRow.version).toBe(39);
-    expect(firstRow.name).toBe("current-task-revisions");
+    expect(firstRow.version).toBe(40);
+    expect(firstRow.name).toBe("task-revision-journals");
     expect(secondRow).toEqual(firstRow);
-    expect(migrationCount.count).toBe(39);
+    expect(migrationCount.count).toBe(40);
     expect(historyIndexes.map((row) => row.name)).toEqual([
       "conversation_timeline_conversation_sequence",
       "model_messages_conversation_sequence",
@@ -801,7 +801,7 @@ describe("AgentDatabase", () => {
     futureDatabase.close();
 
     expect(() => new AgentDatabase(databasePath)).toThrow(
-      "newer than supported version 39",
+      "newer than supported version 40",
     );
   });
 
@@ -2149,6 +2149,7 @@ describe("AgentDatabase", () => {
       { version: 37 },
       { version: 38 },
       { version: 39 },
+      { version: 40 },
     ]);
     metadata.close();
   });

@@ -423,6 +423,10 @@ export class MockAgentClient implements AgentClient, MockClientHost {
   public uninstallPlugin(input: UninstallPluginInput): Promise<void> { return pluginOps.uninstallPlugin(this.state, input); }
   public readProjectOfficePreview(input: ReadProjectOfficePreviewInput): Promise<OfficeDocumentPreview> { return workspaceOps.readProjectOfficePreview(input); }
   public acceptTeamWorkItem(input: AcceptTeamWorkItemInput): Promise<TeamWorkItemView> { return teamOps.acceptTeamWorkItem(this.state, input); }
+  public readProjectDocumentBytes(input: ReadProjectFileInput): Promise<Uint8Array> {
+    void input;
+    return Promise.reject(new Error("文档字节读取需要桌面端。"));
+  }
   public readProjectFile(input: ReadProjectFileInput): Promise<ProjectFile> { return workspaceOps.readProjectFile(this.state, input); }
   public writeProjectFile(input: WriteProjectFileInput): Promise<ProjectFile> { return workspaceOps.writeProjectFile(this.state, input); }
   public readProjectPreviewImage(): Promise<ProjectPreviewImage> { return workspaceOps.readProjectPreviewImage(); }

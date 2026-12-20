@@ -56,6 +56,7 @@ describe("prompt assets", () => {
   });
   it("lets the runtime bind the current task source instead of asking the model to invent IDs", () => {
     expect(BASE_SYSTEM_PROMPT).toContain("create one by omitting id and expectedRevision");
+    expect(BASE_SYSTEM_PROMPT).toContain("Update with id, expectedRevision and changes only");
     expect(BASE_SYSTEM_PROMPT).toContain("omit source so the runtime binds its real original message");
     expect(BASE_SYSTEM_PROMPT).toContain("never invent conversation/message IDs or use placeholders");
     expect(BASE_SYSTEM_PROMPT).toContain("Explicitly select an actual source when distinguishing earlier or independent requests");
@@ -83,6 +84,12 @@ describe("prompt assets", () => {
     expect(BASE_SYSTEM_PROMPT).toContain("Do not repeat unchanged searches or reads");
     expect(BASE_SYSTEM_PROMPT).toContain("For complex tasks, plan around the user's goal");
     expect(BASE_SYSTEM_PROMPT).toContain("verify behavior and details with relevant tests");
+    expect(BASE_SYSTEM_PROMPT).toContain("visible one- or two-sentence plan BEFORE the first tool call");
+    expect(BASE_SYSTEM_PROMPT).toContain("what you found or finished and what comes next");
+    expect(BASE_SYSTEM_PROMPT).toContain("single straightforward operations directly");
+    expect(BASE_SYSTEM_PROMPT).toContain("update_task_list in your first response for complex work");
+    expect(BASE_SYSTEM_PROMPT).toContain("explicitly wants a checklist, even for one step");
+    expect(BASE_SYSTEM_PROMPT).toContain("Follow an explicit opt-out");
     expect(BASE_SYSTEM_PROMPT).toContain("Default to concise title-only steps");
     expect(BASE_SYSTEM_PROMPT).toContain("never use description to restate or paraphrase the title");
   });
@@ -90,11 +97,19 @@ describe("prompt assets", () => {
     for (const text of ["html, react/jsx/tsx or vue", "HTML/SVG fragments", "no document wrappers or file",
       "default-exported component", "Vue uses a self-contained SFC", "existing HTML file", "workspace-relative path",
       "requested alternatives", "one delivery channel", "rendered pixels"]) expect(BASE_SYSTEM_PROMPT).toContain(text);
+    expect(BASE_SYSTEM_PROMPT).toContain("Judge each check yourself");
+    expect(BASE_SYSTEM_PROMPT).toContain("report the concrete issue");
+    expect(BASE_SYSTEM_PROMPT).toContain("deliver the revision");
     const visualSkill = SYSTEM_SKILLS.find(source => parseSkillMarkdown(source).metadata.name === "ui-verification")!;
     expect(visualSkill).toContain("Preserve the requested format and constraints");
     expect(visualSkill).toContain("Source code and a successful build are not visual evidence");
     expect(visualSkill).toContain("distinct phases");
     expect(visualSkill).toContain("sourceRef");
+    expect(BASE_SYSTEM_PROMPT).toContain("write_file first, patch that file for revisions");
+    expect(BASE_SYSTEM_PROMPT).toContain("React code means a .jsx/.tsx default-exported component");
+    expect(BASE_SYSTEM_PROMPT).toContain("explicit code-block requests or unavailable writes");
+    expect(visualSkill).toContain("patch the same file");
+    expect(visualSkill).toContain("For inline snippets only");
     expect(visualSkill).toContain("Use the current client's viewport by default");
     expect(visualSkill).toContain("do not resend its source or call present again");
     expect(visualSkill).not.toContain("narrow viewport as well as desktop");

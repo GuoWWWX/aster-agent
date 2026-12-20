@@ -14,11 +14,8 @@ import {
 import { MockAgentClient } from "@agent/client";
 import { handleRunEvent, type ModelActivity, type RunProgress } from "../timeline/conversation-run-progress.js";
 import type { ConversationWorkspaceState } from "../session/use-conversation-workspace-state.js";
-import {
-  createOptimisticSpokenUserMessage,
-  reconcileOptimisticUserMessage,
-  useConversationVoice,
-} from "./use-conversation-voice.js";
+import { createOptimisticUserMessage, reconcileOptimisticUserMessage } from "./outgoing-message.js";
+import { useConversationVoice } from "./use-conversation-voice.js";
 
 vi.mock("../../voice/audio-capture.js", () => ({
   startVoiceAudioCapture: () => Promise.resolve({ stop: () => Promise.resolve() }),
@@ -106,7 +103,7 @@ describe("useConversationVoice", () => {
     const convId = "00000000-0000-4000-8000-000000000100";
     const runId = "00000000-0000-4000-8000-000000000101";
     const optimisticId = "optimistic-voice:1";
-    const optimistic = createOptimisticSpokenUserMessage(convId, "你好", optimisticId, "2026-12-06T10:00:00.000Z");
+    const optimistic = createOptimisticUserMessage(convId, "你好", optimisticId, "2026-12-06T10:00:00.000Z");
     const earlyAssistant: ConversationMessageItem = {
       attachments: [],
       completedAt: null,

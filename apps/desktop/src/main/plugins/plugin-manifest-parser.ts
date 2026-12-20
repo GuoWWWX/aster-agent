@@ -26,6 +26,7 @@ import { z } from "zod";
 export const MAX_PLUGIN_COUNT = 200;
 
 export interface BuiltinPluginDefinition {
+  readonly enabledByDefault?: boolean;
   readonly author: string;
   readonly configSchema?: readonly PluginConfigField[];
   readonly description: string;
@@ -39,11 +40,21 @@ export interface BuiltinPluginDefinition {
 export const BUILTIN_CAPABILITY_PLUGINS: readonly BuiltinPluginDefinition[] = [
   {
     author: "Aster 官方",
-    description: "支持 Word (.docx)、Excel (.xlsx)、PowerPoint (.pptx) 在右侧工作区侧边栏直接渲染查看，并为 AI 提供结构化读写与合并编辑工具。",
+    description: "预览 Word、Excel、PowerPoint、CSV 和 PDF，支持 Office 结构化读写与局部编辑、CSV 表格读取和 PDF 文字提取。",
     id: "builtin.office",
-    keywords: ["office", "word", "docx", "excel", "xlsx", "ppt", "pptx", "文档", "侧边预览", "读写编辑"],
+    keywords: ["office", "word", "docx", "excel", "xlsx", "ppt", "pptx", "csv", "pdf", "文档", "侧边预览", "读写编辑"],
     name: "Office 文档套件（Word / Excel / PPT）",
     requestedPermissions: ["skills", "ui:file-viewer", "ui:tool-renderer"],
+    version: "1.0.0",
+  },
+  {
+    author: "Aster 官方",
+    id: "builtin.preview-libraries",
+    name: "预览组件库",
+    enabledByDefault: false,
+    description: "为 React 和 Vue 预览提供 Ant Design、Element Plus、ECharts、Day.js。首次使用从 jsDelivr 下载固定版本并校验，之后跨项目复用。无需安装 Node.js。",
+    keywords: ["预览", "组件库", "react", "vue", "npm", "antd", "element-plus", "echarts", "dayjs"],
+    requestedPermissions: [],
     version: "1.0.0",
   },
   {

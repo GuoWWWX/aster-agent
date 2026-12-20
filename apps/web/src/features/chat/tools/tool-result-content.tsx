@@ -29,9 +29,9 @@ export function ToolResultNotice({
   const error = result === null ? null : parseToolError(result);
   if (error !== null) return <ToolErrorNotice message={error} />;
   if (status === "failed") {
-    return <ToolErrorNotice message={result?.trim() || "工具调用失败，请查看原始调用。"} />;
+    return <ToolErrorNotice message={result?.trim() || "工具调用失败。"} />;
   }
-  const message = status === "running" ? "正在执行" : "调用已完成，可查看原始调用。";
+  const message = status === "running" ? "正在执行" : "调用已完成。";
 
   return (
     <section className="tool-timeline-item__result-notice">

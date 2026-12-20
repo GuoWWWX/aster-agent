@@ -274,6 +274,13 @@ describe("main agent errors", () => {
     ).code).toBe("FILE_CHANGED");
   });
 
+  it("does not confuse the cancelled enum option in a schema error with an actual cancellation", () => {
+    const parsed = z.object({ status: z.enum(["running", "cancelled"]) }).safeParse({ status: "in_progress" });
+    if (parsed.success) throw new Error("Expected an unsupported status");
+    expect(toMainAgentError(parsed.error, { operation: "collaboration.tool" }).code).toBe("VALIDATION_FAILED");
+    expect(toMainAgentError(new DOMException("Stopped", "AbortError"), { operation: "collaboration.tool" }).code).toBe("PROCESS_CANCELLED");
+  });
+
   it("includes a safe field path for schema validation failures", () => {
     const parsed = z.object({
       tasks: z.array(z.object({ title: z.string().min(1) }))

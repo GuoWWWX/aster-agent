@@ -7,7 +7,7 @@ import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
 import { ProjectRegistry } from "@agent/core";
 import { ThreadLog } from "../storage/thread-log.js";
-import { ContextCompiler, type ContextCompilerInput } from "./context-compiler.js";
+import { canRecallUploads, ContextCompiler, type ContextCompilerInput } from "./context-compiler.js";
 
 describe("ContextCompiler", () => {
   it("uses a background usage snapshot only for the matching conversation and journal revision", async () => {
@@ -123,6 +123,9 @@ describe("ContextCompiler", () => {
         expect.objectContaining({ kind: "text", name: "current.png", readState: "metadata_only" }),
       ]);
       expect(users).toHaveLength(2);
+      expect(canRecallUploads(context.transientMessages, users)).toBe(true);
+      expect(canRecallUploads(context.transientMessages, users.slice(0, 1))).toBe(false);
+      expect(canRecallUploads(estimate.transientMessages, users)).toBe(false);
       const currentAttachment = context.transientMessages[0]?.attachments[0];
       expect(currentAttachment).toMatchObject({ kind: "image", name: "current.png" });
       expect(currentAttachment?.kind === "image" ? typeof currentAttachment.data : null)

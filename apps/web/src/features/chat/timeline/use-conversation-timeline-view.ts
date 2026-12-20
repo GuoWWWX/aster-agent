@@ -17,7 +17,6 @@ import {
   getConversationRunDurationInsertIndexes,
   getConversationRunProgressInsertIndex,
   getFinalCompletedAssistantMessageIds,
-  getLatestActiveToolId,
   getModelActivityInsertIndex,
   getRepeatedAssistantFailureMessageIds,
   groupRunActivities,
@@ -127,12 +126,6 @@ export function useConversationTimelineView({
           .flatMap(ref => artifacts.has(ref) ? [artifacts.get(ref)!.toolId] : []),
       ),
   )), [artifacts, displayTimeline]);
-  const hasHtmlGallery = useMemo(
-    () => [...htmlDeliveries.values()].some(deliveries =>
-      deliveries.some(delivery => "pages" in delivery),
-    ),
-    [htmlDeliveries],
-  );
 
   const queuedMessages = useMemo(
     () => pendingMessages.filter((message) => message.deliveryMode === "queue"),
@@ -168,7 +161,6 @@ export function useConversationTimelineView({
         : item.runIds.includes(activeRunId) && !runningContextCompactionRunIds.has(activeRunId)),
     );
 
-  const latestActiveToolId = useMemo(() => getLatestActiveToolId(timeline), [timeline]);
   const latestRunItem = activeRunId === null ? undefined : timeline.findLast((item) => item.runId === activeRunId
     && (item.kind === "tool" || (item.kind === "message" && item.role === "assistant"
       && stripLeadingThinkingSummary(item.content).trim().length > 0)));
@@ -244,10 +236,8 @@ export function useConversationTimelineView({
     displayTimeline,
     forceableCompactionId,
     forkableAssistantMessageIds,
-    hasHtmlGallery,
     htmlDeliveries,
     imageDeliveries,
-    latestActiveToolId,
     latestUserMessageId,
     modelActivityInsertIndex,
     officeDeliveries,

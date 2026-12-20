@@ -41,7 +41,8 @@ it("rejects a partial journal write before publication and can retry without dam
     const companionRun = prepareRun(db, companion, "independent");
     const write = fs.appendFileSync;
     const append = vi.spyOn(fs, "appendFileSync").mockImplementationOnce((file, data, options) => {
-      expect(file).toBe(log.getPath(primary));
+      const target = typeof file === "number" ? fs.fstatSync(file) : fs.statSync(file);
+      expect(target.ino).toBe(fs.statSync(log.getPath(primary)).ino);
       write(file, String(data).slice(0, 70), options);
       throw new Error("fixture partial disk write");
     });

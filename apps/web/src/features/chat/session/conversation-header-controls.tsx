@@ -17,6 +17,7 @@ import type { AgentClient } from "@agent/client";
 import { loadCachedCapabilities } from "@agent/client";
 import { SubagentAvatar } from "../../team/avatar/agent-avatar.js";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
+import { GitChangePage } from "../../workspace/git-review/git-change-page.js";
 import { getGitReviewCache } from "../../workspace/git-review/git-review-cache.js";
 import { BackgroundPrograms } from "../tools/background-programs.js";
 
@@ -44,7 +45,10 @@ export function ConversationHeaderControls({
   onOpenSubagent,
 }: ConversationHeaderControlsProps): ReactElement | null {
   const [subagentOpen, setSubagentOpen] = useState(false);
-  const [gitOpen, setGitOpen] = useState(false);
+  const [openGitProject, setOpenGitProject] = useState<string | null>(null);
+  const gitOpen = active && project !== null && openGitProject === project.id;
+  const setGitOpen = (open: boolean): void => setOpenGitProject(open ? project?.id ?? null : null);
+  const [gitError, setGitError] = useState<string | null>(null);
   const [deletingSubagentId, setDeletingSubagentId] = useState<string | null>(null);
   const [subagentActionError, setSubagentActionError] = useState<string | null>(null);
   const [subagentPreviews, setSubagentPreviews] = useState<Record<string, string>>({});
@@ -101,7 +105,7 @@ export function ConversationHeaderControls({
   }, [agentClient]);
 
   useEffect(() => {
-    if (!active || project === null || !gitAvailable) return;
+    if (!gitOpen || project === null || !gitAvailable) return;
     let disposed = false;
     const applySnapshot = (snapshot: GitReviewSnapshot): void => {
       if (disposed) return;
@@ -109,12 +113,20 @@ export function ConversationHeaderControls({
         ? current : { projectId: project.id, snapshot });
     };
     const unsubscribe = gitReviewCache.subscribe(project.id, applySnapshot);
-    void gitReviewCache.warmProject(project.id).then(applySnapshot).catch(() => undefined);
+    const load = (): void => {
+      setGitError(null);
+      void gitReviewCache.readSnapshot(project.id).then(applySnapshot).catch(() => {
+        if (!disposed) setGitError("无法读取 Git 状态，请重新打开或进入审阅重试。");
+      });
+    };
+    load();
+    window.addEventListener("focus", load);
     return () => {
       disposed = true;
       unsubscribe();
+      window.removeEventListener("focus", load);
     };
-  }, [active, gitAvailable, gitReviewCache, project]);
+  }, [gitAvailable, gitOpen, gitReviewCache, project]);
 
   useEffect(() => {
     const visibleIds = new Set(visibleSubagents.map((subagent) => subagent.id));
@@ -304,6 +316,7 @@ export function ConversationHeaderControls({
             </div>
             {gitSnapshot?.isRepository === true ? <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-1 text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
               <span>{gitSnapshot.changes.length} 个文件</span><GitTotals snapshot={gitSnapshot} />
+              {gitSnapshot.changes.some(change => change.statsDeferred) ? <span>部分行数未统计</span> : null}
               <TooltipAnchor
                 content={gitSnapshot.upstream ?? "尚未设置上游分支"}
                 delay={300}
@@ -314,7 +327,9 @@ export function ConversationHeaderControls({
                 </span>
               </TooltipAnchor>
             </div> : null}
-            {gitSnapshot === null ? (
+            {gitError ? (
+              <p role="alert" className="conversation-header-popover__empty">{gitError}</p>
+            ) : gitSnapshot === null ? (
               <LoadingState label="正在读取 Git 状态…" compact />
             ) : !gitSnapshot.isRepository ? (
               <p className="conversation-header-popover__empty">当前项目不是 Git 仓库</p>
@@ -333,7 +348,7 @@ export function ConversationHeaderControls({
               <button
                 aria-label="打开完整 Git 审阅"
                 className="conversation-header-popover__open"
-                disabled={onOpenGitReview === undefined || gitSnapshot?.isRepository !== true}
+                disabled={onOpenGitReview === undefined || (!gitError && gitSnapshot?.isRepository !== true)}
                 type="button"
                 onClick={() => {
                   setGitOpen(false);
@@ -367,7 +382,7 @@ function GitChangedFiles({ changes, onOpenFile }: {
             <div className="px-1.5 py-1 text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
               {staged ? "已暂存" : "未暂存"} · {entries.length}
             </div>
-            {entries.map((change) => (
+            <GitChangePage changes={entries} renderChange={(change) => (
               <button
                 aria-label={`查看 ${change.path} 的文件差异`}
                 className="conversation-header-popover__file"
@@ -382,7 +397,7 @@ function GitChangedFiles({ changes, onOpenFile }: {
                 </TooltipAnchor>
                 <small>{gitStatusLabel(change.status)}</small>
                 {change.additions === null || change.deletions === null ? (
-                  <small>二进制</small>
+                  <small>{change.statsDeferred ? "未统计" : "二进制"}</small>
                 ) : (
                   <small>
                     {change.additions > 0 ? <span data-kind="addition">+{change.additions}</span> : null}
@@ -390,7 +405,7 @@ function GitChangedFiles({ changes, onOpenFile }: {
                   </small>
                 )}
               </button>
-            ))}
+            )} />
           </section>
         );
       })}

@@ -285,6 +285,23 @@ describe("durable collaboration", () => {
       expect(message.taskContextId).toBe(task.id); expect(message.deliveries[0]?.status).toBe(depth <= 12 ? "pending" : "failed");
     }
   });
+  it("searches persistent task fields and preserves keywords on unrelated revisions", () => {
+    const { db, lead } = fixture();
+    const base = { conversationId: lead.id, title: "界面调整", goal: "减少卡顿", summary: "分组挂载",
+      decisions: "优先渲染尾部", nextStep: "窄屏复核" };
+    const task = db.collaboration.updateTask({ ...base, requestId: randomUUID(), keywords: ["QT-731-K", "滚动"] });
+    const update = { ...base, id: task.id, expectedRevision: task.revision };
+    const unchanged = db.collaboration.updateTask({ ...update, requestId: randomUUID() });
+    expect(unchanged.revision).toBe(task.revision);
+    expect(unchanged.keywords).toEqual(["QT-731-K", "滚动"]);
+    for (const query of ["qt-731-k", "滚动", "分组挂载", "优先渲染", "窄屏复核"]) {
+      expect(db.collaboration.listTasks({ conversationId: lead.id, query }).items.map(item => item.id)).toEqual([task.id]);
+    }
+    const cleared = db.collaboration.updateTask({ ...update, keywords: [], requestId: randomUUID() });
+    expect(cleared.revision).toBe(task.revision + 1);
+    expect(db.collaboration.listTasks({ conversationId: lead.id, query: "滚动" }).items).toEqual([]);
+  });
+
   it("reuses a task across conversations, rejects stale summaries, and keeps source references after the checklist closes", () => {
     const { db, lead, member } = fixture();
     const run = db.createRunWithUserMessage(lead.id, "Fix overlap", "test-model");

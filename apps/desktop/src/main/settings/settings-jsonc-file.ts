@@ -8,6 +8,7 @@ import {
   parse,
   printParseErrorCode,
   type FormattingOptions,
+  type JSONPath,
   type ParseError,
 } from "jsonc-parser";
 
@@ -85,14 +86,14 @@ export class SettingsJsoncFile {
     return clone(parsed);
   }
 
-  public writeValues(values: readonly { key: string; value: unknown }[]): void {
+  public writeValues(values: readonly { key: string | JSONPath; value: unknown }[]): void {
     // A legacy import can write through another instance during discovery.
     readScope?.clear();
     this.ensureFile();
     readScope?.clear();
     let content = readFileSync(this.path, "utf8");
     for (const { key, value } of values) {
-      content = applyEdits(content, modify(content, [key], value, {
+      content = applyEdits(content, modify(content, typeof key === "string" ? [key] : key, value, {
         formattingOptions: FORMATTING_OPTIONS,
       }));
     }

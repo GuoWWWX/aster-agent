@@ -1,6 +1,8 @@
-import type { AgentClient } from "@agent/client";
+import { useAgentMarkdownWorkspace } from "./markdown-workspace.js";
+export { AgentMarkdownWorkspaceScope, useAgentMarkdownWorkspace, type AgentMarkdownWorkspaceContextValue } from "./markdown-workspace.js";
 import { useChatReferences, type InlineReference } from "./chat-reference-scope.js";
-import { standaloneArtifactReferences, useMarkdownArtifacts } from "./artifact-references.js";
+import { filePreviewPath } from "./markdown-artifacts.js";
+import { standaloneArtifactReferences, useFilePreviewReferences, useMarkdownArtifacts } from "./artifact-references.js";
 import { appMessage, MenuItem, PointMenu, Spinner } from "@agent/ui";
 import { createPortal } from "react-dom";
 import { HtmlPreviewCard, HtmlPreviewContext, type HtmlPreviewSource } from "../html-preview/html-preview-card.js";
@@ -11,7 +13,7 @@ import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import "katex/dist/katex.min.css";
 import { Check, Copy, ExternalLink, PanelRightOpen } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type RefObject, type SyntheticEvent } from "react";
 
 import { useMediaPreview } from "../media/image-viewer.js";
 import { copyTableToClipboard } from "./table-clipboard.js";
@@ -24,7 +26,7 @@ import {
 } from "./external-link.js";
 import { parseWorkflow, type Workflow } from "./workflow-model.js";
 import { WorkflowPreview } from "./workflow-preview.js";
-import { attachImageRows } from "./workspace-images.js";
+import { attachImageRows, inlineImageSource, workspaceImagePath } from "./workspace-images.js";
 import { CodeSourceView } from "./code-source-view.js";
 import { useViewportActivation } from "@/shared/ui/use-viewport-activation.js";
 import {
@@ -35,6 +37,7 @@ import {
   type MarkdownRenderRequest,
 } from "./markdown-renderer.js";
 import { shouldDeferMarkdown } from "./markdown-blocks.js";
+import { useStreamingFrame } from "./streaming-markdown-frame.js";
 import { useDeferredMarkdownBlocks } from "./deferred-markdown-blocks.js";
 import { useMarkdownLayout } from "./markdown-layout-scope.js";
 import {
@@ -53,16 +56,7 @@ import "./agent-markdown.css";
 
 export { renderAgentMarkdown };
 
-export type AgentMarkdownWorkspaceContextValue = {
-  conversationId?: string | undefined;
-  onOpenFile?: ((path: string, reveal?: WorkspaceFileRevealTarget) => void) | undefined;
-  projectId?: string | null | undefined;
-  projectRootPath?: string | null | undefined;
-  agentClient?: AgentClient | undefined;
-};
-
 const copiedIcon = renderToStaticMarkup(<Check aria-hidden="true" size={16} />);
-const WorkspaceFileContext = createContext<AgentMarkdownWorkspaceContextValue>({});
 
 function flashCopiedButton(
   button: HTMLButtonElement,
@@ -81,35 +75,17 @@ function flashCopiedButton(
   }, 1_500);
 }
 
-export function AgentMarkdownWorkspaceScope({
-  conversationId,
-  onOpenFile,
-  projectId,
-  projectRootPath,
-  agentClient,
-  children,
-}: AgentMarkdownWorkspaceContextValue & { children: ReactNode }): ReactElement {
-  const value = useMemo<AgentMarkdownWorkspaceContextValue>(
-    () => ({ onOpenFile, projectId, projectRootPath, agentClient, conversationId }),
-    [onOpenFile, projectId, projectRootPath, agentClient, conversationId],
-  );
-  return <WorkspaceFileContext.Provider value={value}>{children}</WorkspaceFileContext.Provider>;
-}
-
-/** Reads workspace file actions and context provided by the nearest `AgentMarkdownWorkspaceScope`. */
-export function useAgentMarkdownWorkspace(): AgentMarkdownWorkspaceContextValue {
-  return useContext(WorkspaceFileContext);
-}
-
 const noInlineReferences: readonly InlineReference[] = [];
 export const AgentMarkdown = memo(function AgentMarkdown({
   content,
   streaming = false,
+  immediate = false,
   inlineReferences = noInlineReferences,
   trimTrailingLinebreak = false,
 }: {
   content: string;
   streaming?: boolean;
+  immediate?: boolean;
   inlineReferences?: readonly InlineReference[];
   trimTrailingLinebreak?: boolean;
 }): ReactElement {
@@ -117,7 +93,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   const references = [...inlineReferences, ...chatReferences];
   const scrollHostRef = useRef<HTMLDivElement>(null);
   const viewportHostRef = useRef<HTMLDivElement>(null);
-  const activated = useViewportActivation(viewportHostRef, streaming);
+  const activated = useViewportActivation(viewportHostRef, streaming || immediate);
   useMarkdownLayout(viewportHostRef, activated);
   useStreamingScroll(scrollHostRef, content, streaming);
   return <div ref={viewportHostRef} className="min-w-0">
@@ -151,14 +127,16 @@ function AgentMarkdownContent({ content, streaming, scrollHostRef, inlineReferen
   const [sourceViews, setSourceViews] = useState<Array<{ source: string; language: string; mount: Element }>>([]);
   const [referenceMounts, setReferenceMounts] = useState<Array<{ index: number; mount: Element }>>([]);
   const artifacts = useMarkdownArtifacts();
-  const artifactKey = JSON.stringify([...standaloneArtifactReferences(content, streaming)].filter(ref => artifacts.has(ref)));
+  const allowPreviews = useFilePreviewReferences();
+  const previewContext = useContext(HtmlPreviewContext);
+  const artifactKey = JSON.stringify([...standaloneArtifactReferences(content, streaming)].filter(ref =>
+    artifacts.has(ref) || (allowPreviews && previewContext && !streaming && ref.startsWith("preview:"))));
   const [artifactMounts, setArtifactMounts] = useState<Array<{ ref: string; mount: Element }>>([]);
   const referenceKey = JSON.stringify(inlineReferences.map(reference => reference.label));
   const theme = useResolvedThemeMode();
   const iconThemeId = useWorkbenchUiStore(state => state.iconThemeId);
   const mermaidThemes = useWorkbenchUiStore(state => state.mermaidThemes);
-  const previewContext = useContext(HtmlPreviewContext);
-  const workspaceContext = useContext(WorkspaceFileContext);
+  const workspaceContext = useAgentMarkdownWorkspace();
   const [activePreview, setActivePreview] = useState<{ source: HtmlPreviewSource; mount: Element } | null>(null);
   const [diagramMenu, setDiagramMenu] = useState<{ source: string; x: number; y: number } | null>(null);
   const [linkMenu, setLinkMenu] = useState<{ url: string; title: string; x: number; y: number } | null>(null);
@@ -167,40 +145,43 @@ function AgentMarkdownContent({ content, streaming, scrollHostRef, inlineReferen
   const [copyImageError, setCopyImageError] = useState<string | null>(null);
   const canPreview = previewContext !== null;
   const streamingInitializedRef = useRef(false);
-  // Streaming replaces parser-owned DOM on each chunk. Mount the virtual editor
-  // once the output settles, rather than repeatedly clearing its measured viewport.
+  // Streaming code retains its portal host, so both paths can share the virtual editor.
   const { projectRootPath } = workspaceContext;
-  const source = useMemo<MarkdownRenderRequest>(() => [
-    content, canPreview, !streaming, referenceKey, artifactKey, streaming, iconThemeId, projectRootPath, trimTrailingLinebreak,
+  const request = useMemo<MarkdownRenderRequest>(() => [
+    content, canPreview, true, referenceKey, artifactKey, streaming, iconThemeId, projectRootPath, trimTrailingLinebreak,
   ], [content, canPreview, streaming, referenceKey, artifactKey, iconThemeId, projectRootPath, trimTrailingLinebreak]);
+  const frame = useStreamingFrame(streaming ? request : null);
+  const background = frame !== undefined;
+  const source = background ? frame?.input : request;
   const deferred = !streaming && shouldDeferMarkdown(content);
-  const ready = useDeferredMarkdownBlocks(hostRef, deferred ? source : null);
+  const ready = useDeferredMarkdownBlocks(hostRef, deferred ? request : null);
   const { agentClient: imageClient, projectId: imageProjectId, conversationId } = workspaceContext;
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host || !ready || streaming || !content.includes("]")) return;
     return attachImageRows(host, imageClient, imageProjectId, projectRootPath, conversationId);
   }, [ready, streaming, content, imageClient, imageProjectId, projectRootPath, conversationId, source]);
-  const markup = useMemo(() => deferred ? null : { __html: renderAgentMarkdown(...source) }, [deferred, source]);
-  const streamingHtml = streaming ? markup?.__html ?? "" : "";
+  const markup = useMemo(() => deferred || background ? null : { __html: renderAgentMarkdown(...request) }, [background, deferred, request]);
+  const streamingHtml = background ? frame?.html ?? "" : streaming ? markup?.__html ?? "" : "";
   const bindHost = useCallback((host: HTMLDivElement | null): void => {
     hostRef.current = host;
     scrollHostRef.current = host;
   }, [scrollHostRef]);
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (host === null || !ready) return;
+    if (host === null || !ready || !source) return;
     if (streaming) {
       patchStreamingMarkdownHost(host, streamingHtml, {
         isInitial: !streamingInitializedRef.current,
       });
       streamingInitializedRef.current = true;
     }
-    const mounts = referenceKey === "[]" ? [] : [...host.querySelectorAll<HTMLElement>("[data-message-reference]")].map(mount => ({ index: Number(mount.dataset.messageReference), mount }));
+    const [renderedContent, , , renderedReferences, renderedArtifacts] = source;
+    const mounts = renderedReferences === "[]" ? [] : [...host.querySelectorAll<HTMLElement>("[data-message-reference]")].map(mount => ({ index: Number(mount.dataset.messageReference), mount }));
     setReferenceMounts((current) => sameMountList(current, mounts, item => item.index) ? current : mounts);
-    const nextArtifactMounts = artifactKey === "[]" ? [] : [...host.querySelectorAll<HTMLElement>("[data-artifact-reference]")].map(mount => ({ ref: mount.dataset.artifactReference ?? "", mount }));
+    const nextArtifactMounts = renderedArtifacts === "[]" ? [] : [...host.querySelectorAll<HTMLElement>("[data-artifact-reference]")].map(mount => ({ ref: mount.dataset.artifactReference ?? "", mount }));
     setArtifactMounts((current) => sameMountList(current, nextArtifactMounts, item => item.ref) ? current : nextArtifactMounts);
-    const hasWorkflow = streaming ? streamingHtml.includes("data-workflow-slot") : /workflow/iu.test(content);
+    const hasWorkflow = streaming ? streamingHtml.includes("data-workflow-slot") : /workflow/iu.test(renderedContent);
     const steps = !hasWorkflow ? [] : [...host.querySelectorAll<HTMLElement>("[data-workflow-slot]")].flatMap(mount => {
       const raw = mount.querySelector("template")?.content.textContent ?? "";
       const value = parseWorkflow(raw);
@@ -218,17 +199,13 @@ function AgentMarkdownContent({ content, streaming, scrollHostRef, inlineReferen
       if (previews.length === 0 && current.length === 0) return current;
       return sameMountList(current, previews, item => `${item.language}:${item.source}`) ? current : previews;
     });
-    if (!streaming) {
-      const sources = [...host.querySelectorAll<HTMLTemplateElement>("[data-code-source]")].flatMap(template => {
+    const sources = streaming && !streamingHtml.includes("data-code-source-slot") ? []
+      : [...host.querySelectorAll<HTMLTemplateElement>("[data-code-source]")].flatMap(template => {
         const mount = template.parentElement?.querySelector("[data-code-source-slot]");
         return mount == null ? [] : [{ source: template.content.textContent ?? "", language: template.dataset.language ?? "text", mount }];
       });
-      setSourceViews((current) => {
-        if (sources.length === 0 && current.length === 0) return current;
-        return sameMountList(current, sources, item => `${item.language}:${item.source}`) ? current : sources;
-      });
-    }
-  }, [content, streaming, streamingHtml, referenceKey, artifactKey, source, ready]);
+    setSourceViews(current => sameMountList(current, sources, item => item.source) ? current : sources);
+  }, [streaming, streamingHtml, source, ready]);
   useEffect(() => {
     if (!ready) return;
     let alive = true;
@@ -276,7 +253,18 @@ function AgentMarkdownContent({ content, streaming, scrollHostRef, inlineReferen
     if (!(event.target instanceof Element)) return;
     const link = event.target.closest<HTMLAnchorElement>("a[href]");
     const href = link?.getAttribute("href") ?? "";
-    if (previewContext !== null && href && !/^[a-z][a-z\d+.-]*:/iu.test(href) && /\.html?(?:[?#].*)?$/iu.test(href)) {
+    // Managed attachments live outside the workspace. Resolve a link only on click.
+    if (link && href.startsWith("attachments/") && workspaceContext.agentClient && workspaceImagePath(href)) {
+      const image = inlineImageSource(workspaceContext.agentClient, href, href, null, workspaceContext.conversationId);
+      if (image) {
+        event.preventDefault();
+        void image.load().then(src => {
+          if (link.isConnected) openPreview({ src, imageKey: image.key, title: image.label });
+        }).catch(() => appMessage.info("无法读取该对话图片"));
+        return;
+      }
+    }
+    if (previewContext !== null && !workspaceContext.onOpenFile && href && !/^[a-z][a-z\d+.-]*:/iu.test(href) && /\.html?(?:[?#].*)?$/iu.test(href)) {
       const mount = event.currentTarget.querySelector("[data-html-file-preview-slot]");
       if (mount !== null) { event.preventDefault();
         try { setActivePreview({ source: { kind: "file", path: decodeURIComponent(href.split(/[?#]/u)[0]!) }, mount }); } catch { /* Invalid encoded links retain their original text. */ }
@@ -511,7 +499,10 @@ function AgentMarkdownContent({ content, streaming, scrollHostRef, inlineReferen
     {codePreviews.map((preview, index) => createPortal(<HtmlPreviewCard source={{ kind: "code", html: preview.source, language: preview.language }} embedded />, preview.mount, String(index)))}
     {sourceViews.map((view, index) => createPortal(<CodeSourceView source={view.source} language={view.language} />, view.mount, `source:${index}`))}
     {referenceMounts.map((reference, index) => createPortal(inlineReferences[reference.index]?.content, reference.mount, `reference:${index}`))}
-    {artifactMounts.map(artifact => createPortal(artifacts.get(artifact.ref), artifact.mount, artifact.ref))}
+    {artifactMounts.map(({ ref, mount }) => {
+      const path = allowPreviews && !streaming ? filePreviewPath(ref) : null;
+      return createPortal(path ? <HtmlPreviewCard source={{ kind: "file", path }} /> : artifacts.get(ref), mount, ref);
+    })}
     {activePreview !== null ? createPortal(<HtmlPreviewCard key={activePreview.source.kind === "file" ? activePreview.source.path : activePreview.source.kind === "code" ? activePreview.source.html : activePreview.source.sourceRef} source={activePreview.source} />, activePreview.mount) : null}
     <WorkspaceFileContextMenu
       ariaLabel="文件引用菜单"

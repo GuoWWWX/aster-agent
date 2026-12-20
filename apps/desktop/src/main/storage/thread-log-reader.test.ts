@@ -420,3 +420,30 @@ it("does not stage large relational history and drains active and queued stages 
     } finally { await nextReader.dispose(); }
   } finally { await reader.dispose(); database.close(); }
 }, 20_000);
+
+it("validates a cold append off Main and keeps the full log readable after restart", async () => {
+  const root = path.join(directory, "cold-append");
+  const id = randomUUID();
+  const original = new ThreadLog(root);
+  const content = "x".repeat(256 * 1024);
+  for (let n = 0; n < 48; n++) {
+    original.append(id, { type: "user_message", payload: { messageId: randomUUID(), runId: randomUUID(), content } });
+  }
+  const reader = new ThreadLogReader(workerPath);
+  const log = new ThreadLog(root, { reader });
+  const scan = vi.spyOn(log, "scan");
+  const read = vi.spyOn(reader, "readAppendCursor");
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 5);
+  try {
+    const append = () => log.journal.enqueueCommand([id], () =>
+      log.journal.append(id, { type: "assistant_message", payload: { content: "answer" } }));
+    const writes = [append(), append()];
+    await log.journal.stopCommandAdmission();
+    expect((await Promise.all(writes)).map(event => event.sequence)).toEqual([49, 50]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(scan).not.toHaveBeenCalled();
+    expect(ticks).toBeGreaterThan(1);
+    expect(new ThreadLog(root).read(id)?.events.at(-1)?.sequence).toBe(50);
+  } finally { clearInterval(timer); await reader.dispose(); }
+});

@@ -239,3 +239,31 @@ it("computes completedAt and durationMs for completed runs across full and incre
     durationMs: 107_000,
   });
 });
+
+it("selects only completed diff offsets for review before reading bodies, preserving pagination", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "timeline-review-"));
+  directories.push(directory);
+  const log = new ThreadLog(directory);
+  const conversationId = randomUUID(), runId = randomUUID();
+  const diff = "--- a/demo.html\n+++ b/demo.html\n+new";
+  const ids: string[] = [];
+  for (let i = 0; i < 104; i++) {
+    const selected = i % 4 === 0;
+    const tool = conversationToolItemSchema.parse({
+      id: randomUUID(), conversationId, runId: i % 4 === 1 ? randomUUID() : runId,
+      kind: "tool", name: "write_file", arguments: "{}", createdAt: new Date().toISOString(),
+      status: i % 4 === 2 ? "failed" : "completed", result: "ok", diff: i % 4 === 3 ? null : diff,
+    });
+    if (selected) ids.push(tool.id);
+    log.append(conversationId, { type: "tool_result", payload: { tool } });
+  }
+  const timeline = new ThreadLogTimeline(log);
+  const query = { conversationId, reviewRunId: runId, limit: 20 };
+  const latest = timeline.selectPage(query);
+  expect(latest.entries.map(entry => entry.id)).toEqual(ids.slice(-20));
+  const older = timeline.page({ ...query, beforeSequence: latest.nextBeforeSequence! });
+  expect(older.items.map(item => item.id)).toEqual(ids.slice(0, 6));
+  expect(older.hasMore).toBe(false);
+  expect(timeline.page({ ...query, reviewRunId: null, limit: 200 }).items).toHaveLength(52);
+  expect(timeline.page({ conversationId, limit: 200 }).items).toHaveLength(104);
+});

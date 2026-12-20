@@ -311,7 +311,7 @@ it.each([{ action: "inspect", language: "react", code: "example" }, { action: "i
   const read = vi.spyOn(client, "readConversationAttachmentPreview").mockResolvedValue({ data: "AQID", mimeType: "image/jpeg" });
   await render(client, null);
   act(() => header().click());
-  expect(container.textContent).toContain("已检查 React 预览");
+  expect(container.textContent).toContain("网页截图 · React");
   expect(container.textContent?.includes("复用源码")).toBe("sourceRef" in argumentsValue);
   await act(async () => { container.querySelector<HTMLButtonElement>(".tool-timeline-item__toggle")!.click(); await flush(); });
   expect(read).toHaveBeenCalledTimes(3);
@@ -342,7 +342,7 @@ it("animates only the latest work segment across compaction and a new input, inc
     expect(container.querySelector(".conversation-work-tail [data-model-working]")).not.toBeNull();
   };
   assertLatestOnly();
-  await act(async () => { emit({ type: "model.request_started", conversationId, runId }); await flush(); });
+  await act(async () => { emit({ type: "model.request_started", conversationId, runId }); await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
   assertLatestOnly();
   act(() => container.querySelector<HTMLButtonElement>(".conversation-run-activity > button")?.click());
   expect(container.textContent).toContain("早先的工作进展");
@@ -351,11 +351,11 @@ it("animates only the latest work segment across compaction and a new input, inc
   await render(client, runId);
   assertLatestOnly();
   const runningCompaction = { ...compact, id: crypto.randomUUID(), status: "running" as const, result: null };
-  await act(async () => { emit({ type: "tool.started", conversationId, runId, tool: runningCompaction }); await flush(); });
+  await act(async () => { emit({ type: "tool.started", conversationId, runId, tool: runningCompaction }); await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
   expect(container.querySelectorAll(".conversation-workspace__messages [data-model-working]")).toHaveLength(0);
   await act(async () => {
     emit({ type: "tool.completed", conversationId, runId, tool: { ...runningCompaction, status: "completed" } });
-    emit({ type: "model.request_started", conversationId, runId }); await flush();
+    emit({ type: "model.request_started", conversationId, runId }); await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
   });
   assertLatestOnly();
   await act(async () => { emit({ type: "run.finished", conversationId, runId, status: "completed", error: null }); await flush(); });
@@ -626,7 +626,7 @@ it("keeps a continuation request placeholder in the same outer work process befo
   vi.spyOn(client, "onConversationRunEvent").mockImplementation(callback => { emit = callback; return () => {}; });
   vi.spyOn(client, "listConversationTimeline").mockResolvedValue([tool, { ...answer, status: "completed", durationMs: 9_000 }]);
   await render(client, continuationId);
-  await act(async () => { emit({ type: "model.request_started", conversationId, runId: continuationId }); await flush(); });
+  await act(async () => { emit({ type: "model.request_started", conversationId, runId: continuationId }); await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
   expect(container.querySelectorAll(".conversation-run-activity")).toHaveLength(1);
   expect(header().textContent).toMatch(/^已处理 /u);
   expect(header().disabled).toBe(true);
@@ -684,6 +684,7 @@ it("keeps paginated HTML navigation anchored at the bottom through growth and sh
     id: runId, title: "demo", source: input.html, url: "http://127.0.0.1:1234/preview",
   } : null));
   await render(client, null);
+  expect(container.querySelector(".conversation-workspace__messages")?.classList.contains("justify-end-safe")).toBe(false);
   const gallery = container.querySelector('[aria-label="HTML 方案对比"]')!;
   const frame = gallery.querySelector("iframe")!;
   const messages = container.querySelector<HTMLElement>(".conversation-workspace__messages")!;

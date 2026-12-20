@@ -6,7 +6,7 @@ import type {
   ConversationToolItem,
 } from "@agent/protocol";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
-import { type LiveToolOutput, parseCommandResult } from "../tools/command-tool-result-model.js";
+import { type LiveToolOutput, commandReceiptSummary } from "../tools/command-tool-result-model.js";
 import { upsertTimelineItem } from "./conversation-timeline-projection.js";
 import {
   appendAssistantDelta,
@@ -300,7 +300,7 @@ export function handleRunEvent(
         event.tool,
       ));
       if (event.type === "tool.completed" && event.tool.name === "run_command") {
-        const result = event.tool.result === null ? null : parseCommandResult(event.tool.result);
+        const result = commandReceiptSummary(event.tool).result;
         if (result?.status !== "running") {
           setLiveToolOutputs((current) => {
             if (!(event.tool.id in current)) return current;

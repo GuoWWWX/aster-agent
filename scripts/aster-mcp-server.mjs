@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import manifest from "../package.json" with { type: "json" };
 import {
   createControlClient,
   createJsonRpcError,
@@ -10,7 +11,7 @@ import {
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 export const ASTER_MCP_SERVER_INFO = {
   name: "aster",
-  version: "0.1.0-beta.2",
+  version: manifest.version,
 };
 
 export const MCP_TOOLS = [

@@ -1,3 +1,4 @@
+import { waitForPreviewPaint } from "./preview-paint.js";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -100,6 +101,7 @@ export function createElectronBrowserPage(
   setBackgroundColor(!isolated && nativeTheme.shouldUseDarkColors ? "#171717" : "#ffffff");
   const webContents = view?.webContents ?? window.webContents;
   let latestBounds: Rectangle | undefined;
+  let viewVisible = false;
   let backgroundViewport = background;
   const downloads: BrowserDownload[] = [];
   const history: BrowserHistoryEntry[] = [];
@@ -239,7 +241,7 @@ export function createElectronBrowserPage(
     : installBrowserPasswords(webContents, window, passwords, () => savePasswords, emitError);
 
   const applyBackgroundViewport = async (): Promise<void> => {
-    if (background !== undefined) {
+    if (background !== undefined && view === undefined) {
       await withAutomationDebugger(async (send) => {
         // A renderer must exist before Chromium can apply its device metrics.
         await send("Emulation.setDeviceMetricsOverride", {
@@ -505,6 +507,9 @@ export function createElectronBrowserPage(
     load: async (url) => {
       await applyManagedBrowserColorScheme(webContents, colorScheme, !isolated, url);
       await applyBackgroundViewport();
+      if (background && isolated && new URL(url).hostname === "127.0.0.1") {
+        await waitForPreviewPaint(webContents);
+      }
     },
     onError: (listener) => {
       errorListeners.add(listener);
@@ -730,7 +735,7 @@ export function createElectronBrowserPage(
       latestBounds = bounds;
       if (view !== undefined) view.setBounds(bounds);
       else window.setContentSize(bounds.width, bounds.height);
-      if (background !== undefined) {
+      if (background !== undefined && view === undefined) {
         backgroundViewport = { width: bounds.width, height: bounds.height };
         if (webContents.getURL() !== "") {
           void applyBackgroundViewport().catch((error: unknown) =>
@@ -756,8 +761,15 @@ export function createElectronBrowserPage(
         view = new WebContentsView({ webContents });
         ownerWindow.contentView.addChildView(view);
         if (latestBounds !== undefined) view.setBounds(latestBounds);
+        // The visible native view now owns the viewport. A persistent device
+        // override would resize Chromium a second time on every divider move.
+        void withAutomationDebugger(send => send("Emulation.clearDeviceMetricsOverride", {}))
+          .catch((error: unknown) => emitError(error instanceof Error ? error.message : "Browser viewport reset failed."));
       }
-      view?.setVisible(visible);
+      if (view && viewVisible !== visible) {
+        view.setVisible(visible);
+        viewVisible = visible;
+      }
     },
     setZoomPercent: (percent) => {
       if (background === undefined || percent !== zoomPercent) applyZoomPercent(percent);

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { createContext, use, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { CircleUserRound, ListTodo } from "lucide-react";
 import type { ChatReference } from "@agent/protocol";
 import { MessageReferenceQuote } from "./message-reference-quote.js";
@@ -49,9 +49,10 @@ export function ChatReferenceScope({ scopeKey, resolve, onOpen, children, render
 }
 
 export function useChatReferences(content: string, streaming: boolean, presentation: "quote" | "mention" = "quote"): readonly InlineReference[] {
-  const scope = useContext(ReferenceContext);
-  const resolve = scope?.resolve;
   const ids = useMemo(() => proseReferenceIds(content), [content]);
+  // Changes to the agent roster should only wake rows that actually link to it.
+  const scope = ids.length === 0 ? null : use(ReferenceContext);
+  const resolve = scope?.resolve;
   const [resolved, setResolved] = useState<{ resolve: ReferenceScope["resolve"]; references: ChatReference[] } | null>(null);
   useEffect(() => {
     if (resolve === undefined || streaming || ids.length === 0) return;

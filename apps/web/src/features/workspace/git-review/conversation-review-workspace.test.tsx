@@ -31,9 +31,10 @@ it("opens and reuses a review tab without a project and expands the requested me
   const tool = (path: string, id: string, targetRun = runId): ConversationToolItem => ({ id, runId: targetRun,
     kind: "tool", conversationId: target.id, createdAt: "2026-10-15T00:00:00Z", batchId: null,
     name: "write_file", status: "completed", arguments: "{}", result: "{}", diff: `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n` });
-  vi.spyOn(client, "listConversationTimeline").mockResolvedValue([
-    tool("src/a.ts", "tool-a"), tool("src/b.ts", "tool-b"), tool("src/b.ts", "tool-b2"), tool("old.ts", "tool-old", "other-run"),
-  ]);
+  const full = vi.spyOn(client, "listConversationTimeline");
+  const pages = vi.spyOn(client, "listConversationTimelinePage")
+    .mockResolvedValueOnce({ items: [tool("src/b.ts", "tool-b2")], hasMore: true, nextBeforeSequence: 10 })
+    .mockResolvedValue({ items: [tool("src/a.ts", "tool-a"), tool("src/b.ts", "tool-b")], hasMore: false, nextBeforeSequence: null });
   function Harness() {
     const tree = useProjectTree(client);
     return <TooltipProvider><RightSidebarWorkspace activeProject={null} activeSession={target} agentClient={client} tree={tree}
@@ -46,6 +47,9 @@ it("opens and reuses a review tab without a project and expands the requested me
     await act(async () => { useWorkbenchUiStore.getState().openConversationReview({ conversationId: target.id, runId, path }); await Promise.resolve(); });
   };
   await open("src/b.ts");
+  expect(full).not.toHaveBeenCalled();
+  expect(pages).toHaveBeenNthCalledWith(1, { conversationId: target.id, reviewRunId: runId, limit: 120 });
+  expect(pages).toHaveBeenNthCalledWith(2, { conversationId: target.id, reviewRunId: runId, limit: 120, beforeSequence: 10 });
   expect(container.querySelectorAll('[role="tab"]')).toHaveLength(1);
   expect(container.querySelector('[role="tab"]')?.textContent).toContain("审阅");
   expect(container.querySelectorAll("[data-review-file]")).toHaveLength(2);

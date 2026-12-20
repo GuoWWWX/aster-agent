@@ -158,6 +158,74 @@ describe("ManagedBrowserWorkspace", () => {
     expect(dispatch).toHaveBeenCalledTimes(2);
   });
 
+  it("sends a docked edge before layout, merges bursts and cancels stale moves on release", async () => {
+    const client = new MockAgentClient();
+    const send = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    const panel = renderBrowser(client);
+    panel.className = "workbench-sidebar--right";
+    const grid = document.createElement("div");
+    grid.className = "workbench-grid";
+    document.body.append(grid);
+    grid.append(panel);
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    const surface = panel.querySelector<HTMLElement>("[data-managed-browser-surface]")!;
+    let left = 600;
+    const measure = vi.fn(() => new DOMRect(left, 100, 1400 - left, 600));
+    Object.defineProperty(surface, "getBoundingClientRect", { value: measure });
+    Object.defineProperty(panel, "getBoundingClientRect", { value: () => new DOMRect(599, 0, 801, 700) });
+    const move = (size: number) => emitLivePanelResize({ id: "right-workspace", phase: "move", size });
+    emitLivePanelResize({ id: "right-workspace", phase: "start", size: 801 });
+    measure.mockClear();
+    send.mockClear();
+    move(790);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ x: 611, width: 789 }));
+    for (let size = 789; size >= 670; size--) move(size);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(measure).not.toHaveBeenCalled();
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ x: 731, width: 669 }));
+    move(650);
+    move(620);
+    left = 640;
+    emitLivePanelResize({ id: "right-workspace", phase: "end", size: 761 });
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ x: 640, width: 760 }));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ width: 619 }));
+  });
+
+  it("coalesces rapid divider moves before layout and never replays a stale width on release", async () => {
+    const client = new MockAgentClient();
+    const setBounds = vi.spyOn(client as AgentClient, "setManagedBrowserBounds").mockResolvedValue();
+    const surface = renderBrowser(client).querySelector<HTMLElement>("[data-managed-browser-surface]")!;
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    let left = 600;
+    const measure = vi.fn(() => new DOMRect(left, 100, 1400 - left, 600));
+    Object.defineProperty(surface, "getBoundingClientRect", { value: measure });
+    setBounds.mockClear();
+    act(() => {
+      emitLivePanelResize({ id: "right-workspace", phase: "start", size: 800 });
+      measure.mockClear();
+      for (let i = 1; i <= 120; i++) {
+        left = 600 + i;
+        emitLivePanelResize({ id: "right-workspace", phase: "move", size: 800 - i });
+      }
+    });
+    expect(measure).not.toHaveBeenCalled();
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(setBounds).toHaveBeenCalledTimes(1);
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: 720, width: 680 }));
+    act(() => {
+      left = 820;
+      emitLivePanelResize({ id: "right-workspace", phase: "move", size: 580 });
+      left = 800;
+      emitLivePanelResize({ id: "right-workspace", phase: "end", size: 600 });
+    });
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    expect(setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: 800, width: 600 }));
+    expect(setBounds).toHaveBeenCalledTimes(2);
+  });
+
   it("uses the committed surface rectangle during a drag instead of predicting it from panel width", async () => {
     const client = new MockAgentClient();
     const setBounds = vi.spyOn(client as AgentClient, "setManagedBrowserBounds").mockResolvedValue();
@@ -172,14 +240,7 @@ describe("ManagedBrowserWorkspace", () => {
       emitLivePanelResize({ id: "right-workspace", phase: "start", size: 800 });
       bounds = new DOMRect(740, 110, 660, 550);
       emitLivePanelResize({ id: "right-workspace", phase: "move", size: 500 });
-      expect(setBounds).toHaveBeenLastCalledWith({
-        height: 550,
-        sessionId: SESSION.sessionId,
-        visible: true,
-        width: 660,
-        x: 740,
-        y: 110,
-      });
+      expect(setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ width: 660 }));
     });
 
     await vi.waitFor(() => expect(setBounds).toHaveBeenCalledWith({
@@ -394,10 +455,12 @@ describe("ManagedBrowserWorkspace", () => {
     act(() => {
       emitLivePanelResize({ id: "right-workspace", phase: "move", size: 660 });
     });
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
     bounds = new DOMRect(780, 100, 620, 600);
     act(() => {
       emitLivePanelResize({ id: "right-workspace", phase: "move", size: 620 });
     });
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
     expect(setBounds).toHaveBeenCalledTimes(1);
     expect(setBounds).toHaveBeenLastCalledWith({
       height: 600,
@@ -508,6 +571,7 @@ describe("ManagedBrowserWorkspace", () => {
     act(() => {
       emitLivePanelResize({ id: "left-workspace", phase: "move", size: 340 });
     });
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
     expect(setBounds).toHaveBeenLastCalledWith({
       height: 600,
       sessionId: SESSION.sessionId,

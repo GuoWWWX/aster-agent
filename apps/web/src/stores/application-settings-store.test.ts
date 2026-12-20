@@ -16,6 +16,7 @@ describe("useApplicationSettingsStore", () => {
       localControlEnabled: DEFAULT_APPLICATION_SETTINGS.general.localControlEnabled,
       permissionPolicies: structuredClone(DEFAULT_APPLICATION_SETTINGS.permissionPolicies),
       sendShortcut: DEFAULT_APPLICATION_SETTINGS.general.sendShortcut,
+      showRawToolCalls: false,
       showContextUsage: DEFAULT_APPLICATION_SETTINGS.general.showContextUsage,
       soundEffects: structuredClone(DEFAULT_APPLICATION_SOUND_EFFECTS),
     });
@@ -38,6 +39,7 @@ describe("useApplicationSettingsStore", () => {
       language: "en-US",
       localControlEnabled: true,
       sendShortcut: "ctrl_enter",
+      showRawToolCalls: true,
       showContextUsage: false,
       soundEffects: {
         ...DEFAULT_APPLICATION_SOUND_EFFECTS,
@@ -53,6 +55,7 @@ describe("useApplicationSettingsStore", () => {
       language: "en-US",
       localControlEnabled: true,
       sendShortcut: "ctrl_enter",
+      showRawToolCalls: true,
       showContextUsage: false,
       soundEffects: {
         theme: "marimba",

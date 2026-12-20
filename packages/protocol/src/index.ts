@@ -1,4 +1,4 @@
-export { htmlPreviewRequestSchema, htmlPreviewSchema, htmlPreviewResponseSchema, htmlPreviewResizeMessageSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, htmlPresentationResultSchema, htmlPresentationPageSchema, codePreviewLanguageSchema, HTML_PREVIEW_MAX_HEIGHT, type CodePreviewLanguage, type HtmlPreviewRequest, type HtmlPreview, type HtmlPresentationPage } from "./conversation/html-preview.js";
+export { previewFileLanguage, htmlPreviewRequestSchema, htmlPreviewSchema, htmlPreviewResponseSchema, htmlPreviewResizeMessageSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, htmlPresentationResultSchema, htmlPresentationPageSchema, codePreviewLanguageSchema, HTML_PREVIEW_MAX_HEIGHT, type CodePreviewLanguage, type HtmlPreviewRequest, type HtmlPreview, type HtmlPresentationPage } from "./conversation/html-preview.js";
 export { appUpdateProgressSchema, appUpdateStateSchema, type AppUpdateProgress, type AppUpdateState } from "./core/app-update.js";
 export { accountConnectionSchema, type AccountConnection, accountProviderSchema, providerAccountRequestSchema, providerAccountResponseSchema, type AccountProvider, type ProviderAccountRequest, type ProviderAccountResponse } from "./models/provider-accounts.js";
 export { chatGptConnectionSchema, chatGptConnectionListSchema, chatGptConnectResultSchema, chatGptProviderInputSchema, chatGptConnectInputSchema, type ChatGptConnection, type ChatGptConnectResult } from "./models/chatgpt-plan.js";
@@ -693,6 +693,7 @@ export {
   reorderPendingConversationMessagesIpcArgumentsSchema,
   setPendingQueuePausedIpcArgumentsSchema,
   pendingQueuePausedResponseSchema,
+  conversationImageFileActionIpcArgumentsSchema,
   readConversationAttachmentPreviewIpcArgumentsSchema,
   removeConversationAttachmentIpcArgumentsSchema,
   replaceLatestConversationMessageIpcArgumentsSchema,

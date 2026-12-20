@@ -26,6 +26,7 @@ export function useTeamNavigatorState({
   setActiveActivity: (activity: ActivityView) => void;
   setProjectTeamsInNavigator: (projectId: string, showTeamsInNavigator: boolean) => Promise<boolean>;
 }) {
+  const [navigationLoaded, setNavigationLoaded] = useState(false);
   const [teamInstances, setTeamInstances] = useState<TeamInstanceView[]>([]);
   const [teamNavigatorWorkItems, setTeamNavigatorWorkItems] = useState<TeamNavigationWorkItem[]>([]);
   const queueRef = useRef<ReturnType<typeof createTeamRefreshQueue> | null>(null);
@@ -44,7 +45,7 @@ export function useTeamNavigatorState({
     const ignoreNavigationError = (): void => {
       // Conversation navigation remains usable if Team data is unavailable.
     };
-    void queue.request(true).catch(ignoreNavigationError);
+    void queue.request(true).catch(ignoreNavigationError).finally(() => { if (!disposed) setNavigationLoaded(true); });
     const unsubscribe = agentClient.onConversationRunEvent((event) => {
       if (event.type === "conversation.open_requested") {
         setActiveActivity("conversations");
@@ -166,6 +167,7 @@ export function useTeamNavigatorState({
   }, []);
 
   return {
+    navigationLoaded,
     teamInstances,
     teamNavigatorWorkItems,
     teamInstanceError,

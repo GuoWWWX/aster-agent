@@ -354,12 +354,16 @@ export function listTaskContexts(
   raw: ListTaskContextsInput,
 ): Promise<TaskContextPage> {
   const input = listTaskContextsInputSchema.parse(raw);
+  const needle = input.query?.toLowerCase();
   let items = state.directoryTasks.filter(task => task.mergedIntoId === null
     && (input.conversationId === undefined || task.ownerConversationId === input.conversationId || state.directorySources.get(task.id)?.some(source => source.containerId === input.conversationId))
     && (input.teamInstanceId === undefined || task.teamInstanceId === input.teamInstanceId)
     && (input.projectId === undefined || task.projectId === input.projectId)
     && (input.status === undefined || task.status === input.status)
-    && (!input.query || task.title.includes(input.query) || task.goal.includes(input.query) || state.directorySources.get(task.id)?.some(source => source.role === "user" && source.content?.includes(input.query!)))).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
+    && (!needle || [task.title, task.goal, task.summary, task.decisions, task.nextStep, ...(task.keywords ?? [])]
+      .some(field => field.toLowerCase().includes(needle))
+      || state.directorySources.get(task.id)?.some(source => source.role === "user" && source.content?.toLowerCase().includes(needle))))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
   const total = items.length;
   if (input.beforeId) items = items.slice(items.findIndex(task => task.id === input.beforeId) + 1);
   return Promise.resolve({
@@ -398,8 +402,10 @@ export async function updateTaskContext(
   const now = new Date().toISOString();
   const { requestId: _requestId, expectedRevision: _expectedRevision, source: _source, conversationId: _conversationId, ...fields } = input;
   void _requestId; void _expectedRevision; void _source; void _conversationId;
+  const keywords = input.keywords ?? previous?.keywords;
   const task = taskContextSchema.parse({
     ...fields,
+    keywords: keywords?.length ? [...new Set(keywords)] : undefined,
     id: previous?.id ?? crypto.randomUUID(),
     ownerConversationId: previous?.ownerConversationId ?? input.conversationId,
     projectId: conversation.projectId,

@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimelineDisplayItem } from "./conversation-timeline-projection.js";
 import {
+  advanceProgressiveWindowState,
+  createProgressiveWindowState,
   BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS,
   INITIAL_VISIBLE_DISPLAY_ITEMS,
   useProgressiveTimelineWindow,
@@ -98,6 +100,24 @@ function Harness({
 }
 
 describe("useProgressiveTimelineWindow", () => {
+  it("opens a large final answer alone but keeps search targets accessible", () => {
+    const items = makeMessages(24);
+    const tail = items.at(-1)!;
+    if (tail.kind !== "message") throw new Error("Expected a message");
+    tail.content = "example ".repeat(500);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    let state!: ReturnType<typeof useProgressiveTimelineWindow>;
+    const show = (locateTimelineItemId: string | null) => act(() => root?.render(
+      <Harness displayTimeline={items} loadOlderTimeline={vi.fn()} locateTimelineItemId={locateTimelineItemId}
+        onSnapshot={next => { state = next; }} />,
+    ));
+    show(null);
+    expect(state.visibleDisplayTimeline).toEqual([tail]);
+    expect(state.hasMoreHistory).toBe(true);
+    show(items[0]!.id);
+    expect(state.visibleDisplayTimeline).toEqual(items);
+  });
+
   it("keeps the bottom alignment while filling a partially mounted history and resets for a short thread", async () => {
     root = createRoot(document.body.appendChild(document.createElement("div")));
     let state!: ReturnType<typeof useProgressiveTimelineWindow>;
@@ -311,4 +331,18 @@ describe("useProgressiveTimelineWindow", () => {
     expect(latest.visibleDisplayTimeline).toHaveLength(20);
     expect(latest.hiddenTopCount).toBe(0);
   });
+});
+
+it("mounts a bounded slice of a fetched page without hiding new messages", () => {
+  const items = makeMessages(56);
+  const input = { sessionId: "conv-1", timelineHasMore: false, timelineHasNewer: false, locateTimelineItemId: null };
+  const initial = advanceProgressiveWindowState(createProgressiveWindowState(input.sessionId), {
+    ...input, displayTimeline: items.slice(32),
+  });
+  const prepended = advanceProgressiveWindowState(initial, { ...input, displayTimeline: items });
+  expect(prepended.visibleCount).toBe(initial.visibleCount + INITIAL_VISIBLE_DISPLAY_ITEMS);
+  const appended = advanceProgressiveWindowState(prepended, {
+    ...input, displayTimeline: [...items, ...makeMessages(6, "next")],
+  });
+  expect(appended.visibleCount).toBe(prepended.visibleCount + 6);
 });

@@ -1,3 +1,4 @@
+import { DocInput } from "@codemirror/language";
 import { StateEffect, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { TreeFragment, type Parser, type PartialParse, type Tree } from "@lezer/common";
@@ -19,16 +20,23 @@ export function viewportCodeHighlighting(parser: Parser, style: Highlighter): Ex
     private pending: PartialParse | null = null;
     private target = 0;
     private readonly view: EditorView;
-    private readonly source: string;
 
     constructor(view: EditorView) {
       this.view = view;
-      this.source = view.state.doc.toString();
       this.schedule();
     }
 
     update(update: ViewUpdate): void {
-      let changed = update.viewportChanged;
+      let changed = update.viewportChanged || update.docChanged;
+      if (update.docChanged) {
+        // A pure append keeps parsed fragments and unfinished work valid.
+        update.changes.iterChangedRanges(from => {
+          if (from === update.startState.doc.length) return;
+          this.tree = null;
+          this.pending = null;
+          this.through = 0;
+        });
+      }
       for (const transaction of update.transactions) {
         for (const effect of transaction.effects) {
           if (effect.is(parsed)) {
@@ -64,10 +72,10 @@ export function viewportCodeHighlighting(parser: Parser, style: Highlighter): Ex
       }
       const deadline = performance.now() + PARSE_BUDGET_MS;
       if (!this.pending) {
-        this.target = Math.min(this.source.length, this.view.viewport.to + PARSE_AHEAD);
+        this.target = Math.min(this.view.state.doc.length, this.view.viewport.to + PARSE_AHEAD);
         const fragments = this.tree ? TreeFragment.addTree(this.tree, [], true) : [];
-        this.pending = parser.startParse(this.source, fragments);
-        if (this.target < this.source.length) this.pending.stopAt(this.target);
+        this.pending = parser.startParse(new DocInput(this.view.state.doc), fragments);
+        if (this.target < this.view.state.doc.length) this.pending.stopAt(this.target);
       }
       do {
         const tree = this.pending.advance();

@@ -4,8 +4,7 @@ import { useToolRendererExtension } from "@/shared/extensions/index.js";
 import type { AgentClient } from "@agent/client";
 import { MediaPreviewScope } from "../../../components/media/media-preview-request.js";
 import { useUiLanguage } from "@/shared/i18n/ui-language.js";
-import { imageDisplayName } from "../deliveries/conversation-image-preview.js";
-import { BrowserScreenshotResult } from "./browser-screenshot-result.js";
+import { attachmentPreviewImage, BrowserScreenshotResult } from "./browser-screenshot-result.js";
 import { GeneratedImagesResult } from "./generated-images-result.js";
 import { ImagePreviewStrip } from "../composer/image-preview-strip.js";
 import { ProjectImageResult } from "./project-image-result.js";
@@ -22,7 +21,7 @@ import {
   parseSubagentToolResult,
 } from "./collaboration-tool-result-model.js";
 import { CommandLifecycleResult, CommandTerminal } from "./command-tool-result.js";
-import { parseCommandLifecycleResult, type LiveToolOutput } from "./command-tool-result-model.js";
+import { parseCommandLifecycleResult } from "./command-tool-result-model.js";
 import { FileChangeResult } from "./file-change-result.js";
 import { toolActivityLabel } from "./tool-activity-presentation.js";
 import { StructuredToolResult, ToolResultNotice } from "./tool-result-content.js";
@@ -55,14 +54,12 @@ export function ToolDetail({
   agentClient,
   item,
   teamManaged,
-  liveOutput,
   onOpenSubagent,
   onOpenProjectFile,
 }: {
   agentClient: AgentClient;
   item: ConversationToolItem;
   teamManaged: boolean;
-  liveOutput?: LiveToolOutput;
   onOpenSubagent: ((conversationId: string) => void) | undefined;
   onOpenProjectFile: ((path: string) => void) | undefined;
 }): ReactElement {
@@ -89,21 +86,12 @@ export function ToolDetail({
   </StructuredToolResult>;
   const screenshot = ["browser_control", "computer_use", "present_html", "annotate_image", "office_preview_pages"].includes(item.name) && item.result !== null ? parseBrowserScreenshot(item.result) : null;
   if (screenshot !== null) {
-    const galleryImages = screenshot.images.map((image) => ({
-      key: image.id,
-      label: imageDisplayName(image),
-      load: async () => {
-        const result = await agentClient.readConversationAttachmentPreview({
-          conversationId: image.conversationId,
-          attachmentId: image.id,
-        });
-        return `data:${result.mimeType};base64,${result.data}`;
-      },
-    }));
+    const galleryImages = screenshot.images.map(image => attachmentPreviewImage(agentClient, image));
     return (
       <MediaPreviewScope gallery={{ images: galleryImages }}>
         <ImagePreviewStrip>
-          {screenshot.images.map(image => <BrowserScreenshotResult key={image.id} agentClient={agentClient} image={image} />)}
+          {screenshot.images.map((image, i) => <BrowserScreenshotResult key={image.id} agentClient={agentClient}
+            image={image} preview={galleryImages[i]} />)}
         </ImagePreviewStrip>
       </MediaPreviewScope>
     );
@@ -126,7 +114,7 @@ export function ToolDetail({
         createdAt={item.createdAt}
         resultPayload={item.result}
         status={item.status}
-        {...(liveOutput === undefined ? {} : { liveOutput })}
+        toolId={item.id}
       />
     );
   }
@@ -252,9 +240,10 @@ export function ToolDetail({
 }
 
 export function toolHasDisplayableDetails(item: ConversationToolItem): boolean {
+  if (item.deferredPayload === "detail") return true;
+  if (item.name === "run_command" || item.name === "generate_images" || item.name === "load_skill") return true;
   if (item.status === "failed" || item.status === "awaiting_approval" || item.diff !== null
     || (item.result !== null && parseToolError(item.result) !== null)) return true;
-  if (item.name === "run_command" || item.name === "generate_images" || item.name === "load_skill") return true;
   // File reads display their requested path and line range even before a result arrives.
   if (item.name === "read_file" || item.name === "read_external_file") return true;
   if (item.name === "request_user_input") {
@@ -293,9 +282,18 @@ export function toolHasDisplayableDetails(item: ConversationToolItem): boolean {
   }
 }
 
+const viewedImages = new WeakMap<ConversationToolItem, { result: string; expanded: boolean }>();
+
 export function toolDefaultsExpanded(item: ConversationToolItem): boolean {
   if (item.status !== "completed" || item.result === null) return false;
-  if (item.name === "view_attachments") return parseViewedImageItems(item.result) !== null;
+  if (item.name === "view_attachments") {
+    const cached = viewedImages.get(item);
+    if (cached?.result === item.result) return cached.expanded;
+    const expanded = parseViewedImageItems(item.result) !== null
+      || parseAttachmentViewResult(item.result)?.some(file => file.kind === "image") === true;
+    viewedImages.set(item, { result: item.result, expanded });
+    return expanded;
+  }
   if (item.name === "view_image") return true;
   if (item.name === "annotate_image" || item.name === "office_preview_pages") {
     return (parseBrowserScreenshot(item.result)?.images.length ?? 0) > 0;

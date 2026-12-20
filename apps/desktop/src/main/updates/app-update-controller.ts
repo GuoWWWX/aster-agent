@@ -16,6 +16,7 @@ export class AppUpdateController {
   private activeCheck: Promise<AppUpdateState> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private interval: ReturnType<typeof setInterval> | null = null;
+  private nextCheckAt = 0;
 
   public constructor(
     private readonly engine: UpdateEngine,
@@ -41,18 +42,26 @@ export class AppUpdateController {
 
   public start(): void {
     if (!this.supported || this.startupTimer !== null || this.interval !== null) return;
-    this.startupTimer = setTimeout(() => { this.startupTimer = null; void this.check(); }, 5_000);
+    this.startupTimer = setTimeout(() => { this.startupTimer = null; this.checkWhenDue(); }, 5_000);
     this.startupTimer.unref();
-    this.interval = setInterval(() => {
-      if (this.activeDownload === null) void this.check();
-    }, 4 * 60 * 60 * 1000);
+    this.interval = setInterval(() => this.checkWhenDue(), 5 * 60_000);
     this.interval.unref();
+  }
+
+  // Background checks never interrupt a transfer or displace a verified installer.
+  public checkWhenDue(): void {
+    if (!this.interval || this.startupTimer || this.activeCheck || this.activeDownload ||
+        this.state.status === "downloaded" || Date.now() < this.nextCheckAt) return;
+    void this.check();
   }
 
   public check(): Promise<AppUpdateState> {
     if (!this.supported) return Promise.resolve(this.getState());
     if (this.activeCheck !== null) return this.activeCheck;
-    this.activeCheck = this.checkOnce().finally(() => { this.activeCheck = null; });
+    this.activeCheck = this.checkOnce().finally(() => {
+      this.nextCheckAt = Date.now() + (this.state.status === "error" ? 5 : 30) * 60_000;
+      this.activeCheck = null;
+    });
     return this.activeCheck;
   }
 
@@ -71,7 +80,7 @@ export class AppUpdateController {
           availableVersion: result.updateInfo.version, progress: null, message: null });
       }
     } catch {
-      this.update({ status: "error", message: "检查更新失败，请检查网络后重试。" });
+      this.update({ status: readyVersion ? "downloaded" : "error", message: "检查更新失败，请检查网络后重试。" });
     }
     return this.getState();
   }

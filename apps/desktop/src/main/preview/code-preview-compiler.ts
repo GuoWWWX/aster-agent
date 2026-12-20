@@ -2,18 +2,19 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { compileScript, compileStyle, compileTemplate, parse } from "@vue/compiler-sfc";
 import { z } from "zod";
+import { isPreviewLibrary, type PreviewLibraries } from "./preview-libraries.js";
 import { unpackedExecutablePath } from "../tools/bundled-executable-path.js";
 import { ToolArgumentsError } from "@agent/core";
 import type { CodePreviewLanguage } from "@agent/protocol";
 
 const requirePreview = createRequire(typeof __filename === "string" ? __filename : import.meta.url);
-const runtimeImports = new Set(["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-dom/client", "vue"]);
+const runtimeImports = new Set(["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-dom", "react-dom/client", "vue"]);
 function invalidSource(message: string): ToolArgumentsError {
   return new ToolArgumentsError(`预览源码无法编译：${message.slice(0, 800)}`, [{ code: "preview_compile", path: ["code"], message: message.slice(0, 800) }]);
 }
 
-/** Only self-contained source is compiled. No project reads, installs, remote imports or code execution on Main. */
-export async function compilePreviewSource(source: string, language: CodePreviewLanguage): Promise<string> {
+/** Bundle approved browser modules without executing source or installation scripts in the host. */
+export async function compilePreviewSource(source: string, language: CodePreviewLanguage, libraries?: PreviewLibraries): Promise<string> {
   if (language === "html") return source;
   let component = source;
   let style = "";
@@ -56,9 +57,31 @@ export async function compilePreviewSource(source: string, language: CodePreview
     plugins: [{ name: "isolated-preview-imports", setup(builder) {
       builder.onResolve({ filter: /^aster:component$/ }, () => ({ path: "component", namespace: "preview-component" }));
       builder.onLoad({ filter: /.*/, namespace: "preview-component" }, () => ({ contents: component, loader: "tsx" }));
+      builder.onLoad({ filter: /.*/, namespace: "preview-library" }, async args => {
+        if (!libraries) throw new Error("预览组件库不可用。");
+        const source = await libraries.load(args.path);
+        if (args.path.endsWith(".css")) {
+          const contents = 'const style=document.createElement("style");style.textContent=' + JSON.stringify(source)
+            + ';document.head.appendChild(style);';
+          return { contents, loader: "js" };
+        }
+        const css = args.path === "element-plus" ? 'require("element-plus/dist/index.css");\n' : "";
+        return { contents: css + source, loader: "js" };
+      });
+      // Ant Design's browser bundle expects client exports on its ReactDOM peer.
+      builder.onLoad({ filter: /.*/, namespace: "antd-dom" }, () => ({
+        contents: 'module.exports = { ...require("react-dom"), ...require("react-dom/client") };', loader: "js",
+      }));
       builder.onResolve({ filter: /.*/ }, args => {
         if (args.namespace === "file") return;
-        if (!runtimeImports.has(args.path)) return { errors: [{ text: `预览仅支持 React／Vue 内置运行库，不能 import ${args.path}。` }] };
+        if (args.namespace === "preview-library" && args.importer === "antd" && args.path === "react-dom") {
+          return { path: args.path, namespace: "antd-dom" };
+        }
+        if (isPreviewLibrary(args.path)) {
+          if (!libraries?.enabled()) return { errors: [{ text: "请在设置 → 插件中启用“预览组件库”后再使用 " + args.path + "。无需安装 Node.js。" }] };
+          return { path: args.path, namespace: "preview-library" };
+        }
+        if (!runtimeImports.has(args.path)) return { errors: [{ text: `预览依赖清单中没有此模块，不能 import ${args.path}。` }] };
         return { path: unpackedExecutablePath(requirePreview.resolve(args.path === "vue" ? "vue/dist/vue.runtime.esm-bundler.js" : args.path)) };
       });
     } }],

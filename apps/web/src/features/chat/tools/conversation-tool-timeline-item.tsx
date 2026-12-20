@@ -1,15 +1,15 @@
-import { useContext, useEffect, useRef, useState, type ReactElement } from "react";
+import { memo, useContext, useEffect, useRef, useState, type ReactElement } from "react";
 import { Check, ChevronRight, Eye, X } from "lucide-react";
 import type { ApproveToolChangeInput, ConversationToolItem } from "@agent/protocol";
 import { CollapsibleSection, Spinner } from "@agent/ui";
 import { useToolRendererExtension } from "@/shared/extensions/index.js";
 import type { AgentClient } from "@agent/client";
+import { useApplicationSettingsStore } from "@/stores/application-settings-store.js";
+import { useToolPayload } from "./use-tool-payload.js";
 import { useUiLanguage } from "@/shared/i18n/ui-language.js";
+import { useCommandStatus } from "../timeline/live-tool-outputs.js";
 import { CommandExecutionStatus } from "./command-execution-status.js";
-import {
-  commandExecutionState,
-  type LiveToolOutput,
-} from "./command-tool-result-model.js";
+import { commandExecutionState, commandReceiptSummary } from "./command-tool-result-model.js";
 import {
   ToolActivityLabel,
   ToolExecutionTimer,
@@ -26,7 +26,20 @@ import { ToolRevealContext, useToolDisclosure } from "./tool-disclosure-state.js
 import { ToolRawCallDialog } from "./tool-raw-call-dialog.js";
 import { ToolErrorNotice } from "./tool-result-content.js";
 
-export function ToolTimelineItem({
+function PayloadStatus({ failed }: { failed: boolean }) {
+  return failed ? <ToolErrorNotice message="未能读取调用详情，请重新打开。" />
+    : <span role="status">正在读取调用详情…</span>;
+}
+
+function CommandHeader({ item, status, expanded }: {
+  item: ConversationToolItem; status: ConversationToolItem["status"]; expanded: boolean;
+}): ReactElement {
+  const live = useCommandStatus(item.id);
+  const result = commandReceiptSummary(item).result;
+  return <CommandExecutionStatus execution={commandExecutionState(status, result, live, item.createdAt)} showDuration={!expanded} />;
+}
+
+export const ToolTimelineItem = memo(function ToolTimelineItem({
   agentClient,
   item,
   teamManaged,
@@ -37,13 +50,11 @@ export function ToolTimelineItem({
   onOpenSubagent,
   onOpenProjectFile,
   onChangeApproval,
-  liveOutput,
   liveEnter = false,
 }: {
   agentClient: AgentClient;
   item: ConversationToolItem;
   teamManaged: boolean;
-  latestActiveToolId: string | null;
   approvalActionable: boolean;
   approvalError: string | null;
   isApproving: boolean;
@@ -55,7 +66,6 @@ export function ToolTimelineItem({
     approved: boolean,
     scope?: ApproveToolChangeInput["scope"],
   ) => Promise<void>;
-  liveOutput: LiveToolOutput | undefined;
   liveEnter?: boolean | undefined;
 }): ReactElement {
   const locale = useUiLanguage();
@@ -79,7 +89,14 @@ export function ToolTimelineItem({
     return () => window.clearTimeout(timer);
   }, [item.id, reveal?.id, reveal?.requestId, setIsExpanded]);
   const [rawCallState, setRawCallState] = useState<"closed" | "open" | "closing">("closed");
+  const showRawToolCalls = useApplicationSettingsStore(state => state.showRawToolCalls);
+  if (!showRawToolCalls && rawCallState !== "closed") setRawCallState("closed");
+  const showRawDialog = showRawToolCalls && rawCallState !== "closed";
   const extensionRenderer = useToolRendererExtension(item.name);
+  const expandPayload = isExpanded && (item.deferredPayload === "command" || item.deferredPayload === "detail"
+    || (extensionRenderer !== null && item.deferredPayload !== undefined));
+  const detail = useToolPayload(agentClient, item, expandPayload ? "display" : null);
+  const raw = useToolPayload(agentClient, item, showRawDialog ? "raw" : null);
   const canExpand = extensionRenderer !== null || approvalError !== null || toolHasDisplayableDetails(item);
   const detailsLabel = isExpanded ? "收起调用详情" : "展开调用详情";
 
@@ -105,22 +122,13 @@ export function ToolTimelineItem({
             onOpenProjectFile={onOpenProjectFile}
             onToggle={() => setIsExpanded((current) => !current)}
           />
-          {isCommand ? <CommandExecutionStatus execution={commandExecutionState(effectiveStatus, item.result, liveOutput, item.createdAt)} showDuration={!isExpanded} />
+          {isCommand ? <CommandHeader item={item} status={effectiveStatus} expanded={isExpanded} />
             : effectiveStatus === "running" ? <ToolExecutionTimer startedAt={Date.parse(item.createdAt)} /> : null}
           {!isCommand && effectiveStatus !== "completed" && effectiveStatus !== "running" ? (
             <span className="tool-timeline-item__status-label">
               {toolStatusLabel(effectiveStatus, isExpiredApproval || item.result?.startsWith("审批已失效"), locale)}
             </span>
           ) : null}
-          <button
-            aria-label="查看调用情况"
-            className="tool-timeline-item__raw-button"
-            title="查看调用情况"
-            type="button"
-            onClick={() => setRawCallState("open")}
-          >
-            <Eye aria-hidden="true" size={15} />
-          </button>
           {canExpand ? <button
             aria-expanded={isExpanded}
             aria-label={detailsLabel}
@@ -131,18 +139,26 @@ export function ToolTimelineItem({
           >
             <ChevronRight aria-hidden="true" size={15} />
           </button> : null}
+          {showRawToolCalls ? <button
+            aria-label="查看调用情况"
+            className="tool-timeline-item__raw-button"
+            title="查看调用情况"
+            type="button"
+            onClick={() => setRawCallState("open")}
+          >
+            <Eye aria-hidden="true" size={15} />
+          </button> : null}
         </span>
       </header>
       {canExpand ? (
         <CollapsibleSection open={isExpanded}>
-          <ToolDetail
+          {!detail ? <PayloadStatus failed={detail === null} /> : <ToolDetail
             agentClient={agentClient}
-            item={item}
+            item={detail}
             teamManaged={teamManaged}
             onOpenSubagent={onOpenSubagent}
             onOpenProjectFile={onOpenProjectFile}
-            {...(liveOutput === undefined ? {} : { liveOutput })}
-          />
+          />}
         </CollapsibleSection>
       ) : null}
       {approvalError === null ? null : <ToolErrorNotice message={approvalError} />}
@@ -194,9 +210,10 @@ export function ToolTimelineItem({
           </span>
         </footer>
       ) : null}
-      {rawCallState !== "closed" ? (
+      {showRawDialog ? (
         <ToolRawCallDialog
-          item={item}
+          item={raw ?? item}
+          placeholder={raw ? null : <PayloadStatus failed={raw === null} />}
           open={rawCallState === "open"}
           onOpenChange={(open) => setRawCallState(open ? "open" : "closing")}
           onOpenChangeComplete={(open) => {
@@ -206,4 +223,4 @@ export function ToolTimelineItem({
       ) : null}
     </article>
   );
-}
+});

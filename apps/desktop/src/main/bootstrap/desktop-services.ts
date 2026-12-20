@@ -1,4 +1,4 @@
-import { app, type BrowserWindow, nativeTheme, shell } from "electron";
+import { app, type BrowserWindow, nativeTheme, net, shell } from "electron";
 import path from "node:path";
 import {
   ARCHIVED_CONVERSATION_RETENTION_DAYS,
@@ -51,6 +51,7 @@ import { OfficeDocumentService } from "../plugins/office/office-document-service
 import { createOfficeToolPlugin } from "../plugins/office/office-tool-plugin.js";
 import { PluginCatalog, migrateLegacyPluginSettings } from "../plugins/plugin-catalog.js";
 import { PluginSkillSource } from "../plugins/plugin-skill-source.js";
+import { PreviewLibraries } from "../preview/preview-libraries.js";
 import { HtmlPreviewServer } from "../preview/html-preview-server.js";
 import { PreviewInspector } from "../preview/preview-inspector.js";
 import { ProjectRegistry } from "@agent/core";
@@ -187,9 +188,14 @@ export async function initializeServices({
   settings.ensureFile();
   migrateLegacyPluginSettings(settings, agentHome.paths.databasePath);
   await backupLegacyTeamChatDatabase(agentHome.paths.databasePath);
+  const conversationReads = new ThreadLogReader(
+    unpackedExecutablePath(path.join(__dirname, "storage", "thread-log-reader-worker.cjs")),
+  );
+  const threadLog = new ThreadLog(agentHome.paths.conversationsPath, { reader: conversationReads });
   const database = new AgentDatabase(
     agentHome.paths.databasePath,
     new TeamChatJournal(path.join(agentHome.paths.rootPath, "team-chats")),
+    threadLog.directories,
   );
   const pluginCatalog = new PluginCatalog(settings, agentHome.paths.pluginsPath);
   await pluginCatalog.synchronize();
@@ -213,16 +219,12 @@ export async function initializeServices({
   );
   modelCatalog.ensureFile();
   const projectRegistry = new ProjectRegistry(database, agentHome.paths.workspacesPath);
-  const threadLog = new ThreadLog(agentHome.paths.conversationsPath);
   const attachments = new ConversationAttachmentStore(database, projectRegistry, threadLog.directories);
   await attachments.migrateLegacyManagedRoots([
     agentHome.paths.conversationFilesPath,
     ...agentHome.legacyConversationFilesPaths,
   ]);
   const toolOutputStore = new ToolOutputStore(threadLog.directories);
-  const conversationReads = new ThreadLogReader(
-    unpackedExecutablePath(path.join(__dirname, "storage", "thread-log-reader-worker.cjs")),
-  );
   const eventProjector = new EventProjector(
     database,
     threadLog,
@@ -249,10 +251,10 @@ export async function initializeServices({
       database.activateVolatileConversationProjection();
     }
     eventProjector.projectAllConversationLogs({ releaseHistory: true });
-    // Public file links retain the publishing member's default workspace across restarts.
+    // A restored conversation can open a file or preview before its next agent turn.
     // Registration only restores authorization metadata; it does not create or copy files.
     for (const conversation of database.listConversationHierarchy()) {
-      if (conversation.teamId !== null && conversation.projectId === null && conversation.workspaceRootPath === null) {
+      if (conversation.projectId === null && conversation.workspaceRootPath === null) {
         projectRegistry.registerDefaultConversationWorkspace(conversation.id);
       }
     }
@@ -373,6 +375,7 @@ export async function initializeServices({
   const terminalSessions = new TerminalSessionController(projectRegistry, terminalConfiguration);
   const workspaceTerminalTabs = new WorkspaceTerminalTabController();
   const workspaceBrowserTabs = new WorkspaceBrowserTabController();
+  const previewLibrariesEnabled = () => pluginCatalog.isBuiltinEnabled("builtin.preview-libraries");
   const htmlPreviews = new HtmlPreviewServer(
     async (conversationId) => {
       const conversation = database.getConversation(conversationId);
@@ -381,6 +384,11 @@ export async function initializeServices({
     (conversationId, reference) => resolveMessageCodeBlock(
       eventProjector.listTimeline(conversationId).filter((item) => item.kind === "message"),
       reference,
+    ),
+    new PreviewLibraries(
+      agentHome.paths.rootPath,
+      previewLibrariesEnabled,
+      (url, options) => net.fetch(url, options),
     ),
   );
   const managedBrowser = new ManagedBrowserController(
@@ -561,6 +569,7 @@ export async function initializeServices({
         reference,
       ),
       () => getMainWindow()?.getContentBounds() ?? { width: 1280, height: 800 },
+      previewLibrariesEnabled,
     ),
   );
   const teamWorkItems = new TeamWorkItemRuntime(

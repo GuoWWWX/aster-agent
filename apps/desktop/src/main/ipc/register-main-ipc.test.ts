@@ -509,6 +509,12 @@ describe("result viewed IPC notification", () => {
       await expect(handler(IPC_CHANNELS.conversationCreate)(trusted, {})).resolves.toEqual(conversation);
       await expect(handler(IPC_CHANNELS.conversationListTimelinePage)(trusted, { conversationId: conversation.id, limit: 40 }))
         .resolves.toMatchObject({ hasMore: false });
+      await expect(handler(IPC_CHANNELS.conversationListTimelinePage)(trusted, {
+        conversationId: conversation.id, limit: 20, rawTool: true, aroundItemId: runId,
+      })).resolves.toMatchObject({ items: [] });
+      expect(projector.listTimelinePageAsync).toHaveBeenLastCalledWith({
+        conversationId: conversation.id, limit: 1, aroundItemId: runId,
+      });
       await expect(handler(IPC_CHANNELS.conversationCancelRun)(trusted, { runId })).resolves.toBeUndefined();
       expect(cancelRun).toHaveBeenCalledExactlyOnceWith(runId, expect.any(Function));
       expect(sendMessage).not.toHaveBeenCalled();

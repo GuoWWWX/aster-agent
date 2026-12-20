@@ -1,6 +1,6 @@
 import type { ConversationToolItem } from "@agent/protocol";
 import type { CommandExecutionState } from "./command-execution-status.js";
-import { parseToolPayload, parseToolValue, parseToolError } from "./tool-result-payload.js";
+import { isRecord, parseToolPayload, parseToolValue, parseToolError } from "./tool-result-payload.js";
 
 export type LiveToolOutput = {
   startedAt?: string;
@@ -49,11 +49,41 @@ export function parseCommandInvocation(payload: string): { command: string } | n
     : null;
 }
 
+type CommandSummary = Pick<CommandResultPayload, "mode" | "status" | "startedAt" | "completedAt" | "timedOut">;
+
+// Batch, activity and row headers all read the same receipt on every sibling
+// completion. Retain only the lifecycle fields, never a decoded copy of the logs.
+const summaries = new WeakMap<ConversationToolItem, {
+  source: string | null;
+  result: CommandSummary | null;
+  failed: boolean;
+}>();
+
+export function commandReceiptSummary(item: ConversationToolItem) {
+  const source = item.result;
+  const cached = summaries.get(item);
+  if (cached && cached.source === source) return cached;
+  const payload = source === null ? null : parseToolPayload(source);
+  const value = isRecord(payload?.value) ? payload.value : null;
+  const result: CommandSummary | null = value && typeof value.timedOut === "boolean" ? {
+    mode: value.mode === "batch" || value.mode === "service" ? value.mode : null,
+    status: isCommandSessionStatus(value.status) ? value.status : null,
+    startedAt: typeof value.startedAt === "string" ? value.startedAt : null,
+    completedAt: typeof value.completedAt === "string" ? value.completedAt : null,
+    timedOut: value.timedOut,
+  } : null;
+  const failed = typeof payload?.error === "string" || result?.status === "failed" || result?.timedOut === true;
+  const summary = { source, result, failed };
+  summaries.set(item, summary);
+  return summary;
+}
+
 export function commandExecutionState(
-  status: ConversationToolItem["status"], resultPayload: string | null,
-  liveOutput: LiveToolOutput | undefined, createdAt?: string,
+  status: ConversationToolItem["status"], result: CommandSummary | null,
+  liveOutput: Pick<LiveToolOutput, "status" | "timedOut"> & {
+    startedAt?: string | undefined; completedAt?: string | null | undefined;
+  } | undefined, createdAt?: string,
 ): CommandExecutionState {
-  const result = resultPayload === null ? null : parseCommandResult(resultPayload);
   return {
     status: status === "awaiting_approval" || status === "failed" || status === "cancelled" || status === "rejected"
       ? status : liveOutput?.status ?? result?.status ?? status,
@@ -142,8 +172,8 @@ export function commandTerminalOutput(
   resultPayload: string | null,
   status: ConversationToolItem["status"],
   liveOutput?: LiveToolOutput,
+  result = resultPayload === null ? null : parseCommandResult(resultPayload),
 ): string {
-  const result = resultPayload === null ? null : parseCommandResult(resultPayload);
   if (status === "cancelled" && result === null) {
     const reason = resultPayload && parseToolError(resultPayload);
     return [liveOutput?.stdout, liveOutput?.stderr, reason || "[命令已停止]"].filter(Boolean).join("\n");

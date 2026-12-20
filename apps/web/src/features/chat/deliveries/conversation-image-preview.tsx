@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useChatCallback } from "../session/use-chat-callback.js";
 import MarkdownIt from "markdown-it";
 import { inlineImageSource, loadWorkspaceImage, projectImageKey, workspaceImagePath } from "../../../components/markdown/workspace-images.js";
 import { conversationAttachmentSchema, type ConversationAttachment, type ConversationTimelineItem } from "@agent/protocol";
@@ -46,9 +47,9 @@ function extractPreviewImages(item: ConversationTimelineItem, conversationId: st
     item.attachments.forEach(attachment);
     // Streaming messages get a new timeline item per chunk. Index the full Markdown only once it settles.
     if (item.status === "streaming") return [...images.values()];
-    if (item.content.includes("![") || (item.content.includes("](") && /\.(?:png|gif|jpg|jpeg|webp|avif|bmp|apng|ico|jfif|svg)\b/iu.test(item.content))) {
+    if (item.content.includes("![")) {
       for (const block of markdown.parse(item.content, {})) for (const token of block.children ?? []) {
-        const src = token.type === "image" ? token.attrGet("src") : token.type === "link_open" ? token.attrGet("href") : null;
+        const src = token.type === "image" ? token.attrGet("src") : null;
         if (!src || typeof src !== "string") continue;
         const path = workspaceImagePath(src, rootPath);
         if (path) {
@@ -91,7 +92,9 @@ export function conversationPreviewImages(items: readonly ConversationTimelineIt
 export function ConversationImagePreviewScope({ client, conversationId, timeline, rootPath, projectId, children }: {
   client: AgentClient; conversationId: string; timeline: readonly ConversationTimelineItem[]; rootPath?: string | null; projectId?: string | null; children: ReactNode;
 }) {
-  const gallery = useMemo(() => ({ images: conversationPreviewImages(timeline, conversationId, client, rootPath, projectId ?? conversationId),
+  // A streaming timeline changes on each event. Only index its images when a
+  // viewer opens, without invalidating every historical Markdown consumer.
+  const gallery = useChatCallback(() => ({ images: conversationPreviewImages(timeline, conversationId, client, rootPath, projectId ?? conversationId),
     loadImages: async (signal?: AbortSignal) => {
       let beforeSequence: number | undefined;
       const pages: MediaPreviewImage[][] = [];
@@ -106,6 +109,6 @@ export function ConversationImagePreviewScope({ client, conversationId, timeline
       for (const image of conversationPreviewImages(timeline, conversationId, client, rootPath, projectId ?? conversationId)) all.set(image.key, image);
       return [...all.values()];
     },
-  }), [client, conversationId, timeline, rootPath, projectId]);
+  }));
   return <MediaPreviewScope gallery={gallery}>{children}</MediaPreviewScope>;
 }

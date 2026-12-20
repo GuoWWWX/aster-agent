@@ -1,7 +1,5 @@
 import { useCallback, useMemo } from "react";
 import type {
-  ConversationMessageItem,
-  ConversationTimelineItem,
   ConversationToolItem,
 } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
@@ -13,47 +11,9 @@ import {
   discardPendingRunProgress,
 } from "../timeline/conversation-run-progress.js";
 import { toConversationAgentBinding } from "../session/conversation-team-summary.js";
+import { createOptimisticUserMessage, reconcileOptimisticUserMessage } from "./outgoing-message.js";
 import { upsertTimelineItem } from "../timeline/conversation-timeline-projection.js";
 import type { ConversationWorkspaceState } from "../session/use-conversation-workspace-state.js";
-
-/** Creates a local user message item so spoken input appears before model thinking begins. */
-export function createOptimisticSpokenUserMessage(
-  conversationId: string,
-  content: string,
-  id: string,
-  createdAt = new Date().toISOString(),
-): ConversationMessageItem {
-  return {
-    attachments: [],
-    completedAt: null,
-    content,
-    conversationId,
-    createdAt,
-    durationMs: null,
-    id,
-    kind: "message",
-    modelId: null,
-    role: "user",
-    runId: null,
-    status: "completed",
-  };
-}
-
-/** Replaces an optimistic spoken user message in-place without duplicating timeline items. */
-export function reconcileOptimisticUserMessage(
-  timeline: ConversationTimelineItem[],
-  optimisticId: string,
-  acceptedMessage: ConversationMessageItem,
-): ConversationTimelineItem[] {
-  const withoutOptimistic = timeline.filter((item) => item.id !== optimisticId);
-  if (withoutOptimistic.some((item) => item.id === acceptedMessage.id)) {
-    return withoutOptimistic.map((item) => (item.id === acceptedMessage.id ? acceptedMessage : item));
-  }
-  if (timeline.some((item) => item.id === optimisticId)) {
-    return timeline.map((item) => (item.id === optimisticId ? acceptedMessage : item));
-  }
-  return upsertTimelineItem(timeline, acceptedMessage);
-}
 
 /** Wires local voice capture/playback, spoken submissions, and approvals into the refactored composer. */
 export function useConversationVoice({
@@ -154,7 +114,7 @@ export function useConversationVoice({
     };
 
     if (optimisticId !== null) {
-      const optimisticMessage = createOptimisticSpokenUserMessage(sessionId, trimmed, optimisticId);
+      const optimisticMessage = createOptimisticUserMessage(sessionId, trimmed, optimisticId);
       timelineRevisionRef.current += 1;
       setTimeline((current) => {
         const next = upsertTimelineItem(current, optimisticMessage);

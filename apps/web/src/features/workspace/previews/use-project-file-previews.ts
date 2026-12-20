@@ -105,7 +105,7 @@ export function useProjectFilePreviews({
         }
       }
       try {
-        if (isProjectPreviewImagePath(tab.path)) {
+        if (isProjectPreviewImagePath(tab.path) && !/\.svg$/iu.test(tab.path)) {
           const image = await agentClient.readProjectPreviewImage({
             path: tab.name,
             projectId: tab.projectId,
@@ -142,7 +142,8 @@ export function useProjectFilePreviews({
             draft: file.content ?? "",
             error: null,
             file,
-            imageDataUrl: null,
+            imageDataUrl: /\.svg$/iu.test(tab.path) && file.content && !file.truncated
+              ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(file.content)}` : null,
             isDirty: false,
             isLoading: false,
             isSaving: false,

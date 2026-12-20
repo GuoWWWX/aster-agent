@@ -1,3 +1,5 @@
+import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
+import { PluginFileViewer } from "./plugin-file-viewer.js";
 import type { PluginCatalogEntry, PluginCommandSlot, PluginConfigValues } from "@agent/protocol";
 import {
   createContext,
@@ -64,27 +66,13 @@ function toPluginWorkbenchExtension(
   const ui = plugin.uiContributions;
   const fileViewers: FileViewerExtension[] = ui !== undefined && granted.has("ui:file-viewer")
     ? ui.fileViewers.map((viewer) => ({
-        editable: viewer.editable ?? false,
+        editable: false,
         extensions: viewer.extensions,
         id: `${plugin.id}:${viewer.id}`,
         ...(viewer.priority === undefined ? {} : { priority: viewer.priority }),
         title: viewer.title,
-        render: (props) => (
-          <PluginExtensionFrame
-            agentClient={agentClient}
-            entryPath={viewer.entry}
-            kind="file-viewer"
-            payload={{
-              content: props.content,
-              filePath: props.filePath,
-              isDark: props.isDark ?? false,
-              projectId: props.projectId ?? null,
-              readOnly: props.readOnly,
-            }}
-            pluginId={plugin.id}
-            title={viewer.title}
-          />
-        ),
+        render: props => <PluginFileViewer {...props} agentClient={agentClient}
+          entry={viewer.entry} pluginId={plugin.id} title={viewer.title} />,
       }))
     : [];
 
@@ -246,7 +234,7 @@ export function useExtensionRegistry(): WorkbenchExtensionRegistry {
   return useContext(ExtensionRegistryContext);
 }
 
-function useExtensionSnapshot(): ExtensionSnapshot {
+export function useExtensionSnapshot(): ExtensionSnapshot {
   const registry = useExtensionRegistry();
   return useSyncExternalStore(
     registry.subscribe,
@@ -257,9 +245,10 @@ function useExtensionSnapshot(): ExtensionSnapshot {
 
 export function useFileViewerExtension(filePath: string | null): FileViewerExtension | null {
   const snapshot = useExtensionSnapshot();
+  const defaults = useApplicationSettingsStore(state => state.fileViewerDefaults);
   return useMemo(
-    () => resolveFileViewerForSnapshot(snapshot, filePath),
-    [filePath, snapshot],
+    () => resolveFileViewerForSnapshot(snapshot, filePath, defaults),
+    [filePath, snapshot, defaults],
   );
 }
 

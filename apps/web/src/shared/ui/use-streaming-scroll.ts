@@ -50,8 +50,9 @@ export function useStreamingScroll(
         if (!known) resize.observe(element);
         const editor = element.classList.contains("cm-scroller") ? EditorView.findFromDOM(element) : null;
         if (follow && position.following) {
-          if (editor === null) element.scrollTop = element.scrollHeight;
-          else if (!known) editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.doc.length, { y: "end" }) });
+          if (editor && !known) editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.doc.length, { y: "end" }) });
+          // The virtual spacer can grow once line heights have been measured.
+          element.scrollTop = element.scrollHeight;
         } else if (!known && saved !== undefined) element.scrollTop = position.top;
         if (!known && editor !== null) editor.requestMeasure();
         if (!known) element.scrollLeft = position.left;
@@ -69,11 +70,20 @@ export function useStreamingScroll(
       if (position === undefined) return;
       // Ignore the scroll event queued by our own restoration/follow operation.
       if (position.top === element.scrollTop && position.left === element.scrollLeft) return;
+      // CodeMirror can scroll back by its bottom padding while measuring the
+      // newly appended line. Keep following until the reader actually moves up.
+      const correcting = element.classList.contains("cm-scroller") && position.following && element.scrollTop >= position.top - 8;
       position.top = element.scrollTop;
       position.left = element.scrollLeft;
-      position.following = element.scrollHeight - element.clientHeight - element.scrollTop <= 4;
+      position.following = correcting || element.scrollHeight - element.clientHeight - element.scrollTop <= 4;
     };
-    synchronizeRef.current = synchronize;
+    synchronizeRef.current = () => {
+      // A React revision already includes the mutations from this commit.
+      // Keep the observer for editor/preview changes outside React.
+      mutations.takeRecords();
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      synchronize();
+    };
     host.addEventListener("scroll", onScroll, true);
     mutations.observe(host, { childList: true, subtree: true, characterData: true });
     return () => {

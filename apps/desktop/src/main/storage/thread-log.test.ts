@@ -570,3 +570,19 @@ it("limits a versioned read to its captured bytes and events even when the file 
   const rawCalls: readonly (readonly unknown[])[] = read.mock.calls;
   expect(rawCalls.map(([, , , length, position]) => [length, position])).toEqual([[captured.sizeBytes, 0]]);
 });
+
+it("preserves byte offsets across UTF-8 chunk boundaries and detects an intervening writer", async () => {
+  const log = await createThreadLog();
+  const first = log.append(conversationId, { type: "user_message", payload: { content: "日志🌊".repeat(70_000) } });
+  const id = conversationId;
+  const second = log.append(id, { type: "assistant_message", payload: { content: "答复" } });
+  const events = [first, second];
+  const cursor = log.scan(id, (event, location) => {
+    expect(log.readRecord(id, location)).toEqual(events[event.sequence - 1]);
+  });
+  expect(cursor?.offset).toBe(fs.statSync(log.getPath(id)).size);
+  const other = new ThreadLog(log.directories.root);
+  expect(other.append(id, { type: "user_message", payload: { content: "third" } }).sequence).toBe(3);
+  expect(log.append(id, { type: "assistant_message", payload: { content: "fourth" } }).sequence).toBe(4);
+  expect(log.read(id)?.events.map(event => event.sequence)).toEqual([1, 2, 3, 4]);
+});

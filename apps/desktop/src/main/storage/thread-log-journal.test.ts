@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AgentDatabase } from "./agent-database.js";
 import { ConversationLifecycleService } from "./conversation-lifecycle-service.js";
 import { EventProjector } from "./event-projector.js";
-import { ThreadLog } from "./thread-log.js";
+import { ThreadLog, type ThreadLogScanCursor } from "./thread-log.js";
 
 vi.mock("node:fs/promises", async original => ({ ...await original<typeof import("node:fs/promises")>() }));
 
@@ -150,4 +150,46 @@ it("releases command admission while cancellation completion is still pending", 
   await expect(next).resolves.toMatchObject({ sequence: 1 });
   await expect(log.journal.stopCommandAdmission()).resolves.toBeUndefined();
   stillFinishing.resolve();
+});
+
+it("lets unrelated commits pass cold reads, orders intersecting commands and drains on stop", async () => {
+  const initial = await journalFixture();
+  const a = randomUUID(), b = randomUUID(), c = randomUUID();
+  initial.append(a, { type: "user_message", payload: { content: "x".repeat(1_100_000) } });
+  const snapshot = initial.scan(a, () => {});
+  const pending = Promise.withResolvers<ThreadLogScanCursor | null>();
+  const reader = { readAppendCursor: vi.fn(() => pending.promise) };
+  const log = new ThreadLog(initial.directories.root, { reader });
+  const order: string[] = [];
+  const commit = (ids: string[]) => log.journal.enqueueCommand(ids, () => {
+    order.push(ids[0]!);
+    return log.journal.append(ids[0]!, input).sequence;
+  });
+  const first = commit([a]);
+  const second = commit([b, a]);
+  const third = commit([b]);
+  const independent = commit([c]);
+  const stop = log.journal.stopCommandAdmission().then(() => order.push("stopped"));
+  await expect(independent).resolves.toBe(1);
+  expect(order).toEqual([c]);
+  await expect(commit([c])).rejects.toThrow("stopped");
+  // A synchronous runtime event arrived while the worker held the old EOF.
+  expect(log.journal.append(a, input).sequence).toBe(2);
+  pending.resolve(snapshot);
+  expect(await Promise.all([first, second, third])).toEqual([3, 1, 2]);
+  await stop;
+  expect(order).toEqual([c, a, b, b, "stopped"]);
+  expect(log.read(a)?.events).toHaveLength(3);
+});
+
+it("falls back to owner repair if the read worker is unavailable", async () => {
+  const original = await journalFixture();
+  const id = randomUUID();
+  original.append(id, { type: "assistant_message", payload: { content: "x".repeat(1_100_000) } });
+  await files.appendFile(original.getPath(id), '{"partial"');
+  const reader = { readAppendCursor: vi.fn(() => Promise.reject(new Error("worker unavailable"))) };
+  const log = new ThreadLog(original.directories.root, { reader });
+  await expect(log.journal.enqueueCommand([id], () => log.append(id, input).sequence)).resolves.toBe(2);
+  expect(reader.readAppendCursor).toHaveBeenCalledOnce();
+  expect(log.read(id)?.events).toHaveLength(2);
 });

@@ -44,6 +44,7 @@ import {
   editPptxBuffer,
   readPptxSlides,
 } from "./ooxml-pptx.js";
+import { readCsv, readPdf } from "./read-extra-documents.js";
 import { runBundledOfficeScript, type OfficeScriptRunResult } from "./office-script-runner.js";
 
 export type OfficeDocumentFormat = "docx" | "xlsx" | "pptx";
@@ -147,8 +148,11 @@ export class OfficeDocumentService {
     path: string;
     projectId: string;
     sheetName?: string;
+    startPage?: number;
     startSlide?: number;
   }) {
+    if (/\.pdf$/iu.test(input.path)) return readPdf(this.projects, input);
+    if (/\.csv$/iu.test(input.path)) return readCsv(this.projects, input);
     const filePath = await this.projects.resolveProjectPath(input.projectId, input.path);
     const format = detectOfficeFormat(input.path);
     const { buffer, byteLength } = await readBoundedOfficeBuffer(filePath);

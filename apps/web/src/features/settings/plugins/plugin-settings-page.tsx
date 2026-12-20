@@ -5,7 +5,8 @@ import type {
   PluginThemeContribution,
 } from "@agent/protocol";
 import { Button, Segmented, showMessage } from "@agent/ui";
-import { PackageCheck, Plus, Store } from "lucide-react";
+import { DefaultFileViewers } from "./default-file-viewers.js";
+import { FileStack, PackageCheck, Plus, Store } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { getUserErrorMessage, type AgentClient } from "@agent/client";
 import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
@@ -45,7 +46,7 @@ export function PluginSettings({ agentClient }: { agentClient: AgentClient }): R
   );
 
   const cachedCatalog = getSettingsSnapshot(agentClient).pluginCatalog;
-  const [activeTab, setActiveTab] = useState<PluginCenterTab>("installed");
+  const [activeTab, setActiveTab] = useState<PluginCenterTab | "viewers">("installed");
   const [plugins, setPlugins] = useState<PluginCatalogEntry[]>(() => cachedCatalog?.installed ?? []);
   const [marketplaceItems, setMarketplaceItems] = useState<PluginMarketplaceItem[]>(
     () => cachedCatalog?.marketplace ?? [],
@@ -145,6 +146,11 @@ export function PluginSettings({ agentClient }: { agentClient: AgentClient }): R
         icon: <Store aria-hidden="true" className="size-4 shrink-0" />,
         label: <span id="plugins-marketplace-tab">插件市场 ({unifiedCatalog.length})</span>,
         value: "marketplace" as const,
+      },
+      {
+        icon: <FileStack aria-hidden="true" className="size-4 shrink-0" />,
+        label: <span id="plugins-viewers-tab">默认打开方式</span>,
+        value: "viewers" as const,
       },
     ],
     [installedRecords.length, unifiedCatalog.length],
@@ -284,7 +290,7 @@ export function PluginSettings({ agentClient }: { agentClient: AgentClient }): R
 
   function handleSelectPlugin(pluginId: string, section: PluginDetailSection = "overview"): void {
     setSelectedDetail({
-      fromTab: activeTab,
+      fromTab: activeTab === "marketplace" ? "marketplace" : "installed",
       initialSection: section,
       pluginId,
     });
@@ -363,7 +369,7 @@ export function PluginSettings({ agentClient }: { agentClient: AgentClient }): R
             </span>
           </div>
 
-          {activeTab === "installed" ? (
+          {activeTab === "viewers" ? <DefaultFileViewers /> : activeTab === "installed" ? (
             <PluginInstalledView
               activeThemeId={themeId}
               busyPluginId={busyPluginId}

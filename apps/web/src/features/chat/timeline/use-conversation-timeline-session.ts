@@ -1,5 +1,7 @@
 import { startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject, type SetStateAction } from "react";
 import { createStore } from "zustand/vanilla";
+import { createProgressUsageRefresh } from "../session/schedule-context-usage.js";
+import { createScrollStreamDelivery } from "./scroll-stream-delivery.js";
 import { createLiveReplyStore, createReplyBuffer } from "./live-reply.js";
 import { observeHiddenConversation } from "../../../shared/conversation-events.js";
 import type {
@@ -10,7 +12,7 @@ import type {
 } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
-import type { LiveToolOutput } from "../tools/command-tool-result-model.js";
+import type { LiveToolOutputs } from "./live-tool-outputs.js";
 import {
   collectSubagentPendingApprovals,
   createRestoredRunProgresses,
@@ -22,8 +24,6 @@ import {
 import { scheduleConversationRead } from "../session/schedule-context-usage.js";
 import { upsertTimelineItem } from "./conversation-timeline-projection.js";
 import { appendAssistantDelta, completeStreamingAssistantMessages } from "./conversation-timeline-state.js";
-
-type LiveToolOutputs = Record<string, LiveToolOutput>;
 
 const EMPTY_SUBAGENT_SESSIONS: ProjectSession[] = [];
 const DETAILS_CONFIRMATION_TIMEOUT_MS = 100;
@@ -360,8 +360,11 @@ export function useConversationTimelineSession({
         timelineRef.current = next;
         return next;
       });
-    });
-    const dispose = agentClient.onConversationRunEvent((event) => {
+    }, (): boolean => delivery.isScrolling());
+    const pendingUsage = createProgressUsageRefresh(() => refreshUsage(), () => delivery.isScrolling());
+    const delivery = createScrollStreamDelivery(session.id, (event) => {
+      // First-token latency is included in the next completed usage snapshot.
+      if (event.type === "model.first_token_received") return;
       if (event.type === "assistant.delta" && event.conversationId === session.id
         && timelineAfterSequenceRef.current === null) {
         if (reply.append(event, timelineRef.current.at(-1))) return;
@@ -490,7 +493,8 @@ export function useConversationTimelineSession({
       );
       // Text is part of the same render as the initial page. Urgent deltas can
       // otherwise repeatedly interrupt the still-uncommitted page transition.
-      if (event.type === "assistant.delta" || event.type === "assistant.reasoning_delta") {
+      const progress = event.type === "tool.started" || event.type === "tool.completed" || event.type === "model.request_started";
+      if (progress || event.type === "assistant.delta" || event.type === "assistant.reasoning_delta") {
         startTransition(applyEvent);
       } else {
         applyEvent();
@@ -509,12 +513,19 @@ export function useConversationTimelineSession({
         && event.type !== "computer_access.updated"
       ) {
         contextUsageDirtyRef.current = true;
-        refreshUsage();
+        if (progress) pendingUsage.schedule(event.type === "tool.started");
+        else {
+          pendingUsage.cancel();
+          refreshUsage();
+        }
       }
-    }, [session.id]);
+    });
+    const dispose = agentClient.onConversationRunEvent(delivery.receive, [session.id]);
     return () => {
       disposed = true;
       dispose();
+      delivery.dispose();
+      pendingUsage.cancel();
       reply.boundary();
     };
   }, [

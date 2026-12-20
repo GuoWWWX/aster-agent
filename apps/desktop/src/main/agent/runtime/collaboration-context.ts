@@ -196,6 +196,7 @@ export function buildCollaborationContext(
         id: task.id,
         revision: task.revision,
         title: task.title,
+        keywords: task.keywords,
         status: task.status,
         completionRequested: task.completionRequested,
         currentRun: current.some((active) => active.id === task.id),

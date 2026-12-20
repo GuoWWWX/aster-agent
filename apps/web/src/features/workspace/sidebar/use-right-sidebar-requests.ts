@@ -82,7 +82,7 @@ export function useRightSidebarUiState(workspaceId: string | null) {
   };
 }
 
-/** Tracks runtime capabilities and warms the Git review cache for the active project. */
+/** Tracks capabilities without starting any Git processes on selection or window focus. */
 export function useRightSidebarCapabilities(agentClient: AgentClient, activeProject: ProjectSummary | null) {
   const gitReviewCache = getGitReviewCache(agentClient);
   const [capabilities, setCapabilities] = useState({ git: false, managedBrowser: false, pty: false });
@@ -98,14 +98,6 @@ export function useRightSidebarCapabilities(agentClient: AgentClient, activeProj
   useEffect(() => {
     gitReviewCache.activateProject(activeProject?.id ?? null);
   }, [activeProject?.id, gitReviewCache]);
-
-  useEffect(() => {
-    if (!capabilities.git || activeProject === null) return;
-    const warm = (): void => { void gitReviewCache.warmProject(activeProject.id).catch(() => undefined); };
-    warm();
-    window.addEventListener("focus", warm);
-    return () => window.removeEventListener("focus", warm);
-  }, [activeProject, capabilities.git, gitReviewCache]);
 
   return { capabilities, gitReviewCache };
 }
@@ -184,7 +176,6 @@ export function useRightSidebarRequests({
   setActiveTabForCurrentSession,
   setFilePanelOpen,
   setIsFileBrowserOpen,
-  setIsTreeCollapsed,
   setToolTabs,
   showFileWorkspace,
   sideSessions,
@@ -230,7 +221,6 @@ export function useRightSidebarRequests({
   setActiveTabForCurrentSession: (tabId: string | null) => void;
   setFilePanelOpen: (isOpen: boolean) => void;
   setIsFileBrowserOpen: Dispatch<SetStateAction<boolean>>;
-  setIsTreeCollapsed: Dispatch<SetStateAction<boolean>>;
   setToolTabs: Dispatch<SetStateAction<ToolTab[]>>;
   showFileWorkspace: boolean;
   sideSessions: readonly ProjectSession[];
@@ -406,10 +396,9 @@ export function useRightSidebarRequests({
     if (resolution.closedActiveTab) {
       setActiveTabForCurrentSession(resolution.nextActiveTabId);
       setIsFileBrowserOpen(false);
-      setIsTreeCollapsed(false);
       if (resolution.nextActiveTabId === null) setFilePanelOpen(false);
     }
-  }, [activeTabId, fileTabs, openChatIds, setActiveTabForCurrentSession, setFilePanelOpen, setIsFileBrowserOpen, setIsTreeCollapsed, setToolTabs, sideSessions, toolTabs]);
+  }, [activeTabId, fileTabs, openChatIds, setActiveTabForCurrentSession, setFilePanelOpen, setIsFileBrowserOpen, setToolTabs, sideSessions, toolTabs]);
 
   useEffect(() => {
     return agentClient.onWorkspaceTerminalTabOpenRequested((request) => {

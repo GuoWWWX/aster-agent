@@ -246,8 +246,6 @@ export function useConversationTimelinePaging({
     const operation = (async (): Promise<void> => {
       timelineLoadingOlderRef.current = true;
       setIsLoadingOlderTimeline(true);
-      const previousScrollHeight = messages.scrollHeight;
-      const previousScrollTop = messages.scrollTop;
       const navigationRequest = timelineRevealRequestRef.current;
       try {
         const page = await agentClient.listConversationTimelinePage({
@@ -259,10 +257,12 @@ export function useConversationTimelinePaging({
         timelineBeforeSequenceRef.current = page.nextBeforeSequence;
         setTimelineHasMore(page.hasMore);
         timelineRevisionRef.current += 1;
+        // The user can keep scrolling while IPC is in flight. Compensate only
+        // for the prepend, never rewind to the position at request time.
         pendingOlderScrollRef.current = {
           messages,
-          previousScrollHeight,
-          previousScrollTop,
+          previousScrollHeight: messages.scrollHeight,
+          previousScrollTop: messages.scrollTop,
         };
         setTimeline((current) => {
           const next = prependTimelinePage(current, page.items);

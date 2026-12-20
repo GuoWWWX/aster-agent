@@ -21,6 +21,7 @@ export type ActivityPageExtension = {
 };
 
 export type FileViewerExtensionProps = {
+  truncated?: boolean;
   agentClient?: AgentClient | undefined;
   content: string | null;
   contentRevision?: number | undefined;

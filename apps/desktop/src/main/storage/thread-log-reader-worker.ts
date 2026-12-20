@@ -10,7 +10,7 @@ import {
   threadLogPayloadDigest, type ThreadLogStagedReplayManifest,
 } from "./thread-log-local-replay.js";
 import type { AgentDatabase } from "./agent-database.js";
-import type { ThreadLogRead } from "./thread-log-contracts.js";
+import type { ThreadLogRead, ThreadLogScanCursor } from "./thread-log-contracts.js";
 
 const recordSchema = z.object({ offset: z.number().int().nonnegative(), length: z.number().int().positive() }).strict();
 const entrySchema = z.object({
@@ -24,6 +24,7 @@ const selectionSchema = z.object({
 const requestBase = z.object({ requestId: z.number().int().positive(), root: z.string().min(1), conversationId: z.string().uuid() });
 const requestSchema = z.discriminatedUnion("kind", [
   requestBase.extend({ kind: z.literal("index") }).strict(),
+  requestBase.extend({ kind: z.literal("cursor") }).strict(),
   requestBase.extend({ kind: z.literal("page"), selection: selectionSchema }).strict(),
   requestBase.extend({ kind: z.literal("usage"), records: z.array(z.object({
     record: recordSchema, legacyIndex: z.number().int().nonnegative(), sequence: z.number().int().nonnegative(),
@@ -31,10 +32,11 @@ const requestSchema = z.discriminatedUnion("kind", [
   requestBase.extend({ kind: z.literal("staged-replay"), token: z.string().uuid() }).strict(),
   requestBase.extend({ kind: z.literal("replay"), projectLocalHistory: z.boolean() }).strict(),
 ]);
-export type ThreadLogReaderOperation = { kind: "index" } | { kind: "replay"; projectLocalHistory: boolean }
+export type ThreadLogReaderOperation = { kind: "index" } | { kind: "cursor" } | { kind: "replay"; projectLocalHistory: boolean }
   | { kind: "usage"; records: ContextRecord[] }
   | { kind: "page"; selection: ThreadLogTimelinePageSelection } | { kind: "staged-replay"; token: string };
 export type ThreadLogReaderResult = { kind: "index"; value: ThreadLogReadIndexes | null }
+  | { kind: "cursor"; value: ThreadLogScanCursor | null }
   | { kind: "usage"; value: ThreadLogContextMessage[] }
   | { kind: "page"; value: ConversationTimelinePage }
   | { kind: "replay"; value: ThreadLogReplaySnapshot | null }
@@ -113,6 +115,7 @@ async function respond(message: unknown): Promise<void> {
     const log = new ThreadLog(request.root, { readOnly: true });
     let result: ThreadLogReaderResult;
     switch (request.kind) {
+      case "cursor": result = { kind: "cursor", value: log.scan(request.conversationId, () => {}) }; break;
       case "index": result = { kind: "index", value: buildThreadLogReadIndexes(log, request.conversationId) }; break;
       case "usage": {
         // Actual usage comes from the metadata index. Opaque provider payloads

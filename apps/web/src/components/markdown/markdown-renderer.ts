@@ -8,7 +8,7 @@ import { normalizeAdjacentBoldTableCaptions } from "@agent/markdown";
 import { extractExplicitImageCaptions } from "@agent/markdown";
 import { mermaidFenceCaption } from "@agent/markdown";
 import { isMermaidLanguage } from "../../lib/mermaid-theme-settings.js";
-import { markdownArtifactPlugin } from "./markdown-artifacts.js";
+import { isPageEmbed, markdownArtifactPlugin } from "./markdown-artifacts.js";
 import {
   markdownCalloutPlugin,
   markdownCaptionPlugin,
@@ -239,9 +239,18 @@ function linkInnerText(tokens: readonly Token[], openIndex: number): string {
   return text;
 }
 
+function isFileLineAfterBreak(tokens: readonly Token[], index: number): boolean {
+  const isBreak = (token?: Token) => token?.type === "softbreak" || token?.type === "hardbreak";
+  if (!isBreak(tokens[index - 1])) return false;
+  for (let i = index + 1; i < tokens.length; i++) {
+    if (tokens[i]?.type === "link_close") return i === tokens.length - 1 || isBreak(tokens[i + 1]);
+  }
+  return false;
+}
+
 renderer.renderer.rules.link_open = (tokens, index, options, environment, self) => {
   const token = tokens[index];
-  if (/^(?:artifact|codeblock):/u.test(String(token?.attrGet("href") ?? ""))) return '<span title="交付引用须单独成段，且来自当前对话">';
+  if (/^(?:artifact:|codeblock:|preview:|aster:\/\/display\/)/u.test(String(token?.attrGet("href") ?? ""))) return '<span title="交付引用须单独成段，且来自当前对话">';
   const hrefValue = token?.attrGet("href");
   const href = hrefValue === null || hrefValue === undefined ? "" : String(hrefValue);
   const externalUrl = parseExternalHttpUrl(href);
@@ -269,6 +278,7 @@ renderer.renderer.rules.link_open = (tokens, index, options, environment, self) 
   if (isFileLink) {
     token?.attrJoin("class", "agent-markdown__file-link");
     token?.attrSet("data-file-ref-href", href);
+    if (isFileLineAfterBreak(tokens, index)) token?.attrSet("data-file-line", "true");
     if (directoryHint) token?.attrSet("data-directory-ref", "true");
     const absolutePath = parsed === null ? null : joinProjectAbsolutePath(root, parsed.path);
     token?.attrSet("title", absolutePath ?? localPath);
@@ -309,7 +319,7 @@ renderer.renderer.rules.link_close = (tokens, index, options, environment, self)
   const openingToken = openIndex >= 0 ? tokens[openIndex] : undefined;
   const hrefValue = openingToken?.attrGet("href");
   const href = hrefValue === null || hrefValue === undefined ? "" : String(hrefValue);
-  if (/^(?:artifact|codeblock):/u.test(href)) return "</span>";
+  if (/^(?:artifact:|codeblock:|preview:|aster:\/\/display\/)/u.test(href)) return "</span>";
   const closingTag = defaultLinkClose === undefined
     ? self.renderToken(tokens, index, options)
     : defaultLinkClose(tokens, index, options, environment, self);
@@ -387,7 +397,8 @@ renderer.renderer.rules.fence = (tokens, index, _options, environment: unknown) 
   const shell = /^(bash|sh|shell|zsh|powershell|pwsh|ps1|ps|cmd|bat|batch)$/iu.test(language);
   const highlightedSource = shell && !isLargeCodeSource(source) ? terminalTokens(source, true).map((token) =>
     `<span class="agent-markdown__shell-${token.kind}">${renderer.utils.escapeHtml(source.slice(token.start, token.end))}</span>`,
-  ).join("") : highlightCode(source, language);
+  ).join("") : highlightCode(source, language,
+    typeof environment === "object" && environment !== null && "streaming" in environment && environment.streaming === true);
   return `<div class="agent-markdown__code-block" data-language="${renderer.utils.escapeHtml(language)}">${header}<pre><code class="hljs">${highlightedSource}</code></pre></div>\n`;
 };
 
@@ -395,9 +406,11 @@ const defaultImage = renderer.renderer.rules.image;
 renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
   const token = tokens[index];
   const alt = self.renderInlineAsText(token?.children ?? [], options, environment);
+  const src = token?.attrGet("src");
+  // Only the completed, authorized artifact slot can load a page. Never fetch it as an image.
+  if (typeof src === "string" && isPageEmbed(src)) return renderer.utils.escapeHtml(alt || src);
   token?.attrSet("aria-label", alt ? `预览图片：${alt}` : "预览图片");
   token?.attrSet("data-action", "preview-image");
-  const src = token?.attrGet("src");
   const root = environment?.projectRootPath as string | null | undefined;
   if (token && typeof src === "string" && root && workspaceImagePath(src, root)) {
     token.attrSet("data-workspace-src", src);

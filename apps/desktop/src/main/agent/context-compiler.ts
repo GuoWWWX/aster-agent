@@ -41,6 +41,19 @@ export type ContextCompilerInput = {
   toolDefinitions: readonly ModelToolDefinition[];
 };
 
+/** Only retire uploads if this exact request included both pixels and a durable reference. */
+export function canRecallUploads(uploads: readonly ModelMessage[], messages: readonly ModelMessage[]): boolean {
+  const paths = new Map<string, string>();
+  for (const message of messages) {
+    if (message.role !== "user") continue;
+    for (const item of message.attachments) {
+      if (item.kind === "text" && item.readPath) paths.set(item.id, item.readPath);
+    }
+  }
+  return uploads.every(message => message.attachments.every(item =>
+    item.kind === "image" && item.data && item.readPath && paths.get(item.id) === item.readPath));
+}
+
 export function transientImageContextMessage(
   attachments: readonly ModelMessageAttachment[],
 ): ModelMessage | null {

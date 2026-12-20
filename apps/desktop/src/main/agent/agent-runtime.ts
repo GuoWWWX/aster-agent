@@ -4,6 +4,9 @@ import type { MemoryPromptContext } from "../memory/memory-prompt-builder.js";
 import path from "node:path";
 import type { PostTeamChatInput, TeamChatMessage } from "@agent/protocol";
 import { CollaborationTool } from "./collaboration-tool.js";
+import { RuntimeProgress } from "./runtime-progress.js";
+import { PreviewReview } from "./preview-review.js";
+import { modelSupportsVision } from "@agent/protocol";
 import { HtmlPresentationTool, resolveHtmlPresentationSource } from "../tools/html-presentation-tool.js";
 import { randomUUID } from "node:crypto";
 import { UserQuestionService } from "./user-question-service.js";
@@ -46,9 +49,9 @@ import { ProjectToolRegistry, type PreparedApprovedAction, type PreparedCommand,
 import { ToolOutputTool } from "../tools/tool-output-tool.js";
 import { estimateModelMessagesTokens, normalizeModelFacingToolOutputs, parseContextSummary } from "./context-manager.js";
 import { emergencyShrinkMessagesForOverflow, enforceHardInputBudget, type ToolOutputSpillContext } from "./tool-output-offload.js";
-import { ContextCompiler, transientImageContextMessage } from "./context-compiler.js";
+import { canRecallUploads, ContextCompiler, transientImageContextMessage } from "./context-compiler.js";
 import { startSideHandoff } from "./side-conversation-handoff.js";
-import { activeTaskListContextMessage, activeTaskListContextTokens } from "./task-list-context.js";
+import { activeTaskListContextMessage, activeTaskListContextTokens, unfinishedChecklistNotice } from "./task-list-context.js";
 import { buildConversationReferenceBundle, resolveConversationReferenceBudget, type ConversationReferenceHistory } from "./conversation-reference.js";
 import { ThreadLogReferenceReader } from "../storage/thread-log-reference-reader.js";
 import { AgentCommunicationTool } from "./agent-communication-tool.js";
@@ -165,6 +168,8 @@ type SendMessageOptions = {
 };
 
 type RuntimeToolExecutionInput = Omit<RuntimeToolContext, "onTaskListChanged" | "signal"> & {
+  onTaskListChanged?: RuntimeToolContext["onTaskListChanged"];
+  previewReview?: PreviewReview | undefined;
   controller: AbortController;
 };
 
@@ -830,11 +835,13 @@ export class AgentRuntime {
               this.toolDisclosure.activateForSkill({
                 allDefinitions: this.toolHandlers.getDefinitions({
                   conversationId: context.conversationId,
+                  providerId: context.providerId,
                   projectId: workspace?.id,
                 }),
                 conversationId: context.conversationId,
                 pluginDescriptors: this.toolPluginIndex.listDeferredToolkits(role, {
                   conversationId: context.conversationId,
+                  providerId: context.providerId,
                   projectId: workspace?.id,
                 }),
                 role,
@@ -859,7 +866,7 @@ export class AgentRuntime {
     }
     if (this.imageGenerationTool !== null) {
       handlers.push({
-        getDefinitions: () => this.imageGenerationTool?.getDefinitions() ?? [],
+        getDefinitions: context => this.imageGenerationTool?.getDefinitions(context.providerId) ?? [],
         isAvailable: () => true,
         getExecutionPolicy: () => ({ kind: "serial" }),
         execute: ({ context, rawArguments }) => {
@@ -2185,8 +2192,16 @@ export class AgentRuntime {
       let lastAssistantMessageId: string = randomUUID();
       let lastAssistantResult: ModelTurnResult | null = null;
       let followUpPending = false;
-      let pendingTruncationRecoveryNotice: string | null = null;
+      let pendingRecoveryNotice: string | null = null;
       let truncationRecoveryCount = 0;
+      let checklistChanged = false;
+      let checklistRecoveryUsed = false;
+      const reviewEnabled = this.presentationTool !== null && modelSupportsVision(configuration)
+        && capabilitiesForAgentRole(this.toolRole(conversation)).canInspectHtmlInline;
+      let previewReview = reviewEnabled ? new PreviewReview() : undefined;
+      const reportProgress = this.toolRole(conversation) === "conversation";
+      let progress = new RuntimeProgress();
+      let progressNotice: string | null = null;
       let preparedModelContext: BuiltContext | null = null;
       let currentImageMessages: ModelMessage[] = [];
       let lastRuntimeContextRefreshTurn = -1;
@@ -2211,7 +2226,7 @@ export class AgentRuntime {
             const activeSkillMap = new Map(activeSkills.map(snapshot => [snapshot.id, snapshot]));
             if (this.progressiveToolDisclosure) {
               const disclosureRole = this.toolRole(conversation);
-              const disclosureContext = { conversationId, projectId: workspace?.id };
+              const disclosureContext = { conversationId, projectId: workspace?.id, providerId };
               const allDefinitions = this.toolHandlers.getDefinitions(disclosureContext);
               const pluginDescriptors = this.toolPluginIndex.listDeferredToolkits(disclosureRole, disclosureContext);
               if (this.skillRuntime !== null && activeSkills.length > 0) {
@@ -2298,16 +2313,6 @@ export class AgentRuntime {
           },
           beforeModel: async (state) => {
             const additions: ModelMessage[] = [];
-            if (pendingTruncationRecoveryNotice !== null) {
-              additions.push({
-                attachments: [],
-                content: pendingTruncationRecoveryNotice,
-                role: "user",
-                toolCallId: null,
-                toolCalls: [],
-              });
-              pendingTruncationRecoveryNotice = null;
-            }
             const incomingAgentMessages = this.database.listUnreadAgentMessages(conversationId)
               .filter(message => message.deliveryMode !== "queue");
             if (incomingAgentMessages.length > 0) {
@@ -2328,7 +2333,21 @@ export class AgentRuntime {
             const consumedSteer = this.consumePendingSteerMessages(
               conversationId, runId, steerMessages, steerImageMessages, emit,
             );
-            if (consumedSteer) currentImageMessages = steerImageMessages;
+            if (consumedSteer) {
+              currentImageMessages = steerImageMessages;
+              checklistChanged = false;
+              previewReview = reviewEnabled ? new PreviewReview() : undefined;
+              progress = new RuntimeProgress();
+              progressNotice = null;
+            }
+            const notice = pendingRecoveryNotice ?? progressNotice;
+            progressNotice = null;
+            const recovery: ModelMessage[] = notice === null || consumedSteer ? [] : [{
+              attachments: [], content: notice, role: "user", toolCallId: null, toolCalls: [],
+              ...(pendingRecoveryNotice === null ? { runtimeProgress: true as const } : {}),
+            }];
+            pendingRecoveryNotice = null;
+            additions.push(...recovery);
             additions.push(...steerMessages);
             const activeSkillContext = this.skillRuntime?.buildActiveContext(
               state.activeSkills,
@@ -2383,7 +2402,7 @@ export class AgentRuntime {
                   contextMessages: [...currentImageMessages, ...refreshedContext.transientMessages.filter((message) => message.runtimeContext === "memory")],
                   hasFollowUpInput: false,
                   messages: [],
-                  replaceMessages: [...refreshedContext.messages, ...changedRuntimeContexts(refreshedContext.messages, runtimeContexts)],
+                  replaceMessages: [...refreshedContext.messages, ...recovery, ...changedRuntimeContexts(refreshedContext.messages, runtimeContexts)],
                 };
               }
             }
@@ -2480,16 +2499,32 @@ export class AgentRuntime {
               throw new ToolCallLimitError(toolCalls.length, MAX_TOOL_CALLS_PER_MODEL_TURN);
             }
             const truncatedTurn = toolCalls.length === 0 && isOutputLengthTruncated(result.finishReason);
+            // Once accepted, drop only re-readable uploads. Tool screenshots and retry inputs stay intact.
+            if (toolCalls.length > 0 && currentImageMessages.length > 0
+              && this.toolDefinitionsForConversation(conversationId).some(tool => tool.name === "view_attachments")
+              && canRecallUploads(currentImageMessages, modelMessages)) {
+              currentImageMessages = [];
+            }
+            if (!truncatedTurn) previewReview?.observeReply(messageId, result.content);
             if (truncatedTurn && !isFinalModelTurn && truncationRecoveryCount < 1) {
               truncationRecoveryCount += 1;
-              pendingTruncationRecoveryNotice = [
+              pendingRecoveryNotice = [
                 "[Runtime notice] Your previous response was truncated by the output token limit before finishing.",
                 "Deliver a complete final result now (for long HTML/SVG or code in a project workspace, prefer writing a workspace file with write_file and calling present_html with its workspace-relative path, or output one complete closed code block),",
                 "and update/close any active task list steps for this request.",
               ].join(" ");
             }
+            if (!truncatedTurn && turn < FINAL_TOOL_CAPABLE_MODEL_TURN && toolCalls.length === 0 && result.content.trim().length > 0
+              && (previewReview || (checklistChanged && !checklistRecoveryUsed))
+              && this.database.listPendingMessageRecords(conversationId, "steer").length === 0) {
+              pendingRecoveryNotice = previewReview?.nextNotice() ?? null;
+              if (pendingRecoveryNotice === null && checklistChanged && !checklistRecoveryUsed) {
+                pendingRecoveryNotice = unfinishedChecklistNotice(this.database.getTaskList(conversationId));
+                checklistRecoveryUsed = pendingRecoveryNotice !== null;
+              }
+            }
             followUpPending = toolCalls.length === 0 && (
-              pendingTruncationRecoveryNotice !== null
+              pendingRecoveryNotice !== null
               || this.database.listUnreadAgentMessages(conversationId).some(message => message.deliveryMode !== "queue")
               || this.database.listPendingMessageRecords(conversationId, "steer").length > 0
             );
@@ -2559,11 +2594,17 @@ export class AgentRuntime {
             }
             return normalizedResult;
           },
-          executeTools: async (toolCalls) => {
+          executeTools: async (toolCalls, state) => {
+            let changedStep = false;
             const groupTurn = this.database.collaboration.coordinatorRoom(conversationId) !== null || this.database.collaboration.runMessages(runId).length > 0;
             // Several providers can finish in the same poll phase. Admit one
             // batch at a time without holding the queue for the async tool work.
             const execution = await this.dispatchQueue.invoke(controller.signal, () => this.executeTools({
+              previewReview: groupTurn ? undefined : previewReview,
+              onTaskListChanged: list => {
+                checklistChanged = !groupTurn && list?.status === "active";
+                changedStep = checklistChanged && !!list?.tasks.some(step => step.status === "completed" || step.status === "blocked" || step.status === "failed");
+              },
               configuration,
               contextCompressionConfiguration,
               conversationId,
@@ -2577,6 +2618,9 @@ export class AgentRuntime {
               runId,
               toolCalls,
             }));
+            if (reportProgress && !groupTurn) {
+              progressNotice = progress.afterBatch(toolCalls, state.lastResult?.content ?? "", changedStep, execution.successful);
+            }
             hasSuccessfulToolExecution ||= execution.successful;
             // All results are durable. Give other runs and IPC a turn before
             // rebuilding the next request, including when many children exit together.
@@ -2589,7 +2633,7 @@ export class AgentRuntime {
             return { ...execution, finishRun };
           },
           hasFollowUpInput: () => followUpPending
-            || pendingTruncationRecoveryNotice !== null
+            || pendingRecoveryNotice !== null
             || this.database.listUnreadAgentMessages(conversationId).some(message => message.deliveryMode !== "queue")
             || this.database.listPendingMessageRecords(conversationId, "steer").length > 0,
       };
@@ -3878,6 +3922,7 @@ export class AgentRuntime {
       conversationId: input.conversationId,
       emit: input.emit,
       onTaskListChanged: (taskList) => {
+        input.onTaskListChanged?.(taskList);
         this.appendShadowThreadLog(input.conversationId, {
           payload: { taskList },
           type: "task_list_updated",
@@ -3972,7 +4017,7 @@ export class AgentRuntime {
         if (this.progressiveToolDisclosure) {
           const conversation = this.database.getConversation(input.conversationId);
           const role = this.toolRole(conversation);
-          const disclosureContext = { conversationId: input.conversationId, projectId: input.projectId };
+          const disclosureContext = { conversationId: input.conversationId, projectId: input.projectId, providerId: input.providerId };
           this.toolDisclosure.recordToolUse({
             allDefinitions: this.toolHandlers.getDefinitions(disclosureContext),
             conversationId: input.conversationId,
@@ -4095,6 +4140,7 @@ export class AgentRuntime {
       };
     }
     execution = this.applyValidationFailureGuard(input, execution);
+    input.previewReview?.observeTool(input.toolCall, execution, proposal?.kind === "change" ? proposal.change : execution.fileChange);
     const toolDiff = proposal?.kind === "change" ? proposal.change.diff : null;
     const completedTool = conversationToolItemSchema.parse({
       ...startedTool,
@@ -5153,7 +5199,10 @@ export class AgentRuntime {
       const boundary = messages.at(-1);
       if (boundary === undefined) return;
       const summaryMessages = createTurnSummarySourceMessages(
-        messages,
+        messages.map(message => message.attachmentIds.length === 0 ? message : {
+          ...message,
+          attachments: this.attachments?.imageSummaryReferences(input.conversationId, message.attachmentIds) ?? [],
+        }),
         input.agentInputs,
       );
       const requiresModelSummary = shouldGenerateModelTurnSummary(summaryMessages);
@@ -5275,6 +5324,7 @@ export class AgentRuntime {
     const workspace = this.resolveConversationWorkspace(conversation);
     return this.toolHandlers.getDefinitions({
       conversationId,
+      providerId: conversation.modelSelection?.providerId,
       projectId: workspace?.id,
     });
   }
@@ -5284,12 +5334,13 @@ export class AgentRuntime {
     projectId: string | undefined,
     includeCatalog = false,
   ): { advertised: readonly ModelToolDefinition[]; available: readonly ModelToolDefinition[]; catalogPrompt: string | null } {
-    const context = { conversationId, projectId };
+    const conversation = this.database.getConversation(conversationId);
+    const context = { conversationId, projectId, providerId: conversation.modelSelection?.providerId };
     const allDefinitions = this.toolHandlers.getDefinitions(context);
     if (!this.progressiveToolDisclosure) {
       return { advertised: allDefinitions, available: allDefinitions, catalogPrompt: null };
     }
-    const role = this.toolRole(this.database.getConversation(conversationId));
+    const role = this.toolRole(conversation);
     const selection = this.toolDisclosure.selectAdvertisedTools({
       allDefinitions,
       conversationId,
@@ -5403,7 +5454,7 @@ export class AgentRuntime {
       }
       const conversation = this.database.getConversation(context.conversationId);
       const role = this.toolRole(conversation);
-      const availabilityContext = { conversationId: context.conversationId, projectId: context.projectId };
+      const availabilityContext = { conversationId: context.conversationId, projectId: context.projectId, providerId: context.providerId };
       if (args.toolkits.length > 0) {
         await this.toolPluginIndex.activatePluginToolkits({
           context: availabilityContext,
@@ -5574,14 +5625,7 @@ export class AgentRuntime {
   public stopBackgroundCommand(conversationId: string, commandId: string): Promise<BackgroundCommand> { return this.tools.stopConversationCommand(commandId, this.commandOwners(conversationId)); }
   private commandOwners(conversationId: string): string[] {
     this.database.getConversation(conversationId);
-    const owners = new Set([conversationId]);
-    const conversations = this.database.listConversationHierarchy();
-    let added = true;
-    while (added) {
-      added = false;
-      for (const conversation of conversations) if (conversation.parentConversationId !== null && owners.has(conversation.parentConversationId) && !owners.has(conversation.id)) { owners.add(conversation.id); added = true; }
-    }
-    return [...owners];
+    return this.database.listConversationTreeIds(conversationId);
   }
 
   private groupDispatching = false;

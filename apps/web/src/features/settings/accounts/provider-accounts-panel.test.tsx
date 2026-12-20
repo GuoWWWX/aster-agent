@@ -15,7 +15,13 @@ describe("ChatGPT provider settings", () => {
   it("connects through the desktop bridge and imports the account's models", async () => {
     const connection: ChatGptConnection = { providerId, label: "ChatGPT 1", email: "user@example.test", signedIn: true, connected: true };
     let connections: ChatGptConnection[] = [];
-    const status: ModelRuntimeStatus = { baseUrl: null, configured: false, modelId: null, models: [], providerId: null,
+    const accountModel = {
+      providerId, providerName: "ChatGPT", providerApiFormat: "openai-responses" as const, providerBaseUrl: "https://api.openai.com/v1",
+      modelId: "account-chat", displayName: "Chat", contextWindow: 10000, reasoningOptions: [], connectionStatus: "unknown" as const,
+      connectionStatusUpdatedAt: null, lastSuccessfulAt: null,
+    };
+    const status: ModelRuntimeStatus = { baseUrl: null, configured: false, modelId: null,
+      models: [accountModel, { ...accountModel, modelId: "other-account", providerId: "00000000-0000-4000-8000-000000000002" }], providerId: null,
       recentSelection: null, supportsStreaming: true, supportsTools: true };
     const client = Object.assign(new MockAgentClient(), {
       listChatGptConnections: vi.fn(() => Promise.resolve(connections)),
@@ -33,6 +39,10 @@ describe("ChatGPT provider settings", () => {
     expect(client.connectChatGpt).toHaveBeenCalledOnce();
     expect(client.syncChatGptModels).toHaveBeenCalledWith(providerId);
     expect(onModelsChanged).toHaveBeenCalledWith(status, providerId);
+    expect(container.textContent).toContain("已同步 1 个模型");
+    expect(container.textContent).toContain("当前登录通道不支持生图");
+    expect(container.textContent).toContain("account-chat");
+    expect(container.textContent).not.toContain("other-account");
     expect(container.textContent).toContain("user@example.test");
     expect(container.textContent).toContain("已连接");
     expect(connect?.textContent).toContain("添加其他账号");

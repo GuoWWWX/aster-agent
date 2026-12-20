@@ -1,3 +1,4 @@
+import { startupSession } from "./workbench-session.js";
 import { setMermaidThemes as configureMermaidThemes } from "../lib/mermaid.js";
 import { normalizeMermaidThemes } from "../lib/mermaid-theme-settings.js";
 import type { MermaidThemeSettings } from "@agent/protocol";
@@ -302,14 +303,14 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
   chatFontSize: DEFAULT_APPLICATION_SETTINGS.appearance.chatFontSize,
   codeFontSize: DEFAULT_APPLICATION_SETTINGS.appearance.codeFontSize,
   setAppearanceFontSize: (field, size) => set({ [field]: size }),
-  activeActivity: "conversations",
+  activeActivity: startupSession?.activity ?? "conversations",
   teamWorkspaceTarget: null,
   openTeamWorkspace: (target) => set({
     activeActivity: "team",
     isRightSidebarMaximized: false,
     teamWorkspaceTarget: target,
   }),
-  teamChatTarget: null,
+  teamChatTarget: startupSession?.teamChatId ? { instanceId: startupSession.teamChatId } : null,
   openTeamChat: (target) => set({
     activeActivity: "conversations",
     isRightSidebarMaximized: false,
@@ -320,7 +321,7 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
   agentPromptWorkspaceTarget: null,
   configurationWorkspaceRevision: 0,
   configurationWorkspaceTarget: null,
-  filePanelOpenByConversationId: {},
+  filePanelOpenByConversationId: startupSession?.file ? { [startupSession.file.conversationId]: true } : {},
   filePanelWidth: DEFAULT_APPLICATION_SETTINGS.appearance.filePanelWidth,
   filePanelWidthsByConversationId: {},
   isFilePanelOpen: true,
@@ -359,7 +360,7 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
     isSettingsFilePanelOpen: true,
   }),
   projectNavigatorWidth: DEFAULT_APPLICATION_SETTINGS.appearance.projectNavigatorWidth,
-  settingsSection: "general",
+  settingsSection: startupSession?.settingsSection ?? "general",
   settingsNavigationWidth: 240,
   setSettingsNavigationWidth: (width) => set({
     settingsNavigationWidth: clampWorkbenchPanelWidth(width, SETTINGS_NAVIGATION_WIDTH_RANGE),

@@ -1,6 +1,6 @@
 import { useChatCallback } from "../session/use-chat-callback.js";
-import { useStore } from "zustand";
-import type { LiveReplyStore } from "./live-reply.js";
+import { LiveToolOutputContext } from "./live-tool-outputs.js";
+import { subscribeLiveReply, type LiveReplyStore } from "./live-reply.js";
 import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import { ArrowDown, Sparkles } from "lucide-react";
 import type { TeamInstanceView } from "@agent/protocol";
@@ -34,25 +34,16 @@ import { questionForAnswer } from "../composer/question-answer-reference.js";
 import { ToolDisclosureContext, ToolRevealContext } from "../tools/tool-disclosure-state.js";
 import type { ConversationWorkspaceState } from "../session/use-conversation-workspace-state.js";
 
-type TimelineRowProps = Omit<TimelineItemProps, "liveToolOutputs"> & {
-  outputStore: ConversationWorkspaceState["timelineSession"]["liveToolOutputs"];
-  replyStore: LiveReplyStore;
-};
-const NO_OUTPUTS = {};
+type TimelineRowProps = TimelineItemProps & { replyStore: LiveReplyStore; scrollRoot: RefObject<HTMLDivElement | null> };
 const NO_SOURCES: TimelineItemProps["sourceConversations"] = [];
 
-function TimelineRow({ outputStore, ...props }: TimelineRowProps): ReactElement {
-  const { item } = props;
-  if (item.kind === "message" && item.role === "assistant") {
-    return <StreamingReplyRow {...props} />;
-  }
-  if (item.kind !== "tool" && item.kind !== "tool_batch" && item.kind !== "run_activity") {
-    return <TimelineItem {...props} liveToolOutputs={NO_OUTPUTS} />;
-  }
-  return <ToolOutputRow {...props} outputStore={outputStore} />;
+function TimelineRow({ replyStore, scrollRoot, ...props }: TimelineRowProps): ReactElement {
+  return props.item.kind === "message" && props.item.role === "assistant"
+    ? <StreamingReplyRow {...props} replyStore={replyStore} scrollRoot={scrollRoot} />
+    : <TimelineItem {...props} />;
 }
 
-function StreamingReplyRow({ replyStore, ...props }: Omit<TimelineRowProps, "outputStore">): ReactElement {
+function StreamingReplyRow({ replyStore, scrollRoot, ...props }: TimelineRowProps): ReactElement {
   const { item } = props;
   const id = item.kind === "message" && item.status === "streaming" ? item.id : null;
   const [live, setLive] = useState(() => id === null ? null : replyStore.getState());
@@ -62,31 +53,20 @@ function StreamingReplyRow({ replyStore, ...props }: Omit<TimelineRowProps, "out
       const next = replyStore.getState();
       startTransition(() => setLive(next?.messageId === id ? next : null));
     };
-    const unsubscribe = replyStore.subscribe(update);
+    const unsubscribe = subscribeLiveReply(replyStore, scrollRoot.current, update);
     update();
     return unsubscribe;
-  }, [id, replyStore]);
+  }, [id, replyStore, scrollRoot]);
   if (!live || item.kind !== "message" || id !== live.messageId || item.runId !== live.runId
     || live.content.length <= item.content.length || !live.content.startsWith(item.content)) {
-    return <TimelineItem {...props} liveToolOutputs={NO_OUTPUTS} />;
+    return <TimelineItem {...props} />;
   }
   const next = { ...item, content: live.content };
   if (item.continuationMessages) {
     next.continuationMessages = item.continuationMessages.map(message =>
       message.id === live.messageId ? { ...message, content: live.content } : message);
   }
-  return <TimelineItem {...props} item={next} liveToolOutputs={NO_OUTPUTS} />;
-}
-
-function ToolOutputRow({ outputStore, ...props }: TimelineRowProps): ReactElement {
-  const { item } = props;
-  const outputs = useStore(outputStore, current => {
-    const hasOutput = item.kind === "tool" ? current[item.id] !== undefined
-      : item.kind === "tool_batch" ? item.tools.some(tool => current[tool.id] !== undefined)
-      : item.kind === "run_activity" && item.items.some(entry => entry.kind === "tool" && current[entry.id] !== undefined);
-    return hasOutput ? current : NO_OUTPUTS;
-  });
-  return <TimelineItem {...props} liveToolOutputs={outputs} />;
+  return <TimelineItem {...props} item={next} />;
 }
 
 const LAYOUT_CONTAINMENT_HISTORY_THRESHOLD = 48;
@@ -255,7 +235,9 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
       <div
         ref={messagesRef}
         data-deferred-scroll-root=""
-        className={timelineView.hasHtmlGallery || progressiveWindow.alignTail
+        data-viewport-inactive={active ? undefined : ""}
+        data-reveal-history={locateTimelineItem || turnSeek || paging.timelineAnchorId || paging.timelineHasNewer ? "" : undefined}
+        className={paging.timelineHasMore && progressiveWindow.alignTail
           ? "conversation-workspace__messages justify-end-safe"
           : "conversation-workspace__messages"}
         aria-label="对话记录"
@@ -273,7 +255,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
             <span>正在加载更早记录</span>
           </div>
         ) : null}
-        {releaseBody ? null : paging.isLoadingTimeline ? (
+        {releaseBody ? null : paging.isLoadingTimeline && !state.outgoing.pendingId ? (
           <LoadingState label="正在加载对话" className="conversation-workspace__deferred-loading flex-1 self-stretch" />
         ) : timelineView.displayTimeline.length === 0
           && timelineSession.runProgresses.length === 0
@@ -289,11 +271,13 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
           <div className="conversation-workspace__messages-stage conversation-workspace__content-enter">
             <MarkdownLayoutScope onResize={scrollAnchor.handleHtmlGalleryResize}>
             <ImageGenerationVisibilityProvider>
+              <LiveToolOutputContext.Provider value={timelineSession.liveToolOutputs}>
               <ToolDisclosureContext.Provider value={toolDisclosureChoices}>
                 <ToolRevealContext.Provider value={locateTimelineItem}>
                   {progressiveWindow.visibleDisplayTimeline.map((item, visibleIndex) => {
                     const index = progressiveWindow.hiddenTopCount + visibleIndex;
-                    const isLiveItem = liveItemIds.has(item.id);
+                    const renderKey = state.outgoing.keyFor(item.id);
+                    const isLiveItem = renderKey !== item.id || state.outgoing.pendingId === item.id || liveItemIds.has(item.id);
                     const answerQuestion = item.kind === "message" ? questionForAnswer(item, state.userQuestions.allQuestions) : null;
                     const deliveries = (timelineView.htmlDeliveries.get(item.id) ?? []).filter(
                       delivery => !timelineView.referencedArtifactTools.has(delivery.id),
@@ -353,7 +337,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                       && (item.kind !== "message" || item.continuationMessages?.some(message => message.id === locateTimelineItem?.id) !== true);
                     const burstTime = encloseAssistantMessages ? burstTimesByItemId.get(item.id) : undefined;
                     return (
-                      <Fragment key={item.id}>
+                      <Fragment key={renderKey}>
                         {encloseAssistantMessages ? null : (
                           <>
                             {(timelineView.runDurationsByInsertIndex.get(index) ?? []).map((durationMs, durationIndex) => (
@@ -399,8 +383,9 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                               && item.continuationMessages !== undefined ? undefined : item.id}
                           >
                             {item.kind === "message" ? beforeMessage : null}
-                            <MarkdownArtifactScope artifacts={item.kind === "message" && item.role === "assistant" && timelineView.artifactContents.size > 0 ? timelineView.artifactContents : undefined}>
+                            <MarkdownArtifactScope allowFilePreviews={item.kind === "message" && item.role === "assistant" && item.status === "completed"} artifacts={item.kind === "message" && item.role === "assistant" && timelineView.artifactContents.size > 0 ? timelineView.artifactContents : undefined}>
                               <TimelineRow
+                                scrollRoot={messagesRef}
                                 replyStore={timelineSession.liveReply}
                                 agentClient={agentClient}
                                 afterMessage={item.kind === "message" ? afterMessage : undefined}
@@ -428,7 +413,6 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                                 teamManaged={teamManaged}
                                 activeRunId={timelineSession.activeRunId}
                                 isCurrentActivity={index === timelineView.currentRunActivityIndex}
-                                latestActiveToolId={timelineView.latestActiveToolId}
                                 currentToolId={timelineView.currentToolId}
                                 modelActivity={timelineSession.modelActivity !== null
                                   && timelineView.modelActivityInsertIndex === index
@@ -465,7 +449,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                                 )}
                                 canForceContextCompaction={item.kind === "tool"
                                   && item.id === timelineView.forceableCompactionId}
-                                latestUserMessageId={teamManaged ? null : timelineView.latestUserMessageId}
+                                latestUserMessageId={teamManaged || state.outgoing.pendingId ? null : timelineView.latestUserMessageId}
                                 onChangeApproval={actions.handleChangeApproval}
                                 onCopyMessage={actions.handleCopyMessage}
                                 onEditMessage={editMessage}
@@ -477,7 +461,6 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                                 })}
                                 onOpenProjectFile={onOpenProjectFile}
                                 onSessionSelected={onSessionSelected}
-                                outputStore={timelineSession.liveToolOutputs}
                               />
                             </MarkdownArtifactScope>
                           </div>
@@ -540,12 +523,13 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                   ) : null}
                 </ToolRevealContext.Provider>
               </ToolDisclosureContext.Provider>
+              </LiveToolOutputContext.Provider>
             </ImageGenerationVisibilityProvider>
           </MarkdownLayoutScope>
           </div>
         )}
         {timelineView.sentSteerMessages.map((message) => (
-          <div className="chat-message-group" data-live-enter="true" data-role="user" data-sent-steer={message.id} key={message.id}>
+          <div className="chat-message-group" data-live-enter="true" data-role="user" data-sent-steer={message.id} key={state.outgoing.keyFor(message.id)}>
             <PendingMessageAttachmentPreviews
               agentClient={agentClient}
               attachmentIds={message.attachmentIds}
@@ -576,7 +560,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
       </div>
       {scrollAnchor.isScrolledAwayFromBottom ? (
         <IconButton
-          className="conversation-scroll-bottom-button absolute left-1/2 z-[5] -translate-x-1/2 rounded-full border border-[var(--app-border)] bg-[var(--app-panel)]/92 text-[var(--app-foreground)] shadow-lg backdrop-blur-md hover:bg-[var(--app-hover)]"
+          className="conversation-scroll-bottom-button absolute left-1/2 z-[5] -translate-x-1/2 rounded-full border border-[var(--app-border)] bg-[var(--app-panel)] text-[var(--app-foreground)] shadow-lg hover:bg-[var(--app-hover)]"
           label="回到对话底部"
           size="compact"
           style={{ bottom: `${scrollAnchor.composerOverlayHeight + 5}px` }}

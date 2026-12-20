@@ -295,10 +295,6 @@ export function useTeamWorkspaceRuntime({
       : []),
     ...(selectedExecution?.agents.map((member) => member.conversation.id) ?? []),
   ].sort().join(",");
-  useEffect(
-    () => agentClient.onConversationRunEvent(() => {}, graphStreamScope === "" ? [] : graphStreamScope.split(",")),
-    [agentClient, graphStreamScope],
-  );
 
   const teamConversationIds = useMemo(() => new Set([
     ...teamInstances.flatMap(instance => instance.rootConversationId === null ? [] : [instance.rootConversationId]),
@@ -371,9 +367,9 @@ export function useTeamWorkspaceRuntime({
       executionChanged ||= change.execution;
       activity ||= change.activity;
       void queue.request().catch(() => undefined);
-    });
+    }, graphStreamScope === "" ? [] : graphStreamScope.split(","));
     return () => { unsubscribe(); queue.dispose(); };
-  }, [agentClient]);
+  }, [agentClient, graphStreamScope]);
 
   return {
     activeTeamIdRef,

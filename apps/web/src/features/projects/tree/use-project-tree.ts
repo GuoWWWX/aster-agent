@@ -1,3 +1,4 @@
+import { startupSession } from "../../../stores/workbench-session.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
@@ -68,17 +69,21 @@ function ancestorDirectoryPaths(path: string, includeTarget: boolean): string[] 
 
 export function useProjectTree(
   agentClient: AgentClient,
+  // A temporary conversation may have a workspace outside the navigator's projects.
+  pinnedRoot?: ProjectSummary | null,
 ): ProjectTreeController {
   const activeProjectIdRef = useRef<string | null>(null);
   const expandAllRequestIdRef = useRef(0);
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [selectedId, setActiveProjectId] = useState<string | null>(null);
+  const pinned = pinnedRoot !== undefined;
+  const activeProjectId = pinned ? pinnedRoot?.id ?? null : selectedId;
   const [canAddProjects, setCanAddProjects] = useState(false);
   const [directories, setDirectories] = useState<DirectoryStates>({});
   const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(
     () => new Set(),
   );
   const [isAddingProject, setIsAddingProject] = useState(false);
-  const [isLoadingProjects, setIsLoadingProjects] = useState(true);
+  const [isLoadingProjects, setIsLoadingProjects] = useState(!pinned);
   const [locatedPath, setLocatedPath] = useState<string | null>(null);
   const [locateRequestId, setLocateRequestId] = useState(0);
   const [operationError, setOperationError] = useState<string | null>(null);
@@ -86,7 +91,7 @@ export function useProjectTree(
   const [query, setQuery] = useState("");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
-  const activeProject = useMemo(
+  const selectedProject = useMemo(
     () => projects.find((project) => project.id === activeProjectId) ?? null,
     [activeProjectId, projects],
   );
@@ -147,6 +152,7 @@ export function useProjectTree(
   );
 
   useEffect(() => {
+    if (pinned) return;
     let disposed = false;
 
     void Promise.all([
@@ -160,7 +166,13 @@ export function useProjectTree(
 
         setCanAddProjects(capabilities.workspace);
         setProjects(initialProjects);
-        setActiveProjectId((current) => current ?? initialProjects[0]?.id ?? null);
+        setActiveProjectId(current => {
+          if (current !== null) return current;
+          if (startupSession && (startupSession.projectId === null || initialProjects.some(project => project.id === startupSession?.projectId))) {
+            return startupSession.projectId;
+          }
+          return initialProjects[0]?.id ?? null;
+        });
       })
       .catch(() => {
         if (!disposed) {
@@ -176,7 +188,7 @@ export function useProjectTree(
     return () => {
       disposed = true;
     };
-  }, [agentClient]);
+  }, [agentClient, pinned]);
 
   useEffect(() => {
     activeProjectIdRef.current = activeProjectId;
@@ -194,13 +206,17 @@ export function useProjectTree(
     setSelectedPath(null);
   }, [activeProjectId, loadDirectory]);
 
-  // One demand-load per selected project; explicit refresh still bypasses this guard.
+  // Revalidate on reopen, without polling or reloading during a rapid toggle.
   const ensureRootLoaded = useMemo(() => {
-    let started = false;
+    let pending = false;
+    let freshUntil = 0;
     return (): void => {
-      if (activeProjectId === null || started) return;
-      started = true;
-      void loadDirectory(activeProjectId, ROOT_DIRECTORY_PATH);
+      if (activeProjectId === null || pending || Date.now() < freshUntil) return;
+      pending = true;
+      void loadDirectory(activeProjectId, ROOT_DIRECTORY_PATH).then((listing) => {
+        pending = false;
+        if (listing) freshUntil = Date.now() + 2_000;
+      });
     };
   }, [activeProjectId, loadDirectory]);
 
@@ -478,7 +494,7 @@ export function useProjectTree(
       });
 
       const directoryState = directories[directoryPath];
-      if (!isExpanded && (directoryState === undefined || directoryState.errorMessage)) {
+      if (!isExpanded && !directoryState?.isLoading) {
         void loadDirectory(activeProjectId, directoryPath);
       }
     },
@@ -517,7 +533,7 @@ export function useProjectTree(
   const rootDirectoryState = directories[ROOT_DIRECTORY_PATH];
 
   return {
-    activeProject,
+    activeProject: pinned ? pinnedRoot : selectedProject,
     ensureRootLoaded,
     addProject,
     allDirectoriesCollapsed: expandedDirectories.size === 0,

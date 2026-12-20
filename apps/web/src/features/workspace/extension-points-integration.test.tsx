@@ -174,8 +174,6 @@ describe("workbench extension point integration", () => {
             approvalError={null}
             isApproving={false}
             item={toolItem}
-            latestActiveToolId={null}
-            liveOutput={undefined}
             teamManaged={false}
             onChangeApproval={() => Promise.resolve()}
             onOpenProjectFile={undefined}

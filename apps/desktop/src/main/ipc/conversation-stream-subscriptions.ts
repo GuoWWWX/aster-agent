@@ -1,3 +1,4 @@
+import { presentTool } from "./tool-presentation.js";
 import { IPC_CHANNELS, type ConversationRunEvent, type ConversationTimelinePage } from "@agent/protocol";
 
 type StreamEvent = Extract<ConversationRunEvent, { type: "assistant.delta" | "assistant.reasoning_delta" | "tool.output_delta" }>;
@@ -146,8 +147,9 @@ export class ConversationStreamSubscriptions {
     }
     this.pruneSnapshots(event);
     if (liveTarget === undefined) return;
-    if (isVisible || isGlobalActivity(event)) this.send(liveTarget, event);
-    else if (isToolDetail(event)) this.send(liveTarget, toolActivity(event));
+    if (isToolDetail(event)) {
+      this.send(liveTarget, isVisible ? { ...event, tool: presentTool(event.tool) } : toolActivity(event));
+    } else if (isVisible || isGlobalActivity(event)) this.send(liveTarget, event);
   }
 
   public dispose(): void {

@@ -37,7 +37,7 @@ describe("computer use through the existing Runtime", () => {
       ? { data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nksAAAAASUVORK5CYII=", width: 1, height: 1 }
       : { performed: true } }));
     const releaseRun = vi.fn(); const stop = vi.fn();
-    const computer = new ComputerUseTool({ execute, releaseRun, getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop },
+    const computer = new ComputerUseTool({ supported: true, execute, releaseRun, getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop },
       { getConfiguration: () => ({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true }) });
     const requests: CompleteTurnInput[] = [];
     const model: ModelProviderAdapter = { completeTurn: (input) => {

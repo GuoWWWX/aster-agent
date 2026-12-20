@@ -8,7 +8,7 @@ function fixture() {
   let configuration: ComputerUseConfiguration = { ...structuredClone(DEFAULT_COMPUTER_USE_CONFIGURATION), enabled: true, applications: [{ id, name: "编辑器", executablePath: "C:\\Editor.exe", enabled: true }] };
   const execute = vi.fn<ComputerControlPort["execute"]>().mockResolvedValue({ ok: true, value: { performed: true } });
   const releaseRun = vi.fn();
-  const controller: ComputerControlPort = { getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop: vi.fn(), releaseRun, execute };
+  const controller: ComputerControlPort = { supported: true, getStatus: () => { throw new Error("Unexpected device probe"); }, start: vi.fn(), stop: vi.fn(), releaseRun, execute };
   const tool = new ComputerUseTool(controller, { getConfiguration: () => configuration });
   return { tool, execute, releaseRun, set: (next: Partial<ComputerUseConfiguration>) => { configuration = { ...configuration, ...next }; } };
 }

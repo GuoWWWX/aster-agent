@@ -1,3 +1,4 @@
+import { presentTimelineItem } from "./tool-presentation.js";
 import { dialog } from "electron";
 import {
   resolveInheritedConversationModelSelection,
@@ -293,7 +294,7 @@ export function registerConversationCatalogHandlers(
       const [input] = conversationReferenceIpcArgumentsSchema.parse(args);
       await eventProjector.prepareTimeline(input.conversationId);
       return conversationTimelineResponseSchema.parse(
-        eventProjector.listTimeline(input.conversationId)
+        eventProjector.listTimeline(input.conversationId).map(presentTimelineItem)
       );
     }
   );

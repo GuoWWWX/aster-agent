@@ -65,6 +65,15 @@ describe("conversation terminal colors", () => {
     expect(text).toContain('\x1b[31m');
   });
 
+  it("preserves ANSI state and complete links across large output boundaries", () => {
+    const html = renderToStaticMarkup(<TerminalText text={"\x1b[32m" + "first\r\n".repeat(400)
+      + "second\x1b[0m https://example.com/end"} />);
+    expect(html).toContain('data-terminal-tone="success">second</span>');
+    expect(html).toContain('href="https://example.com/end"');
+    expect(html.match(/first/gu)).toHaveLength(400);
+    expect(html).not.toContain("\x1b");
+  });
+
   it("handles streamed color sequences and does not treat RGB arguments as SGR colors", () => {
     expect(renderToStaticMarkup(<TerminalText text={'hello\x1b[3'} />)).not.toContain('\x1b');
     const html = renderToStaticMarkup(<TerminalText text={'\x1b[32mfirst\nsecond\x1b[39m normal\n\x1b[38;2;31;32;33mRGB'} />);
@@ -95,4 +104,13 @@ describe("terminal HTTP links", () => {
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain('target="_blank"');
   });
+});
+
+it("lets offscreen short rows skip layout without dropping any output or estimating wrapped lines", () => {
+  const text = "short log\n".repeat(1000);
+  const html = renderToStaticMarkup(<TerminalText text={text} />);
+  expect(html).toContain("content-visibility:auto");
+  expect(html.replace(/<[^>]*>/gu, "")).toBe(text);
+  const wrapped = renderToStaticMarkup(<TerminalText text={"very long log".repeat(300)} />);
+  expect(wrapped).not.toContain("content-visibility:auto");
 });

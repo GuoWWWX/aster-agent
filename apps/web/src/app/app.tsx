@@ -1,3 +1,4 @@
+import { startupSession } from "../stores/workbench-session.js";
 import { startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useTransition, type ReactElement, type Ref } from "react";
 import { MessageViewport } from "@agent/ui";
 import type { ConversationSearchResult } from "@agent/protocol";
@@ -121,7 +122,11 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
 
   const [navigatorLocateRequest, setNavigatorLocateRequest] =
     useState<ProjectNavigatorLocateRequest | null>(null);
-  const [fileOpenRequest, setFileOpenRequest] = useState<ProjectFileOpenRequest | null>(null);
+  const [fileOpenRequest, setFileOpenRequest] = useState<ProjectFileOpenRequest | null>(() => {
+    const file = startupSession?.file;
+    return file ? { projectId: file.projectId, path: file.path,
+      reveal: { preview: file.mode === "preview", splitPreview: file.mode === "split" } } : null;
+  });
   const [gitReviewOpenRequest, setGitReviewOpenRequest] = useState<GitReviewOpenRequest | null>(null);
   const [teamMemberOpenRequest, setTeamMemberOpenRequest] =
     useState<TeamMemberOpenRequest | null>(null);
@@ -173,6 +178,7 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
     settingsSection,
     teamChatTarget,
     teamInstances: teamState.teamInstances,
+    teamNavigationLoaded: teamState.navigationLoaded,
   });
 
   const activeTeamChat = activeActivity === "conversations" && teamChatTarget !== null

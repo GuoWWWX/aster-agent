@@ -1,7 +1,7 @@
 import path from "node:path";
 import { TextDecoder, stripVTControlCharacters } from "node:util";
 import { backgroundCommandSchema, DEFAULT_TERMINAL_CONFIGURATION, type BackgroundCommand, type BackgroundCommandOutput, type TerminalConfiguration, type TerminalOutputEncoding, type TerminalShell } from "@agent/protocol";
-import { sanitizeSensitiveText, throwIfAborted } from "@agent/core";
+import { defaultServiceName, sanitizeSensitiveText, throwIfAborted } from "@agent/core";
 import { inMainStage } from "../diagnostics/main-thread-monitor.js";
 import { rgPath } from "./bundled-ripgrep.js";
 import { resolveTerminalExecutable } from "./terminal-executable-resolver.js";
@@ -12,7 +12,6 @@ import type { ToolExecutionResult } from "./tool-execution-result.js";
 const MAX_COMMAND_OUTPUT_LENGTH = 200_000;
 const COMMAND_HEAD_RETENTION_BYTES = 40_000;
 const COMMAND_TAIL_RETENTION_BYTES = 160_000;
-const MAX_SERVICE_NAME_LENGTH = 120;
 
 export type TerminalConfigurationProvider = {
   getConfiguration(): TerminalConfiguration;
@@ -431,10 +430,7 @@ export class CommandSessionRunner {
   }
 
   public defaultServiceName(command: string): string {
-    const firstLine = command.split(/\r?\n/, 1)[0]?.replace(/\s+/g, " ").trim() ?? "Background command";
-    return firstLine.length <= MAX_SERVICE_NAME_LENGTH
-      ? firstLine
-      : `${firstLine.slice(0, MAX_SERVICE_NAME_LENGTH - 3)}...`;
+    return defaultServiceName(command);
   }
 
   public listConversationCommands(conversationIds: readonly string[]): BackgroundCommand[] {

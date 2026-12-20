@@ -55,6 +55,8 @@ export type ModelContextConfiguration = Omit<ModelConfiguration, "apiKey" | "aut
 export const MODEL_RUNTIME_CONTEXT_KINDS = ["permission", "queue", "skills", "checklist", "directory", "memory"] as const;
 
 export type ModelMessage = {
+  /** Runtime-generated progress nudge for this run. Never inferred from user text. */
+  runtimeProgress?: true;
   /** Request state snapshot retained within the current execution graph, never a new user input. */
   runtimeContext?: typeof MODEL_RUNTIME_CONTEXT_KINDS[number];
   attachments: ModelMessageAttachment[];

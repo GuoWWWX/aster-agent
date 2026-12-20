@@ -3,7 +3,7 @@ import { modelToolParameters, parseResilientJsonObject, parseValidatedToolArgume
 import { z } from "zod";
 import type { AgentToolRole } from "../agent/agent-tool-scope.js";
 import type { DeferredToolkitDescriptor } from "../plugins/tool-plugin.js";
-import { activationDefinition, buildDeferredCatalog } from "./deferred-tool-catalog.js";
+import { activationDefinition, buildDeferredCatalog, onDemandHelpers } from "./deferred-tool-catalog.js";
 import { withConciseToolHelp } from "./model-tool-help.js";
 
 export { MAX_CATALOG_PROMPT_CHARS } from "./deferred-tool-catalog.js";
@@ -51,13 +51,27 @@ export function resolveDeferredToolCall(call: ModelToolCall, tools: DeferredTool
   return { id: call.id, name: parsed.tool, arguments: JSON.stringify(parsed.arguments) };
 }
 
+const helperToolkit: DeferredToolkitDescriptor = {
+  toolkitId: "conversation-helpers",
+  title: "对话辅助工具",
+  summary: "附件、输出、编辑与任务操作",
+  toolNames: [...onDemandHelpers.keys()],
+};
+
 const BUILTIN_DEFERRED_TEMPLATES: readonly DeferredToolkitDescriptor[] = [
+  helperToolkit,
   {
     toolkitId: "media-visual",
     title: "图像与视觉展示",
-    summary: "AI 生图、图片矢量标注与交互式 HTML 页面/画廊预览",
+    summary: "AI 生图与图片矢量标注",
     linkedSkillIds: ["imagegen"],
-    toolNames: ["generate_images", "present_html", "annotate_image"],
+    toolNames: ["generate_images", "annotate_image"],
+  },
+  {
+    toolkitId: "headless-browser",
+    title: "无头浏览器",
+    summary: "在独立后台浏览器为 HTML、React、Vue 页面截图或分帧取图。展示单个文件用 Markdown 预览引用",
+    toolNames: ["present_html"],
   },
   {
     toolkitId: "collaboration-agents",
@@ -98,7 +112,7 @@ const BUILTIN_DEFERRED_TEMPLATES: readonly DeferredToolkitDescriptor[] = [
 ];
 
 // These members of mixed built-in groups do not require the group's authoring skill.
-const independentTools = new Set(["list_background_commands", "read_external_file", "present_html"]);
+const independentTools = new Set(["list_background_commands", "read_external_file"]);
 
 type ConversationDisclosureState = {
   activations: Map<string, { linkSkills: boolean }>;
@@ -264,7 +278,10 @@ export class ToolDisclosureManager {
     const descriptors: DeferredToolkitDescriptor[] = [];
     const deferredToolNames = new Set<string>();
 
+    const canDeferHelpers = role === "conversation"
+      && definitionMap.has("activate_toolkit") && definitionMap.has("get_tool_manual");
     for (const candidate of mergeDescriptors(pluginDescriptors)) {
+      if (candidate.toolkitId === helperToolkit.toolkitId && !canDeferHelpers) continue;
       if (candidate.eagerForRoles?.includes(role)) continue;
       if (candidate.toolkitId === "collaboration-agents" && hasCompanion) continue;
       const availableTools = candidate.toolNames.filter((name) => definitionMap.has(name));

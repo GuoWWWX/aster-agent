@@ -1,10 +1,10 @@
 import type { MarkdownRenderRequest } from "./markdown-renderer.js";
-import type { MarkdownJob, MarkdownResult } from "./markdown-render.worker.js";
+import type { MarkdownResult, RenderInput } from "./markdown-render.worker.js";
 
 type Receive = (parts: MarkdownResult["parts"]) => void;
 let processor: Worker | null = null;
 let nextId = 0;
-const jobs = new Map<number, { input: MarkdownRenderRequest; receive: Receive }>();
+const jobs = new Map<number, { input: RenderInput; receive: Receive }>();
 let running: number | null = null;
 let unavailable = false;
 
@@ -17,7 +17,7 @@ function pump(): void {
   const [id, job] = next;
   running = id;
   try {
-    processor?.postMessage({ id, input: job.input } satisfies MarkdownJob);
+    processor?.postMessage({ id, input: job.input });
   } catch {
     fallback();
   }
@@ -33,12 +33,14 @@ function fallback(): void {
   for (const job of pending) job.receive(null);
 }
 
-async function loadWorker(): Promise<void> {
+// Starting the parser after crossing the large-reply threshold would
+// leave the last synchronous chunk on screen while the worker boots.
+export async function prepareMarkdownWorker(): Promise<void> {
+  if (processor || unavailable || typeof Worker === "undefined") return;
   try {
-    // The inline worker also runs from packaged file: renderers. Load the
-    // additional bundle only when a long reply actually approaches the viewport.
+    // Inline workers also run in packaged file: renderers.
     const { default: MarkdownWorker } = await import("./markdown-render.worker.ts?worker&inline");
-    if (processor || jobs.size === 0) return;
+    if (processor || unavailable) return;
     const worker = new MarkdownWorker();
     processor = worker;
     worker.onmessage = ({ data }: MessageEvent<MarkdownResult>) => {
@@ -57,6 +59,16 @@ async function loadWorker(): Promise<void> {
 }
 
 export function requestMarkdown(input: MarkdownRenderRequest, receive: Receive): () => void {
+  return enqueue(input, receive);
+}
+
+export function requestDiffHighlights(language: string, lines: string[], receive: (html: string[] | null) => void): () => void {
+  return enqueue({ language, lines }, parts => {
+    receive(parts?.every(part => typeof part === "string") ? parts : null);
+  });
+}
+
+function enqueue(input: RenderInput, receive: Receive): () => void {
   if (unavailable || typeof Worker === "undefined") {
     receive(null);
     return () => {};
@@ -65,6 +77,6 @@ export function requestMarkdown(input: MarkdownRenderRequest, receive: Receive):
   jobs.set(id, { input, receive });
   // A mount can be torn down in the same commit (including React StrictMode).
   if (processor) queueMicrotask(pump);
-  else if (jobs.size === 1) void loadWorker();
+  else if (jobs.size === 1) void prepareMarkdownWorker();
   return () => { jobs.delete(id); };
 }

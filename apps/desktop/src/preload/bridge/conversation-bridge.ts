@@ -84,6 +84,7 @@ export type ConversationBridge = Pick<
   | "promoteConversationPendingMessage"
   | "pushVoiceAudio"
   | "readBackgroundCommand"
+  | "conversationImageFileAction"
   | "readConversationAttachmentPreview"
   | "removeConversationAttachment"
   | "renameConversation"
@@ -162,6 +163,9 @@ export function createConversationBridge(): ConversationBridge {
         IPC_CHANNELS.conversationImportAttachmentBytes,
         input,
       );
+    },
+    async conversationImageFileAction(input) {
+      await invoke<void>(IPC_CHANNELS.conversationImageFileAction, input);
     },
     readConversationAttachmentPreview(input: ReadConversationAttachmentPreviewInput) {
       return invoke<BridgeResult<"readConversationAttachmentPreview">>(

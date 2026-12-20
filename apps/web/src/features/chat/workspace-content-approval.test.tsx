@@ -96,6 +96,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root?.unmount());
+  useApplicationSettingsStore.setState({ showRawToolCalls: false });
   root = null;
   document.body.replaceChildren();
   vi.useRealTimers();
@@ -121,8 +122,19 @@ it("keeps placeholder-only browser calls static while retaining their raw-call b
   expect(row.querySelector('[aria-label="展开调用详情"]')).toBeNull();
   expect(row.querySelector('[aria-expanded]')).toBeNull();
   expect(row.textContent).not.toContain("调用已完成，可查看原始调用");
-  act(() => row.querySelector<HTMLButtonElement>('[aria-label="查看调用情况"]')?.click());
-  expect(document.querySelector('[aria-label="browser_control 原始调用"]')).not.toBeNull();
+  expect(row.querySelector('[aria-label="查看调用情况"]')).toBeNull();
+  act(() => useApplicationSettingsStore.setState({ showRawToolCalls: true }));
+  const load = vi.spyOn(client, "listConversationTimelinePage").mockResolvedValue({
+    items: [{ ...tool, result: '{"ok":true,"value":{"debug":"server-only"}}' }], hasMore: false, nextBeforeSequence: null,
+  });
+  expect(document.body.textContent).not.toContain("server-only");
+  await act(async () => {
+    row.querySelector<HTMLButtonElement>('[aria-label="查看调用情况"]')?.click();
+    await Promise.resolve();
+  });
+  expect(load).toHaveBeenCalledOnce();
+  expect(load).toHaveBeenCalledWith(expect.objectContaining({ rawTool: true, aroundItemId: TOOL_ID }));
+  expect(document.querySelector('[aria-label="browser_control 原始调用"]')?.textContent).toContain("server-only");
 });
 
 it.each([
@@ -338,6 +350,7 @@ it("keeps the outer work-process title fixed while reasoning, tools and the fina
   const tool: ConversationToolItem = { id: TOOL_ID, kind: "tool", conversationId: PARENT_ID, runId: RUN_ID,
     batchId: null, createdAt: "2026-10-15T00:00:00Z", name: "read_file", arguments: '{"path":"index.html"}', result: null, diff: null, status: "running" };
   act(() => listener({ type: "tool.started", conversationId: PARENT_ID, runId: RUN_ID, tool }));
+  await act(async () => { await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
   expect(header()?.textContent).toMatch(/^已处理 /u);
   expect(container.querySelector(".tool-activity-row")?.textContent).toContain("index.html");
   expect(header()?.textContent).not.toContain("Checking workspace files");
@@ -458,6 +471,7 @@ it.each(["assistant text", "run finished"])("keeps a manually opened tool batch 
 
   const third = { ...second, id: "00000000-0000-4000-8000-000000000015", arguments: '{"path":"third.txt"}' };
   act(() => listener({ type: "tool.started", conversationId: PARENT_ID, runId: RUN_ID, tool: third }));
+  await act(async () => { await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
   expect(batchToggle()?.getAttribute("aria-expanded")).toBe("true");
   expect(batchToggle()?.textContent).toContain("third.txt");
   act(() => listener({ type: "assistant.reasoning_delta", conversationId: PARENT_ID, runId: RUN_ID,
@@ -634,7 +648,7 @@ it("shows merged file changes without a task list, then keeps the review card af
   expect(card?.querySelectorAll('[data-changed-file]')).toHaveLength(0);
   act(() => card?.querySelector<HTMLButtonElement>('[data-change-card-toggle="true"]')?.click());
   expect(card?.querySelectorAll('[data-changed-file]')).toHaveLength(1);
-  act(() => card?.querySelector<HTMLButtonElement>('[data-changed-file]')?.click());
+  act(() => card?.querySelector<HTMLButtonElement>('[data-change-review]')?.click());
   expect(useWorkbenchUiStore.getState().conversationReviewViewRequest).toMatchObject({ conversationId: PARENT_ID, runId: RUN_ID, path: "src/app.ts" });
 });
 
@@ -1439,7 +1453,12 @@ describe("Conversation scroll navigation", () => {
   it("shows a centered return button away from the bottom and scrolls to the latest message", async () => {
     const client = new MockAgentClient();
     const target = session({ id: PARENT_ID, title: "滚动到底部测试" });
-    vi.spyOn(client, "listConversationTimeline").mockResolvedValue([]);
+    vi.spyOn(client, "listConversationTimeline").mockResolvedValue([{
+      id: MESSAGE_ID, kind: "message", conversationId: PARENT_ID, runId: RUN_ID, attachments: [],
+      modelId: null, role: "assistant", status: "completed", content: "[木鱼](preview:Counter.jsx)", createdAt: "2026-10-15T00:00:00Z",
+    }]);
+    const preview = vi.spyOn(client, "htmlPreview").mockImplementation(input => Promise.resolve(input.kind === "file"
+      ? { id: TOOL_ID, title: "Counter.jsx", url: "http://127.0.0.1:1234/token/Counter.html", source: "<main />" } : null));
     const container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -1461,8 +1480,11 @@ describe("Conversation scroll navigation", () => {
     Object.defineProperties(messages, {
       clientHeight: { configurable: true, value: 600 },
       scrollHeight: { configurable: true, value: 1_200 },
-      scrollTop: { configurable: true, value: 500, writable: true },
+      scrollTop: { configurable: true, value: 0, writable: true },
     });
+    const frame = container.querySelector("iframe");
+    expect(frame).not.toBeNull();
+    await act(async () => { frame?.dispatchEvent(new Event("load")); await Promise.resolve(); });
     const scrollTo = vi.fn();
     Object.defineProperty(messages, "scrollTo", {
       configurable: true,
@@ -1471,6 +1493,10 @@ describe("Conversation scroll navigation", () => {
 
     expect(container.querySelector('button[aria-label="回到对话底部"]')).toBeNull();
     act(() => {
+      messages.scrollTop = 600;
+      messages.dispatchEvent(new Event("scroll", { bubbles: true }));
+      messages.dispatchEvent(new WheelEvent("wheel", { deltaY: -600, bubbles: true }));
+      messages.scrollTop = 0;
       messages.dispatchEvent(new Event("scroll", { bubbles: true }));
     });
 
@@ -1480,6 +1506,7 @@ describe("Conversation scroll navigation", () => {
     expect(returnButton).not.toBeNull();
     expect(returnButton?.className).toContain("left-1/2");
     expect(returnButton?.className).toContain("rounded-full");
+    expect(returnButton?.className).not.toContain("backdrop-blur");
 
     act(() => returnButton?.click());
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "smooth", left: 0, top: 1_200 });
@@ -1489,6 +1516,8 @@ describe("Conversation scroll navigation", () => {
       messages.dispatchEvent(new Event("scroll", { bubbles: true }));
     });
     expect(container.querySelector('button[aria-label="回到对话底部"]')).toBeNull();
+    expect(container.querySelector("iframe")).toBe(frame);
+    expect(preview.mock.calls.map(([request]) => request.kind)).toEqual(["file"]);
   });
 });
 
@@ -1570,11 +1599,16 @@ describe("Tool activity disclosure", () => {
     const tool: ConversationToolItem = {
       arguments: JSON.stringify({ path: "large.rs", startLine: 7495, endLine: 7540 }),
       batchId: null, conversationId: PARENT_ID, createdAt: "2026-09-08T00:00:00.000Z",
-      diff: null, id: TOOL_ID, kind: "tool", name: "read_file", runId: RUN_ID, status: "running",
+      diff: null, id: TOOL_ID, kind: "tool", name: "read_file", runId: RUN_ID, status: "completed",
       result: JSON.stringify({ ok: true, value: { path: "large.rs", content: "分段源码", startLine: 7495,
         endLine: 7540, totalLines, nextStartLine: 7541 } }),
     };
-    vi.spyOn(client, "listConversationTimeline").mockResolvedValue([tool]);
+    const summary: ConversationToolItem = {
+      ...tool, deferredPayload: "raw",
+      result: JSON.stringify({ ok: true, value: { path: "large.rs", startLine: 7495, endLine: 7540, totalLines } }),
+    };
+    vi.spyOn(client, "listConversationTimeline").mockResolvedValue([summary]);
+    const pages = vi.spyOn(client, "listConversationTimelinePage");
     const container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -1588,8 +1622,19 @@ describe("Tool activity disclosure", () => {
     expect(container.textContent).not.toContain("，共");
     expect(container.textContent).not.toContain("共 8000 行");
     expect(container.textContent).not.toContain("分段源码");
-    expect(container.querySelector('[data-file-icon-kind="rs"]')).not.toBeNull();
-    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="查看调用情况"]')?.click());
+    expect(container.querySelector('[data-file-icon-kind="rs"]')).toBeNull();
+    expect(container.querySelector(".tool-timeline-item__identity .lucide-file-text")).not.toBeNull();
+    act(() => useApplicationSettingsStore.setState({ showRawToolCalls: true }));
+    expect(container.querySelector(".tool-timeline-item__toggle + .tool-timeline-item__raw-button")).not.toBeNull();
+    expect(pages.mock.calls.some(([input]) => input.rawTool)).toBe(false);
+    pages.mockResolvedValueOnce({ items: [tool], hasMore: false, nextBeforeSequence: null });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="查看调用情况"]')?.click();
+      await Promise.resolve();
+    });
+    expect(pages).toHaveBeenCalledWith(expect.objectContaining({
+      rawTool: true, aroundItemId: TOOL_ID, conversationId: PARENT_ID,
+    }));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("分段源码");
   });
 
@@ -1800,12 +1845,7 @@ describe("Tool activity disclosure", () => {
       await flushConversationWorkspace();
     });
 
-    expandWorkProcess(container);
-    act(() => container.querySelector<HTMLButtonElement>(
-      'button[aria-label="展开调用详情"]',
-    )?.click());
-    await act(async () => flushConversationWorkspace());
-
+    expect(container.querySelector('button[aria-label="收起调用详情"]')).not.toBeNull();
     const attachmentStrip = container.querySelector(
       ".tool-structured-result .conversation-attachments--message",
     );
@@ -1928,9 +1968,10 @@ describe("Tool activity disclosure", () => {
     );
     expect(fileButtons).toHaveLength(2);
     const resultHeaderButton = fileButtons[1];
-    expect(resultHeaderButton?.className).toContain("inline-flex");
-    expect(resultHeaderButton?.querySelector(".file-type-icon--java")).not.toBeNull();
-    expect(fileButtons[0]?.querySelector("span.truncate")?.className).not.toContain("border-b");
+    expect(resultHeaderButton?.textContent).toBe("BubbleSort.java");
+    expect(resultHeaderButton?.querySelector(".file-type-icon--java")).toBeNull();
+    expect(resultHeaderButton?.closest("header")?.querySelector(".file-type-icon--java")).not.toBeNull();
+    expect(fileButtons[0]?.className).not.toContain("border-b");
     const fileResult = resultHeaderButton?.closest(".tool-file-change");
     expect(fileResult?.className).toContain("tool-timeline-item__payload");
     expect(fileResult?.className).toContain("tool-structured-result");
@@ -2249,7 +2290,8 @@ describe("Run progress indicator", () => {
       };
     });
     vi.spyOn(client, "listConversationTimeline").mockResolvedValue([]);
-    vi.spyOn(client, "sendConversationMessage").mockImplementation(() => new Promise(() => {}));
+    let ack!: (result: Awaited<ReturnType<typeof client.sendConversationMessage>>) => void;
+    vi.spyOn(client, "sendConversationMessage").mockImplementation(() => new Promise(resolve => { ack = resolve; }));
     const container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -2267,6 +2309,12 @@ describe("Run progress indicator", () => {
     setComposerValue(composer, "检查重复分隔线");
     act(() => container.querySelector<HTMLFormElement>("form")?.requestSubmit());
 
+    const userBubble = () => container.querySelector<HTMLElement>('.chat-message-group[data-role="user"]');
+    const bubble = userBubble();
+    expect(bubble?.textContent).toContain("检查重复分隔线");
+    expect(bubble?.dataset.liveEnter).toBe("true");
+    expect(container.textContent.indexOf("检查重复分隔线")).toBeLessThan(container.textContent.indexOf("已处理"));
+    expect(getComposerValue(composer)).toBe("");
     expect(container.querySelectorAll(".conversation-run-progress")).toHaveLength(1);
 
     act(() => {
@@ -2279,10 +2327,82 @@ describe("Run progress indicator", () => {
     });
 
     expect(container.querySelectorAll(".conversation-run-progress")).toHaveLength(1);
+    expect(userBubble()).toBe(bubble);
+    expect(container.textContent.indexOf("检查重复分隔线")).toBeLessThan(container.textContent.indexOf("已处理"));
+    await act(async () => {
+      ack({ kind: "started", runId: RUN_ID, userMessage: {
+        kind: "message", role: "user", content: "检查重复分隔线", attachments: [], status: "completed",
+        id: MESSAGE_ID, runId: RUN_ID, conversationId: PARENT_ID, createdAt: new Date().toISOString(), modelId: null,
+      } });
+      await flushConversationWorkspace();
+    });
+    expect(userBubble()).toBe(bubble);
+    expect(container.querySelectorAll('.chat-message-group[data-role="user"]')).toHaveLength(1);
+    expect(bubble?.dataset.liveEnter).toBe("true");
+    expect(container.textContent?.match(/已处理/g)).toHaveLength(1);
+  });
+
+  it("restores the draft and removes only the transient bubble after a rejected send", async () => {
+    const client = new MockAgentClient();
+    const target = session({ id: PARENT_ID, title: "发送失败" });
+    vi.spyOn(client, "listConversationTimeline").mockResolvedValue([]);
+    let reject!: (error: Error) => void;
+    vi.spyOn(client, "sendConversationMessage").mockImplementation(() => new Promise((_, fail) => { reject = fail; }));
+    const container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={target} /></TooltipProvider>);
+      await flushConversationWorkspace();
+    });
+    const composer = findComposerInput(container);
+    setComposerValue(composer, "保留我的草稿");
+    act(() => container.querySelector<HTMLFormElement>("form")?.requestSubmit());
+    expect(container.querySelector('.chat-message-group[data-role="user"]')?.textContent).toContain("保留我的草稿");
+    expect(getComposerValue(composer)).toBe("");
+    await act(async () => { reject(new Error("send failed")); await flushConversationWorkspace(); });
+    expect(getComposerValue(composer)).toBe("保留我的草稿");
+    expect(container.querySelector('.chat-message-group[data-role="user"]')).toBeNull();
+    expect(container.querySelector(".conversation-run-progress")).toBeNull();
   });
 });
 
 describe("Pending message queue", () => {
+  it.each(["steer", "queue"] as const)("keeps the %s delivery mode during a slow acknowledgement", async deliveryMode => {
+    const previous = useApplicationSettingsStore.getState().defaultMessageDeliveryMode;
+    useApplicationSettingsStore.setState({ defaultMessageDeliveryMode: deliveryMode });
+    try {
+      const client = new MockAgentClient();
+      const target = session({ id: PARENT_ID, title: "任务中追加", activeRunId: RUN_ID });
+      vi.spyOn(client, "listConversationTimeline").mockResolvedValue([]);
+      let ack!: (result: Awaited<ReturnType<typeof client.sendConversationMessage>>) => void;
+      vi.spyOn(client, "sendConversationMessage").mockImplementation(() => new Promise(resolve => { ack = resolve; }));
+      const container = document.body.appendChild(document.createElement("div"));
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={target} /></TooltipProvider>);
+        await flushConversationWorkspace();
+      });
+      const content = "追加验收指令";
+      setComposerValue(findComposerInput(container), content);
+      act(() => container.querySelector<HTMLFormElement>("form")?.requestSubmit());
+      const original = container.querySelector("[data-sent-steer]");
+      if (deliveryMode === "steer") expect(original?.textContent).toContain(content);
+      else expect(original).toBeNull();
+      await act(async () => {
+        ack({ kind: "pending", pendingMessage: {
+          conversationId: PARENT_ID, id: CHILD_ID, content, deliveryMode, createdAt: new Date().toISOString(),
+          attachmentIds: [], referencedProjectPaths: [], referencedConversationIds: [],
+        } });
+        await flushConversationWorkspace();
+      });
+      expect(container.querySelector("[data-sent-steer]")).toBe(original);
+      expect(container.querySelectorAll("[data-sent-steer]")).toHaveLength(deliveryMode === "steer" ? 1 : 0);
+      if (deliveryMode === "queue") expect(container.querySelector(".conversation-pending-queue")?.textContent).toContain(content);
+    } finally {
+      useApplicationSettingsStore.setState({ defaultMessageDeliveryMode: previous });
+    }
+  });
+
   it.each(["restore", "send", "promote"])("shows %s steer as sent input, then places new tools below it without waiting for a history reload", async (mode) => {
     const client = new MockAgentClient();
     const target = session({ id: PARENT_ID, title: "插队", activeRunId: RUN_ID });
@@ -2338,6 +2458,7 @@ describe("Pending message queue", () => {
     expect([...container.querySelectorAll('.chat-message[data-role="user"]')]
       .filter((element) => element.textContent === pending.content)).toHaveLength(1);
     act(() => listener({ conversationId: PARENT_ID, runId: RUN_ID, tool: after, type: "tool.started" }));
+    await act(async () => { await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
     const groups = container.querySelectorAll(".conversation-run-activity");
     expect(groups).toHaveLength(2);
     expect(groups[0]).toBe(originalGroup);

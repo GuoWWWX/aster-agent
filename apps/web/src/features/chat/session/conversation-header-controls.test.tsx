@@ -140,7 +140,7 @@ describe("ConversationHeaderControls", () => {
     const client = new MockAgentClient();
     enableGit(client);
     const readStatus = vi.fn(() => " M");
-    vi.spyOn(client, "getGitReviewSnapshot").mockResolvedValue({
+    const readGit = vi.spyOn(client, "getGitReviewSnapshot").mockResolvedValue({
       ahead: 2,
       behind: 1,
       branch: "feature/header-controls",
@@ -170,10 +170,9 @@ describe("ConversationHeaderControls", () => {
     });
 
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="查看 Git 变更"]');
-    expect(trigger?.textContent).toContain("feature/header-controls");
-    expect(trigger?.textContent).toContain("+17");
-    expect(trigger?.textContent).toContain("−4");
-    expect(trigger?.textContent).not.toContain("· 3");
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(trigger?.textContent).toBe("Git");
+    expect(readGit).not.toHaveBeenCalled();
     expect(readStatus).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -181,6 +180,11 @@ describe("ConversationHeaderControls", () => {
       await Promise.resolve();
     });
     expect(trigger?.dataset.open).toBe("true");
+    expect(trigger?.textContent).toContain("feature/header-controls");
+    expect(trigger?.textContent).toContain("+17");
+    expect(trigger?.textContent).toContain("−4");
+    expect(trigger?.textContent).not.toContain("· 3");
+    expect(readGit).toHaveBeenCalledTimes(1);
     expect(readStatus).toHaveBeenCalled();
     expect(document.body.textContent).toContain("app.tsx");
     expect(document.body.textContent).toContain("+17");

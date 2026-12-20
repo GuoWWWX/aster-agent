@@ -32,6 +32,15 @@
   min-width: max-content;
 }
 
+.tool-diff-view__chunk,
+.tool-diff-view__plain {
+  display: block;
+}
+
+.tool-diff-view__plain {
+  padding: 0 10px 0 50px;
+}
+
 .tool-diff-view__line {
   --tool-diff-line-background: var(--tool-diff-surface);
   --tool-diff-line-marker: transparent;

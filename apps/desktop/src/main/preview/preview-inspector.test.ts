@@ -13,6 +13,8 @@ describe("preview inspection", () => {
   it("renders one hidden page for multiple frames and returns vision input without final delivery", async () => {
     const f = fixture(); const result = await f.inspector.inspect(input());
     expect(f.browser.open).toHaveBeenCalledTimes(1); expect(f.browser.open.mock.calls[0]?.[1]).toMatchObject({ isolated: true, background: { width: 800, height: 600 } });
+    expect(result.content).toContain('"captured":true');
+    expect(result.content).not.toContain('"inspected"');
     expect(f.browser.capture).toHaveBeenCalledTimes(3); expect(result.modelAttachments).toHaveLength(3);
     expect(result.modelAttachments?.map(image => image.id).every((id, i, ids) => ids.indexOf(id) === i)).toBe(true);
     expect(result.content).not.toContain('"presentation"'); expect(result.content).not.toContain("aGVsbG8=");

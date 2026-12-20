@@ -2,8 +2,20 @@ import { describe, expect, it } from "vitest";
 import { codeBlockPreviewReferenceSchema, htmlPreviewRequestSchema, htmlPreviewSchema, htmlPreviewResizeMessageSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, htmlPresentationResultSchema } from "./html-preview.js";
 const id = "00000000-0000-4000-8000-000000000001";
 describe("HTML preview contracts", () => {
-  it("accepts reference-based inspection without source copies or mandatory viewport parameters", () => {
-    const input = { action: "inspect", sourceRef: "latest", frames: 3, intervalMs: 650 };
+  it("round-trips supported workspace entry points without treating normal links as preview references", () => {
+    for (const path of ["page.html", "index.htm", "src/demo.jsx", "ui/view.TSX", "app.vue", "图示.svg"]) {
+      expect(presentHtmlToolInputSchema.parse({ path, action: "capture" }).path).toBe(path);
+      expect(presentHtmlToolInputSchema.parse({ path, action: "present" }).path).toBe(path);
+      const presentation = { kind: "html", path };
+      expect(htmlPresentationResultSchema.parse({ ok: true, value: { presentation } }).value.presentation).toEqual(presentation);
+    }
+    for (const path of ["../demo.jsx", "file:///example.vue", "demo.tsx#L2", "demo.svg?x", "script.js", "demo.html.js"]) {
+      expect(presentHtmlToolInputSchema.safeParse({ path }).success).toBe(false);
+    }
+  });
+
+  it("accepts reference-based browser capture without source copies or mandatory viewport parameters", () => {
+    const input = { action: "capture", sourceRef: "latest", frames: 3, intervalMs: 650 };
     const parsed = presentHtmlToolInputSchema.parse(input);
     expect(parsed.width).toBeUndefined();
     expect(parsed.height).toBeUndefined();
@@ -15,7 +27,7 @@ describe("HTML preview contracts", () => {
     const pages = [{ title: "A", kind: "file", path: "a.html" }, { title: "B", kind: "file", path: "b.html" }];
     expect(presentHtmlToolInputSchema.safeParse({ pages }).success).toBe(true);
     expect(presentHtmlToolInputSchema.safeParse({ pages: [{ title: "A", kind: "code", html: "x" }, pages[1]] }).success).toBe(false);
-    expect(presentHtmlToolInputSchema.safeParse({ action: "inspect", pages }).success).toBe(false);
+    expect(presentHtmlToolInputSchema.safeParse({ action: "capture", pages }).success).toBe(false);
   });
   it("uses the same precise original fence identity for inspection and display", () => {
     const sourceRef = `codeblock:${id}:2`;

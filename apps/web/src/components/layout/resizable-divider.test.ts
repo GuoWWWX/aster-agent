@@ -37,7 +37,7 @@ function pointer(type: string, clientX: number, clientY = 0): MouseEvent {
   return event;
 }
 
-function renderDivider(): { divider: HTMLDivElement; releasePointerCapture: ReturnType<typeof vi.fn>; snapshots: Array<{ phase: string; size: number; width: string; collapsed: string }> } {
+function renderDivider(max = 600): { divider: HTMLDivElement; releasePointerCapture: ReturnType<typeof vi.fn>; snapshots: Array<{ phase: string; size: number; width: string; collapsed: string }> } {
   const container = document.createElement("div");
   document.body.append(container);
   const snapshots: Array<{ phase: string; size: number; width: string; collapsed: string }> = [];
@@ -47,7 +47,7 @@ function renderDivider(): { divider: HTMLDivElement; releasePointerCapture: Retu
     return createElement("section", { style: { width }, "data-collapsed": String(collapsed) },
       createElement(ResizableDivider, {
         ariaLabel: "调整侧栏宽度", direction: "from-end", liveResizeId: "right-workspace",
-        size: width, collapsed, min: 220, max: 600, onResize: setWidth, onCollapsedChange: setCollapsed,
+        size: width, collapsed, min: 220, max: 600, getMax: () => max, onResize: setWidth, onCollapsedChange: setCollapsed,
       }));
   }
   root = createRoot(container);
@@ -66,6 +66,15 @@ function renderDivider(): { divider: HTMLDivElement; releasePointerCapture: Retu
 }
 
 describe("ResizableDivider pointer updates", () => {
+  it("starts from the visible limit when a saved panel is wider than the resized window", () => {
+    const { divider, snapshots } = renderDivider(260);
+    act(() => { divider.dispatchEvent(pointer("pointerdown", 500)); });
+    expect(snapshots.at(-1)?.size).toBe(260);
+    act(() => { window.dispatchEvent(pointer("pointermove", 501)); });
+    expect(snapshots.at(-1)?.size).toBe(259);
+    act(() => { window.dispatchEvent(pointer("pointerup", 501)); });
+  });
+
   it("commits width and collapse state before emitting each live resize event", () => {
     const { divider, snapshots } = renderDivider();
     act(() => { divider.dispatchEvent(pointer("pointerdown", 500)); });

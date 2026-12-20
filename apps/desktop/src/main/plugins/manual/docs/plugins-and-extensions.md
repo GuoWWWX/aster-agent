@@ -51,3 +51,9 @@ Aster 将工具能力按定位拆分为 **Skill**、**MCP** 与 **Plugin（全�
    - 输入 `owner/repo`、`owner/repo@branch` 或 `https://github.com/owner/repo`；
    - 宿主会下载仓库 ZIP 压缩包、限定压缩包体积与路径安全，解压至插件目录后自动写入 `.aster-plugin-source.json` 并将信任等级标为 `community`（不可越权提升为 `builtin`/`local`）；
    - 安装或卸载后自动重新同步插件目录、MCP 运行时与主题列表。
+
+## 同类查看器的选择
+
+在插件清单的 `contributions.fileViewers` 中提供唯一的 `id`、`title`、`entry` 和小写 `extensions` 数组，例如 `[".pdf"]`。启用插件并获授 `ui:file-viewer` 后，在设置的插件页进入“默认打开方式”按扩展名选择。Word、Excel、PowerPoint、CSV 和 PDF 优先内置查看器，第三方优先级不会自动接管这五类文档。失去权限、停用或卸载后会回退。选择“自动”可清除偏好。
+
+沙盒页面监听 `message`，核对 `event.source === parent`、`event.data.type === "aster:context"`、`event.data.kind === "file-viewer"`。从 `event.data.payload` 读取 `filePath`，文本使用 `content` 和 `truncated`，PDF 及上述 Office 文件使用 `bytes`（Uint8Array，最大 24 MiB）。查看器只读，脚本和样式须内嵌。查看器选择不会修改 AI 工具、写入权限或系统文件关联。

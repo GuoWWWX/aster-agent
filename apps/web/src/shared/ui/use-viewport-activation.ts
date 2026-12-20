@@ -36,9 +36,9 @@ function nextViewportWork(scrolling: boolean): (() => void) | null {
 function runNext(): void {
   const now = performance.now();
   const scrolling = now - lastWheel < 80;
-  if (!scrolling || now - queuedAt >= 180) {
-    // Let the newest visible message take the next slot without bypassing
-    // the wheel guard or mounting more than one message per frame.
+  // Give the first visible reply a short yield. Older messages can wait
+  // through a longer wheel gesture. Still run at most one job per frame.
+  if (!scrolling || now - queuedAt >= (priority ? 32 : 180)) {
     const next = nextViewportWork(scrolling);
     if (next !== null) {
       priority = null;
@@ -50,7 +50,12 @@ function runNext(): void {
   else frame = window.requestAnimationFrame(runNext);
 }
 
-export function scheduleViewportWork(activate: () => void, offscreenIn: Element | null = null): () => void {
+export function scheduleViewportWork(
+  activate: () => void,
+  offscreenIn: Element | null = null,
+  prioritize = false,
+): () => void {
+  if (prioritize) priority = activate;
   pending.set(activate, offscreenIn);
   if (frame === null) {
     queuedAt = performance.now();
@@ -76,6 +81,8 @@ export function useViewportActivation(host: RefObject<HTMLElement | null>, immed
     const root = target.closest("[data-deferred-scroll-root]");
     let disposed = false;
     const activate = (): void => {
+      // A queued intersection can outlive the tab switch that hid this row.
+      if (root?.hasAttribute("data-viewport-inactive")) return;
       observer.disconnect();
       setActivated(true);
     };
@@ -84,8 +91,7 @@ export function useViewportActivation(host: RefObject<HTMLElement | null>, immed
       if (!entries.at(-1)?.isIntersecting) cancelActivation(activate);
       else if (root === null) activate();
       else {
-        if (target.closest('[data-viewport-priority="high"]')) priority = activate;
-        scheduleViewportWork(activate);
+        scheduleViewportWork(activate, null, !!target.closest('[data-viewport-priority="high"]'));
       }
     }, { root, rootMargin: "400px 0px" });
     observer.observe(target);

@@ -99,6 +99,8 @@ export function useManagedBrowserBounds({
 
     let disposed = false;
     let dragging = false;
+    let rightDrag: ReturnType<typeof anchorRightSurface> = null;
+    let trailingWidth: number | null = null;
     let proxyActive = false;
     const transitionPhases = { left: "idle" as SidebarTransitionPhase, right: "idle" as SidebarTransitionPhase };
     let animationFrame: number | null = null;
@@ -184,6 +186,26 @@ export function useManagedBrowserBounds({
       return { height, visible, width, x, y };
     };
 
+    // Only a full-width, right-docked surface moves 1:1 with this divider.
+    // Read its insets once, before pointermove starts invalidating layout.
+    const anchorRightSurface = () => {
+      const panel = surface.closest<HTMLElement>(".workbench-sidebar--right");
+      const grid = panel?.parentElement;
+      if (!panel || !grid?.classList.contains("workbench-grid") || panel.dataset.maximized === "true") return null;
+      const box = panel.getBoundingClientRect();
+      const bounds = measureSurfaceBounds();
+      const right = bounds.x + bounds.width;
+      const inset = Math.round(box.width) - bounds.width;
+      if (!bounds.visible || inset < 0 || inset > 4 || Math.abs(right - box.right) > 2) return null;
+      return {
+        right, height: bounds.height, y: bounds.y,
+        atWidth(size: number) {
+          const width = Math.max(1, Math.round(size) - inset);
+          return { ...bounds, x: right - width, width };
+        },
+      };
+    };
+
     const captureWhileVisible = (onCaptured?: (proxy: ManagedBrowserPreviewProxy) => void): void => {
       if (sessionId === null) return;
       const generation = ++captureGeneration;
@@ -222,6 +244,8 @@ export function useManagedBrowserBounds({
       if (proxyActive) return;
 
       const measured = measureSurfaceBounds();
+      if (rightDrag && (!measured.visible || rightDrag.y !== measured.y || rightDrag.height !== measured.height
+        || rightDrag.right !== measured.x + measured.width)) rightDrag = null;
       setNativeBrowserSurfaceVisible(sessionId, measured.visible);
       dispatcher.push({ ...measured, sessionId });
     };
@@ -233,7 +257,16 @@ export function useManagedBrowserBounds({
     };
 
     const observer = new ResizeObserver(() => {
-      if (dragging || proxyActive || currentTransitionPhase() !== "idle") return;
+      if (proxyActive || currentTransitionPhase() !== "idle") return;
+      if (dragging) {
+        // Layout is already committed. Correct toolbar wrapping, clipping or
+        // rounding before paint. The dispatcher drops unchanged rectangles.
+        if (rightDrag && activeRef.current) {
+          trailingWidth = null;
+          measureBounds();
+        }
+        return;
+      }
       ensureClipAncestors();
       scheduleBounds();
     });
@@ -243,6 +276,7 @@ export function useManagedBrowserBounds({
     };
 
     const scheduleBounds = (): void => {
+      if (dragging) return;
       if (currentTransitionPhase() !== "idle") {
         cancelPendingFrames();
         activateProxy(warmSnapshotRef.current);
@@ -293,14 +327,42 @@ export function useManagedBrowserBounds({
         cancelPendingFrames();
         cancelWarmCapture();
         refreshClipAncestors();
+        trailingWidth = null;
+        rightDrag = detail.id === "right-workspace" && activeRef.current && currentTransitionPhase() === "idle"
+          ? anchorRightSurface() : null;
         return;
       }
       if (detail.phase === "move") {
-        if (currentTransitionPhase() !== "idle" || proxyActive) return;
-        measureBounds();
+        if (!dragging || !activeRef.current || proxyActive) return;
+        if (rightDrag && detail.id === "right-workspace") {
+          // Send the leading edge before chat reflows. Coalesce extra pointer
+          // samples in this frame without reading the invalidated DOM.
+          if (animationFrame !== null) {
+            trailingWidth = detail.size;
+            return;
+          }
+          dispatcher.push({ ...rightDrag.atWidth(detail.size), sessionId });
+          animationFrame = window.requestAnimationFrame(() => {
+            animationFrame = null;
+            if (trailingWidth !== null && rightDrag && activeRef.current && !proxyActive && !disposed) {
+              dispatcher.push({ ...rightDrag.atWidth(trailingWidth), sessionId });
+            }
+            trailingWidth = null;
+          });
+          return;
+        }
+        if (animationFrame !== null) return;
+        animationFrame = window.requestAnimationFrame(() => {
+          animationFrame = null;
+          if (dragging && !disposed && !proxyActive) measureBounds();
+        });
         return;
       }
+      if (animationFrame !== null) window.cancelAnimationFrame(animationFrame);
+      animationFrame = null;
       dragging = false;
+      rightDrag = null;
+      trailingWidth = null;
       captureGeneration += 1;
       dispatcher.reset();
       refreshClipAncestors();
@@ -318,6 +380,8 @@ export function useManagedBrowserBounds({
       if ((detail.id !== "right-workspace" && detail.id !== "left-workspace") || sessionId === null) return;
       if (detail.id === "left-workspace") transitionPhases.left = detail.phase;
       else transitionPhases.right = detail.phase;
+      rightDrag = null;
+      trailingWidth = null;
       const activePhase = currentTransitionPhase();
       cancelPendingFrames();
       cancelWarmCapture();
@@ -329,6 +393,8 @@ export function useManagedBrowserBounds({
     };
 
     const handleWindowResize = (): void => {
+      rightDrag = null;
+      trailingWidth = null;
       if (dragging || proxyActive || currentTransitionPhase() !== "idle") return;
       ensureClipAncestors();
       scheduleBounds();

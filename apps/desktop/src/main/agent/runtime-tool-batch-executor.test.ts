@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ModelMessageAttachment, ModelToolCall } from "@agent/core";
 import type { ToolCallResult } from "./runtime-tool-results.js";
+import { runAgentLoop } from "./agent-loop.js";
 import { RuntimeToolCallLedger } from "./runtime-tool-call-ledger.js";
 import { executeRuntimeToolBatch, type RuntimeToolBatchOperations } from "./runtime-tool-batch-executor.js";
 
@@ -24,6 +25,35 @@ function fixture(toolCalls: readonly ModelToolCall[]) {
 }
 
 describe("Runtime Tool Call batch execution", () => {
+  it("hands the model each preview batch as pixels for judgment before the next decision", async () => {
+    const calls = [toolCall("wide", "present_html"), toolCall("phone", "present_html")];
+    const seen: string[][] = [];
+    await runAgentLoop({
+      initialMessages: [], maxSteps: 4, signal: new AbortController().signal,
+      callbacks: {
+        beforeModel: () => Promise.resolve({ messages: [], hasFollowUpInput: false }),
+        callModel: (messages, turn) => {
+          const frames = messages.filter(message => message.attachments.length > 0);
+          if (turn > 0) expect(frames.at(-1)?.content).toContain("Inspect the pixels yourself");
+          seen.push(frames.flatMap(message => message.attachments.map(image => image.kind === "image" ? image.data ?? "" : "")));
+          const call = calls[turn];
+          return Promise.resolve({ content: call ? "" : "已核对", toolCalls: call ? [call] : [], finishReason: call ? "tool_calls" : "stop" });
+        },
+        executeTools: async batch => {
+          const call = batch[0]!;
+          const f = fixture([call]);
+          const images: Extract<ModelMessageAttachment, { kind: "image" }>[] = Array.from({ length: call.id === "wide" ? 3 : 2 }, (_, i) => ({
+            source: "browser", contextTokens: 1, data: call.id + i, id: call.id + i, kind: "image",
+            mimeType: "image/jpeg", name: "frame.jpg", projectPath: null, readState: "preview", truncated: false,
+          }));
+          f.executeWindow.mockResolvedValue(new Map([[call.id, { ...result("captured"), modelAttachments: images }]]));
+          return f.execute();
+        },
+      },
+    });
+    expect(seen).toEqual([[], ["wide0", "wide1", "wide2"], ["wide0", "wide1", "wide2", "phone0", "phone1"]]);
+  });
+
   it("resolves a deferred name before policy and preparation without rewriting model history", async () => {
     const original = toolCall("abc", "call_tool");
     const resolved = { ...original, name: "fixture_change", arguments: '{"path":"fixture.md"}' };
@@ -199,6 +229,17 @@ describe("Runtime Tool Call batch execution", () => {
     f.executeWindow.mockResolvedValueOnce(new Map());
     await expect(f.execute()).rejects.toThrow("tool window did not return a result for read_file.");
     expect(f.ledger.getCompleted({ runId: "run", callId: "missing" })).toBeUndefined();
+  });
+
+  it("asks for a local correction without instructing file users to reprint their source", async () => {
+    const f = fixture([toolCall("preview", "present_html")]);
+    const image: ModelMessageAttachment = { contextTokens: 1, data: "pixels", id: "frame", kind: "image",
+      mimeType: "image/png", name: "preview.png", projectPath: null, readState: "preview", source: "browser", truncated: false };
+    f.executeWindow.mockResolvedValue(new Map([["preview", { ...result("preview"), modelAttachments: [image] }]]));
+    const output = await f.execute();
+    expect(output.messages.at(-1)?.content).toContain("targeted edits");
+    expect(output.messages.at(-1)?.content).not.toContain("complete corrected source");
+    expect(output.messages.at(-1)?.attachments).toEqual([image]);
   });
 
   it("keeps screenshot captions and the latest four returned images in one transient message", async () => {

@@ -1,7 +1,9 @@
+import { coveredSearchTerms } from "./context-search.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
+  constants,
   existsSync,
   fstatSync,
   ftruncateSync,
@@ -35,6 +37,7 @@ import {
 } from "./thread-log-contracts.js";
 import { applyContextEvent, contextMessageForEvent, readQueuedAgentContext, readLegacyContextMessages } from "./thread-log-context-projection.js";
 import { ConversationDirectories } from "./conversation-directories.js";
+import type { ThreadLogReader } from "./thread-log-reader.js";
 import { ThreadLogJournal } from "./thread-log-journal.js";
 import { cleanAbandonedThreadLogCreation, publishInitialThreadLog } from "./thread-log-initial-write.js";
 
@@ -71,9 +74,13 @@ export class ThreadLog {
 
   public readonly directories: ConversationDirectories;
 
-  public constructor(private readonly conversationsRootPath: string, private readonly options: { readOnly?: boolean } = {}) {
+  public constructor(private readonly conversationsRootPath: string, private readonly options: {
+    readOnly?: boolean;
+    reader?: Pick<ThreadLogReader, "readAppendCursor">;
+  } = {}) {
     this.directories = new ConversationDirectories(conversationsRootPath);
     this.journal = new ThreadLogJournal({
+      prepareAppend: id => this.#prepareAppend(id),
       initializeLayout: () => this.#migrateLegacyLayout(),
       append: (id, input) => this.#append(id, input),
       appendIfMissing: (id, input, field) => this.#appendIfMissing(id, input, field),
@@ -113,42 +120,69 @@ export class ThreadLog {
     return publishInitialThreadLog(conversationId, this.getPath(conversationId),
       JSON.stringify(header) + "\n" + JSON.stringify(event) + "\n", validate, source => {
         this.observedSources.set(conversationId, {
-          signature: [source.sizeBytes, source.modifiedAtMs, source.revision].join(":"), generation: 0, appendTerminated: true,
+          signature: sourceKey(source), generation: 0, appendTerminated: true,
         });
         this.lastSequenceByConversation.set(conversationId, event.sequence);
         return project(event, source);
       });
   }
 
+  async #prepareAppend(id: string): Promise<void> {
+    const reader = this.options.reader;
+    if (!reader || this.lastSequenceByConversation.has(id)) return;
+    const source = this.getSourceSignature(id);
+    if (!source || source.sizeBytes <= 1_024 * 1_024) return;
+    // Share an in-flight timeline read. The owner still validates the file at
+    // commit, and alone repairs a partial tail or handles a failed reader.
+    const cursor = await reader.readAppendCursor(this, id, source).catch(() => null);
+    if (cursor?.header.conversationId === id && cursor.offset === source.sizeBytes
+      && this.rememberReplaySequence(id, source, cursor.sequence)) {
+      const observed = this.observedSources.get(id);
+      if (observed) observed.appendTerminated = true;
+    }
+  }
+
   #append(conversationId: string, input: ThreadLogEventInput): ThreadLogEvent {
-    const parsedConversationId = z.string().uuid().parse(conversationId);
-    this.observeSource(parsedConversationId);
-    const lastSequence = this.#getLastSequence(parsedConversationId);
-    const event = threadLogEventSchema.parse({
-      conversationId: parsedConversationId,
-      createdAt: new Date().toISOString(),
-      eventId: randomUUID(),
-      payload: input.payload,
-      sequence: lastSequence + 1,
-      type: input.type,
-      version: 1,
+    const id = z.string().uuid().parse(conversationId);
+    const logPath = this.getPath(id);
+    const createEvent = (sequence: number): ThreadLogEvent => threadLogEventSchema.parse({
+      conversationId: id, createdAt: new Date().toISOString(), eventId: randomUUID(),
+      payload: input.payload, sequence, type: input.type, version: 1,
     });
-    const logPath = this.getPath(parsedConversationId);
-    const prefix = this.observedSources.get(parsedConversationId)?.appendTerminated === true
-      || this.endsWithNewline(logPath) ? "" : "\n";
-    appendFileSync(logPath, `${prefix}${JSON.stringify(event)}\n`, "utf8");
-    const observed = this.observedSources.get(parsedConversationId);
-    this.observedSources.set(parsedConversationId, {
-      signature: this.sourceKey(parsedConversationId), generation: observed?.generation ?? 0, appendTerminated: true,
+    const observed = this.observedSources.get(id);
+    const previous = this.lastSequenceByConversation.get(id);
+    let event: ThreadLogEvent | undefined;
+    if (observed?.appendTerminated && previous !== undefined) {
+      // Check and append through one handle. Never create a missing log or
+      // retry a failed write here. Windows finalizes timestamps on close.
+      const fd = openExistingForAppend(logPath);
+      if (fd !== undefined) {
+        try {
+          if (sourceKey(threadLogSourceSignature(fstatSync(fd))) === observed.signature) {
+            event = createEvent(previous + 1);
+            appendFileSync(fd, JSON.stringify(event) + "\n", "utf8");
+          }
+        } finally { closeSync(fd); }
+      }
+    }
+    if (event === undefined) {
+      this.observeSource(id);
+      event = createEvent(this.#getLastSequence(id) + 1);
+      const prefix = this.endsWithNewline(logPath) ? "" : "\n";
+      appendFileSync(logPath, prefix + JSON.stringify(event) + "\n", "utf8");
+    }
+    this.observedSources.set(id, {
+      signature: sourceKey(threadLogSourceSignature(statSync(logPath))),
+      generation: this.observedSources.get(id)?.generation ?? 0, appendTerminated: true,
     });
-    this.lastSequenceByConversation.set(parsedConversationId, event.sequence);
-    const context = this.contextSnapshotCache.get(parsedConversationId);
+    this.lastSequenceByConversation.set(id, event.sequence);
+    const context = this.contextSnapshotCache.get(id);
     if (context !== undefined) {
       if (event.type === "legacy_snapshot_imported") {
         // Legacy import is the only event that can replace an entire prior
         // history snapshot. It is a one-time migration path, so replaying it
         // once is preferable to maintaining a separate mutation algorithm.
-        this.contextSnapshotCache.delete(parsedConversationId);
+        this.contextSnapshotCache.delete(id);
       } else {
         const previousLength = context.messages.length;
         const previousCheckpointBytes = context.checkpoint === null ? 0 : retainedValueBytes(context.checkpoint);
@@ -260,6 +294,7 @@ export class ThreadLog {
     const parsedConversationId = z.string().uuid().parse(conversationId);
     const logPath = this.getPath(parsedConversationId);
     if (!existsSync(logPath)) return null;
+    this.observeSource(parsedConversationId);
     const log = this.readExisting(parsedConversationId, logPath);
     this.lastSequenceByConversation.set(
       parsedConversationId,
@@ -288,7 +323,7 @@ export class ThreadLog {
   public rememberReplaySequence(id: string, signature: ThreadLogSourceSignature, sequence: number): boolean {
     const current = this.getSourceSignature(id);
     if (!sameThreadLogSource(current, signature)) return false;
-    this.observeSource(id);
+    this.observeSource(id, current);
     this.lastSequenceByConversation.set(id, sequence);
     return true;
   }
@@ -392,13 +427,8 @@ export class ThreadLog {
     return cursor.generation === this.observeSource(conversationId);
   }
 
-  private sourceKey(conversationId: string): string {
-    const source = this.getSourceSignature(conversationId);
-    return [source?.sizeBytes, source?.modifiedAtMs, source?.revision].join(":");
-  }
-
-  private observeSource(conversationId: string): number {
-    const signature = this.sourceKey(conversationId);
+  private observeSource(conversationId: string, source = this.getSourceSignature(conversationId)): number {
+    const signature = sourceKey(source);
     const previous = this.observedSources.get(conversationId);
     const generation = (previous?.generation ?? 0) + Number(previous !== undefined && previous.signature !== signature);
     if (previous !== undefined && previous.signature !== signature) {
@@ -520,10 +550,7 @@ export class ThreadLog {
   }
 
   public searchCoveredContext(conversationId: string, query: string): ThreadLogContextMessage[] {
-    const words = query.toLowerCase().match(/[\p{L}\p{N}_./-]{2,}/gu) ?? [];
-    const terms = [...new Set(words.flatMap((word) => /^[\p{Script=Han}]+$/u.test(word)
-      ? [word, ...Array.from({ length: Math.max(0, word.length - 1) }, (_, offset) => word.slice(offset, offset + 2))]
-      : [word]))].slice(0, 24);
+    const terms = coveredSearchTerms(query);
     if (terms.length === 0) return [];
     const index = this.contextIndex(conversationId);
     if (index === null) return [];
@@ -549,7 +576,11 @@ export class ThreadLog {
     for (const message of this.readContextLocations(conversationId, index, positions)) {
       const position = positions[candidate++]!;
       const text = message.content.toLowerCase();
-      const hit = terms.map((term) => text.indexOf(term)).find((offset) => offset >= 0) ?? -1;
+      let hit = -1;
+      for (const term of terms) {
+        hit = text.indexOf(term);
+        if (hit >= 0) break;
+      }
       if (hit >= 0) {
         const start = Math.max(0, hit - 1_000);
         hits.push({ position, start });
@@ -685,7 +716,7 @@ export class ThreadLog {
     let completedByteCount = after?.offset ?? 0;
     let lastSequence = after?.sequence ?? 0;
     const descriptor = openSync(logPath, this.options.readOnly ? "r" : "r+");
-    const parseLine = (rawLine: string, recoverableFinalLine: boolean): boolean => {
+    const parseLine = (rawLine: string, length: number, recoverableFinalLine: boolean): boolean => {
       let value: unknown;
       try {
         value = JSON.parse(rawLine);
@@ -711,7 +742,7 @@ export class ThreadLog {
         }
         lastSequence = event.sequence;
         if (visit === undefined) events.push(event);
-        else if (visit(event, { offset: completedByteCount, length: Buffer.byteLength(rawLine, "utf8") }) === false) return false;
+        else if (visit(event, { offset: completedByteCount, length }) === false) return false;
       }
       lineIndex += 1;
       return true;
@@ -731,7 +762,8 @@ export class ThreadLog {
         byteCount = readSync(descriptor, chunk, 0, readable, readPosition);
         readPosition += byteCount;
         if (byteCount === 0) break;
-        const next = Buffer.from(chunk.subarray(0, byteCount));
+        // Only an unfinished tail outlives this read. Complete lines borrow the chunk.
+        const next = chunk.subarray(0, byteCount);
         let lineStart = 0;
         let newlineIndex = next.indexOf(0x0a, lineStart);
         while (newlineIndex >= 0) {
@@ -740,7 +772,7 @@ export class ThreadLog {
           const rawLine = pendingChunks.length === 0
             ? tail.toString("utf8")
             : Buffer.concat([...pendingChunks, tail], lineByteCount).toString("utf8");
-          if (!parseLine(rawLine, false)) {
+          if (!parseLine(rawLine, lineByteCount, false)) {
             if (header === undefined) throw new Error("ThreadLog has no valid header.");
             return { events, header };
           }
@@ -757,7 +789,7 @@ export class ThreadLog {
         }
       } while (byteCount > 0);
       if (pendingByteCount > 0) {
-        parseLine(Buffer.concat(pendingChunks, pendingByteCount).toString("utf8"), true);
+        parseLine(Buffer.concat(pendingChunks, pendingByteCount).toString("utf8"), pendingByteCount, true);
       }
     } finally {
       closeSync(descriptor);
@@ -837,4 +869,16 @@ function retainedValueBytes(value: unknown): number {
 function retainedContextBytes(context: ThreadLogContext): number {
   return context.messages.reduce((sum, message) => sum + retainedValueBytes(message), 0)
     + (context.checkpoint === null ? 0 : retainedValueBytes(context.checkpoint));
+}
+
+function sourceKey(source: ThreadLogSourceSignature | null): string {
+  return [source?.sizeBytes, source?.modifiedAtMs, source?.revision].join(":");
+}
+
+function openExistingForAppend(file: string): number | undefined {
+  try { return openSync(file, constants.O_APPEND | constants.O_WRONLY); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }

@@ -5,7 +5,7 @@ import { Worker } from "node:worker_threads";
 import type { ConversationTimelinePage } from "@agent/protocol";
 import { sameThreadLogSource } from "./thread-log-contracts.js";
 import type { ThreadLogTimelinePageSelection } from "./thread-log-timeline.js";
-import type { ThreadLog, ThreadLogContextMessage } from "./thread-log.js";
+import type { ThreadLog, ThreadLogContextMessage, ThreadLogScanCursor, ThreadLogSourceSignature } from "./thread-log.js";
 import type {
   ThreadLogReadIndexLoader,
   ThreadLogReadIndexes,
@@ -84,6 +84,16 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
     return promise;
   }
 
+  /** A cold mutation needs a validated EOF, not a second copy of the timeline. */
+  public async readAppendCursor(log: ThreadLog, conversationId: string, source: ThreadLogSourceSignature): Promise<ThreadLogScanCursor | null> {
+    const root = path.dirname(path.dirname(log.getPath(conversationId)));
+    if (this.pending.has(`${root}:${conversationId}`)) {
+      const snapshot = await this.read(log, conversationId);
+      return snapshot && sameThreadLogSource(source, snapshot.source) ? snapshot.context.cursor : null;
+    }
+    return this.enqueue("cursor:" + ++this.jobSequence, root, conversationId, "high", { kind: "cursor" }, "cursor");
+  }
+
   public async readUsageHistory(log: ThreadLog, conversationId: string): Promise<UsageHistory | undefined> {
     const source = log.getSourceSignature(conversationId);
     if (!source || source.sizeBytes <= 64 * 1024) return undefined;
@@ -141,6 +151,8 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
 
   private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
     kind: "index"): Promise<ThreadLogReadIndexes | null>;
+  private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
+    kind: "cursor"): Promise<ThreadLogScanCursor | null>;
   private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
     kind: "page"): Promise<ConversationTimelinePage>;
   private enqueue(key: string, root: string, conversationId: string, priority: ThreadLogReadPriority, operation: ThreadLogReaderOperation,
@@ -261,7 +273,9 @@ export class ThreadLogReader implements ThreadLogReadIndexLoader {
       slot.active = undefined;
       this.pending.delete(current.key);
       if (response.ok) current.resolve(response.result);
-      else if (response.error === "THREAD_LOG_READER_INCOMPLETE" && current.operation.kind === "index") {
+      else if (response.error === "THREAD_LOG_READER_INCOMPLETE" && current.operation.kind === "cursor") {
+        current.resolve({ kind: "cursor", value: null });
+      } else if (response.error === "THREAD_LOG_READER_INCOMPLETE" && current.operation.kind === "index") {
         current.resolve({ kind: "index", value: null });
       } else if (response.error === "THREAD_LOG_READER_INCOMPLETE" && current.operation.kind === "replay") {
         // Only the owning ThreadLog may repair an interrupted write on disk.

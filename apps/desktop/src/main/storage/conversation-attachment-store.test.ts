@@ -183,6 +183,8 @@ describe("ConversationAttachmentStore", () => {
       source: "project",
       truncated: true
     });
+    // A move outside Aster must not change a sent snapshot.
+    await rename(imagePath, imagePath + ".moved");
     expect(attachments[1]).toMatchObject({
       kind: "image",
       messageId: null,
@@ -190,6 +192,9 @@ describe("ConversationAttachmentStore", () => {
       projectPath: null,
       source: "upload"
     });
+    const file = await store.resolveImageFile(conversation.id, attachments[1]!.id);
+    expect(path.basename(file)).toBe(attachments[1]!.id + ".png");
+    await expect(store.resolveImageFile(conversation.id, attachments[0]!.id)).rejects.toThrow();
     const preview = store.readImagePreview(conversation.id, attachments[1]!.id);
     expect(preview.mimeType).toBe("image/png");
     expect(Buffer.from(preview.data, "base64").subarray(1, 4).toString("ascii"))
@@ -197,6 +202,7 @@ describe("ConversationAttachmentStore", () => {
     expect(() => store.readImagePreview(conversation.id, attachments[0]!.id))
       .toThrow("Only image attachments");
     const unrelatedConversation = database.createConversation(null);
+    await expect(store.resolveImageFile(unrelatedConversation.id, attachments[1]!.id)).rejects.toThrow();
     expect(() => store.readImagePreview(unrelatedConversation.id, attachments[1]!.id))
       .toThrow("not found");
 
@@ -249,6 +255,10 @@ describe("ConversationAttachmentStore", () => {
     const fork = database.forkConversation(conversation.id, "sibling", assistantMessageId);
     const forkAttachmentIds = database.listContextMessages(fork.id)[0]?.attachmentIds ?? [];
     expect(forkAttachmentIds).toHaveLength(2);
+    const ref = store.imageSummaryReferences(fork.id, forkAttachmentIds)[0]!;
+    expect(ref.readPath).toBe(`attachments/${ref.id}.png`);
+    expect(store.viewImagePath(fork.id, ref.readPath!).modelAttachments[0]).toMatchObject({ id: ref.id, data: preview.data });
+    expect(() => store.viewImagePath(conversation.id, ref.readPath!)).toThrow();
     expect(forkAttachmentIds).not.toEqual(attachments.map((attachment) => attachment.id));
     const forkUserMessage = database.listTimeline(fork.id).find(
       (item) => item.kind === "message" && item.role === "user",

@@ -18,6 +18,8 @@ import type {
 export function createDesktopAgentClient(desktopBridge: DesktopBridge): AgentClient {
   const conversationRunEventListeners = new Set<ConversationRunEventListener>();
   const conversationStreamScopes = new Map<ConversationRunEventListener, readonly string[]>();
+  const streams = new Map<string, Set<ConversationRunEventListener>>();
+  const observers = new Set<ConversationRunEventListener>();
   let streamSubscriptionUpdatePending = false;
   let streamSubscriptionDirty = false;
   let streamSubscriptionInFlight = false;
@@ -69,15 +71,29 @@ export function createDesktopAgentClient(desktopBridge: DesktopBridge): AgentCli
     onConversationRunEvent(
       listener: ConversationRunEventListener,
       streamingConversationIds: readonly string[] = [],
+      visibleStreams = false,
     ): () => void {
+      if (visibleStreams) observers.add(listener);
+      for (const id of streamingConversationIds) {
+        const bucket = streams.get(id) ?? new Set<ConversationRunEventListener>();
+        bucket.add(listener);
+        streams.set(id, bucket);
+      }
       conversationStreamScopes.set(listener, streamingConversationIds);
       streamReplayRequested ||= streamingConversationIds.length > 0;
       scheduleStreamSubscriptions();
       conversationRunEventListeners.add(listener);
       disposeConversationRunEventBridge ??= desktopBridge.onConversationRunEvent((event) => {
-        for (const currentListener of [...conversationRunEventListeners]) {
-          currentListener(event);
+        // Deltas can arrive after a scope switch. Never fan them out to the
+        // navigator, cached panes or other sessions, even during that race.
+        if (event.type === "assistant.delta" || event.type === "assistant.reasoning_delta" || event.type === "tool.output_delta") {
+          const bucket = streams.get(event.conversationId);
+          if (!bucket) return;
+          for (const current of [...bucket]) current(event);
+          for (const observer of observers) if (!bucket.has(observer)) observer(event);
+          return;
         }
+        for (const currentListener of [...conversationRunEventListeners]) currentListener(event);
       });
 
       let disposed = false;
@@ -85,6 +101,12 @@ export function createDesktopAgentClient(desktopBridge: DesktopBridge): AgentCli
         if (disposed) return;
         disposed = true;
         conversationRunEventListeners.delete(listener);
+        observers.delete(listener);
+        for (const id of streamingConversationIds) {
+          const bucket = streams.get(id);
+          bucket?.delete(listener);
+          if (!bucket?.size) streams.delete(id);
+        }
         conversationStreamScopes.delete(listener);
         scheduleStreamSubscriptions();
         if (conversationRunEventListeners.size === 0) {

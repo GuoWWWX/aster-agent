@@ -67,7 +67,7 @@ const MAX_TERMINAL_TRANSCRIPT_CHARS = 512_000;
 export type TerminalSessionPort = {
   close(input: TerminalSessionReferenceInput): void;
   isActive(input: TerminalSessionReferenceInput): boolean;
-  open(input: TerminalSessionOpenInput): TerminalSession;
+  open(input: TerminalSessionOpenInput, signal?: AbortSignal): Promise<TerminalSession>;
   readOutput(input: TerminalSessionOutputInput): TerminalSessionOutput;
   write(input: TerminalSessionWriteInput): void;
 };
@@ -97,14 +97,22 @@ export class TerminalSessionController {
   private readonly sessions = new Map<string, ActiveTerminalSession>();
 
   public constructor(
-    private readonly projects: Pick<ProjectRegistry, "getProject">,
+    private readonly projects: Pick<ProjectRegistry, "ensureWorkspaceRoot">,
     private readonly terminalConfiguration: Pick<TerminalConfigurationStore, "getConfiguration">,
     private readonly createPty: PtyFactory = defaultPtyFactory,
     private readonly stopProcessTree: (pid: number) => Promise<void> = terminateProcessTree,
   ) {}
 
-  public open(input: TerminalSessionOpenInput): TerminalSession {
-    const project = this.projects.getProject(input.projectId);
+  private disposed = false;
+
+  public async open(input: TerminalSessionOpenInput, signal?: AbortSignal): Promise<TerminalSession> {
+    signal?.throwIfAborted();
+    // Ordinary conversations register a lazy workspace. Only its registry
+    // may materialize a directory, after approval and before ConPTY starts.
+    const project = await this.projects.ensureWorkspaceRoot(input.projectId);
+    signal?.throwIfAborted();
+    if (this.disposed) throw new TerminalSessionUnavailableError();
+
     const configuration = this.terminalConfiguration.getConfiguration();
     const launch = resolveInteractiveShell(configuration);
     const sessionId = randomUUID();
@@ -196,6 +204,7 @@ export class TerminalSessionController {
   }
 
   public async dispose(): Promise<void> {
+    this.disposed = true;
     this.listeners.clear();
     const results = await Promise.allSettled([...this.sessions.entries()].map(async ([sessionId, session]) => {
       // Kill descendants while the PTY still owns its Shell PID. Closing ConPTY

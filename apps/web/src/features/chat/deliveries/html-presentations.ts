@@ -1,5 +1,7 @@
 import { codeBlockPreviewReferenceSchema, htmlPresentationResultSchema, type ConversationTimelineItem, type HtmlPresentationPage } from "@agent/protocol";
 
+import { isPreviewCapture } from "../tools/tool-activity-labels.js";
+
 type DeliveryAnchor = {
   id: string;
   runId?: string | null;
@@ -43,7 +45,11 @@ export function htmlPresentationDeliveries(timeline: readonly ConversationTimeli
       || item.runId === null || item.runId === activeRunId) continue;
     const delivery = htmlPresentationDelivery(item);
     if (delivery === null) continue;
-    const key = "path" in delivery ? ["file", delivery.path] : "sourceRef" in delivery ? ["reference", delivery.sourceRef] : "code" in delivery ? ["code", item.runId] : ["gallery", item.id];
+    // Only the newest automatic capture is a fallback delivery. Earlier
+    // revisions remain available by explicit reference in the same chat.
+    const key = "path" in delivery ? ["file", delivery.path]
+      : "sourceRef" in delivery && !isPreviewCapture(item.arguments) ? ["reference", delivery.sourceRef]
+      : "pages" in delivery ? ["gallery", item.id] : ["code", item.runId];
     latestByPath.set(JSON.stringify(key), { ...delivery, runId: item.runId });
   }
   for (const { runId, ...delivery } of latestByPath.values()) {

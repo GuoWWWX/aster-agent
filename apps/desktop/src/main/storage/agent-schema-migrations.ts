@@ -1,3 +1,4 @@
+import type { TaskRevisionJournal } from "./task-revision-journal.js";
 import type { DatabaseSync } from "node:sqlite";
 import { DatabaseMigrationRunner } from "./database-migration-runner.js";
 import { indexCurrentTaskRevisions } from "./current-task-revisions.js";
@@ -13,6 +14,7 @@ import { LANGGRAPH_CHECKPOINT_BLOBS_SCHEMA } from "./langgraph-checkpoint-schema
 export function migrateAgentDatabaseSchema(
   database: DatabaseSync,
   isJsonlConversationStorageFinalized: () => boolean,
+  tasks?: TaskRevisionJournal,
 ): void {
   let compact = false;
   new DatabaseMigrationRunner(database).run([
@@ -970,6 +972,7 @@ export function migrateAgentDatabaseSchema(
     { name: "compact-team-storage", version: 37, up: compactTeamStorage },
     { name: "consolidate-storage", version: 38, up: consolidateStorage },
     { name: "current-task-revisions", version: 39, up: indexCurrentTaskRevisions },
+    ...(tasks ? [{ name: "task-revision-journals", version: 40, up: () => tasks.migrate() }] : []),
   ]);
   if (compact) {
     // VACUUM cannot run inside the migration transaction. The archive is already durable.

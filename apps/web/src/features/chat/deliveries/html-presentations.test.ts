@@ -7,6 +7,17 @@ const tool: ConversationToolItem = { id: "delivery", kind: "tool", conversationI
   result: '{"ok":true,"value":{"presentation":{"kind":"html","path":"demo.html"}}}', createdAt: "2026-10-15T00:00:00Z" };
 
 describe("HTML delivery projection", () => {
+  it("automatically displays only the latest captured revision per run and retains explicit presentations", () => {
+    const capture = (n: number, action = "capture") => {
+      const ref = `codeblock:00000000-0000-4000-8000-00000000000${n}:1`;
+      return { ...tool, id: "item-" + n, arguments: JSON.stringify({ action, sourceRef: ref }),
+        result: JSON.stringify({ ok: true, value: { displayRef: ref, sourceRef: ref, language: "react" } }) };
+    };
+    const rows = [capture(1, "inspect"), capture(2), capture(3), capture(4, "present")];
+    const page = htmlPresentationDeliveries(rows, [{ id: "answer", runId: "run" }], null);
+    expect(page.get("answer")?.map(delivery => delivery.id)).toEqual(["item-3", "item-4"]);
+  });
+
   it("keeps a source-free code fence reference available when final text omits its explicit placement", () => {
     const reference = "codeblock:00000000-0000-4000-8000-000000000001:1";
     const inspected = { ...tool, result: JSON.stringify({ ok: true, value: { inspected: true, displayRef: reference, sourceRef: reference, language: "vue" } }) };

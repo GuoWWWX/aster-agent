@@ -90,8 +90,14 @@ export function PluginExtensionFrame({
   const rawHtml = activeState?.html ?? null;
 
   const srcDoc = useMemo(
-    () => (rawHtml === null ? undefined : buildInjectedDocumentHtml(rawHtml)),
-    [rawHtml],
+    () => {
+      if (rawHtml === null) return undefined;
+      const html = buildInjectedDocumentHtml(rawHtml);
+      if (kind !== "file-viewer") return html;
+      const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; worker-src blob:; base-uri 'none'; form-action 'none'">`;
+      return "<!doctype html>" + policy + html;
+    },
+    [kind, rawHtml],
   );
 
   const frameReady = loadedKey === entryKey;

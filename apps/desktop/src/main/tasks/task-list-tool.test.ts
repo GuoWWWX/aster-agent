@@ -14,6 +14,18 @@ afterEach(() => {
 });
 
 describe("TaskListTool", () => {
+  it("supports a single explicitly requested step without filler, including pause and completion", () => {
+    const database = new AgentDatabase(":memory:"); databases.push(database);
+    const conversation = database.createConversation(null);
+    const tool = new TaskListTool(database);
+    const update = (status: string, reason?: string) => tool.execute(UPDATE_TASK_LIST_TOOL_NAME,
+      JSON.stringify({ tasks: [{ title: "核对交付", status, reason }], close: status === "completed" }), conversation.id);
+    expect(update("running").taskList?.tasks).toHaveLength(1);
+    expect(update("blocked", "等待用户提供文件").taskList?.tasks[0]?.reason).toBe("等待用户提供文件");
+    expect(update("completed")).toMatchObject({ isError: false, changed: true, taskList: null });
+    expect(tool.execute(UPDATE_TASK_LIST_TOOL_NAME, '{"tasks":[]}', conversation.id).isError).toBe(true);
+  });
+
   it("closes the finished checklist in its final update without persisting an intermediate list", () => {
     const database = new AgentDatabase(":memory:"); databases.push(database);
     const conversation = database.createConversation(null), tool = new TaskListTool(database);

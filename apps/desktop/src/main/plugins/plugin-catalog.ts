@@ -206,7 +206,7 @@ export class PluginCatalog {
 
   public isBuiltinEnabled(pluginId: string): boolean {
     const entry = this.getPluginSettings().find((candidate) => candidate.id === pluginId);
-    return entry?.enabled ?? true;
+    return entry?.enabled ?? BUILTIN_CAPABILITY_PLUGINS.find(plugin => plugin.id === pluginId)?.enabledByDefault ?? true;
   }
 
   public isInstalledEnabled(pluginId: string): boolean {
