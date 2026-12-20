@@ -270,6 +270,11 @@ export const managedBrowserCommandInputSchema = z.discriminatedUnion("command", 
 ]);
 
 export const managedBrowserBoundsInputSchema = z.object({
+  divider: z.union([z.literal("move"), z.object({
+    originX: z.number().finite().min(0).max(16_384),
+    minWidth: z.number().int().positive().max(16_384),
+    maxWidth: z.number().int().positive().max(16_384),
+  }).strict()]).optional(),
   height: z.number().int().min(0).max(16_384),
   sessionId: sessionIdSchema,
   visible: z.boolean(),

@@ -193,6 +193,37 @@ describe("ManagedBrowserWorkspace", () => {
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ width: 619 }));
   });
 
+  it("anchors a mouse drag to the real browser, including the panel inset, and commits exact final bounds", async () => {
+    const client = new MockAgentClient();
+    const send = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    const panel = renderBrowser(client);
+    panel.className = "workbench-sidebar--right";
+    const grid = document.createElement("div");
+    grid.className = "workbench-grid";
+    document.body.append(grid);
+    grid.append(panel);
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    const surface = panel.querySelector<HTMLElement>("[data-managed-browser-surface]")!;
+    let x = 600;
+    const measure = vi.fn(() => new DOMRect(x + 0.000061, 100, 1400 - x - 0.000061, 600));
+    Object.defineProperty(surface, "getBoundingClientRect", { value: measure });
+    Object.defineProperty(panel, "getBoundingClientRect", { value: () => new DOMRect(599, 0, 801, 700) });
+    emitLivePanelResize({ id: "right-workspace", phase: "start", size: 801, mouse: { originX: 597, min: 320, max: 960 } });
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      x, width: 800, divider: { originX: 597, minWidth: 319, maxWidth: 959 },
+    })));
+    measure.mockClear();
+    x = 640;
+    emitLivePanelResize({ id: "right-workspace", phase: "move", size: 761 });
+    expect(measure).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ divider: "move", x, width: 760 })));
+    emitLivePanelResize({ id: "right-workspace", phase: "end", size: 761 });
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({
+      sessionId: SESSION.sessionId, visible: true, x, y: 100, width: 760, height: 600,
+    }));
+    expect(panel.querySelector("[data-managed-browser-proxy]")).toBeNull();
+  });
+
   it("coalesces rapid divider moves before layout and never replays a stale width on release", async () => {
     const client = new MockAgentClient();
     const setBounds = vi.spyOn(client as AgentClient, "setManagedBrowserBounds").mockResolvedValue();

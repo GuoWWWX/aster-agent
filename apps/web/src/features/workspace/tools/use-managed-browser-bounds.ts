@@ -178,17 +178,20 @@ export function useManagedBrowserBounds({
           bottom = Math.min(bottom, rect.top + element.clientTop + element.clientHeight);
         }
       }
-      const x = Math.ceil(left);
-      const y = Math.ceil(top);
-      const width = Math.max(0, Math.floor(right) - x);
-      const height = Math.max(0, Math.floor(bottom) - y);
+      // Fractional display scaling can report e.g. 640.000061 for an
+      // integral CSS edge. Do not oscillate by a pixel on each drag sample.
+      const epsilon = 0.001;
+      const x = Math.ceil(left - epsilon);
+      const y = Math.ceil(top - epsilon);
+      const width = Math.max(0, Math.floor(right + epsilon) - x);
+      const height = Math.max(0, Math.floor(bottom + epsilon) - y);
       const visible = activeRef.current && width > 0 && height > 0;
       return { height, visible, width, x, y };
     };
 
     // Only a full-width, right-docked surface moves 1:1 with this divider.
     // Read its insets once, before pointermove starts invalidating layout.
-    const anchorRightSurface = () => {
+    const anchorRightSurface = (detail: LivePanelResizeDetail, id: string) => {
       const panel = surface.closest<HTMLElement>(".workbench-sidebar--right");
       const grid = panel?.parentElement;
       if (!panel || !grid?.classList.contains("workbench-grid") || panel.dataset.maximized === "true") return null;
@@ -197,11 +200,20 @@ export function useManagedBrowserBounds({
       const right = bounds.x + bounds.width;
       const inset = Math.round(box.width) - bounds.width;
       if (!bounds.visible || inset < 0 || inset > 4 || Math.abs(right - box.right) > 2) return null;
+      const mouse = detail.mouse;
+      const native = mouse !== undefined && Math.abs(box.width - detail.size) <= 1;
+      if (native) {
+        dispatcher.push({ ...bounds, sessionId: id, divider: {
+          originX: mouse.originX,
+          minWidth: Math.max(1, mouse.min - inset),
+          maxWidth: Math.max(1, mouse.max - inset),
+        } });
+      }
       return {
-        right, height: bounds.height, y: bounds.y,
+        right, height: bounds.height, y: bounds.y, native,
         atWidth(size: number) {
           const width = Math.max(1, Math.round(size) - inset);
-          return { ...bounds, x: right - width, width };
+          return { ...bounds, x: right - width, width, ...(native ? { divider: "move" as const } : {}) };
         },
       };
     };
@@ -247,7 +259,7 @@ export function useManagedBrowserBounds({
       if (rightDrag && (!measured.visible || rightDrag.y !== measured.y || rightDrag.height !== measured.height
         || rightDrag.right !== measured.x + measured.width)) rightDrag = null;
       setNativeBrowserSurfaceVisible(sessionId, measured.visible);
-      dispatcher.push({ ...measured, sessionId });
+      dispatcher.push({ ...measured, sessionId, ...(rightDrag?.native ? { divider: "move" as const } : {}) });
     };
 
     const ensureClipAncestors = (): void => {
@@ -329,7 +341,7 @@ export function useManagedBrowserBounds({
         refreshClipAncestors();
         trailingWidth = null;
         rightDrag = detail.id === "right-workspace" && activeRef.current && currentTransitionPhase() === "idle"
-          ? anchorRightSurface() : null;
+          ? anchorRightSurface(detail, sessionId) : null;
         return;
       }
       if (detail.phase === "move") {
