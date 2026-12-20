@@ -11,7 +11,7 @@ import {
   emitSidebarTransition,
   emitWindowResize,
 } from "../../../components/layout/live-panel-resize.js";
-import { TooltipProvider } from "@agent/ui";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
 import { MockAgentClient, type AgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {
@@ -55,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  clearMessages();
   resetNativeBrowserSurfacesForTest();
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -74,6 +75,7 @@ function renderBrowser(
   act(() => root?.render(
     <TooltipProvider>
       <StrictMode>
+        <MessageViewport />
         <ManagedBrowserWorkspace
           active={active}
           agentClient={client}
@@ -92,6 +94,60 @@ function renderBrowser(
 }
 
 describe("ManagedBrowserWorkspace", () => {
+  it("reports failures once at the top without moving the browser or exposing query strings", async () => {
+    const client: AgentClient = new MockAgentClient();
+    let emit!: Parameters<AgentClient["onManagedBrowserEvent"]>[0];
+    vi.spyOn(client, "onManagedBrowserEvent").mockImplementation(listener => {
+      emit = listener;
+      return () => undefined;
+    });
+    vi.spyOn(client, "navigateManagedBrowser").mockRejectedValue(new Error("ERR_NAME_NOT_RESOLVED (-105) loading 'https://example.com/?q=private'"));
+    const panel = renderBrowser(client as MockAgentClient, null, true, { ...SESSION, embedded: true });
+    const surface = panel.querySelector("[data-managed-browser-surface]");
+    await act(async () => {
+      panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      emit({ type: "error", sessionId: SESSION.sessionId, message: "ERR_NAME_NOT_RESOLVED（https://example.com/?q=private）" });
+      await Promise.resolve();
+    });
+    expect(document.querySelectorAll(".ui-message-title")).toHaveLength(1);
+    expect(document.querySelector(".ui-message-title")?.textContent).toContain("ERR_NAME_NOT_RESOLVED");
+    expect(document.body.textContent).not.toContain("private");
+    expect(panel.querySelector('[data-managed-browser-workspace] [role="alert"]')).toBeNull();
+    expect(panel.querySelector("[data-managed-browser-surface]")).toBe(surface);
+  });
+
+  it("keeps an unexpected cancellation visible only as a concise message and permits a new search", async () => {
+    const client = new MockAgentClient();
+    const navigate = vi.spyOn(client as AgentClient, "navigateManagedBrowser")
+      .mockRejectedValueOnce(new Error("软件内部发生错误。内部错误详情：ERR_ABORTED (-3) loading 'https://example.com/?q=private'"))
+      .mockResolvedValue();
+    const panel = renderBrowser(client, null, true, { ...SESSION, embedded: true });
+    const submit = () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => { submit(); await Promise.resolve(); });
+    expect(document.querySelector(".ui-message-title")?.textContent).toBe("网页加载已取消，请重试。");
+    expect(panel.querySelector('[data-managed-browser-workspace] [role="alert"]')).toBeNull();
+    await act(async () => { submit(); await Promise.resolve(); });
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["new request", "stop"])("ignores late navigation failures after %s", async action => {
+    const client = new MockAgentClient();
+    let fail!: (error: Error) => void;
+    const navigate = vi.spyOn(client as AgentClient, "navigateManagedBrowser").mockResolvedValue()
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
+    const panel = renderBrowser(client, null, true, { ...SESSION, embedded: true, isLoading: true });
+    const submit = () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => {
+      submit();
+      if (action === "stop") panel.querySelector<HTMLButtonElement>('[aria-label="停止"]')!.click();
+      else submit();
+      fail(new Error(action === "stop" ? "ERR_FAILED (-2)" : "ERR_ABORTED (-3)"));
+      await Promise.resolve();
+    });
+    expect(navigate).toHaveBeenCalledTimes(action === "stop" ? 1 : 2);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it.each([true, false])("anchors embedded pages only when active (%s), without native bounds IPC or screenshots", async active => {
     const client = new MockAgentClient();
     const send = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
