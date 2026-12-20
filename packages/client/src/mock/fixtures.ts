@@ -252,7 +252,7 @@ export function createDefaultMockPlugins(): PluginCatalogEntry[] {
     {
       author: "Aster 官方",
       contentHash: "0".repeat(64),
-      description: "在对话界面实时展示上下文窗口分段占比、模型吐字速度、首字耗时、Prompt 缓存命中率与收发 Token 统计，支持在插件详情页自定义显示项与位置。",
+      description: "在对话界面实时展示上下文窗口分段占比、模型平均输出速度、首字耗时、Prompt 缓存命中率与收发 Token 统计，支持在插件详情页自定义显示项与位置。",
       enabled: true,
       grantedPermissions: ["ui:conversation-widget"],
       hasConfigSchema: true,

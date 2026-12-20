@@ -185,7 +185,7 @@ describe("providerCacheInlineMetrics", () => {
     expect(providerCacheInlineMetrics(current).find(metric => metric.label === "平均命中率")?.value).toBe("未上报");
   });
 
-  it.each([[undefined, "-- tok/s"], [null, "-- tok/s"], [0, "0.0 tok/s"], [12.34, "12.3 tok/s"]] as const)(
+  it.each([[undefined, "-- tok/s"], [null, "-- tok/s"], [0, "0.0 tok/s"], [12.34, "12.3 tok/s"], [31_000 / 5197, "6.0 tok/s"]] as const)(
     "formats server output throughput without substituting missing values: %s", (speed, value) => {
       const current = usage({ providerCache: {
         cumulative: { cacheCreationInputTokens: 0, cachedInputTokens: 0, hitRate: null,
@@ -324,6 +324,7 @@ describe("providerCacheInlineMetrics", () => {
     expect(trigger.textContent).not.toContain("平均");
     expect(trigger.textContent).not.toContain("发送");
     expect(trigger.textContent).not.toContain("返回");
+    expect(trigger.getAttribute("aria-label")).toContain("本次平均输出速度（含首字等待） 44.2 tok/s");
     expect(trigger.getAttribute("aria-label")).toContain("发送 1,000");
     expect(trigger.getAttribute("aria-label")).toContain("返回 120");
     expect(trigger.getAttribute("aria-label")).toContain("本次命中率 96%");
