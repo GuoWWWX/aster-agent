@@ -3739,15 +3739,15 @@ describe("AgentRuntime", () => {
     expect(inputEstimates).toHaveLength(1);
     expect(inputEstimates[0]).toBeGreaterThan(100);
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 20, latest: { hitRate: 0.8 }, cumulative: { hitRate: 0.8 } });
+    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 10_000 / 750, latest: { hitRate: 0.8 }, cumulative: { hitRate: 0.8 } });
     const second = send("cancel this request");
     await waiting;
-    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 20,
+    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 10_000 / 750,
       latest: { inputTokens: 100, outputTokens: 10, hitRate: 0.8 }, cumulative: { hitRate: 0.8 } });
     runtime.cancelRun(database.getConversation(conversation.id).activeRunId!);
     await second;
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 20,
+    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 10_000 / 750,
       latest: { inputTokens: 100, outputTokens: 10, hitRate: 0.8 }, cumulative: { hitRate: 0.8, requestCount: 1 } });
     await send("real zero");
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -3783,6 +3783,8 @@ describe("AgentRuntime", () => {
       modelId = "test-model",
       baseUrl = "https://example.test/v1",
       generationDurationMs?: number,
+      firstTokenLatencyMs?: number,
+      outputTokens = 10,
     ): void => {
       const run = database.createRunWithUserMessage(
         conversation.id,
@@ -3799,6 +3801,7 @@ describe("AgentRuntime", () => {
           baseUrl,
           modelId,
           payload: {},
+          ...(firstTokenLatencyMs === undefined ? {} : { firstTokenLatencyMs }),
           ...(generationDurationMs === undefined ? {} : { generationDurationMs }),
           usage: {
             ...(cacheCreationInputTokens === undefined
@@ -3806,8 +3809,8 @@ describe("AgentRuntime", () => {
               : { cacheCreationInputTokens }),
             ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
             inputTokens,
-            outputTokens: 10,
-            totalTokens: inputTokens + 10,
+            outputTokens,
+            totalTokens: inputTokens + outputTokens,
           },
         },
         runId: run.runId,
@@ -3899,10 +3902,19 @@ describe("AgentRuntime", () => {
     appendUsage(100, undefined, undefined, "test-model", "https://another-provider.test/v1");
     expect(runtime.getContextUsage({ conversationId: conversation.id, permissionMode: "read_only" })
       .providerCache?.lastReportedHitRate).toBeUndefined();
-    for (const [duration, expected] of [[undefined, null], [0, null], [2000, 5]] as const) {
-      appendUsage(100, 80, 0, "test-model", "https://example.test/v1", duration);
-      expect(runtime.getContextUsage({ conversationId: conversation.id, permissionMode: "read_only" })
-        .providerCache?.outputTokensPerSecond).toBe(expected);
+    // A buffered short answer must not turn 31 output tokens into 10,333 tok/s.
+    for (const [wait, tail, expected] of [
+      [5194, 3, 31_000 / 5197],
+      [5194, 0, 31_000 / 5194],
+      [0, 2000, 15.5],
+      [0, 0, null],
+      [undefined, 2000, null],
+      [250, undefined, null],
+    ] as const) {
+      appendUsage(8197, 0, 0, "test-model", "https://example.test/v1", tail, wait, 31);
+      const cache = runtime.getContextUsage({ conversationId: conversation.id, permissionMode: "read_only" }).providerCache;
+      expect(cache?.outputTokensPerSecond).toBe(expected);
+      expect(cache?.latest?.hitRate).toBe(0);
     }
     database.close();
   });
@@ -3942,7 +3954,7 @@ describe("AgentRuntime", () => {
     try {
       await send("first");
       const first = usage();
-      expect(first).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 20,
+      expect(first).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 10_000 / 750,
         latest: { inputTokens: 100, outputTokens: 10, hitRate: 0.8 } });
       await send("response without usage");
       expect(usage()).toEqual(first);
@@ -3985,7 +3997,7 @@ describe("AgentRuntime", () => {
         .providerCache).toMatchObject({
           lastReportedHitRate: 0.8,
           firstTokenLatencyMs: 250,
-          outputTokensPerSecond: 5,
+          outputTokensPerSecond: 10_000 / 2250,
           latest: { inputTokens: 100, outputTokens: 10, hitRate: null },
           cumulative: { hitRate: 0.8, reportedRequestCount: 1, requestCount: 2 },
         });

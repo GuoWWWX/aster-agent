@@ -110,11 +110,16 @@ export function computeConversationContextUsage(
   // Display one completed, provider-reported request atomically. Waiting,
   // cancellation, or a later response without usage cannot erase that fact.
   const latestProviderUsage = latestUsageState?.usage ?? null;
+  // Usage covers the entire response, including tokens buffered before the
+  // first chunk. The interval after that chunk can be as short as 0 ms.
+  const firstTokenLatencyMs = latestUsageState?.firstTokenLatencyMs;
   const generationDurationMs = latestUsageState?.generationDurationMs;
-  const outputTokensPerSecond = latestProviderUsage === null
-    || generationDurationMs === undefined || generationDurationMs <= 0
+  const requestDurationMs = firstTokenLatencyMs === undefined || generationDurationMs === undefined
     ? null
-    : latestProviderUsage.outputTokens * 1_000 / generationDurationMs;
+    : firstTokenLatencyMs + generationDurationMs;
+  const outputTokensPerSecond = latestProviderUsage !== null && requestDurationMs !== null && requestDurationMs > 0
+    ? latestProviderUsage.outputTokens * 1_000 / requestDurationMs
+    : null;
   const cacheReportedUsages = providerUsages.filter(
     (usage) => usage.cachedInputTokens !== undefined,
   );
@@ -166,7 +171,7 @@ export function computeConversationContextUsage(
       + projectFileReferenceTokens,
     providerCache: {
       outputTokensPerSecond,
-      firstTokenLatencyMs: latestUsageState?.firstTokenLatencyMs ?? null,
+      firstTokenLatencyMs: firstTokenLatencyMs ?? null,
       ...(lastReportedUsage === undefined ? {} : {
         lastReportedHitRate: Math.min(
           lastReportedUsage.cachedInputTokens ?? 0,
