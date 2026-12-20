@@ -3,7 +3,7 @@
   "productName": "Aster",
   "description": "A local desktop AI agent workbench",
   "author": "Aster contributors",
-  "version": "0.1.0-beta.8",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "main": "dist/main/index.cjs",
