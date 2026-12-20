@@ -65,6 +65,7 @@ function renderBrowser(
   client: MockAgentClient,
   menuRequest: ManagedBrowserWorkspaceMenuRequest | null = null,
   active = true,
+  session: ManagedBrowserSession = SESSION,
 ): HTMLDivElement {
   vi.spyOn(client, "commandManagedBrowser").mockResolvedValue();
   const container = document.createElement("div");
@@ -79,7 +80,7 @@ function renderBrowser(
           colorScheme="light"
           initialUrl={SESSION.url}
           menuRequest={menuRequest}
-          session={SESSION}
+          session={session}
           onSessionChanged={vi.fn()}
           onWorkspaceAddMenuAction={vi.fn()}
           onWorkspaceTabMenuAction={vi.fn()}
@@ -91,6 +92,26 @@ function renderBrowser(
 }
 
 describe("ManagedBrowserWorkspace", () => {
+  it.each([true, false])("anchors embedded pages only when active (%s), without native bounds IPC or screenshots", async active => {
+    const client = new MockAgentClient();
+    const send = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    const capture = vi.spyOn(client, "captureManagedBrowser");
+    const guest = document.createElement("webview");
+    guest.id = "aster-browser-" + SESSION.sessionId;
+    document.body.append(guest);
+    const panel = renderBrowser(client, null, active, { ...SESSION, embedded: true });
+    const surface = panel.querySelector<HTMLElement>("[data-managed-browser-surface]")!;
+    const name = active ? `--aster-browser-${SESSION.sessionId}` : "";
+    expect(surface.style.anchorName || "").toBe(name);
+    expect(guest.style.getPropertyValue("position-anchor")).toBe(name);
+    for (const phase of ["start", "move", "end"] as const) {
+      emitLivePanelResize({ id: "right-workspace", phase, size: 640 });
+    }
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    expect(send).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+  });
+
   it("closes its native page after unmount without closing it during StrictMode effect replay", async () => {
     const client = new MockAgentClient();
     const close = vi.spyOn(client, "closeManagedBrowser").mockResolvedValue();

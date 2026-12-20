@@ -231,6 +231,7 @@ export const IPC_CHANNELS = {
   gitReviewGetSnapshot: "git_review.get_snapshot",
   gitReviewGetFileDiff: "git_review.get_file_diff",
   gitReviewRunOperation: "git_review.run_operation",
+  managedBrowserGuest: "managed_browser.guest",
   managedBrowserOpen: "managed_browser.open",
   managedBrowserNavigate: "managed_browser.navigate",
   managedBrowserCommand: "managed_browser.command",

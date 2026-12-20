@@ -58,6 +58,7 @@ export function createElectronBrowserPage(
   passwords?: BrowserPasswordStore,
   isolated = false,
   background?: BrowserViewport,
+  guest?: import("./guest-host.js").BrowserGuest,
 ): ManagedBrowserPage {
   const webPreferences = {
     contextIsolation: true,
@@ -82,7 +83,7 @@ export function createElectronBrowserPage(
         webPreferences: { ...webPreferences, backgroundThrottling: false },
       });
   const window = backgroundWindow ?? ownerWindow;
-  let view = backgroundWindow === undefined
+  let view = backgroundWindow === undefined && guest === undefined
     ? new WebContentsView({
         webPreferences: {
           ...webPreferences,
@@ -96,10 +97,10 @@ export function createElectronBrowserPage(
   }
   const setBackgroundColor = (color: string): void => {
     if (view !== undefined) view.setBackgroundColor(color);
-    else window.setBackgroundColor(color);
+    else if (!guest) window.setBackgroundColor(color);
   };
   setBackgroundColor(!isolated && nativeTheme.shouldUseDarkColors ? "#171717" : "#ffffff");
-  const webContents = view?.webContents ?? window.webContents;
+  const webContents = guest?.contents ?? view?.webContents ?? window.webContents;
   let latestBounds: Rectangle | undefined;
   let viewVisible = false;
   let backgroundViewport = background;
@@ -311,7 +312,8 @@ export function createElectronBrowserPage(
     item.once("done", (_downloadEvent, state) => updateDownload(state));
   };
 
-  webContents.session.on("will-download", handleDownload);
+  const downloadSession = webContents.session;
+  downloadSession.on("will-download", handleDownload);
   webContents.on("did-start-loading", emitState);
   webContents.on("did-stop-loading", emitState);
   webContents.on("devtools-closed", () => {
@@ -423,14 +425,16 @@ export function createElectronBrowserPage(
     if (!isMainFrame || errorCode === -3) return;
     emitError(`${errorDescription}（${validatedUrl}）`);
   });
-  webContents.on("will-navigate", (event) => {
+  const checkNavigation = (event: { url: string; preventDefault(): void }): void => {
     try {
       normalizeManagedBrowserUrl(event.url);
     } catch {
       event.preventDefault();
       emitError("已阻止非 HTTP/HTTPS 页面导航。");
     }
-  });
+  };
+  webContents.on("will-navigate", checkNavigation);
+  if (guest) webContents.on("will-redirect", event => { if (event.isMainFrame) checkNavigation(event); });
   webContents.setWindowOpenHandler(({ url }) => {
     try {
       void webContents.loadURL(normalizeManagedBrowserUrl(url)).catch((error: unknown) => {
@@ -482,10 +486,11 @@ export function createElectronBrowserPage(
       errorListeners.clear();
       findResultListeners.clear();
       if (view !== undefined && !ownerWindow.isDestroyed()) ownerWindow.contentView.removeChildView(view);
-      if (webContents.isDestroyed()) return;
-      webContents.session.removeListener("will-download", handleDownload);
+      if (guest || !webContents.isDestroyed()) downloadSession.removeListener("will-download", handleDownload);
+      if (webContents.isDestroyed()) { guest?.release(); return; }
       if (webContents.debugger.isAttached()) webContents.debugger.detach();
-      if (backgroundWindow !== undefined) backgroundWindow.destroy();
+      if (guest) guest.release();
+      else if (backgroundWindow !== undefined) backgroundWindow.destroy();
       else if (!webContents.isDestroyed()) webContents.close();
     },
     forward: () => {
@@ -732,6 +737,7 @@ export function createElectronBrowserPage(
       passwordController?.refresh();
     },
     setBounds: (bounds) => {
+      if (guest) return;
       latestBounds = bounds;
       if (view !== undefined) view.setBounds(bounds);
       else window.setContentSize(bounds.width, bounds.height);
@@ -756,6 +762,7 @@ export function createElectronBrowserPage(
       );
     },
     setVisible: (visible) => {
+      if (guest) return;
       if (visible && view === undefined) {
         // Adopt the same live page; opening its sidebar tab never reloads it.
         view = new WebContentsView({ webContents });

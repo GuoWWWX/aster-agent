@@ -95,7 +95,7 @@ export function useManagedBrowserBounds({
   useEffect(() => {
     warmSnapshotRef.current = null;
     const surface = surfaceRef.current;
-    if (surface === null) return undefined;
+    if (surface === null || sessionId === null) return undefined;
 
     let disposed = false;
     let dragging = false;

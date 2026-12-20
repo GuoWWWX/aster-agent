@@ -9,7 +9,9 @@ import {
   X,
 } from "lucide-react";
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -92,11 +94,32 @@ export function ManagedBrowserWorkspace({
   const [address, setAddress] = useState(session?.url ?? initialUrl);
   const addressRef = useRef(address);
   const [error, setError] = useState<string | null>(null);
+  const showFind = useCallback((): void => {
+    const current = sessionRef.current;
+    const bounds = surfaceRef.current?.getBoundingClientRect();
+    if (current === null || bounds === undefined || bounds.width === 0) return;
+    void agentClient.commandManagedBrowser({
+      command: "showFind",
+      sessionId: current.sessionId,
+      x: Math.max(0, Math.round(bounds.right)),
+      y: Math.max(0, Math.round(bounds.top)),
+    }).catch((reason: unknown) => setError(getUserErrorMessage(reason, "页面查找打开失败。")));
+  }, [agentClient]);
+  const guestId = session?.embedded && active ? "aster-browser-" + session.sessionId : null;
+  useLayoutEffect(() => {
+    if (!guestId) return;
+    // Bind after React commits the anchor. Contained layouts need a change
+    // on the guest itself when the first surface becomes available.
+    const guest = document.getElementById(guestId);
+    if (!guest) return;
+    guest.style.setProperty("position-anchor", "--" + guestId);
+    return () => { guest.style.removeProperty("position-anchor"); };
+  }, [guestId]);
   const { isProxyVisible, previewProxy } = useManagedBrowserBounds({
     active,
     agentClient,
     isLoading: session?.isLoading ?? false,
-    sessionId: session?.sessionId ?? null,
+    sessionId: session?.embedded ? null : session?.sessionId ?? null,
     surfaceRef,
   });
 
@@ -123,6 +146,10 @@ export function ManagedBrowserWorkspace({
         setAddress(event.session.url);
         onSessionChangedRef.current(event.session);
         setError(null);
+        return;
+      }
+      if (event.type === "requestFind") {
+        if (event.sessionId === sessionRef.current?.sessionId) showFind();
         return;
       }
       if (event.type === "openSettings") {
@@ -169,7 +196,7 @@ export function ManagedBrowserWorkspace({
         }
       });
     };
-  }, [agentClient]);
+  }, [agentClient, showFind]);
 
   useEffect(() => {
     if (!active || sessionRef.current !== null || openingRef.current) return;
@@ -262,16 +289,8 @@ export function ManagedBrowserWorkspace({
   const handleFindShortcut = (event: KeyboardEvent<HTMLElement>): void => {
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
     if (event.key.toLocaleLowerCase() !== "f") return;
-    const current = sessionRef.current;
-    const bounds = surfaceRef.current?.getBoundingClientRect();
-    if (current === null || bounds === undefined) return;
     event.preventDefault();
-    void agentClient.commandManagedBrowser({
-      command: "showFind",
-      sessionId: current.sessionId,
-      x: Math.max(0, Math.round(bounds.right)),
-      y: Math.max(0, Math.round(bounds.top)),
-    }).catch((reason: unknown) => setError(getUserErrorMessage(reason, "页面查找打开失败。")));
+    showFind();
   };
 
   const canOpenExternal = session !== null && /^https?:\/\//iu.test(session.url.trim());
@@ -335,6 +354,7 @@ export function ManagedBrowserWorkspace({
       <div
         className="relative min-h-0 flex-1 overflow-hidden bg-[var(--app-canvas)]"
         data-managed-browser-surface
+        style={guestId ? { anchorName: "--" + guestId } : undefined}
         ref={surfaceRef}
       >
         {isProxyVisible && previewProxy !== null ? (

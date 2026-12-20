@@ -565,7 +565,7 @@ describe("ManagedBrowserController", () => {
     const onClose = vi.fn();
     const controller = new ManagedBrowserController(() => window, { getConfiguration: () => browserConfiguration() }, factory);
     const session = await controller.open({ url: "http://127.0.0.1:1234/token/demo.html" }, { isolated: true, onClose });
-    expect(factory).toHaveBeenCalledWith(window, expect.any(Object), undefined, true, undefined);
+    expect(factory).toHaveBeenCalledWith(window, expect.any(Object), undefined, true, undefined, undefined);
     controller.close({ sessionId: session.sessionId });
     controller.dispose();
     expect(page.close).toHaveBeenCalledTimes(1);

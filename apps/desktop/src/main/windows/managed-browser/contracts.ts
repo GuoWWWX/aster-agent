@@ -205,6 +205,7 @@ export type BrowserPageFactory = (
   passwords?: BrowserPasswordStore,
   isolated?: boolean,
   background?: BrowserViewport,
+  guest?: import("./guest-host.js").BrowserGuest,
 ) => ManagedBrowserPage;
 
 export type BrowserLayoutAnchor = {
@@ -219,6 +220,7 @@ export type ActiveBrowserSession = {
   onClose?: () => void;
   background: boolean;
   disposeAbort: () => void;
+  embedded?: boolean;
   bounds: Rectangle | null;
   layoutAnchor: BrowserLayoutAnchor | null;
   visible: boolean;

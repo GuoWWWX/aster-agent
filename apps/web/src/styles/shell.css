@@ -622,6 +622,7 @@
 body[data-resizing-panel="true"] .workbench-main,
 body[data-resizing-panel="true"] .workbench-sidebar--left,
 body[data-resizing-panel="true"] .workbench-sidebar--right,
+body[data-resizing-panel="true"] webview,
 body[data-resizing-panel="true"] iframe {
   pointer-events: none;
 }
