@@ -63,19 +63,38 @@ function recordCanonicalSubtree(root: Element): void {
   if (isSimpleProseElement(root)) {
     proseStreamState.set(root, extractProseState(root));
   }
-  for (const descendant of root.querySelectorAll("*")) {
-    canonicalOuterHtml.set(descendant, descendant.outerHTML);
-    if (isSimpleProseElement(descendant)) {
-      proseStreamState.set(descendant, extractProseState(descendant));
+  // Only these children participate in recursive reconciliation. In particular,
+  // never serialize thousands of individual syntax tokens on a code-block mount.
+  if (root.matches("ul, ol, blockquote") || isNestedBlockListItem(root)) {
+    for (const child of root.children) recordCanonicalSubtree(child);
+  } else if (root.classList.contains("agent-markdown__table-block")) {
+    const toolbar = root.firstElementChild;
+    if (toolbar) canonicalOuterHtml.set(toolbar, toolbar.outerHTML);
+    for (const row of root.querySelectorAll(":scope > .agent-markdown__table-scroll > table > tbody > tr")) {
+      canonicalOuterHtml.set(row, row.outerHTML);
     }
   }
 }
 
-function createStreamChunkSpan(doc: Document, text: string): HTMLSpanElement {
-  const span = doc.createElement("span");
-  span.className = "agent-markdown__stream-chunk";
-  span.textContent = text;
-  return span;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// Spread one IPC burst across a few paints without delaying delivery, parsing
+// Markdown again, or scheduling a React update per character.
+function appendStreamText(element: Element, text: string): void {
+  const parts = text.length < 6 || text.length > 512 ? 1 : text.length < 12 ? 2 : 3;
+  const segments = parts > 1 ? graphemes.segment(text) : null;
+  let start = 0;
+  for (let i = 1; i <= parts; i++) {
+    const end = i === parts ? text.length : segments?.containing(Math.floor(text.length * i / parts))?.index ?? text.length;
+    if (end <= start) continue;
+    const span = element.ownerDocument.createElement("span");
+    span.className = "agent-markdown__stream-chunk";
+    if (start) span.style.animationDelay = (i - 1) * 16 + "ms";
+    span.textContent = text.slice(start, end);
+    element.appendChild(span);
+    start = end;
+  }
+  coalesceOverflowStreamChunks(element);
 }
 
 function coalesceOverflowStreamChunks(element: Element): void {
@@ -109,7 +128,6 @@ function coalesceOverflowStreamChunks(element: Element): void {
 function patchProseElement(existingEl: Element, nextEl: Element): void {
   const prevState = proseStreamState.get(existingEl);
   const nextState = extractProseState(nextEl);
-  const doc = existingEl.ownerDocument;
 
   if (
     prevState !== undefined
@@ -118,8 +136,7 @@ function patchProseElement(existingEl: Element, nextEl: Element): void {
   ) {
     const delta = nextState.trailingText.slice(prevState.trailingText.length);
     if (delta.length > 0) {
-      existingEl.appendChild(createStreamChunkSpan(doc, delta));
-      coalesceOverflowStreamChunks(existingEl);
+      appendStreamText(existingEl, delta);
     }
     proseStreamState.set(existingEl, nextState);
     return;
@@ -134,15 +151,16 @@ function patchProseElement(existingEl: Element, nextEl: Element): void {
     if (lastChild !== null && lastChild.nodeType === Node.TEXT_NODE && nextState.trailingText.length > 0) {
       const trailingNode = lastChild as Text;
       const addedChars = nextFullText.length - prevFullText.length;
-      if (addedChars > 0 && addedChars < nextState.trailingText.length && nextFullText.startsWith(prevFullText)) {
-        const stablePrefix = trailingNode.data.slice(0, trailingNode.data.length - addedChars);
-        const addedTail = trailingNode.data.slice(trailingNode.data.length - addedChars);
-        trailingNode.data = stablePrefix;
-        existingEl.appendChild(createStreamChunkSpan(doc, addedTail));
-      } else {
-        trailingNode.replaceWith(createStreamChunkSpan(doc, trailingNode.data));
+      // Closing a Markdown delimiter can reinterpret earlier text. Never
+      // fade the old sentence again when it becomes bold or a link.
+      if (addedChars > 0 && nextFullText.startsWith(prevFullText)) {
+        const length = Math.min(addedChars, trailingNode.length);
+        const addedTail = trailingNode.data.slice(-length);
+        trailingNode.deleteData(trailingNode.length - length, length);
+        appendStreamText(existingEl, addedTail);
       }
-    } else if (lastChild !== null && lastChild.nodeType === Node.ELEMENT_NODE) {
+    } else if (lastChild !== null && lastChild.nodeType === Node.ELEMENT_NODE
+      && nextFullText.startsWith(prevFullText) && nextFullText.length > prevFullText.length) {
       (lastChild as Element).setAttribute("data-stream-inline-enter", "true");
     }
   }
@@ -158,8 +176,14 @@ function syncCodeBlock(existingEl: Element, nextEl: Element): boolean {
   ) {
     return false;
   }
-  if (existingEl.querySelector("template") !== null || nextEl.querySelector("template") !== null) {
-    return false;
+  const currentSource = existingEl.querySelector<HTMLTemplateElement>("template");
+  const incomingSource = nextEl.querySelector<HTMLTemplateElement>("template");
+  if (currentSource || incomingSource) {
+    // The template owns the exact copyable text. Leave React's adjacent editor
+    // mount intact. A fence closing into a live preview still replaces the card.
+    if (!currentSource?.hasAttribute("data-code-source") || !incomingSource?.hasAttribute("data-code-source")) return false;
+    currentSource.replaceWith(incomingSource);
+    return true;
   }
   const existingCode = existingEl.querySelector("pre > code");
   const nextCode = nextEl.querySelector("pre > code");
@@ -176,45 +200,45 @@ function syncCodeBlock(existingEl: Element, nextEl: Element): boolean {
   ) {
     existingHeaderLabel.textContent = nextHeaderLabel;
   }
-  if (existingCode.innerHTML !== nextCode.innerHTML) {
-    existingCode.innerHTML = nextCode.innerHTML;
+  // Highlighting can change earlier tokens (e.g. a closing string). Compare
+  // the actual parsed nodes, then move only the changed suffix into place.
+  let current = existingCode.firstChild;
+  let incoming = nextCode.firstChild;
+  while (current && incoming && current.isEqualNode(incoming)) {
+    current = current.nextSibling;
+    incoming = incoming.nextSibling;
+  }
+  while (current) {
+    const obsolete = current;
+    current = current.nextSibling;
+    obsolete.remove();
+  }
+  while (incoming) {
+    const added = incoming;
+    incoming = incoming.nextSibling;
+    existingCode.appendChild(added);
   }
   return true;
 }
 
-function syncTableScroll(existingEl: Element, nextEl: Element): boolean {
-  if (
-    !existingEl.classList.contains("agent-markdown__table-scroll")
-    || !nextEl.classList.contains("agent-markdown__table-scroll")
-  ) {
-    return false;
-  }
-  const existingTable = existingEl.querySelector(":scope > table");
-  const nextTable = nextEl.querySelector(":scope > table");
-  const existingTbody = existingTable?.querySelector(":scope > tbody") ?? null;
-  const nextTbody = nextTable?.querySelector(":scope > tbody") ?? null;
-  if (existingTable === null || nextTable === null || existingTbody === null || nextTbody === null) {
-    return false;
-  }
+function syncTableBlock(existing: Element, next: Element): boolean {
+  // The renderer wraps both the toolbar and scroller. Reconciling only a
+  // top-level scroller would replace the entire table for every new row.
+  if (!existing.classList.contains("agent-markdown__table-block")
+    || !next.classList.contains("agent-markdown__table-block")) return false;
+  const tableSelector = ":scope > .agent-markdown__table-scroll > table";
+  const current = existing.querySelector<HTMLTableElement>(tableSelector);
+  const incoming = next.querySelector<HTMLTableElement>(tableSelector);
+  const body = current?.tBodies[0];
+  const rows = incoming?.tBodies[0];
+  if (!current || !incoming || !body || !rows) return false;
 
-  const existingThead = existingTable.querySelector(":scope > thead");
-  const nextThead = nextTable.querySelector(":scope > thead");
-  if (nextThead !== null) {
-    const nextTheadHtml = nextThead.outerHTML;
-    if (existingThead === null) {
-      recordCanonicalSubtree(nextThead);
-      existingTable.insertBefore(nextThead, existingTbody);
-      canonicalOuterHtml.set(nextThead, nextTheadHtml);
-    } else if (canonicalOuterHtml.get(existingThead) !== nextTheadHtml) {
-      recordCanonicalSubtree(nextThead);
-      existingThead.replaceWith(nextThead);
-      canonicalOuterHtml.set(nextThead, nextTheadHtml);
-    }
-  } else if (existingThead !== null) {
-    existingThead.remove();
-  }
-
-  reconcileElementList(existingTbody, [...nextTbody.children]);
+  // A late caption, header or theme change requires the normal full patch.
+  const toolbar = existing.firstElementChild;
+  if (!toolbar || canonicalOuterHtml.get(toolbar) !== next.firstElementChild?.outerHTML
+    || current.caption?.outerHTML !== incoming.caption?.outerHTML
+    || current.tHead?.outerHTML !== incoming.tHead?.outerHTML) return false;
+  reconcileElementList(body, [...rows.children]);
   return true;
 }
 
@@ -230,12 +254,12 @@ function appendEnteringBlock(parent: Element, nextEl: Element): void {
   nextEl.setAttribute("data-stream-enter", "true");
 }
 
-function reconcileElementList(parent: Element, nextElements: Element[]): void {
-  const existingCount = parent.children.length;
+function reconcileElementList(parent: Element, nextElements: Element[], offset = 0): void {
+  const existingCount = parent.children.length - offset;
   let firstDiffIndex = 0;
 
   while (firstDiffIndex < existingCount && firstDiffIndex < nextElements.length) {
-    const existingEl = parent.children[firstDiffIndex]!;
+    const existingEl = parent.children[offset + firstDiffIndex]!;
     const nextEl = nextElements[firstDiffIndex]!;
     if (canonicalOuterHtml.get(existingEl) !== nextEl.outerHTML) {
       break;
@@ -243,7 +267,7 @@ function reconcileElementList(parent: Element, nextElements: Element[]): void {
     firstDiffIndex += 1;
   }
 
-  while (parent.children.length > nextElements.length) {
+  while (parent.children.length > offset + nextElements.length) {
     parent.lastElementChild?.remove();
   }
 
@@ -251,12 +275,12 @@ function reconcileElementList(parent: Element, nextElements: Element[]): void {
     const nextEl = nextElements[index]!;
     const nextOuterHtml = nextEl.outerHTML;
 
-    if (index >= parent.children.length) {
+    if (offset + index >= parent.children.length) {
       appendEnteringBlock(parent, nextEl);
       continue;
     }
 
-    const existingEl = parent.children[index]!;
+    const existingEl = parent.children[offset + index]!;
     if (existingEl.tagName !== nextEl.tagName) {
       replaceWithEnteringBlock(existingEl, nextEl);
       continue;
@@ -280,7 +304,7 @@ function reconcileElementList(parent: Element, nextElements: Element[]): void {
       continue;
     }
 
-    if (syncTableScroll(existingEl, nextEl)) {
+    if (syncTableBlock(existingEl, nextEl)) {
       canonicalOuterHtml.set(existingEl, nextOuterHtml);
       continue;
     }
@@ -318,11 +342,25 @@ export function patchStreamingMarkdownHost(
   nextHtml: string,
   options: { isInitial: boolean },
 ): void {
+  // Match only complete top-level blocks. If late Markdown syntax changes
+  // any prior block, parse and reconcile from the first mismatch as usual.
+  let offset = 0;
+  let start = 0;
+  if (!options.isInitial) {
+    for (const child of host.children) {
+      const html = canonicalOuterHtml.get(child);
+      if (!html || !nextHtml.startsWith(html, start)) break;
+      start += html.length;
+      while (nextHtml[start] === "\n") start++;
+      offset++;
+    }
+  }
   const template = host.ownerDocument.createElement("template");
-  template.innerHTML = nextHtml;
+  template.innerHTML = nextHtml.slice(start);
 
   for (const node of template.content.childNodes) {
     if (node.nodeType !== Node.ELEMENT_NODE && (node.textContent ?? "").trim().length > 0) {
+      if (offset) template.innerHTML = nextHtml;
       host.replaceChildren(...template.content.childNodes);
       return;
     }
@@ -339,5 +377,5 @@ export function patchStreamingMarkdownHost(
     return;
   }
 
-  reconcileElementList(host, nextElements);
+  reconcileElementList(host, nextElements, offset);
 }

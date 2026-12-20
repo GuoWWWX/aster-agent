@@ -1,6 +1,10 @@
 import type { WorkbenchExtension } from "../../../shared/extensions/types.js";
+import { lazy, Suspense } from "react";
 import { OfficeFileViewer } from "./office-file-viewer.js";
 import { OfficeToolCard, OfficeToolTypeIcon } from "./office-tool-card.js";
+
+const CsvViewer = lazy(() => import("./csv-viewer.js"));
+const PdfViewer = lazy(() => import("./pdf-viewer.js"));
 
 /** Built-in frontend extension for Office document previewing (.docx/.xlsx/.pptx) and tool cards. */
 export const BUILTIN_OFFICE_EXTENSION: WorkbenchExtension = {
@@ -9,6 +13,14 @@ export const BUILTIN_OFFICE_EXTENSION: WorkbenchExtension = {
   trustTier: "builtin",
   version: "1.0.0",
   fileViewers: [
+    {
+      id: "builtin.office.csv", title: "CSV 表格", extensions: [".csv"], editable: false,
+      render: props => <Suspense fallback="正在加载表格…"><CsvViewer {...props} /></Suspense>,
+    },
+    {
+      id: "builtin.office.pdf", title: "PDF 阅读器", extensions: [".pdf"], editable: false,
+      render: props => <Suspense fallback="正在加载 PDF…"><PdfViewer key={JSON.stringify([props.projectId, props.filePath, props.contentRevision])} {...props} /></Suspense>,
+    },
     {
       editable: false,
       extensions: [".docx", ".xlsx", ".pptx"],

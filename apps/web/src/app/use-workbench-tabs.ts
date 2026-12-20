@@ -1,3 +1,4 @@
+import { saveWorkbenchSession, startupSession } from "../stores/workbench-session.js";
 import { CalendarClock, PanelsTopLeft, Settings, UsersRound } from "lucide-react";
 import { createElement, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentProfile, TeamInstanceView } from "@agent/protocol";
@@ -58,6 +59,7 @@ export function useWorkbenchTabs({
   settingsSection,
   teamChatTarget,
   teamInstances,
+  teamNavigationLoaded,
 }: {
   activeActivity: ActivityView;
   agentClient: AgentClient;
@@ -69,8 +71,9 @@ export function useWorkbenchTabs({
   settingsSection: SettingsSection;
   teamChatTarget: { instanceId: string } | null;
   teamInstances: readonly TeamInstanceView[];
+  teamNavigationLoaded: boolean;
 }) {
-  const [splitLayout, setSplitLayout] = useState<WorkbenchSplitLayout>(() => createSinglePaneLayout());
+  const [splitLayout, setSplitLayout] = useState<WorkbenchSplitLayout>(() => startupSession?.layout ?? createSinglePaneLayout());
   const splitLayoutRef = useRef(splitLayout);
   const [previousTabSource, setPreviousTabSource] = useState<string | null>(null);
   useLayoutEffect(() => {
@@ -136,8 +139,22 @@ export function useWorkbenchTabs({
     ],
     [projectSessions.sessions, teamInstances],
   );
+  const catalogsReady = !projectSessions.isLoadingSessions && !projectTree.isLoadingProjects && teamNavigationLoaded;
+  const restoring = startupSession !== null && !catalogsReady;
+  const projectId = projectTree.activeProject?.id ?? null;
+  const conversationId = projectSessions.activeSessionId;
+  const teamChatId = teamChatTarget?.instanceId ?? null;
+  useEffect(() => {
+    if (!catalogsReady) return;
+    if (teamChatId && !availableConversationIds.includes(teamChatTabId(teamChatId))) {
+      useWorkbenchUiStore.getState().closeTeamChat();
+      return;
+    }
+    saveWorkbenchSession({ activity: activeActivity, settingsSection, projectId, conversationId, teamChatId, layout: splitLayout });
+  }, [activeActivity, catalogsReady, conversationId, projectId, settingsSection, splitLayout, teamChatId, availableConversationIds]);
+
   const tabSource = `${splitLayout.focusedPaneId}:${activeTabId ?? ""}:${availableConversationIds.join(",")}`;
-  if (previousTabSource !== tabSource) {
+  if (!restoring && previousTabSource !== tabSource) {
     setPreviousTabSource(tabSource);
     const next = reconcileSplitLayout(splitLayout, availableConversationIds, activeTabId);
     if (next !== splitLayout) {

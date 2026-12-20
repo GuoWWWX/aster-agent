@@ -78,6 +78,7 @@ export {
   validateAgainstJsonSchema,
   type NormalizeToolArgumentsOptions,
 } from "./model/tool-argument-normalizer.js";
+export { defaultServiceName, MAX_COMMAND_TIMEOUT_MS, MAX_SERVICE_NAME_LENGTH } from "./model/command-metadata.js";
 export { compileToolSchemaForProvider } from "./model/tool-schema-compiler.js";
 export { openProjectDirectory } from "./projects/open-project-directory.js";
 export {

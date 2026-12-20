@@ -132,7 +132,7 @@ export class WorkspaceTerminalTool {
   public getDefinitions(): readonly ModelToolDefinition[] {
     return [
       {
-        description: "Use a visible persistent PTY only when requested or genuinely interactive; use run_command for ordinary commands/builds/tests. Load terminal-use for PTY/SSH procedures. Reuse live terminalId and nextCursor; list only to recover unknown IDs/context. write samples immediate output, not completion. Pass expectedContext=ssh for every remote-shell command; disconnection must never fall back to local execution. IDs belong to this conversation/app session, not manually opened user tabs.",
+        description: "Use a visible persistent PTY only when requested or genuinely interactive. For ordinary local commands including ping, use run_command directly. For PTY/SSH use load_skill with skillId terminal-use when available. Reuse live terminalId and nextCursor; list only to recover unknown IDs/context. write samples immediate output, not completion. Pass expectedContext=ssh for every remote-shell command; disconnection must never fall back to local execution. IDs belong to this conversation/app session, not manually opened user tabs.",
         name: TERMINAL_CONTROL_TOOL_NAME,
         parameters: modelToolParameters(terminalControlArgumentsSchema.omit({ columns: true, rows: true, yieldTimeMs: true })),
       },
@@ -255,11 +255,11 @@ export class WorkspaceTerminalTool {
     signal: AbortSignal;
     operationOwner: ProjectOperationOwner;
   }, arguments_: z.infer<typeof createTerminalArgumentsSchema>): Promise<ToolExecutionResult> {
-    const session = this.terminalSessions.open({
+    const session = await this.terminalSessions.open({
       columns: arguments_.columns,
       projectId: input.projectId,
       rows: arguments_.rows,
-    });
+    }, input.signal);
     try {
       const opened = await this.terminalTabs.open({
         conversationId: input.conversationId,

@@ -4,6 +4,7 @@ import { getCurrentUiLanguage } from "@/shared/i18n/ui-language.js";
 import { parseToolPayload } from "./tool-result-payload.js";
 import {
   computerUseTargetText,
+  isPreviewCapture,
   resolveToolActionLabel,
   toolStatusText,
   workspaceTerminalApprovalText,
@@ -52,10 +53,21 @@ type ToolBatchCategory = {
   iconToolName: string;
   label: (count: number, locale: UiLanguage) => string;
   names: readonly string[];
+  matches?: (tool: ConversationToolItem) => boolean;
   priority: number;
 };
 
 export const TOOL_BATCH_CATEGORIES: readonly ToolBatchCategory[] = [
+  {
+    iconToolName: "present_html",
+    label: (count, locale) => locale === "en-US" ? `${count} page screenshots` : `网页截图 ${count} 次`,
+    names: ["present_html"], matches: tool => isPreviewCapture(tool.arguments), priority: 86,
+  },
+  {
+    iconToolName: "present_html",
+    label: (count, locale) => locale === "en-US" ? `Presented ${count} previews` : `展示 ${count} 个预览`,
+    names: ["present_html"], matches: tool => !isPreviewCapture(tool.arguments), priority: 85,
+  },
   {
     iconToolName: "write_file",
     label: (count, locale) => locale === "en-US" ? `Edited ${count} files` : `编辑 ${count} 个文件`,
@@ -112,9 +124,9 @@ export const TOOL_BATCH_CATEGORIES: readonly ToolBatchCategory[] = [
   },
   {
     iconToolName: "browser_control",
-    label: (count, locale) => locale === "en-US" ? `${count} browser actions` : `操作 ${count} 次浏览器`,
+    label: (count, locale) => locale === "en-US" ? `${count} browser actions` : `浏览器操作 ${count} 次`,
     names: [
-      "browser_control", "browser_open", "browser_observe", "browser_navigate", "browser_click",
+      "browser_control", "local_browser_control", "browser_open", "browser_observe", "browser_navigate", "browser_click",
       "browser_fill", "browser_select_option", "browser_key", "browser_scroll", "browser_wait", "browser_close",
     ],
     priority: 55,
@@ -161,7 +173,7 @@ function toolBatchCategoryCounts(tools: ConversationToolItem[]): Array<{
   return TOOL_BATCH_CATEGORIES
     .map((category) => ({
       category,
-      count: tools.filter((tool) => category.names.includes(tool.name)).length,
+      count: tools.filter(tool => category.names.includes(tool.name) && (!category.matches || category.matches(tool))).length,
     }))
     .filter(({ count }) => count > 0);
 }

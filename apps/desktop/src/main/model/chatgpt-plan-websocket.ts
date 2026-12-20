@@ -21,8 +21,9 @@ export type { ChatGptWebSocketLike } from "./chatgpt-plan-websocket-stream.js";
 export const CHATGPT_RESPONSES_WS_URL = "wss://api.openai.com/v1/responses";
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60_000;
+const CONTINUATION_IDLE_TIMEOUT_MS = 20 * 60_000;
 const DEFAULT_MAX_CONNECTION_AGE_MS = 50 * 60_000;
-const DEFAULT_MAX_POOL_SIZE = 16;
+const DEFAULT_MAX_POOL_SIZE = 20;
 const WS_OPEN = 1;
 const RECONNECT_ERROR_CODES = new Set([
   "websocket_connection_limit_reached",
@@ -86,7 +87,7 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
   private readonly connectTimeoutMs: number;
   private readonly createWebSocket: ChatGptWebSocketFactory;
   private readonly endpointUrl: string;
-  private readonly idleTimeoutMs: number;
+  private readonly idleTimeoutMs: number | undefined;
   private readonly maxConnectionAgeMs: number;
   private readonly maxPoolSize: number;
   private readonly now: () => number;
@@ -96,7 +97,7 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
     this.createWebSocket = options.createWebSocket ?? defaultCreateChatGptWebSocket;
     this.endpointUrl = options.endpointUrl ?? CHATGPT_RESPONSES_WS_URL;
-    this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.idleTimeoutMs = options.idleTimeoutMs;
     this.maxConnectionAgeMs = options.maxConnectionAgeMs ?? DEFAULT_MAX_CONNECTION_AGE_MS;
     this.maxPoolSize = options.maxPoolSize ?? DEFAULT_MAX_POOL_SIZE;
     this.now = options.now ?? Date.now;
@@ -107,8 +108,9 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
     payload: AdaptedChatGptPlanRequest;
     sessionId: string;
     runtimeContextTail?: readonly string[];
+    runtimeProgress?: ReadonlyMap<number, string>;
     signal?: AbortSignal;
-    onRequestBody?: (body: string) => void;
+    onRequestBody?: (body: string, usedPreviousResponseId: boolean) => void;
   }): Promise<Response | null> {
     input.signal?.throwIfAborted();
     const token = await input.accessToken(input.signal);
@@ -146,7 +148,7 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
         entry.continuation = null;
         forceFullInput = false;
       }
-      const wire = buildWebSocketCreatePayload(entry.continuation, input.payload, input.runtimeContextTail);
+      const wire = buildWebSocketCreatePayload(entry.continuation, input.payload, input.runtimeContextTail, input.runtimeProgress);
       entry.busy = true;
       entry.lastUsedAt = this.now();
 
@@ -158,7 +160,9 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
         onEvict: () => this.evictEntry(entry),
         wireBody: wire.body,
         ...(input.signal === undefined ? {} : { signal: input.signal }),
-        ...(input.onRequestBody === undefined ? {} : { onRequestBody: input.onRequestBody }),
+        ...(input.onRequestBody === undefined ? {} : {
+          onRequestBody: (body: string) => input.onRequestBody?.(body, wire.usedPreviousResponseId),
+        }),
       });
 
       if (outcome.kind === "stream") return outcome.response;
@@ -229,16 +233,9 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
       return null;
     }
 
-    const opened = await this.awaitSocketOpen(socket, signal);
-    if (!opened) {
-      closeSocketQuietly(socket);
-      if (signal?.aborted) throw abortReasonError(signal);
-      return null;
-    }
-
     const nowMs = this.now();
     const entry: PooledConnection = {
-      busy: false,
+      busy: true,
       continuation: null,
       createdAt: nowMs,
       idleTimer: null,
@@ -255,7 +252,14 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
     };
     socket.addEventListener("close", entry.onIdleClose);
     socket.addEventListener("error", entry.onIdleError);
+    // Reserve the session and its slot before yielding to another handshake.
     this.connections.set(sessionId, entry);
+    const opened = await this.awaitSocketOpen(socket, signal);
+    if (!opened || signal?.aborted || socket.readyState !== WS_OPEN || this.connections.get(sessionId) !== entry) {
+      this.evictEntry(entry);
+      if (signal?.aborted) throw abortReasonError(signal);
+      return null;
+    }
     return entry;
   }
 
@@ -298,14 +302,16 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
   private ensurePoolCapacity(): boolean {
     while (this.connections.size >= this.maxPoolSize) {
       let oldest: PooledConnection | undefined;
+      let oldestWithoutHistory: PooledConnection | undefined;
       for (const candidate of this.connections.values()) {
         if (candidate.busy) continue;
-        if (oldest === undefined || candidate.lastUsedAt < oldest.lastUsedAt) {
-          oldest = candidate;
+        if (!oldest || candidate.lastUsedAt < oldest.lastUsedAt) oldest = candidate;
+        if (candidate.continuation === null && (!oldestWithoutHistory || candidate.lastUsedAt < oldestWithoutHistory.lastUsedAt)) {
+          oldestWithoutHistory = candidate;
         }
       }
       if (oldest === undefined) return false;
-      this.evictEntry(oldest);
+      this.evictEntry(oldestWithoutHistory ?? oldest);
     }
     return true;
   }
@@ -323,9 +329,16 @@ export class ChatGptPlanWebSocketPool implements ChatGptPlanWebSocketSender {
     entry.lastUsedAt = this.now();
     this.clearIdleTimer(entry);
     if (this.connections.get(entry.sessionId) !== entry) return;
+    const remainingAge = this.maxConnectionAgeMs - (entry.lastUsedAt - entry.createdAt);
+    if (remainingAge <= 0) {
+      this.evictEntry(entry);
+      return;
+    }
+    const idleLimit = this.idleTimeoutMs
+      ?? (continuation === null ? DEFAULT_IDLE_TIMEOUT_MS : CONTINUATION_IDLE_TIMEOUT_MS);
     entry.idleTimer = setTimeout(() => {
       if (!entry.busy) this.evictEntry(entry);
-    }, this.idleTimeoutMs);
+    }, Math.min(idleLimit, remainingAge));
     entry.idleTimer.unref();
   }
 

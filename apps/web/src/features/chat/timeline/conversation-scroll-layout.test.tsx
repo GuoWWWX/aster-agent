@@ -6,6 +6,41 @@ import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "@agent/client";
 import { ConversationWorkspace } from "../workspace-content.js";
 
+it.each([1, 4, 6])("starts a complete page of %i short messages at the top", async count => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  const client = new MockAgentClient();
+  const session = await client.createConversation({});
+  const items = Array.from({ length: count }, (_, index) => ({
+    id: crypto.randomUUID(), conversationId: session.id, runId: null, kind: "message" as const,
+    attachments: [], role: "user" as const, modelId: null, status: "completed" as const,
+    content: "message " + index, createdAt: new Date().toISOString(),
+  }));
+  vi.spyOn(client, "listConversationTimelinePage").mockResolvedValue({ items, hasMore: false, nextBeforeSequence: null });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null}
+        session={{ ...session, pinOrder: null }} /></TooltipProvider>);
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+    const messages = container.querySelector<HTMLElement>('[aria-label="对话记录"]')!;
+    expect(messages.classList.contains("justify-end-safe")).toBe(false);
+    expect(messages.textContent).toContain("message " + (count - 1));
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("does not mistake a queued programmatic scroll for leaving the bottom after a resize", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const observers: TestResizeObserver[] = [];

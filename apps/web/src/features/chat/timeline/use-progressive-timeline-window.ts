@@ -14,7 +14,7 @@ import { TIMELINE_LOCATE_MOUNT_LIMIT } from "./conversation-timeline-cache.js";
 export const INITIAL_VISIBLE_DISPLAY_ITEMS = 4;
 export const BACKGROUND_BUFFER_STEP = 2;
 export const BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS = 18;
-export const SCROLL_REVEAL_STEP = 16;
+export const SCROLL_REVEAL_STEP = 8;
 
 export type ProgressiveWindowState = {
   sessionId: string;
@@ -74,10 +74,21 @@ export function advanceProgressiveWindowState(
 
   if (nextExpandedForSearch) {
     nextVisibleCount = Math.max(base.visibleCount, totalCount);
+  } else if (base.lastTotalCount === 0) {
+    // A long final answer can occupy the whole viewport. Measure it before
+    // activating more Markdown workers and DOM for the preceding answers.
+    const tail = input.displayTimeline.at(-1);
+    if (tail?.kind === "message" && tail.role === "assistant" && tail.content.length >= 3_000) {
+      nextVisibleCount = 1;
+    }
   } else if (!sessionChanged && totalCount > base.lastTotalCount) {
     const addedCount = totalCount - base.lastTotalCount;
     if (base.lastTotalCount > 0 && (headId !== base.lastHeadId || tailId !== base.lastTailId)) {
-      nextVisibleCount = Math.max(base.visibleCount + addedCount, INITIAL_VISIBLE_DISPLAY_ITEMS);
+      // A page read can return dozens of messages and expanded tools at once.
+      // Only mount a small group above the reader. Live appends stay immediate.
+      const prepended = headId !== base.lastHeadId && tailId === base.lastTailId;
+      const reveal = prepended ? Math.min(addedCount, INITIAL_VISIBLE_DISPLAY_ITEMS) : addedCount;
+      nextVisibleCount = Math.max(base.visibleCount + reveal, INITIAL_VISIBLE_DISPLAY_ITEMS);
     }
   }
 
@@ -218,7 +229,7 @@ export function useProgressiveTimelineWindow({
         timeout = window.setTimeout(fill, 80);
         return;
       }
-      if (messages.clientHeight <= 0 || messages.scrollHeight >= messages.clientHeight * 1.25) return;
+      if (messages.clientHeight <= 0 || messages.scrollHeight >= messages.clientHeight * (canReveal ? 2 : 1.25)) return;
       if (canReveal) {
         const target = Math.min(totalCount, BACKGROUND_BUFFER_MAX_VISIBLE_ITEMS,
           nextState.visibleCount + BACKGROUND_BUFFER_STEP);

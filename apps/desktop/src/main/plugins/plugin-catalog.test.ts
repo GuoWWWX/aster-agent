@@ -197,6 +197,7 @@ describe("PluginCatalog", () => {
     const builtins = catalog.listBuiltinPlugins();
     expect(builtins.map((plugin) => plugin.id)).toEqual([
       "builtin.office",
+      "builtin.preview-libraries",
       "builtin.browser",
       "builtin.computer-use",
       "builtin.terminal",
@@ -204,7 +205,10 @@ describe("PluginCatalog", () => {
       "builtin.usage-telemetry",
     ]);
     expect(catalog.list()).toEqual([]);
-    expect(catalog.listAll()).toHaveLength(6);
+    expect(catalog.listAll()).toHaveLength(7);
+    expect(catalog.isBuiltinEnabled("builtin.preview-libraries")).toBe(false);
+    expect(catalog.setEnabled("builtin.preview-libraries", true).enabled).toBe(true);
+    expect(catalog.setEnabled("builtin.preview-libraries", false).enabled).toBe(false);
     expect(catalog.isBuiltinEnabled("builtin.office")).toBe(true);
 
     const disabled = catalog.setEnabled("builtin.office", false);

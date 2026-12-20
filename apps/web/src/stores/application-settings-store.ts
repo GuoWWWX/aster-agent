@@ -23,6 +23,9 @@ type ApplicationSettingsState = {
   localControlEnabled: boolean;
   permissionPolicies: ApplicationPermissionPolicies;
   sendShortcut: ConversationSendShortcut;
+  fileViewerDefaults: Record<string, string>;
+  setFileViewerDefault: (suffix: string, viewerId: string) => void;
+  showRawToolCalls: boolean;
   showContextUsage: boolean;
   soundEffects: ApplicationSoundEffectsConfiguration;
   hydrateGeneralConfiguration: (configuration: ApplicationGeneralConfiguration) => void;
@@ -34,6 +37,7 @@ type ApplicationSettingsState = {
   setLanguage: (language: UiLanguage) => void;
   setLocalControlEnabled: (enabled: boolean) => void;
   setSendShortcut: (shortcut: ConversationSendShortcut) => void;
+  setShowRawToolCalls: (showRawToolCalls: boolean) => void;
   setShowContextUsage: (showContextUsage: boolean) => void;
   updateSoundEffects: (patch: Partial<ApplicationSoundEffectsConfiguration>) => void;
   resetSoundEffects: () => void;
@@ -54,6 +58,8 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
   localControlEnabled: DEFAULT_APPLICATION_SETTINGS.general.localControlEnabled,
   permissionPolicies: structuredClone(DEFAULT_APPLICATION_SETTINGS.permissionPolicies),
   sendShortcut: DEFAULT_APPLICATION_SETTINGS.general.sendShortcut,
+  fileViewerDefaults: {},
+  showRawToolCalls: DEFAULT_APPLICATION_SETTINGS.general.showRawToolCalls,
   showContextUsage: DEFAULT_APPLICATION_SETTINGS.general.showContextUsage,
   soundEffects: structuredClone(DEFAULT_APPLICATION_SETTINGS.general.soundEffects),
   hydrateGeneralConfiguration: (configuration) => set({
@@ -65,6 +71,8 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
     language: configuration.language,
     localControlEnabled: configuration.localControlEnabled,
     sendShortcut: configuration.sendShortcut,
+    fileViewerDefaults: configuration.fileViewerDefaults ?? {},
+    showRawToolCalls: configuration.showRawToolCalls,
     showContextUsage: configuration.showContextUsage,
     soundEffects: structuredClone(configuration.soundEffects),
   }),
@@ -81,6 +89,13 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
   setLanguage: (language) => set({ language }),
   setLocalControlEnabled: (localControlEnabled) => set({ localControlEnabled }),
   setSendShortcut: (sendShortcut) => set({ sendShortcut }),
+  setFileViewerDefault: (suffix, viewerId) => set(state => {
+    const fileViewerDefaults = { ...state.fileViewerDefaults };
+    if (viewerId) fileViewerDefaults[suffix] = viewerId;
+    else delete fileViewerDefaults[suffix];
+    return { fileViewerDefaults };
+  }),
+  setShowRawToolCalls: (showRawToolCalls) => set({ showRawToolCalls }),
   setShowContextUsage: (showContextUsage) => set({ showContextUsage }),
   updateSoundEffects: (patch) => set((state) => {
     const nextVolume = patch.volume === undefined

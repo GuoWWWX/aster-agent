@@ -453,3 +453,31 @@ it("windows 1200 markers and preserves keyboard navigation and focus during deep
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps the question rail stable across tool updates and refreshes it on message edits", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", TestResizeObserver);
+  const host = document.createElement("div");
+  const containerRef = { current: document.createElement("div") };
+  const root = createRoot(host);
+  const question = message({ content: "原提问", id: "question", role: "user", runId: "run" });
+  const read = vi.fn(() => "原提问");
+  Object.defineProperty(question, "content", { enumerable: true, get: read });
+  const navigate = vi.fn();
+  const render = (timeline: ConversationTimelineItem[]) => act(() => {
+    root.render(<TooltipProvider><ConversationTurnNavigator bottomOffsetPx={120} containerRef={containerRef}
+      hidden={false} timeline={timeline} onNavigateStart={navigate} /></TooltipProvider>);
+  });
+  try {
+    const tool = { id: "tool", kind: "tool", name: "read_file", status: "running", conversationId: "test",
+      runId: "run", createdAt: question.createdAt, batchId: null, arguments: "{}", result: null, diff: null } as const;
+    render([question]);
+    expect(read).toHaveBeenCalled();
+    read.mockClear();
+    render([question, tool]);
+    render([question, { ...tool, status: "completed" }]);
+    expect(read).not.toHaveBeenCalled();
+    render([{ ...question, content: "改后提问" }, tool]);
+    expect(host.querySelector('[aria-label="跳到提问：改后提问"]')).not.toBeNull();
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

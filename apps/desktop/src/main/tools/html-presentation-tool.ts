@@ -1,4 +1,4 @@
-import { codeBlockReferenceSchema, htmlPresentationResultSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, resolveMessageCodeBlock, type ConversationToolItem } from "@agent/protocol";
+import { isRecord, previewFileLanguage, codeBlockReferenceSchema, htmlPresentationResultSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, resolveMessageCodeBlock, type ConversationToolItem } from "@agent/protocol";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { toolErrorContent } from "@agent/core";
@@ -13,6 +13,24 @@ type SourceHistoryItem = Pick<ConversationToolItem, "name" | "status" | "argumen
   | { id: string; role: string; status: string; content: string };
 const sourceResultSchema = z.object({ ok: z.literal(true), value: z.record(z.string(), z.unknown()) }).passthrough();
 
+// Normalize only the discriminator. The same strict action, viewport and
+// key limits still apply on execution and when replaying a saved reference.
+function previewArguments(raw: string): Record<string, unknown> {
+  const args = parseToolArguments(raw);
+  // Never sample faster than the supported frame interval. Report the actual
+  // interval in the receipt so callers can judge whether the evidence suffices.
+  if ((args.action === "capture" || args.action === "inspect") && typeof args.intervalMs === "number"
+    && Number.isInteger(args.intervalMs) && args.intervalMs > 0 && args.intervalMs < 100) {
+    args.intervalMs = 100;
+  }
+  if (!Array.isArray(args.actions)) return args;
+  return { ...args, actions: args.actions.map((entry: unknown) => {
+    if (!isRecord(entry) || "action" in entry || (entry.type !== "click" && entry.type !== "key")) return entry;
+    const { type, ...rest } = entry;
+    return { ...rest, action: type };
+  }) };
+}
+
 /** Resolve original source from the existing conversation history, including after restart. */
 export function resolveHtmlPresentationSource(history: readonly SourceHistoryItem[], reference: string): PresentationSource | null {
   if (reference === "latest" || codeBlockReferenceSchema.safeParse(reference).success) {
@@ -24,7 +42,7 @@ export function resolveHtmlPresentationSource(history: readonly SourceHistoryIte
     try {
       const result = sourceResultSchema.safeParse(JSON.parse(item.result));
       if (!result.success || (result.data.value.sourceRef !== reference && result.data.value.displayRef !== reference)) continue;
-      const args = presentHtmlInputSchema.safeParse(JSON.parse(item.arguments));
+      const args = presentHtmlInputSchema.safeParse(previewArguments(item.arguments));
       if (!args.success || args.data.sourceRef !== undefined) continue;
       const { code, language, path, pages } = args.data;
       return { code, language, path, pages };
@@ -36,27 +54,34 @@ export function resolveHtmlPresentationSource(history: readonly SourceHistoryIte
 export class HtmlPresentationTool {
   public constructor(private readonly workspaceRoot: (conversationId: string) => Promise<string>, private readonly inspector: Pick<PreviewInspector, "inspect"> | null = null,
     private readonly readSource?: (conversationId: string, reference: string) => PresentationSource | null,
-    private readonly viewport: () => { width: number; height: number } = () => ({ width: 1280, height: 800 })) {}
+    private readonly viewport: () => { width: number; height: number } = () => ({ width: 1280, height: 800 }),
+    private readonly librariesEnabled: () => boolean = () => false) {}
 
   public getDefinitions(allowInspection = true): ModelToolDefinition[] {
     return [{ name: "present_html", parameters: modelToolParameters(allowInspection ? presentHtmlToolInputSchema : presentHtmlToolInputSchema.safeExtend({ action: z.literal("present").default("present") })),
-      description: "Inspect existing assistant code fences or workspace HTML files. Output a complete html/react/jsx/tsx/vue fence in assistant text first, alongside this tool call; use sourceRef=latest to select it, or reuse an exact returned sourceRef. Never send source code as tool arguments. "
-        + (allowInspection ? "action=inspect returns screenshots and a final-answer displayRef. frames and intervalMs check animation phases in one call; optional actions check requested interactions. Omit width/height for the current application viewport. Only add other sizes or repeat checks for an explicit requirement or observed defect. " : "Only action=present is available. Have an execution member verify the result, then reference its original source/file. ")
-        + "Place [Preview](EXACT_RETURNED_displayRef) alone between final-answer paragraphs; the UI displays the original code block there without repeating source. No additional present call is needed for an inspected code fence. action=present remains for existing HTML files and file comparisons. Load ui-verification for detailed visual checks." }];
+      description: "For UI save a self-contained .jsx/.tsx (React), .vue, HTML or SVG file first. Use bundled imports, no CDN. Wait for write success before capture. "
+        + (this.librariesEnabled() ? "Preview libraries enabled: antd (React), element-plus (Vue, styles included), echarts and dayjs. " : "")
+        + (allowInspection ? "Use action=capture with path for screenshots. For explicit inline snippets only, emit the complete code fence BEFORE capture with sourceRef=latest. Never send code arguments. Sample 1-3 frames at intervalMs=100-2000. Use actions like {action:\"click\",x,y} for interaction. Omit dimensions for the current viewport. " : "Have an execution member verify the file. ")
+        + "For one file, deliver ![Preview](App.jsx) alone using the actual relative path. No tool call or source copy for display. Use action=present for requested file comparisons only. For inline snippets use the exact returned displayRef. Load ui-verification for visual checks." }];
   }
 
   public async execute(conversationId: string, rawArguments: string, signal: AbortSignal, allowInspection = true): Promise<ToolExecution> {
     try {
       signal.throwIfAborted();
-      const requested = presentHtmlToolInputSchema.parse(parseToolArguments(rawArguments));
+      const args = previewArguments(rawArguments);
+      // Recorded calls and older conversations may still use the old action name.
+      const requested = presentHtmlToolInputSchema.parse(args.action === "inspect" ? { ...args, action: "capture" } : args);
       let source: PresentationSource = {};
       if (requested.sourceRef !== undefined) {
         const resolved = this.readSource?.(conversationId, requested.sourceRef);
-        if (resolved == null) throw new ToolArgumentsError("Source reference is not available in this conversation.", [{ code: "invalid_reference", path: ["sourceRef"], message: "Output a complete assistant code fence and use latest, or use an exact returned sourceRef from this conversation." }]);
+        if (resolved == null) throw new ToolArgumentsError("Source reference is not available in this conversation.", [{ code: "invalid_reference", path: ["sourceRef"], message: "No image was captured. For a saved file use path instead of sourceRef. For inline snippets first emit a complete html/react/jsx/tsx/vue fence, then use sourceRef=latest or its exact returned reference." }]);
         source = resolved;
       }
       const sourceRef = source.sourceRef ?? requested.sourceRef ?? `artifact:${randomUUID()}`;
-      const currentViewport = this.viewport();
+      const bounds = this.viewport();
+      // A minimized window may report a zero content area. Keep explicit
+      // mobile captures intact, without treating an empty host as a phone.
+      const currentViewport = bounds.width >= 320 && bounds.height >= 240 ? bounds : { width: 1280, height: 800 };
       const input = presentHtmlInputSchema.parse({ ...requested, ...source, sourceRef: undefined,
         width: requested.width ?? Math.max(320, Math.min(1920, Math.floor(currentViewport.width))),
         height: requested.height ?? Math.max(240, Math.min(1440, Math.floor(currentViewport.height))) });
@@ -72,15 +97,19 @@ export class HtmlPresentationTool {
       const inlineBytes = Buffer.byteLength(input.code ?? "") + (input.pages?.reduce((bytes, page) => bytes + (page.kind === "code" ? Buffer.byteLength(page.html) : 0), 0) ?? 0);
       if (inlineBytes > HTML_PREVIEW_MAX_BYTES) throw new Error("方案中的 HTML 内容合计不能超过 1 MB。");
       signal.throwIfAborted();
-      if (input.action === "inspect") {
+      if (input.action === "capture") {
         if (!allowInspection || this.inspector === null) throw new Error("当前会话无法直接截图检查；请由具有执行权限的 Agent 验证，不要声称已经检查页面。");
         const inspected = await this.inspector.inspect({ source: input.path !== undefined ? { kind: "file", path: input.path, conversationId }
           : { kind: "code", html: input.code!, language: input.language, conversationId }, width: input.width, height: input.height,
           frames: input.frames, intervalMs: input.intervalMs, actions: input.actions, signal });
         if (inspected.isError) return inspected;
         const result = sourceResultSchema.parse(JSON.parse(inspected.content));
-        return { ...inspected, content: JSON.stringify({ ...result, value: { ...result.value, sourceRef, language: input.language,
-          ...(codeReference ? { displayRef: sourceRef, note: "Inspect these screenshots before claiming correctness. Final delivery may reference displayRef to show the original assistant code block; do not resend its source or call present again." } : {}) } }) };
+        return { ...inspected, content: JSON.stringify({ ...result, value: { ...result.value, intervalMs: input.intervalMs, sourceRef, language: input.path ? previewFileLanguage(input.path) : input.language,
+          ...(input.path ? {
+            path: input.path,
+            note: "Screenshots only. Compare the whole scene and each contact across frames. Verify linked motion against the code when unclear. For authorized fixes use replace_in_file edits on this path, then recapture. Keep the requested motion. Do not freeze a moving part to mask a defect. "
+              + `Deliver ![Preview](${input.path.split("/").map(encodeURIComponent).join("/")}) on its own line. No display tool call or source copy.`,
+          } : codeReference ? { displayRef: sourceRef, note: "Headless browser screenshots only. For this unchanged version, reference displayRef directly without adding a URL prefix." } : {}) } }) };
       }
       if (codeReference) return { kind: "completed", isError: false, content: JSON.stringify({ ok: true, value: { displayRef: sourceRef, sourceRef, language: input.language } }) };
       const presentation = input.path !== undefined ? { kind: "html", path: input.path } : input.code !== undefined

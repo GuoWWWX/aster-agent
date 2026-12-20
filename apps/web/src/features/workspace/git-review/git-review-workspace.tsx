@@ -193,20 +193,31 @@ export function GitReviewWorkspace({
     }
   }, [agentClient, gitReviewCache, projectId]);
 
-  useEffect(() => gitReviewCache.subscribe(projectId, applySnapshot), [applySnapshot, gitReviewCache, projectId]);
-
   useEffect(() => {
     if (!active) return;
     let disposed = false;
-    void gitReviewCache.warmProject(projectId).catch((reason: unknown) => {
-      if (!disposed) setError(getUserErrorMessage(reason, "无法读取 Git 变更。"));
-    }).finally(() => {
-      if (!disposed) setIsLoading(false);
-    });
+    let received: GitReviewSnapshot | null = null;
+    const receive = (next: GitReviewSnapshot): void => {
+      if (disposed || next === received) return;
+      received = next;
+      applySnapshot(next);
+    };
+    const unsubscribe = gitReviewCache.subscribe(projectId, receive);
+    const load = (): void => {
+      void gitReviewCache.warmProject(projectId).then(receive).catch((reason: unknown) => {
+        if (!disposed) setError(getUserErrorMessage(reason, "无法读取 Git 变更。"));
+      }).finally(() => {
+        if (!disposed) setIsLoading(false);
+      });
+    };
+    load();
+    window.addEventListener("focus", load);
     return () => {
       disposed = true;
+      unsubscribe();
+      window.removeEventListener("focus", load);
     };
-  }, [active, gitReviewCache, projectId]);
+  }, [active, applySnapshot, gitReviewCache, projectId]);
 
   const trackedChanges = snapshot?.changes.filter((change) => !change.status.trim().includes("?")) ?? [];
   const untrackedChanges = snapshot?.changes.filter((change) => change.status.trim().includes("?")) ?? [];
@@ -346,6 +357,7 @@ export function GitReviewWorkspace({
               isBusy={isBusy}
               isLoading={isLoading}
               selectedPath={selectedPath}
+              focusPath={keyboardSelection?.focusPath ?? selectedPath}
               selectedPaths={selectedPaths}
               snapshot={snapshot}
               trackedChanges={trackedChanges}

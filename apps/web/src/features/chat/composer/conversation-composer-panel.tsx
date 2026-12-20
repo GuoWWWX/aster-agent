@@ -443,7 +443,7 @@ export function ConversationComposerPanel({
               />
             </div>
           ) : null}
-          {attachments.composerAttachments.length > 0 ? (
+          {!state.outgoing.sending && attachments.composerAttachments.length > 0 ? (
             <AttachmentStrip variant="draft">
               {attachments.composerAttachments.map((attachment) => (
                 <AttachmentChip

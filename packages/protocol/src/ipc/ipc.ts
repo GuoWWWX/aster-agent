@@ -256,6 +256,10 @@ export const removeConversationAttachmentIpcArgumentsSchema = z.tuple([
   removeConversationAttachmentInputSchema
 ]);
 
+export const conversationImageFileActionIpcArgumentsSchema = z.tuple([
+  readConversationAttachmentPreviewInputSchema.extend({ action: z.enum(["reveal", "open", "copyPath"]) }),
+]);
+
 export const readConversationAttachmentPreviewIpcArgumentsSchema = z.tuple([
   readConversationAttachmentPreviewInputSchema,
 ]);

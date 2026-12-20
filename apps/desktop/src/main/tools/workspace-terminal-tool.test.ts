@@ -51,7 +51,7 @@ describe("WorkspaceTerminalTool", () => {
     const terminalSessions = {
       close: vi.fn(),
       isActive: vi.fn(() => true),
-      open: vi.fn(() => ({ projectId: PROJECT_ID, sessionId: terminalId, shellLabel: "PWSH（PowerShell 7）" })),
+      open: vi.fn(() => Promise.resolve({ projectId: PROJECT_ID, sessionId: terminalId, shellLabel: "PWSH（PowerShell 7）" })),
       readOutput: vi.fn(() => ({ data: "server ready" + String.fromCharCode(13, 10), nextCursor: 14, truncated: false })),
       write: vi.fn(),
     };
@@ -252,7 +252,7 @@ describe("WorkspaceTerminalTool", () => {
     const terminalSessions = {
       close: vi.fn(),
       isActive: vi.fn(() => true),
-      open: vi.fn(() => ({ projectId: PROJECT_ID, sessionId: terminalId, shellLabel: "PWSH（PowerShell 7）" })),
+      open: vi.fn(() => Promise.resolve({ projectId: PROJECT_ID, sessionId: terminalId, shellLabel: "PWSH（PowerShell 7）" })),
       readOutput: vi.fn(() => ({ data: "", nextCursor: 0, truncated: false })),
       write: vi.fn(),
     };
@@ -317,7 +317,7 @@ describe("WorkspaceTerminalTool", () => {
     const terminalSessions = {
       close: vi.fn(),
       isActive: vi.fn(() => true),
-      open: vi.fn(() => ({ projectId: PROJECT_ID, sessionId: terminalId, shellLabel: "PWSH（PowerShell 7）" })),
+      open: vi.fn(() => Promise.resolve({ projectId: PROJECT_ID, sessionId: terminalId, shellLabel: "PWSH（PowerShell 7）" })),
       readOutput: vi.fn(({ afterCursor, maxChars }: { afterCursor: number; maxChars: number }) => {
         const data = transcript.slice(afterCursor, afterCursor + maxChars);
         return {

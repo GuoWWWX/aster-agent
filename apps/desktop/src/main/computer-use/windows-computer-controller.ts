@@ -159,6 +159,8 @@ type ActiveRunEntry = {
 
 /** Multi-cursor, per-window concurrent desktop controller with serialized foreground input. */
 export class WindowsComputerController implements DesktopComputerControlPort {
+  public readonly supported = process.platform === "win32";
+
   private socket: Socket | null = null;
   private server: Server | null = null;
   private process: ChildProcess | null = null;
@@ -193,7 +195,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     const running = this.socket !== null && !this.socket.destroyed;
     const driverInstalled = this.driverProvider.isReady();
     return {
-      supported: process.platform === "win32",
+      supported: this.supported,
       running,
       elevated: this.elevated,
       platform: this.driverProvider.platform,

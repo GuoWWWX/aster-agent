@@ -1,6 +1,10 @@
 # Agent 工具调用能力测评体系与复现指南
 
+[2026-12-15 任务计划、待办与视觉复核对照](./reports/2026-12-15-agent-progress-and-review.md)记录了同题三次实测及单项清单、简单问答对照。
+
 本目录用于集中沉淀 Aster Agent 工具调用能力的**三层评估方法**、**可复现评测脚本**与**历史基准报告**，便于每次调整工具底座、参数校验、提示词或切换底层模型后做客观回归对比。
+
+[2026-12-15 多次压缩与历史检索评测](./reports/2026-12-15-memory-recall.md)覆盖自动检索、模型主动查原话及无答案对照。
 
 ---
 
@@ -95,6 +99,11 @@ node doc/evals/scripts/run-concurrency-bench-aster.mjs --server-id concurrency-m
 ---
 
 ## 四、评测标准与报告归档
+
+- [2026-12-15 套餐缓存和工具调用复测](./reports/2026-12-15-cache-luna.md)
+- [2026-12-15 工具定义与命令回执离线回放](./reports/2026-12-15-tool-context-replay.md)
+
+- [2026-12-15 首轮请求和间隔续接对照](./reports/2026-12-15-cache-prefix.md)
 - **评测标准规范**：[电脑操控与浏览器能力评测标准](./电脑操控与浏览器能力评测标准.md)（含桌面多光标轨迹量化、多浏览器并发与标签页分组设计规范及 `GPT-6.1 Terra` vs `GPT-6 Luna` 高思考对比口径）
 - [2026-12-09 多工具并发与深层工具优化评测报告](./reports/2026-12-09-concurrency-and-tool-opt-eval.md)（含 [BEFORE 并发 JSON](./reports/2026-12-09-concurrency-before-report.json)、[Round 2 优化 JSON](./reports/2026-12-09-concurrency-after-report.json)、[Round 3 深化对比 JSON](./reports/2026-12-09-concurrency-round3-report.json) 与 [dispute_review 复测 JSON](./reports/2026-12-09-mcpmark-dispute-retest-report.json)）
 - [2026-12-08 工具调用能力综合评测报告](./reports/2026-12-08-tool-capability-eval.md)（含 [PinchBench 原始报告 JSON](./reports/2026-12-08-pinchbench-report.json) 与 [MCPMark 原始报告 JSON](./reports/2026-12-08-mcpmark-report.json)）

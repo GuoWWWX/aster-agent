@@ -15,7 +15,7 @@ import type { AgentClient } from "@agent/client";
 import { useErrorMessageToast } from "../../shared/ui/use-error-message-toast.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import type { ProjectSession } from "../projects/sessions/project-session-model.js";
-import type { ProjectTreeController } from "../projects/tree/use-project-tree.js";
+import { useProjectTree, type ProjectTreeController } from "../projects/tree/use-project-tree.js";
 import type { ManagedBrowserWorkspaceMenuRequest } from "./tools/managed-browser-workspace.js";
 import { RightSidebarFileTreePane, RightSidebarTabContent } from "./sidebar/right-sidebar-tab-content.js";
 import { SidebarTabContextMenu } from "./sidebar/sidebar-tab-context-menu.js";
@@ -75,7 +75,7 @@ export function RightSidebarWorkspace({
   onSessionUpdated,
   onSessionsDeleted,
   onRenameTeamInstance,
-  tree,
+  tree: navigatorTree,
 }: {
   activeProject: ProjectSummary | null;
   activeSession: ProjectSession | null;
@@ -96,8 +96,11 @@ export function RightSidebarWorkspace({
   onRenameTeamInstance?: (instanceId: string, name: string) => Promise<boolean>;
   tree: ProjectTreeController;
 }): ReactElement {
+  const [fileActionsHost, setFileActionsHost] = useState<HTMLDivElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [isTreeCollapsed, setIsTreeCollapsed] = useState(false);
+  const separateRoot = activeProject !== null && activeProject.id !== navigatorTree.activeProject?.id;
+  const scopedTree = useProjectTree(agentClient, separateRoot ? activeProject : null);
+  const tree = separateRoot ? scopedTree : navigatorTree;
   const [fileTreeWidth, setFileTreeWidth] = useState<number | null>(null);
   const [managedBrowserMenuRequest, setManagedBrowserMenuRequest] = useState<{
     request: ManagedBrowserWorkspaceMenuRequest;
@@ -116,13 +119,13 @@ export function RightSidebarWorkspace({
     onSessionViewed,
     onSessionsDeleted,
     sessions,
-    setIsTreeCollapsed,
     setMenuOpen,
     teamChat,
     teamMemberOpenRequest,
     tree,
   });
 
+  const { isTreeCollapsed, setIsTreeCollapsed } = tabState;
   const { flushConfigurationFile, loadConfigurationFile, updateConfigurationDraft } = tabState.configPreviewController;
   const { flushFileSave, loadFile, markFileDirty, overwriteFile, updateFileDraft } = tabState.filePreviewController;
 
@@ -252,6 +255,7 @@ export function RightSidebarWorkspace({
               onClose={(tab) => void tabState.closeTabs([tab])}
             />
 
+            <div ref={setFileActionsHost} className="flex shrink-0 items-center empty:hidden" />
             <TooltipAnchor content={isRightSidebarMaximized ? "还原窗口" : "放大窗口"} delay={260}>
               <button
                 aria-label={isRightSidebarMaximized ? "还原右侧工作区" : "放大右侧工作区"}
@@ -271,6 +275,7 @@ export function RightSidebarWorkspace({
           </WorkspaceTabStrip>
 
           <RightSidebarTabContent
+            fileActionsHost={fileActionsHost}
             activeActivity={tabState.activeActivity}
             activeAgentPromptTab={tabState.activeAgentPromptTab}
             activeConfigurationPreview={tabState.activeConfigurationPreview}
@@ -316,7 +321,7 @@ export function RightSidebarWorkspace({
             onRenameTeamInstance={onRenameTeamInstance}
             onSessionViewed={onSessionViewed}
             onTerminalSessionOpened={tabState.onTerminalSessionOpened}
-            onToggleTree={() => setIsTreeCollapsed((current) => !current)}
+            onToggleTree={() => setIsTreeCollapsed(!isTreeCollapsed)}
             onWorkspaceAddMenuAction={handleWorkspaceAddMenuAction}
             onWorkspaceTabMenuAction={handleWorkspaceTabMenuAction}
             openSideSessions={tabState.openSideSessions}

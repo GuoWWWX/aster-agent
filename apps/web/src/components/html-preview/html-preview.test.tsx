@@ -6,9 +6,10 @@ import type { HtmlPreview } from "@agent/protocol";
 import { MockAgentClient } from "@agent/client";
 import { TooltipProvider } from "@agent/ui";
 import { emitWindowResize } from "../layout/live-panel-resize.js";
-import { AgentMarkdown, renderAgentMarkdown } from "../markdown/agent-markdown.js";
+import { AgentMarkdown, AgentMarkdownWorkspaceScope, renderAgentMarkdown } from "../markdown/agent-markdown.js";
 import * as highlighter from "../markdown/code-highlighter.js";
 import { HtmlPreviewCard, HtmlPreviewScope } from "./html-preview-card.js";
+import { MarkdownArtifactScope } from "../markdown/artifact-references.js";
 import { HtmlPreviewGallery } from "./html-preview-gallery.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 
@@ -45,6 +46,107 @@ describe("conversation HTML previews", () => {
     expect(button, label).toBeDefined();
     await act(async () => { button!.click(); await Promise.resolve(); });
   }
+
+  it("opens file source and preview in the same sidebar tab without resending component code", async () => {
+    const onOpenFile = vi.fn();
+    const path = "art/demo.jsx";
+    await render(<HtmlPreviewScope client={client} conversationId={conversationId} projectRootPath="/work" onOpenFile={onOpenFile}>
+      <HtmlPreviewCard source={{ kind: "file", path }} />
+    </HtmlPreviewScope>);
+    expect(node.querySelectorAll("header")).toHaveLength(1);
+    expect(node.querySelector('[aria-label="REACT 页面预览"]')).not.toBeNull();
+    const name = node.querySelector<HTMLButtonElement>('[aria-label="打开源码 demo.jsx"]')!;
+    const gap = name.nextElementSibling as HTMLElement;
+    expect(name.classList.contains("flex-initial")).toBe(true);
+    expect(gap.classList.contains("flex-1")).toBe(true);
+    expect(gap.getAttribute("aria-hidden")).toBe("true");
+    const hover = async (element: HTMLElement) => act(async () => {
+      element.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 350));
+    });
+    await hover(gap);
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    act(() => gap.click());
+    expect(onOpenFile).not.toHaveBeenCalled();
+    await hover(name);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("/work/art/demo.jsx");
+    await click("打开源码 demo.jsx");
+    await click("在右侧预览 demo.jsx");
+    expect(onOpenFile.mock.calls).toEqual([[path], [path, { preview: true }]]);
+    expect(request.mock.calls).toEqual([[{ kind: "file", conversationId, path }]]);
+  });
+
+  it("uses a full-height panel without a second header and reloads only a new saved version", async () => {
+    const panel = (savedContent: string) => <HtmlPreviewCard panel source={{ kind: "file", path: "demo.vue" }} savedContent={savedContent} />;
+    await render(panel("initial"));
+    expect(node.querySelector("header")).toBeNull();
+    expect(node.querySelector("iframe")?.style.height).toBe("100%");
+    await render(panel("initial"));
+    expect(request).toHaveBeenCalledTimes(1);
+    await render(panel("updated"));
+    expect(request.mock.calls.map(([input]) => input.kind)).toEqual(["file", "release", "file"]);
+  });
+
+  it("embeds only standalone completed assistant preview paths, without a presentation call", async () => {
+    const link = "[预览](preview:art/My%20Ride.jsx)";
+    const view = (text: string, allow = true, streaming = false) => <MarkdownArtifactScope allowFilePreviews={allow} artifacts={undefined}>
+      <AgentMarkdown content={text} streaming={streaming} />
+    </MarkdownArtifactScope>;
+    await render(view(link, false));
+    await render(view(link, true, true));
+    await render(view("[源码](art/Ride.jsx)\n\n[坏路径](preview:../outside.jsx)\n\n[错误](preview:https://example.org/page.html)\n\n说明 " + link));
+    expect(request).not.toHaveBeenCalled();
+    await render(view(link + "\n\n" + link));
+    expect(request.mock.calls).toEqual([[{ kind: "file", conversationId, path: "art/My Ride.jsx" }]]);
+    expect(node.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  it("does not fetch a file embed as an image or run an untrusted or partial page", async () => {
+    for (const [text, allow, streaming] of [
+      ["![片段](Counter.jsx)", false, false],
+      ["![未完成](Counter.jsx)", true, true],
+      ["段落内 ![应用](Counter.vue)", true, false],
+      ["![越界](../outside.html)", true, false],
+      ["![远程](https://example.org/app.html)", true, false],
+    ] as const) {
+      await render(<MarkdownArtifactScope allowFilePreviews={allow} artifacts={undefined}>
+        <AgentMarkdown content={text} streaming={streaming} />
+      </MarkdownArtifactScope>);
+      expect(node.querySelector("iframe, img")).toBeNull();
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(["jsx", "tsx", "html", "htm", "vue"])("embeds a standalone %s with bang syntax and leaves a normal link as source", async ext => {
+    const open = vi.fn();
+    const path = `art/Demo.${ext}`;
+    await render(<AgentMarkdownWorkspaceScope onOpenFile={open} projectRootPath="/project">
+      <MarkdownArtifactScope allowFilePreviews artifacts={undefined}>
+        <AgentMarkdown content={`[源码](${path})\n\n![互动预览](${path})`} />
+      </MarkdownArtifactScope>
+    </AgentMarkdownWorkspaceScope>);
+    expect(request.mock.calls).toEqual([[{ kind: "file", conversationId, path }]]);
+    expect(node.querySelectorAll("iframe")).toHaveLength(1);
+    expect(node.querySelector("img")).toBeNull();
+    act(() => node.querySelector<HTMLAnchorElement>("a[data-file-ref-href]")!.click());
+    expect(open).toHaveBeenCalledWith(path);
+  });
+
+  it("keeps a running preview when its chat re-renders during a return from history", async () => {
+    const page = () => <HtmlPreviewScope client={client} conversationId={conversationId} onOpenFile={vi.fn()}>
+      <MarkdownArtifactScope allowFilePreviews artifacts={undefined}>
+        <AgentMarkdown content="[预览](preview:Counter.jsx)" />
+      </MarkdownArtifactScope>
+    </HtmlPreviewScope>;
+    await render(page());
+    const frame = node.querySelector("iframe")!;
+    expect(frame).not.toBeNull();
+    await act(async () => { frame.dispatchEvent(new Event("load")); await Promise.resolve(); });
+    await render(page());
+    expect(node.querySelector("iframe")).toBe(frame);
+    expect(request.mock.calls.map(([event]) => event.kind)).toEqual(["file"]);
+    expect(node.querySelector('[aria-label="正在加载页面…"]')).toBeNull();
+  });
 
   it("automatically previews closed HTML fences and keeps unfinished fences as source", async () => {
     expect(renderAgentMarkdown("```html\n<h1>页面</h1>\n``` ")).not.toContain("preview-html");
@@ -228,6 +330,22 @@ describe("conversation HTML previews", () => {
     await render(<AgentMarkdown content="更新后的消息" />);
     expect(node.querySelector("iframe")).toBeNull();
     expect(request).toHaveBeenCalledWith({ kind: "release", conversationId, id: result.id });
+  });
+
+  it("reserves the last measured file height when remounted without leaking it to other sources", async () => {
+    const card = <HtmlPreviewCard source={{ kind: "file", path: "art/height-test.jsx" }} />;
+    await render(card);
+    const frame = node.querySelector("iframe")!;
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 720, 320));
+    act(() => { window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, origin: "null",
+      data: { type: "html-preview.resize", id: result.id, height: 618 } })); });
+    await render(null);
+    await render(card);
+    expect(node.querySelector("iframe")?.style.height).toBe("618px");
+    await click("刷新文件预览");
+    expect(node.querySelector("iframe")?.style.height).toBe("618px");
+    await render(<HtmlPreviewCard source={{ kind: "file", path: "art/another.jsx" }} />);
+    expect(node.querySelector("iframe")?.style.height).toBe("320px");
   });
 
   it("fits natural content within the preview height limits and only accepts messages from its own sandbox", async () => {

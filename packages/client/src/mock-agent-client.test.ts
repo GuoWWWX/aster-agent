@@ -3,6 +3,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockAgentClient } from "./mock-agent-client.js";
 
 describe("MockAgentClient", () => {
+  it("finds task details and retains keywords until explicitly cleared", async () => {
+    const client = new MockAgentClient();
+    const owner = await client.createConversation({});
+    const input = { conversationId: owner.id, title: "检查", goal: "分组", summary: "结果", nextStep: "复核", decisions: "先验证" };
+    const task = await client.updateTaskContext({ ...input, requestId: crypto.randomUUID(), keywords: ["Key-7", "Key-7"] });
+    const update = { ...input, id: task.id, expectedRevision: task.revision, requestId: crypto.randomUUID() };
+    const saved = await client.updateTaskContext(update);
+    expect(saved.keywords).toEqual(["Key-7"]);
+    for (const query of ["key-7", "结果", "复核", "先验证"]) {
+      expect((await client.listTaskContexts({ conversationId: owner.id, query })).items.map(item => item.id)).toEqual([task.id]);
+    }
+    await client.updateTaskContext({ ...update, expectedRevision: saved.revision, keywords: [], requestId: crypto.randomUUID() });
+    expect((await client.listTaskContexts({ conversationId: owner.id, query: "Key-7" })).total).toBe(0);
+  });
+
   it.each([false, true])("keeps the first-message title short without ellipses and preserves a manual title (%s)", async manual => {
     vi.useFakeTimers();
     const client = new MockAgentClient();

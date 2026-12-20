@@ -199,7 +199,9 @@ export async function executeRuntimeToolBatch(
             attachments: modelAttachments.slice(-4),
             content: [
               modelAttachments.some((attachment) => attachment.source === "browser")
-                ? "Rendered page screenshots. Use screenshot pixel coordinates for pointer actions."
+                ? calls.some(call => call.name === "present_html")
+                  ? "Inspect the pixels yourself against the request. Check all connections, alignment and motion across frames. Fix defects in the original file with targeted edits, then recapture and link ![Preview](relative/path.jsx) using the actual path. Do not repeat the file. Only rewrite a fence for inline snippets. For blocked or review-only work report defects. Never claim verification without visible evidence."
+                  : "Rendered page screenshots. Use screenshot pixel coordinates for pointer actions."
                 : null,
               modelAttachments.some((attachment) => attachment.source === "computer")
                 ? "Screenshots returned by computer_use. Follow each tool result's coordinateSpace (window_physical_pixels for window screenshot/input, display_dip_pixels for capture_screen/annotate_screen); reobserve after UI changes."

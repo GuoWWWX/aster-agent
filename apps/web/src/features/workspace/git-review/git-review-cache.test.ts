@@ -63,20 +63,51 @@ afterEach(() => {
 });
 
 describe("Git review project cache", () => {
-  it("warms only the first 20 textual file diffs", async () => {
-    const changes = [
-      ...Array.from({ length: 22 }, (_, index) => ({ path: `src/file-${index}.ts` })),
-      { additions: null, deletions: null, path: "assets/logo.png" },
-    ];
+  it("avoids prefetch on large snapshots and reads just the requested diff", async () => {
+    const changes = Array.from({ length: 2514 }, (_, i) => ({ path: `src/file-${i}.ts` }));
     const source = createDataSource(new Map([["project-1", snapshot("project-1", changes)]]));
     const cache = new GitReviewCache(source);
-
     await cache.warmProject("project-1");
-    await vi.waitFor(() => expect(source.diffCalls).toHaveLength(20));
+    expect(source.diffCalls).toEqual([]);
+    await cache.getFileDiff("project-1", "src/file-2513.ts", 3);
+    expect(source.diffCalls).toEqual(["project-1:3:src/file-2513.ts"]);
+  });
 
-    expect(source.diffCalls[0]).toBe("project-1:3:src/file-0.ts");
-    expect(source.diffCalls.at(-1)).toBe("project-1:3:src/file-19.ts");
-    expect(source.diffCalls.some((call) => call.includes("logo.png"))).toBe(false);
+  it("only invalidates hidden projects and reads no diffs for the header", async () => {
+    vi.useFakeTimers();
+    const id = "project-1";
+    const source = createDataSource(new Map([[id, snapshot(id, [{ path: "a.ts" }])]]));
+    const cache = new GitReviewCache(source);
+    cache.activateProject(id);
+    cache.noteFileChange(id, "a.ts");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(source.snapshotCalls).toEqual([]);
+    const close = cache.subscribe(id, vi.fn());
+    await cache.readSnapshot(id);
+    cache.noteFileChange(id, "a.ts");
+    close();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(source.snapshotCalls).toEqual([id]);
+    await cache.readSnapshot(id);
+    expect(source.snapshotCalls).toEqual([id, id]);
+    expect(source.diffCalls).toEqual([]);
+  });
+
+  it("does not restart a scan or start a prefetch after closing an in-flight review", async () => {
+    const id = "project-1";
+    const source = createDataSource(new Map());
+    let finish!: (value: GitReviewSnapshot) => void;
+    const readGit = vi.fn(() => new Promise<GitReviewSnapshot>(resolve => { finish = resolve; }));
+    source.getGitReviewSnapshot = readGit;
+    const cache = new GitReviewCache(source);
+    const close = cache.subscribe(id, vi.fn());
+    const pending = cache.warmProject(id);
+    close();
+    cache.noteFileChange(id, "a.ts");
+    finish(snapshot(id, [{ path: "a.ts" }]));
+    await pending;
+    expect(readGit).toHaveBeenCalledTimes(1);
+    expect(source.diffCalls).toEqual([]);
   });
 
   it("reuses an in-flight prefetch when the user opens the same file", async () => {
@@ -105,6 +136,7 @@ describe("Git review project cache", () => {
     vi.useFakeTimers();
     const source = createDataSource(new Map([["project-1", snapshot("project-1")]]));
     const cache = new GitReviewCache(source, { fileChangeDebounceMs: 250 });
+    cache.subscribe("project-1", vi.fn());
     await cache.warmProject("project-1");
     await cache.getFileDiff("project-1", "src/a.ts", 3);
     await cache.getFileDiff("project-1", "src/b.ts", 3);

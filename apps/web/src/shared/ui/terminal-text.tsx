@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, startTransition, useEffect, useRef, useState, type ReactNode } from "react";
 import { terminalTokens, type TerminalTokenKind } from "./terminal-tokens.js";
 
 export function terminalHttpLinks(text: string): { start: number; end: number; url: string }[] {
@@ -99,8 +99,65 @@ export const TerminalText = memo(function TerminalText({ text, kind = "output" }
   // Discard OSC titles/hyperlinks, including incomplete streaming sequences.
   // eslint-disable-next-line no-control-regex
   const visible = text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/gu, "");
+  if (kind === "command" || visible.length < 2048) return renderText(visible, kind, null);
+
+  // Stable line boundaries keep the completed prefix intact when a stream
+  // appends or resets. Never split a URL, surrogate pair or escape sequence.
+  const blocks: ReactNode[] = [];
+  let tone: TerminalTone | null = null;
+  let start = 0;
+  while (start < visible.length) {
+    const newline = visible.indexOf("\n", start + 1024);
+    const end = newline < 0 ? visible.length : newline + 1;
+    const chunk = visible.slice(start, end);
+    blocks.push(<OutputBlock key={start} text={chunk} initialTone={tone} />);
+    // Carry ANSI state even across chunks that have never been on screen.
+    if (chunk.includes("\x1b")) {
+      // eslint-disable-next-line no-control-regex
+      for (const match of chunk.matchAll(/\x1b\[([0-?]*[ -/]*)m/gu)) tone = sgrTone(match[1] ?? "", tone);
+    }
+    start = end;
+  }
+  return <>{blocks}</>;
+});
+
+const OutputBlock = memo(function OutputBlock({ text, initialTone }: {
+  text: string;
+  initialTone: TerminalTone | null;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const host = ref.current;
+    if (!host || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(entries => {
+      const visible = entries.at(-1)?.isIntersecting === true;
+      startTransition(() => setNear(visible));
+    // A block inside an offscreen terminal can intersect its own pre. Clip
+    // against the conversation as well so hidden terminals do not highlight.
+    }, { root: host.closest("[data-deferred-scroll-root]") ?? host.closest("pre"), rootMargin: "160px 0px" });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+  // Avoid laying out thousands of offscreen short lines on command exit.
+  // Keep long/wrapping lines in normal layout. Once painted, auto remembers
+  // the measured height. The text remains available to selection and search.
+  const lines = text.split("\n");
+  const height = lines.length >= 16 && lines.every(line => line.length <= 48)
+    ? (text.endsWith("\n") ? lines.length - 1 : lines.length) + "lh" : null;
+  // eslint-disable-next-line no-control-regex
+  const plain = near ? "" : text.replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b(?:\[[0-?]*[ -/]*)?$/gmu, "");
+  return (
+    <span ref={ref} className="block [contain:layout_style]"
+      style={height ? { contentVisibility: "auto", containIntrinsicBlockSize: "auto " + height } : undefined}>
+      {near ? renderText(text, "output", initialTone) : plain}
+    </span>
+  );
+});
+
+function renderText(visible: string, kind: "command" | "output", initialTone: TerminalTone | null) {
   const parts: ReactNode[] = [];
-  let ansiTone: TerminalTone | null = null;
+  let ansiTone = initialTone;
   let remainingSpans = 8_000;
   for (const line of visible.split(/(\r?\n)/u)) {
     if (line === "\n" || line === "\r\n") { parts.push(line); continue; }
@@ -177,4 +234,4 @@ export const TerminalText = memo(function TerminalText({ text, kind = "output" }
     flushLink();
   }
   return <>{parts}</>;
-});
+}

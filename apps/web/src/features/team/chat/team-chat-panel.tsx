@@ -379,6 +379,7 @@ export function TeamChatPanel({
         role="log"
         aria-label="群消息"
         data-deferred-scroll-root=""
+        data-viewport-inactive={active ? undefined : ""}
         className="conversation-workspace__messages"
         style={{ scrollPaddingBottom: composerClearance }}
         onScroll={() => {

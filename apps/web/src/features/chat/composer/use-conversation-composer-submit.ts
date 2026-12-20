@@ -41,9 +41,11 @@ import {
   replaceTimelineFromMessage,
   upsertTimelineItem,
 } from "../timeline/conversation-timeline-projection.js";
+import { reconcileOptimisticUserMessage, type useOutgoingMessage } from "./outgoing-message.js";
 import type { SubmitActiveUserQuestionInput } from "./use-conversation-user-questions.js";
 
 export type ComposerSubmitOptions = {
+  beginOutgoing: ReturnType<typeof useOutgoingMessage>["begin"];
   activeModel: ModelProfile | undefined;
   activeProjectFileMentions: readonly ProjectFileMention[];
   activeQuestionSubmit?: {
@@ -210,14 +212,13 @@ export function useConversationComposerSubmit(options: ComposerSubmitOptions) {
 
     setIsSending(true);
     onBeforeSendMessage?.();
+    const outgoing = editingMessageId === null && (activeRunId === null || messageDeliveryMode === "steer")
+      ? options.beginOutgoing(content, draftAttachments, activeRunId !== null) : null;
     if (activeRunId === null) {
-      beginRunProgress(
-        setRunProgresses,
-        null,
-        timelineRef.current.at(-1)?.id ?? null,
-      );
+      const anchorTimelineItemId = outgoing?.id ?? timelineRef.current.at(-1)?.id ?? null;
+      beginRunProgress(setRunProgresses, null, anchorTimelineItemId);
       setModelActivity({
-        anchorTimelineItemId: timelineRef.current.at(-1)?.id ?? null,
+        anchorTimelineItemId,
         runId: null,
         status: "thinking",
       });
@@ -303,9 +304,12 @@ export function useConversationComposerSubmit(options: ComposerSubmitOptions) {
             : { teamCollaborationInstanceId }),
         });
         if (accepted.kind === "started") {
+          outgoing?.finish(accepted.userMessage.id);
           timelineRevisionRef.current += 1;
           setTimeline((current) => {
-            const next = upsertTimelineItem(current, accepted.userMessage);
+            const next = outgoing
+              ? reconcileOptimisticUserMessage(current, outgoing.id, accepted.userMessage)
+              : upsertTimelineItem(current, accepted.userMessage);
             timelineRef.current = next;
             return next;
           });
@@ -317,6 +321,11 @@ export function useConversationComposerSubmit(options: ComposerSubmitOptions) {
             status: "thinking",
           });
         } else {
+          outgoing?.finish(accepted.pendingMessage.id);
+          if (outgoing && activeRunId === null) {
+            discardPendingRunProgress(setRunProgresses);
+            setModelActivity(current => current?.anchorTimelineItemId === outgoing.id ? null : current);
+          }
           setPendingMessages((current) => [
             ...current.filter((message) => message.id !== accepted.pendingMessage.id),
             accepted.pendingMessage,
@@ -332,6 +341,7 @@ export function useConversationComposerSubmit(options: ComposerSubmitOptions) {
       contextUsageDirtyRef.current = true;
       void loadContextUsage();
     } catch (error) {
+      outgoing?.finish();
       if (activeRunId === null) {
         discardPendingRunProgress(setRunProgresses);
         setModelActivity(null);

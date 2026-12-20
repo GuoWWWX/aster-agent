@@ -2,7 +2,22 @@ import { escapeHtml } from "@agent/markdown";
 import hljs from "highlight.js/lib/common";
 import powershell from "highlight.js/lib/languages/powershell";
 import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
+import { jsxCodeParser, parseJsxCode } from "./jsx-code-parser.js";
 import { mermaidLanguage } from "../editor/cm/mermaid-language.js";
+
+const jsxHighlighter = tagHighlighter([
+  { tag: tags.keyword, class: "hljs-keyword" },
+  { tag: tags.comment, class: "hljs-comment" },
+  { tag: [tags.tagName, tags.angleBracket], class: "hljs-name" },
+  { tag: tags.attributeName, class: "hljs-attr" },
+  { tag: tags.propertyName, class: "hljs-property" },
+  { tag: [tags.string, tags.attributeValue], class: "hljs-string" },
+  { tag: tags.number, class: "hljs-number" },
+  { tag: [tags.literal, tags.atom], class: "hljs-literal" },
+  { tag: [tags.typeName, tags.className], class: "hljs-type" },
+  { tag: [tags.definition(tags.variableName), tags.function(tags.variableName)], class: "hljs-title" },
+  { tag: tags.variableName, class: "hljs-variable" },
+]);
 
 const mermaidHighlighter = tagHighlighter([
   { tag: tags.keyword, class: "hljs-keyword" }, { tag: tags.string, class: "hljs-string" },
@@ -23,37 +38,37 @@ const languageAliases: Record<string, string> = {
   cjs: "javascript",
   htm: "xml",
   html: "xml",
-  jsx: "javascript",
   md: "markdown",
   mjs: "javascript",
   plaintext: "",
   shell: "bash",
   sh: "bash",
   text: "",
-  tsx: "typescript",
   txt: "",
   vue: "xml",
   yml: "yaml",
   zsh: "bash",
 };
 
-export function highlightCode(source: string, language: string): string {
+export function highlightCode(source: string, language: string, streaming = false): string {
   const normalizedLanguage = languageAliases[language.toLowerCase()] ?? language.toLowerCase();
-  if (normalizedLanguage === "mermaid") {
-    const prefix = source.slice(0, MAX_SYNCHRONOUS_HIGHLIGHT_CHARS);
-    let output = "", offset = 0;
-    highlightTree(mermaidLanguage.parser.parse(prefix), mermaidHighlighter, (from, to, classes) => {
-      output += escapeHtml(prefix.slice(offset, from)) + `<span class="${classes}">${escapeHtml(prefix.slice(from, to))}</span>`;
-      offset = to;
-    });
-    return output + escapeHtml(source.slice(offset));
-  }
-  if (normalizedLanguage.length === 0 || !hljs.getLanguage(normalizedLanguage)) {
+  const jsx = jsxCodeParser(language);
+  const mermaid = normalizedLanguage === "mermaid";
+  if (!jsx && !mermaid && (!normalizedLanguage || !hljs.getLanguage(normalizedLanguage))) {
     return escapeHtml(source);
   }
 
   try {
     const prefix = source.slice(0, MAX_SYNCHRONOUS_HIGHLIGHT_CHARS).replace(/[\uD800-\uDBFF]$/u, "");
+    if (jsx || mermaid) {
+      const tree = jsx ? parseJsxCode(jsx, prefix, streaming) : mermaidLanguage.parser.parse(prefix);
+      let output = "", offset = 0;
+      highlightTree(tree, jsx ? jsxHighlighter : mermaidHighlighter, (from, to, classes) => {
+        output += escapeHtml(prefix.slice(offset, from)) + `<span class="${classes}">${escapeHtml(prefix.slice(from, to))}</span>`;
+        offset = to;
+      });
+      return output + escapeHtml(source.slice(offset));
+    }
     return hljs.highlight(prefix, { ignoreIllegals: true, language: normalizedLanguage }).value
       + escapeHtml(source.slice(prefix.length));
   } catch {

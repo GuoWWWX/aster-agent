@@ -1,3 +1,4 @@
+import { startupSession } from "../../../stores/workbench-session.js";
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUndoStore } from "../../../stores/undo-store.js";
 
@@ -114,7 +115,7 @@ export function useProjectSessions(
   agentClient: AgentClient,
   activeProjectId: string | null,
 ): ProjectSessionsController {
-  const [activeSessionId, setActiveSessionId] = useState<string | null | undefined>(undefined);
+  const [activeSessionId, setActiveSessionId] = useState<string | null | undefined>(startupSession?.conversationId);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
   // Guard the IPC immediately, even before the non-blocking spinner render commits.
   const creatingSession = useRef(false);
@@ -220,20 +221,12 @@ export function useProjectSessions(
 
   useEffect(() => {
     return agentClient.onConversationRunEvent((event) => {
-      if (event.type === "run.started") {
+      if (event.type === "run.started" || event.type === "run.finished") {
         if (!sessionsRef.current.some((session) => session.id === event.conversationId)) {
           void loadSessions();
           return;
         }
-        setSessions((current) => updateSessionRunState(current, event));
-        return;
-      }
-      if (event.type === "run.finished") {
-        if (!sessionsRef.current.some((session) => session.id === event.conversationId)) {
-          void loadSessions();
-          return;
-        }
-        setSessions((current) => updateSessionRunState(current, event));
+        startTransition(() => setSessions(current => updateSessionRunState(current, event)));
         return;
       }
       if (event.type !== "conversation.updated" && event.type !== "conversation.open_requested") return;
@@ -248,7 +241,7 @@ export function useProjectSessions(
       }
 
       const session = toProjectSession(event.conversation);
-      setSessions((current) => {
+      const update = (current: ProjectSession[]) => {
         const existingIndex = current.findIndex(
           (candidate) => candidate.id === session.id,
         );
@@ -263,7 +256,9 @@ export function useProjectSessions(
         return current.map((candidate) =>
           candidate.id === session.id ? session : candidate,
         );
-      });
+      };
+      if (event.type === "conversation.updated") startTransition(() => setSessions(update));
+      else setSessions(update);
     });
   }, [agentClient, loadSessions]);
 

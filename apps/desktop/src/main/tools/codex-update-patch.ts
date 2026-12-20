@@ -41,7 +41,8 @@ export function parseCodexUpdatePatch(patch: string): {
     apply(content) {
       const newline = content.includes("\r\n") ? "\r\n" : "\n";
       const trailingNewline = content.endsWith("\n");
-      const source = content.replace(/\r\n/gu, "\n").split("\n");
+      const normalized = content.replace(/\r\n/gu, "\n");
+      const source = normalized.split("\n");
       if (trailingNewline) source.pop();
       let output: string[] = [];
       let cursor = 0;
@@ -53,7 +54,13 @@ export function parseCodexUpdatePatch(patch: string): {
           if (match !== -1) throw new Error("补丁上下文不唯一；请补充上下文后重试。");
           match = index;
         }
-        if (match === -1) throw new Error("补丁上下文与当前文件不匹配；请重新读取文件。");
+        if (match === -1) {
+          const fragment = hunk.before.join("\n");
+          if (fragment.trim() && normalized.includes(fragment)) {
+            throw new Error("补丁上下文与当前文件的整行或顺序不匹配。行内片段请用 replace_in_file，多个独立片段用 edits 数组。整行补丁请核对顺序和文件末尾约束。");
+          }
+          throw new Error("补丁上下文与当前文件不匹配，请重新读取相关行并核对完整上下文。");
+        }
         output = output.concat(source.slice(cursor, match), hunk.after);
         cursor = match + hunk.before.length;
       }

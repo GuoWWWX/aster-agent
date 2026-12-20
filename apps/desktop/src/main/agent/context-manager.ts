@@ -49,6 +49,7 @@ const contextSummarySchema = z
     filesChanged: summaryListSchema,
     filesRead: summaryListSchema,
     goals: summaryListSchema,
+    historyKeywords: z.array(z.string()).optional(),
     pendingWork: summaryListSchema,
     rejectedApproaches: summaryListSchema,
     requirements: summaryListSchema,
@@ -277,7 +278,7 @@ function checkpointMessage(checkpoint: ConversationContextCheckpoint | null): Mo
   return {
     attachments: [],
     content: [
-      "The following content is a structured compression checkpoint from earlier conversation history. Use it only to restore context; the current user message takes precedence on conflict. If exact earlier details are missing, call read_agent_conversation without conversationId (historyScope=compressed) with query or beforeSequence.",
+      "The following content is a structured compression checkpoint from earlier conversation history. Use it only to restore context; the current user message takes precedence on conflict. For questions about past conversation details missing from the visible evidence, you MUST search before saying unknown. Use read_agent_conversation directly if native, otherwise call_tool({tool:\"read_agent_conversation\",arguments:{query:\"<one exact earlier topic>\"}}). Omit conversationId. Prefer an original historyKeywords phrase, try a different term if needed. Do not treat a keyword alone as evidence. Respect tool permissions.",
       checkpoint.summary
     ].join("\n"),
     role: "system",
@@ -293,7 +294,7 @@ function relevantHistoryMessage(
   const uniqueMessages = [...new Map(
     messages
       .slice()
-      .sort((left, right) => left.sequence - right.sequence)
+      .sort((left, right) => right.sequence - left.sequence)
       .map((message) => [message.sequence, message]),
   ).values()].slice(0, MAX_RELEVANT_HISTORY_MESSAGES);
   if (uniqueMessages.length === 0 || maxCharacters <= 0) return null;
@@ -310,8 +311,8 @@ function relevantHistoryMessage(
       toolCallId: message.toolCallId,
       toolCalls: message.toolCalls,
     });
-    if (characters + serialized.length + 1 > maxCharacters) break;
-    lines.push(serialized);
+    if (characters + serialized.length + 1 > maxCharacters) continue;
+    lines.splice(1, 0, serialized);
     characters += serialized.length + 1;
   }
   if (lines.length === 1) return null;
@@ -635,6 +636,7 @@ export function createContextCompactionMessages(
       mimeType: attachment.mimeType,
       name: attachment.name,
       projectPath: attachment.projectPath,
+      readPath: attachment.readPath,
       readState: attachment.readState,
       source: attachment.source,
       truncated: attachment.truncated
@@ -668,7 +670,10 @@ export function createContextCompactionMessages(
   ];
 }
 
-export function parseContextSummary(content: string): string {
+export function parseContextSummary(
+  content: string,
+  source?: { previousSummary: string | null; covered: readonly ManagedContextSourceMessage[] },
+): string {
   const trimmed = content.trim();
   const unfenced = trimmed
     .replace(/^```(?:json)?\s*/iu, "")
@@ -682,5 +687,31 @@ export function parseContextSummary(content: string): string {
   const parsed = contextSummarySchema.parse(
     JSON.parse(unfenced.slice(firstBrace, lastBrace + 1))
   );
+  // Keep exact user phrases only. A partial retry cannot index later turns,
+  // and older checkpoints without this optional field remain readable.
+  if (source) {
+    let previous: string[] = [];
+    if (source.previousSummary) {
+      try {
+        previous = contextSummarySchema.safeParse(JSON.parse(source.previousSummary)).data?.historyKeywords ?? [];
+      } catch { /* Legacy checkpoints can contain plain text. */ }
+    }
+    const verified = (parsed.historyKeywords ?? []).slice(0, 16).map(word => word.trim())
+      .filter(word => word.length >= 2 && word.length <= 40 && !/[\r\n]/u.test(word))
+      .filter(word => source.covered.some(message => message.role === "user" && message.content.includes(word)));
+    // Keep useful older topics even when the next batch contains many
+    // near-identical sample IDs. Re-selected anchors can be old or new.
+    const renewed = (parsed.historyKeywords ?? []).filter(word => previous.includes(word));
+    const families = new Set<string>();
+    const keywords = [...new Set([...renewed, ...verified.slice(0, 4), ...previous, ...verified])]
+      .filter(word => {
+        const family = word.toLowerCase().replace(/\d+/gu, "#");
+        if (families.has(family)) return false;
+        families.add(family);
+        return true;
+      }).slice(0, 12);
+    if (keywords.length) parsed.historyKeywords = keywords;
+    else delete parsed.historyKeywords;
+  }
   return JSON.stringify(parsed);
 }

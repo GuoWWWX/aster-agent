@@ -9,6 +9,7 @@ type InitialPublication<T> = (event: ThreadLogEvent, source: ThreadLogSourceSign
 
 type JournalStorage = {
   initializeLayout: () => void;
+  prepareAppend: (id: string) => Promise<void>;
   append: (id: string, input: ThreadLogEventInput) => ThreadLogEvent;
   appendIfMissing: (id: string, input: ThreadLogEventInput, uniquePayloadField: string) => ThreadLogEvent | null;
   publishNew: <T>(id: string, payload: ThreadLogEventInput["payload"], validate: () => void, project: InitialPublication<T>) => Promise<T>;
@@ -24,7 +25,8 @@ type JournalStorage = {
  */
 export class ThreadLogJournal {
   readonly #pending = new Map<string, "creation" | "deletion">();
-  #commandTail: Promise<void> = Promise.resolve();
+  readonly #commandsByOwner = new Map<string, Promise<void>>();
+  #dispatchTail: Promise<void> = Promise.resolve();
   #acceptedCommands = 0;
   #acceptingCommands = true;
   readonly #storage: JournalStorage;
@@ -48,24 +50,35 @@ export class ThreadLogJournal {
     const targets = [...new Set(ids)];
     for (const id of targets) this.#assertAvailable(id, "admit a journal command");
     this.#acceptedCommands += 1;
-    // An immediate per conversation scheduled together still runs in one check
-    // phase. Schedule the next only after this synchronous mutation so IPC and
-    // timers can run between commands. Model and tool waits stay outside.
-    const task = this.#commandTail.then(() => setImmediate()).then(() => {
-      for (const id of targets) this.#assertAvailable(id, "execute a journal command");
-      return inMainStage("journal", execute);
+    // Only overlapping commands wait for a cold history scan. Reserve no
+    // sequence or SQLite state until the synchronous commit actually runs.
+    const keys = new Set(targets.map(id => this.#key(id)));
+    const predecessors = Array.from(keys, key => this.#commandsByOwner.get(key)).filter(p => p !== undefined);
+    const task = Promise.all(predecessors).then(async () => {
+      for (const id of targets) await this.#storage.prepareAppend(id);
+      // Give IPC and timers a turn between ready commits, even across owners.
+      const dispatch = this.#dispatchTail.then(() => setImmediate()).then(() => {
+        for (const id of targets) this.#assertAvailable(id, "execute a journal command");
+        return inMainStage("journal", execute);
+      });
+      this.#dispatchTail = dispatch.then(() => undefined, () => undefined);
+      return await dispatch;
     });
     const complete = (): void => {
       this.#acceptedCommands -= 1;
+      for (const key of keys) {
+        if (this.#commandsByOwner.get(key) === settled) this.#commandsByOwner.delete(key);
+      }
     };
-    this.#commandTail = task.then(complete, complete);
+    const settled = task.then(complete, complete);
+    for (const key of keys) this.#commandsByOwner.set(key, settled);
     return await task;
   }
 
   /** Stop admitting UI commands, not the synchronous writes used by Runtime shutdown. */
   public async stopCommandAdmission(): Promise<void> {
     this.#acceptingCommands = false;
-    await this.#commandTail;
+    await Promise.all(this.#commandsByOwner.values());
   }
 
   public append(id: string, input: ThreadLogEventInput): ThreadLogEvent {

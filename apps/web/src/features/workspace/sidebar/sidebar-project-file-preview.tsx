@@ -1,7 +1,10 @@
+import { rememberSidebarFile } from "../../../stores/workbench-session.js";
 import { parseLineRangeFragment } from "@agent/markdown";
-import { ChevronRight, ClipboardCopy, Copy, ExternalLink, FileText, Folder, FolderOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { createPortal } from "react-dom";
+import { HtmlPreviewCard, HtmlPreviewScope } from "../../../components/html-preview/html-preview-card.js";
+import { CodeXml, Columns2, Play, RefreshCw, ChevronRight, ClipboardCopy, Copy, ExternalLink, FileText, Folder, FolderOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
-import type { ProjectEntry } from "@agent/protocol";
+import { previewFileLanguage, type ProjectEntry } from "@agent/protocol";
 import { DocumentCodeEditor } from "../../../components/editor/document-code-editor.js";
 import { LiveMarkdownEditor, type LiveMarkdownEditorHandle } from "../../../components/editor/live-markdown-editor.js";
 import { parseExternalHttpUrl } from "../../../components/markdown/external-link.js";
@@ -36,7 +39,11 @@ import {
 } from "./sidebar-file-model.js";
 import type { FilePreviewState, ProjectFileTab, SidebarFileRevealRequest } from "./sidebar-workspace-types.js";
 
+type FileMode = "source" | "preview" | "split";
+
 export function FilePreview({
+  conversationId,
+  fileActionsHost,
   agentClient,
   imageNavigation,
   isDark,
@@ -57,6 +64,8 @@ export function FilePreview({
   onToggleTree,
 }: {
   agentClient?: AgentClient | undefined;
+  conversationId?: string | undefined;
+  fileActionsHost?: HTMLDivElement | null | undefined;
   imageNavigation: ProjectImageNavigation | null;
   isDark: boolean;
   isTreeCollapsed: boolean;
@@ -72,12 +81,18 @@ export function FilePreview({
   onOpenProjectFilePath?: ((path: string, reveal?: WorkspaceFileRevealTarget) => void) | undefined;
   onOverwrite: () => void | Promise<void>;
   onReload: () => void;
-   onRequestSave: (content?: string) => void;
+  onRequestSave: (content?: string) => void;
   onToggleTree: () => void;
 }): ReactElement {
   const file = state?.file ?? null;
-  const extensionViewer = useFileViewerExtension(tab.path);
-  const isImagePreview = isProjectPreviewImagePath(tab.path);
+  const viewer = useFileViewerExtension(tab.path);
+  const [sourceTab, setSourceTab] = useState<string | null>(null);
+  const canShowSource = !!viewer && !!file && !file.isBinary && file.content !== null;
+  const extensionViewer = canShowSource && sourceTab === tab.id ? null : viewer;
+  const language = previewFileLanguage(tab.path);
+  const isImagePreview = isProjectPreviewImagePath(tab.path) && (language !== "svg" || revealRequest?.path !== tab.path);
+  const canPreview = language !== null && !isImagePreview && extensionViewer === null && conversationId !== undefined && agentClient !== undefined;
+  const [refresh, setRefresh] = useState(0);
   const editorRef = useRef<LiveMarkdownEditorHandle | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [headerActionsSlot, setHeaderActionsSlot] = useState<HTMLDivElement | null>(null);
@@ -116,6 +131,14 @@ export function FilePreview({
     && localReveal.propRequestId === propReveal?.requestId
       ? { path: localReveal.path, reveal: localReveal.reveal, requestId: localReveal.requestId }
       : propReveal;
+
+  const [selection, setSelection] = useState<{ tabId: string; request: SidebarFileRevealRequest | null; mode: FileMode } | null>(null);
+  const mode = !canPreview ? "source" : selection?.tabId === tab.id && selection.request === propReveal
+    ? selection.mode : propReveal?.reveal.splitPreview ? "split" : propReveal?.reveal.preview ? "preview" : "source";
+  useEffect(() => {
+    if (conversationId && fileActionsHost) rememberSidebarFile({ conversationId, projectId: tab.projectId, path: tab.path, mode });
+  }, [conversationId, fileActionsHost, tab.projectId, tab.path, mode]);
+  const selectMode = (next: FileMode) => setSelection({ tabId: tab.id, request: propReveal, mode: next });
 
   const openMarkdownLinkTarget = (rawHref: string, resolvedPath?: string): void => {
     const trimmed = rawHref.trim();
@@ -230,82 +253,97 @@ export function FilePreview({
     editorRef.current?.requestMeasure();
   }, [tab.id, isTreeCollapsed]);
 
+  const actions = (
+    <div className="right-sidebar-file__actions" data-preview={canPreview || undefined}>
+      {canShowSource && <IconButton size="toolbar" label={extensionViewer ? (canEdit ? "编辑源文件" : "查看源文件") : "返回文件预览"}
+        onClick={() => setSourceTab(extensionViewer ? tab.id : null)}>
+        {extensionViewer ? <CodeXml size={14} /> : <Play size={14} />}
+      </IconButton>}
+      {canPreview && <>
+        <IconButton label="显示源码" size="toolbar" aria-pressed={mode === "source"} onClick={() => selectMode("source")}><CodeXml size={14} /></IconButton>
+        <IconButton label="预览文件" size="toolbar" aria-pressed={mode === "preview"} onClick={() => selectMode("preview")}><Play size={14} /></IconButton>
+        <IconButton label="分屏查看源码与预览" size="toolbar" aria-pressed={mode === "split"} onClick={() => selectMode("split")}><Columns2 size={14} /></IconButton>
+        {mode !== "source" && <IconButton label="刷新已保存的预览" size="toolbar" onClick={() => setRefresh(value => value + 1)}><RefreshCw size={14} /></IconButton>}
+        <IconButton label="定位文件，右键打开路径菜单" tooltip={joinProjectAbsolutePath(projectRootPath, tab.path) ?? tab.path} size="toolbar" onClick={onLocateFile} onContextMenu={event => openPathMenu("file", tab.path, event)}><Folder size={14} /></IconButton>
+      </>}
+      <div ref={setHeaderActionsSlot} className="right-sidebar-file__ext-actions" />
+      {state?.isSaving ? (
+        <span title="保存中" className="text-[var(--app-muted-foreground)] text-[var(--app-font-size-caption)]" role="status">
+          保存中
+        </span>
+      ) : state?.isDirty ? (
+        <span title="未保存，预览显示已保存的版本" className="text-[var(--app-accent)] text-[var(--app-font-size-caption)]" role="status">
+          未保存
+        </span>
+      ) : null}
+      <IconButton
+        label={isTreeCollapsed ? "展开文件树" : "收起文件树"}
+        size="compact"
+        variant="quiet"
+        onClick={onToggleTree}
+      >
+        {isTreeCollapsed ? (
+          <PanelRightOpen aria-hidden="true" size={14} />
+        ) : (
+          <PanelRightClose aria-hidden="true" size={14} />
+        )}
+      </IconButton>
+    </div>
+  );
   return (
     <section className="right-sidebar-file" aria-label={tab.name}>
-      <header className="right-sidebar-file__header">
-        <div
-          className="right-sidebar-file__path"
-          aria-label="文件路径"
-          onContextMenu={(event) => openPathMenu("file", tab.path, event)}
-        >
-          <TooltipAnchor content={directoryLabelForFile(tab.path)} delay={300} interactive side="bottom">
-            <button
-              aria-label={`在文件树定位目录 ${directoryLabelForFile(tab.path)}`}
-              className="right-sidebar-file__path-link right-sidebar-file__path-link--directory"
-              type="button"
-              onClick={onLocateDirectory}
-              onContextMenu={(event) => openPathMenu("directory", directoryPath, event)}
-            >
-              <Folder
-                aria-hidden="true"
-                className="right-sidebar-file__directory-icon"
-                size={14}
-                strokeWidth={1.75}
-              />
-              <span className="right-sidebar-file__directory">
-                {directoryLabelForFile(tab.path)}
-              </span>
-            </button>
-          </TooltipAnchor>
-          <ChevronRight
-            aria-hidden="true"
-            className="right-sidebar-file__path-separator"
-            size={12}
-            strokeWidth={1.75}
-          />
-          <TooltipAnchor content={tab.path} delay={300} interactive side="bottom">
-            <button
-              aria-label={`在文件树定位文件 ${tab.name}`}
-              className="right-sidebar-file__path-link right-sidebar-file__path-link--file"
-              type="button"
-              onClick={onLocateFile}
-              onContextMenu={(event) => openPathMenu("file", tab.path, event)}
-            >
-              <FileTypeIcon
-                className="right-sidebar-file__type-icon"
-                javaDeclarationKind={tab.javaDeclarationKind}
-                path={tab.path}
-                size={14}
-              />
-              <span className="right-sidebar-file__name">{tab.name}</span>
-            </button>
-          </TooltipAnchor>
-        </div>
-        <div className="right-sidebar-file__actions">
-          <div ref={setHeaderActionsSlot} className="right-sidebar-file__ext-actions" />
-          {state?.isSaving ? (
-            <span className="text-[var(--app-muted-foreground)] text-[var(--app-font-size-caption)]" role="status">
-              保存中
-            </span>
-          ) : state?.isDirty ? (
-            <span className="text-[var(--app-accent)] text-[var(--app-font-size-caption)]" role="status">
-              未保存
-            </span>
-          ) : null}
-          <IconButton
-            label={isTreeCollapsed ? "展开文件树" : "收起文件树"}
-            size="compact"
-            variant="quiet"
-            onClick={onToggleTree}
+      {canPreview && fileActionsHost ? createPortal(actions, fileActionsHost) : (
+        <header className="right-sidebar-file__header">
+          <div
+            className="right-sidebar-file__path"
+            aria-label="文件路径"
+            onContextMenu={(event) => openPathMenu("file", tab.path, event)}
           >
-            {isTreeCollapsed ? (
-              <PanelRightOpen aria-hidden="true" size={14} />
-            ) : (
-              <PanelRightClose aria-hidden="true" size={14} />
-            )}
-          </IconButton>
-        </div>
-      </header>
+            <TooltipAnchor content={directoryLabelForFile(tab.path)} delay={300} interactive side="bottom">
+              <button
+                aria-label={`在文件树定位目录 ${directoryLabelForFile(tab.path)}`}
+                className="right-sidebar-file__path-link right-sidebar-file__path-link--directory"
+                type="button"
+                onClick={onLocateDirectory}
+                onContextMenu={(event) => openPathMenu("directory", directoryPath, event)}
+              >
+                <Folder
+                  aria-hidden="true"
+                  className="right-sidebar-file__directory-icon"
+                  size={14}
+                  strokeWidth={1.75}
+                />
+                <span className="right-sidebar-file__directory">
+                  {directoryLabelForFile(tab.path)}
+                </span>
+              </button>
+            </TooltipAnchor>
+            <ChevronRight
+              aria-hidden="true"
+              className="right-sidebar-file__path-separator"
+              size={12}
+              strokeWidth={1.75}
+            />
+            <TooltipAnchor content={tab.path} delay={300} interactive side="bottom">
+              <button
+                aria-label={`在文件树定位文件 ${tab.name}`}
+                className="right-sidebar-file__path-link right-sidebar-file__path-link--file"
+                type="button"
+                onClick={onLocateFile}
+                onContextMenu={(event) => openPathMenu("file", tab.path, event)}
+              >
+                <FileTypeIcon
+                  className="right-sidebar-file__type-icon"
+                  javaDeclarationKind={tab.javaDeclarationKind}
+                  path={tab.path}
+                  size={14}
+                />
+                <span className="right-sidebar-file__name">{tab.name}</span>
+              </button>
+            </TooltipAnchor>
+          </div>
+          {actions}
+        </header>)}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden" ref={bodyRef}>
         <TextSelectionOverlay
           allowCodeMirror
@@ -378,6 +416,7 @@ export function FilePreview({
             ...(agentClient === undefined ? {} : { agentClient }),
             content: file === null || file.isBinary ? null : draft,
             contentRevision: state?.contentRevision ?? 0,
+            truncated: file?.truncated ?? false,
             filePath: tab.path,
             headerActionsContainer: headerActionsSlot,
             isDark,
@@ -442,17 +481,26 @@ export function FilePreview({
               revealRequest={activeReveal}
             />
           ) : (
-            <DocumentCodeEditor
-              ariaLabel={`${tab.name} 文件内容`}
-              className="right-sidebar-file__editor"
-              isDark={isDark}
-              language={languageForPath(tab.path)}
-              value={draft}
-              readOnly={!canEdit}
-              revealRequest={activeReveal}
-              onChange={onChange}
-              onSave={onRequestSave}
-            />
+            <div className={mode === "split" ? "right-sidebar-file__split grid min-h-0 flex-1 grid-cols-2 grid-rows-1" : "flex min-h-0 flex-1 flex-col"}>
+              <div className={mode === "preview" ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"}>
+                <DocumentCodeEditor
+                  ariaLabel={`${tab.name} 文件内容`}
+                  className="right-sidebar-file__editor"
+                  isDark={isDark}
+                  language={languageForPath(tab.path)}
+                  value={draft}
+                  readOnly={!canEdit}
+                  revealRequest={activeReveal}
+                  onChange={onChange}
+                  onSave={onRequestSave}
+                />
+              </div>
+              {mode !== "source" && agentClient && conversationId && (
+                <HtmlPreviewScope client={agentClient} conversationId={conversationId}>
+                  <HtmlPreviewCard key={`${tab.id}:${refresh}`} panel source={{ kind: "file", path: tab.path }} savedContent={state.savedContent} />
+                </HtmlPreviewScope>
+              )}
+            </div>
           )}
         </>
       )}

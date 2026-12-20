@@ -32,7 +32,7 @@ import { useToolRendererExtension } from "@/shared/extensions/extension-context.
 import { useUiLanguage } from "@/shared/i18n/ui-language.js";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { FolderIcon } from "@/shared/ui/folder-icon.js";
-import { TooltipAnchor } from "@agent/ui";
+import { WorkspaceFileName } from "../../../components/markdown/workspace-file-name.js";
 import { OfficeToolTypeIcon } from "../../workspace/office-viewer/office-tool-card.js";
 import { SubagentAvatar } from "../../team/avatar/agent-avatar.js";
 import {
@@ -41,7 +41,7 @@ import {
 } from "./collaboration-tool-result-model.js";
 import {
   parseCommandLifecycleResult,
-  parseCommandResult,
+  commandReceiptSummary,
 } from "./command-tool-result-model.js";
 import {
   fileChangeSummary,
@@ -51,8 +51,8 @@ import {
   ToolConversationIdentity,
   toolConversationTargets,
 } from "./tool-conversation-identity.js";
+import { activatedSkillNames } from "./tool-activity-labels.js";
 import { parseToolError, parseToolPayload } from "./tool-result-payload.js";
-import { fileNameFromPath } from "./workspace-tool-result-model.js";
 
 function resolveReadFilePath(
   rawArguments?: string | null,
@@ -72,32 +72,40 @@ function resolveDirectoryName(rawArguments?: string | null): string {
   return rawPath.replaceAll("\\", "/").replace(/\/+$/u, "").split("/").at(-1) ?? "";
 }
 
+// The run header and its collapsed tool groups share the same outcome.
+// A replay can refresh the result in place, so check the source as well.
+const toolFailures = new WeakMap<ConversationToolItem, { name: string; result: string; failed: boolean }>();
+
 export function toolItemHasFailure(item: ConversationToolItem): boolean {
   if (item.status === "failed") return true;
   if (item.status === "cancelled" || item.result === null) return false;
-  if (parseToolError(item.result) !== null) return true;
+  if (item.name === "run_command") return commandReceiptSummary(item).failed;
+  const known = toolFailures.get(item);
+  if (known?.result === item.result && known.name === item.name) return known.failed;
+  const failed = readToolFailure(item.name, item.result);
+  toolFailures.set(item, { name: item.name, result: item.result, failed });
+  return failed;
+}
+
+function readToolFailure(name: string, result: string): boolean {
+  if (parseToolError(result) !== null) return true;
 
   if (
-    item.name === "spawn_subagent"
-    || item.name === "list_subagents"
-    || item.name === "wait_for_subagents"
+    name === "spawn_subagent"
+    || name === "list_subagents"
+    || name === "wait_for_subagents"
   ) {
-    return parseSubagentToolResult(item.result)?.tasks.some((task) =>
+    return parseSubagentToolResult(result)?.tasks.some((task) =>
       task.status === "failed" || task.status === "cancelled"
     ) === true;
   }
 
-  if (item.name === "run_command") {
-    const result = parseCommandResult(item.result);
-    return result?.status === "failed" || result?.timedOut === true;
-  }
-
-  if (item.name === "wait_for_commands" || item.name === "stop_command") {
-    const result = parseCommandLifecycleResult(
-      item.result,
-      item.name === "wait_for_commands" ? "wait" : "stop",
+  if (name === "wait_for_commands" || name === "stop_command") {
+    const receipt = parseCommandLifecycleResult(
+      result,
+      name === "wait_for_commands" ? "wait" : "stop",
     );
-    return result?.commands.some((command) =>
+    return receipt?.commands.some((command) =>
       command.status === "failed" || command.timedOut
     ) === true;
   }
@@ -177,6 +185,10 @@ export function ToolTypeIcon({
       return <Brain aria-hidden="true" size={15} />;
     case "manage_companion_watchers":
       return <Radio aria-hidden="true" size={15} />;
+    case "activate_toolkit":
+      return activatedSkillNames(rawResult).length
+        ? <Sparkles aria-hidden="true" size={15} />
+        : <Wrench aria-hidden="true" size={15} />;
     case "load_skill":
     case "read_skill_reference":
     case "create_skill":
@@ -184,13 +196,8 @@ export function ToolTypeIcon({
       return <Sparkles aria-hidden="true" size={15} />;
     case "read_file":
     case "read_external_file":
-    case "external_read": {
-      const readPath = resolveReadFilePath(rawArguments, rawResult);
-      if (readPath !== null) {
-        return <FileTypeIcon className="shrink-0" path={readPath} size={15} />;
-      }
-      return <FileText aria-hidden="true" size={15} />;
-    }
+    case "external_read":
+    case "read_tool_output":
     case "get_project_info":
       return <FileText aria-hidden="true" size={15} />;
     case "list_directory":
@@ -215,6 +222,7 @@ export function ToolTypeIcon({
     case "browser_scroll":
     case "browser_wait":
     case "browser_close":
+    case "local_browser_control":
     case "present_html":
       return <Globe2 aria-hidden="true" size={15} />;
     case "read_attachment":
@@ -297,7 +305,7 @@ export function ToolActivityLabel({
     ? (locale === "en-US" ? "Collapse call details" : "收起调用详情")
     : (locale === "en-US" ? "Expand call details" : "展开调用详情");
   const toggleClassName = "min-w-0 flex-[0_1_auto] cursor-pointer overflow-hidden border-0 bg-transparent p-0 text-left text-ellipsis whitespace-nowrap text-[var(--app-muted-foreground)] transition-colors hover:text-[var(--app-foreground)] focus-visible:rounded-[var(--app-radius-small)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] focus-visible:outline-offset-1 [font:inherit]";
-  const fileLinkClassName = "inline-flex min-w-0 cursor-pointer items-center gap-1 overflow-hidden border-0 bg-transparent p-0 text-inherit transition-colors hover:text-[var(--app-accent)] focus-visible:rounded-[var(--app-radius-small)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] focus-visible:outline-offset-2 [font:inherit]";
+  const fileLinkClassName = "min-w-0 flex-initial truncate cursor-pointer border-0 bg-transparent p-0 text-inherit transition-colors hover:text-[var(--app-accent)] focus-visible:rounded-[var(--app-radius-small)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] focus-visible:outline-offset-2 [font:inherit]";
   if (targets.length > 0) {
     const completed = effectiveStatus === "completed";
     const action = item.name === "send_agent_message"
@@ -369,18 +377,7 @@ export function ToolActivityLabel({
           ) : (
             <span className="tool-timeline-item__label-text">{readAction}</span>
           )}
-          <TooltipAnchor content={readPath} delay={300} interactive>
-            <button
-              aria-label={`在侧边工作区打开文件 ${readPath}`}
-              className={fileLinkClassName}
-              type="button"
-              onClick={() => onOpenProjectFile(readPath)}
-            >
-              <span className="tool-timeline-item__label-text min-w-0 truncate">
-                {fileNameFromPath(readPath)}
-              </span>
-            </button>
-          </TooltipAnchor>
+          <WorkspaceFileName path={readPath} onOpen={onOpenProjectFile} className={fileLinkClassName} />
         </span>
       );
     }
@@ -411,30 +408,8 @@ export function ToolActivityLabel({
       >
         <span className="tool-timeline-item__label-text">{summary.action}</span>
       </button> : <span className="tool-timeline-item__label-text">{summary.action}</span>}
-      {onOpenProjectFile === undefined ? (
-        <TooltipAnchor content={summary.path} delay={300} interactive>
-          <span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
-            <FileTypeIcon className="shrink-0" path={summary.path} size={14} />
-            <span className="tool-timeline-item__label-text truncate">
-              {fileNameFromPath(summary.path)}
-            </span>
-          </span>
-        </TooltipAnchor>
-      ) : (
-        <TooltipAnchor content={summary.path} delay={300} interactive>
-          <button
-            aria-label={`在侧边工作区打开文件 ${summary.path}`}
-            className={fileLinkClassName}
-            type="button"
-            onClick={() => onOpenProjectFile(summary.path)}
-          >
-            <FileTypeIcon className="shrink-0" path={summary.path} size={14} />
-            <span className="tool-timeline-item__label-text min-w-0 truncate">
-              {fileNameFromPath(summary.path)}
-            </span>
-          </button>
-        </TooltipAnchor>
-      )}
+      <FileTypeIcon className="shrink-0" path={summary.path} size={14} />
+      <WorkspaceFileName path={summary.path} onOpen={onOpenProjectFile} className={fileLinkClassName} />
       {summary.additions === null || summary.deletions === null ? null : (
         <span className="tool-timeline-item__change-counts">
           <span data-kind="addition">+{summary.additions}</span>

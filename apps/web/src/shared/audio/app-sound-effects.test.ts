@@ -12,9 +12,8 @@ function installMockAudioContext() {
   let filterCount = 0;
 
   class FakeAudioContext {
-    public currentTime = 1.0;
+    public currentTime = 0;
     public destination = {} as AudioDestinationNode;
-    public state: AudioContextState = "running";
 
     public createBiquadFilter() {
       filterCount += 1;
@@ -57,18 +56,24 @@ function installMockAudioContext() {
       };
     }
 
-    public resume() {
-      return Promise.resolve();
-    }
-
-    public close() {
-      this.state = "closed";
-      return Promise.resolve();
+    public startRendering() {
+      return Promise.resolve({ sampleRate: 44_100, getChannelData: () => new Float32Array([0.5, -0.25]) });
     }
   }
 
-  vi.stubGlobal("AudioContext", FakeAudioContext);
+  const play = vi.fn().mockResolvedValue(undefined);
+  const players: Array<{ onended?: () => void }> = [];
+  const create = vi.fn(() => "blob:cue");
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: revoke });
+  vi.stubGlobal("Audio", class {
+    public onended?: () => void;
+    public play = play;
+    constructor() { players.push(this); }
+  });
+  vi.stubGlobal("OfflineAudioContext", FakeAudioContext);
   return {
+    play, players, create, revoke,
     createdOscillators,
     getFilterCount: () => filterCount,
   };
@@ -89,6 +94,28 @@ describe("app-sound-effects", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("plays cached WAV cues without opening a live audio context and releases playback URLs", async () => {
+    const live = vi.fn();
+    vi.stubGlobal("AudioContext", live);
+    const mock = installMockAudioContext();
+    expect(playAppSoundCue("message_completed")).toBe(true);
+    await Promise.resolve();
+    expect(live).not.toHaveBeenCalled();
+    expect(mock.create).toHaveBeenCalledWith(expect.objectContaining({ type: "audio/wav", size: 48 }));
+    expect(mock.play).toHaveBeenCalledOnce();
+    mock.players[0]?.onended?.();
+    expect(mock.revoke).toHaveBeenCalledWith("blob:cue");
+    vi.advanceTimersByTime(500);
+    mock.play.mockRejectedValueOnce(new Error("autoplay blocked"));
+    expect(playAppSoundCue("message_completed")).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mock.revoke).toHaveBeenCalledTimes(2);
+    expect(mock.getFilterCount()).toBe(1);
+    expect(mock.play).toHaveBeenCalledTimes(2);
+    expect(playAppSoundCue("message_completed", { preview: true, volumeOverride: 0.21 })).toBe(true);
+    expect(mock.getFilterCount()).toBe(2);
   });
 
   it("synthesizes distinct gentle chimes through a lowpass filter and supports all cue types", () => {

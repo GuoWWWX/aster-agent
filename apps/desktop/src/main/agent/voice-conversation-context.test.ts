@@ -184,8 +184,10 @@ it("continues a typed project task from an implicit spoken request, executes too
   const root = await mkdtemp(path.join(os.tmpdir(), "aster-voice-project-"));
   cleanups.push(() => rm(root, { force: true, recursive: true }));
   const f = fixture(input => {
-    const question = input.messages.findLast(m => m.role === "user")?.content;
-    const last = input.messages.at(-1);
+    // Runtime progress reminders can follow a tool result without changing the user's request.
+    const turns = input.messages.filter(message => !message.runtimeProgress);
+    const question = turns.findLast(m => m.role === "user")?.content;
+    const last = turns.at(-1);
     if (question !== "你自己弄啊。") return { content: "明白。", finishReason: "stop", toolCalls: [] };
     if (!input.tools.some(t => t.name === "read_file") || !input.tools.some(t => t.name === "write_file")) {
       return { content: "缺少项目工具。", finishReason: "stop", toolCalls: [] };
@@ -211,5 +213,5 @@ it("continues a typed project task from an implicit spoken request, executes too
   expect(completed.map(i => i.kind === "tool" && i.name)).toEqual(["read_file", "write_file"]);
   const [next] = await f.send("刚才读到了什么？", true, id);
   expect(next!.messages.some(m => m.role === "tool" && m.content.includes("pelican-proof-42"))).toBe(true);
-  expect(next!.messages.some(m => m.role === "assistant" && m.content === "已写好 pelican.svg。")).toBe(true);
+  expect(next!.messages.filter(m => m.role === "assistant").map(m => m.content)).toContain("已写好 pelican.svg。");
 });

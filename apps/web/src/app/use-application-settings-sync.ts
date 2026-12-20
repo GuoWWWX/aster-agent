@@ -1,3 +1,4 @@
+import { shallow } from "zustand/vanilla/shallow";
 import { useEffect, useRef } from "react";
 import type { ApplicationSettings } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
@@ -36,6 +37,8 @@ type PersistedInputs = {
   language: ApplicationSettings["general"]["language"];
   localControlEnabled: boolean;
   sendShortcut: ApplicationSettings["general"]["sendShortcut"];
+  fileViewerDefaults: Record<string, string>;
+  showRawToolCalls: boolean;
   showContextUsage: boolean;
   soundEffects: ApplicationSettings["general"]["soundEffects"];
   permissionPolicies: ReturnType<typeof useApplicationSettingsStore.getState>["permissionPolicies"];
@@ -68,6 +71,8 @@ function readPersistedInputs(): PersistedInputs {
     language: applicationSettings.language,
     localControlEnabled: applicationSettings.localControlEnabled,
     sendShortcut: applicationSettings.sendShortcut,
+    fileViewerDefaults: applicationSettings.fileViewerDefaults,
+    showRawToolCalls: applicationSettings.showRawToolCalls,
     showContextUsage: applicationSettings.showContextUsage,
     soundEffects: applicationSettings.soundEffects,
     permissionPolicies: applicationSettings.permissionPolicies,
@@ -104,6 +109,8 @@ function samePersistedInputs(left: PersistedInputs, right: PersistedInputs): boo
     && left.language === right.language
     && left.localControlEnabled === right.localControlEnabled
     && left.sendShortcut === right.sendShortcut
+    && shallow(left.fileViewerDefaults, right.fileViewerDefaults)
+    && left.showRawToolCalls === right.showRawToolCalls
     && left.showContextUsage === right.showContextUsage
     && left.soundEffects.approvalRequired === right.soundEffects.approvalRequired
     && left.soundEffects.enabled === right.soundEffects.enabled
@@ -168,6 +175,8 @@ function applicationSettingsSnapshot(): ApplicationSettings {
       language: applicationSettings.language,
       localControlEnabled: applicationSettings.localControlEnabled,
       sendShortcut: applicationSettings.sendShortcut,
+      fileViewerDefaults: applicationSettings.fileViewerDefaults,
+      showRawToolCalls: applicationSettings.showRawToolCalls,
       showContextUsage: applicationSettings.showContextUsage,
       soundEffects: structuredClone(applicationSettings.soundEffects),
     },

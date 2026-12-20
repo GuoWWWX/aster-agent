@@ -69,6 +69,7 @@ vi.mock("electron", () => ({
           }),
         },
         executeJavaScript: vi.fn(() => Promise.resolve()),
+        executeJavaScriptInIsolatedWorld: vi.fn(() => Promise.resolve(true)),
         getTitle: () => "Background",
         getURL: () => url,
         isDestroyed: () => electronMocks.backgroundWebContentsDestroyed,
@@ -393,6 +394,15 @@ describe("ManagedBrowserController", () => {
     controller.setBounds({ sessionId: session.sessionId, x: 10, y: 20, width: 460, height: 600, visible: true });
     expect(electronMocks.viewOptions).toHaveLength(1);
     expect(electronMocks.viewOptions[0]).toHaveProperty("webContents", electronMocks.backgroundContents[0]);
+    const calls = electronMocks.backgroundNativeCalls;
+    expect(calls.filter(method => method === "Emulation.clearDeviceMetricsOverride")).toHaveLength(1);
+    const moves = calls.length;
+    for (let x = 100; x < 220; x++) {
+      controller.setBounds({ sessionId: session.sessionId, x, y: 100, width: 1200 - x, height: 600, visible: true });
+    }
+    expect(calls.slice(moves)).not.toContain("Emulation.setDeviceMetricsOverride");
+    const view = electronMocks.overlayViews[0] as { setBounds: ReturnType<typeof vi.fn> };
+    expect(view.setBounds).toHaveBeenLastCalledWith({ x: 219, y: 100, width: 981, height: 600 });
     expect(addView).toHaveBeenCalledOnce();
     expect(electronMocks.backgroundWindowOptions).toHaveLength(1);
     expect(electronMocks.backgroundNativeCalls.filter(call => call.startsWith("load:"))).toEqual(loads);

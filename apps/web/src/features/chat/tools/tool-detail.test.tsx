@@ -151,7 +151,7 @@ describe("structured tool detail boundaries", () => {
     expect(html).toContain("Permission denied");
   });
 
-  it("auto-expands multi-image view_attachments items, shows filenames, and passes gallery images to viewer", () => {
+  it("auto-expands multi-image view_attachments items, hides filenames, and passes gallery images to viewer", () => {
     const projectId = "00000000-0000-4000-8000-000000000001";
     const attachment: ConversationAttachment = {
       id: "00000000-0000-4000-8000-000000000010",
@@ -184,8 +184,12 @@ describe("structured tool detail boundaries", () => {
 
     expect(toolHasDisplayableDetails(item)).toBe(true);
     expect(toolDefaultsExpanded(item)).toBe(true);
-    expect(toolActivityLabel(item, false, "zh-CN")).toBe("已查看 2 张图片 · alpha.png、beta.png");
-    expect(toolActivityLabel(item, false, "en-US")).toBe("Viewed 2 images · alpha.png, beta.png");
+    expect(toolActivityLabel(item, false, "zh-CN")).toBe("已查看 2 张图片");
+    expect(toolActivityLabel(item, false, "en-US")).toBe("Viewed 2 images");
+
+    expect(toolActivityLabel({ ...item, arguments: '{"paths":["images/alpha.png"]}' }, false, "zh-CN")).toBe("已查看图片");
+    expect(toolActivityLabel({ ...item, arguments: '{"paths":["1.png","2.png","3.png"]}' }, false, "zh-CN")).toBe("已查看 3 张图片");
+    expect(toolDefaultsExpanded({ ...item, result: JSON.stringify({ ok: true, value: { attachments: [attachment] } }) })).toBe(true);
 
     const cmd: ConversationToolItem = {
       ...baseTool,

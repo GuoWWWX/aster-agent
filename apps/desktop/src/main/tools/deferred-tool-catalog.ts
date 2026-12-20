@@ -36,17 +36,40 @@ export const activationInput = activationSchema.extend({ toolkits: activationSch
 
 export const activationDefinition: ModelToolDefinition = {
   name: "activate_toolkit",
-  description: "Load missing parameters and linked skills for 1–8 exact names. If the inputs are known, use call_tool directly. No manual lookup required.",
+  description: "Load parameters for 1–8 deferred tools by exact name. Known inputs: use call_tool. Skill IDs: use load_skill. Call native tools directly.",
   parameters: modelToolParameters(activationSchema),
 };
 
+// Direct calls use these argument names. Full schemas are still available
+// through activate_toolkit when a caller needs optional fields or constraints.
+export const onDemandHelpers = new Map([
+  ["read_attachment", "读附件文本 attachment_id，可选 offset、limit"],
+  ["view_attachments", "看图 paths 数组，1–4 个工作区或附件路径，勿填 ID"],
+  ["read_tool_output", "读完整输出 outputId，可选 query、tailLines 或 startLine 和 lineCount"],
+  ["read_skill_reference", "读技能引用 skillId、path"],
+  ["web_search", "联网检索 query，可选 maxResults"],
+  ["replace_in_file", "替换 path、oldText、newText，默认匹配一次，批量用 edits"],
+  ["delete_file", "删除工作区文件 path"],
+  ["stop_command", "停止命令 commandId"],
+  ["close_task_list", "关闭已完成清单，无参数"],
+  ["wait_for_user_input", "等待 questionIds 数组，waitFor 可选 any 或 all"],
+  ["get_team_work_item_status", "查团队工单，省略 workItemId 列出近期工单"],
+]);
+
 const purpose = new Map([
+  ...onDemandHelpers,
+  ["read_agent_conversation", "查历史原话 query，当前对话省略 conversationId，默认查压缩历史"],
+  ["list_task_contexts", "按 query 查持久任务及关键词"],
+  ["get_task_context", "用 id 查持久任务详情和原始消息来源"],
+  ["update_task_context", "仅持久任务。新建 title、goal；更新 id、expectedRevision 和变更字段同层。普通待办用 update_task_list"],
   ["read_app_manual", "查阅 Aster 内置软件手册和插件目录（topic 或 query）"],
   ["office_read_document", "读取文档内容与结构"],
   ["office_write_document", "新建、写入或合并文档"],
   ["office_edit_document", "局部编辑已有文档"],
   ["office_run_script", "用脚本生成或处理文档"],
   ["office_preview_pages", "渲染页面检查排版"],
+  ["terminal_control", "仅显式侧边终端、SSH、REPL。普通本地命令直接用 run_command"],
+  ["present_html", "保存成功后 action=capture 加 path 取图，已有代码块用 sourceRef=latest。复用原文件，修改后再取图。展示直接写 ![预览](App.jsx)"],
   ["browser_control", "操作内置浏览器"],
   ["local_browser_control", "操作本机浏览器"],
   ["mcp_list_tools", "查询指定 MCP 服务的工具"],

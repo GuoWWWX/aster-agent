@@ -85,6 +85,19 @@ function SyncHarness({ client }: { client: AgentClient }) {
 }
 
 describe("useApplicationSettingsSync", () => {
+  it("keeps raw calls off by default and saves an explicit developer preference", async () => {
+    const { client, pendingSaves } = createSyncClient();
+    root = createRoot(document.createElement("div"));
+    await act(async () => {
+      root?.render(createElement(SyncHarness, { client }));
+      await Promise.resolve();
+    });
+    expect(useApplicationSettingsStore.getState().showRawToolCalls).toBe(false);
+    act(() => useApplicationSettingsStore.getState().setShowRawToolCalls(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+    expect(pendingSaves[0]?.input.general.showRawToolCalls).toBe(true);
+  });
+
   it("does not revert newer navigator toggles when an earlier self-save echoes back", async () => {
     const { client, emitChanged, pendingSaves } = createSyncClient();
     const container = document.createElement("div");

@@ -14,6 +14,35 @@ const render = (content: string, streaming = false) => {
 };
 
 describe("paragraph artifact references", () => {
+  it("mounts a known preview after a paragraph ending in a colon and a final code reference", () => {
+    const code = "codeblock:00000000-0000-4000-8000-000000000001:1";
+    const text = `目前的预览仍可查看：[Preview](${code})。`;
+    const known = JSON.stringify([code]);
+    expect([...standaloneArtifactReferences(text)]).toEqual([code]);
+    const html = renderAgentMarkdown(text, false, false, "[]", known);
+    expect(html).toContain("<p>目前的预览仍可查看：</p>");
+    expect(html).toContain(`data-artifact-reference="${code}"`);
+    expect(renderAgentMarkdown(text)).not.toContain("data-artifact-reference");
+    expect(renderAgentMarkdown(text, false, false, "[]", known, true)).not.toContain("data-artifact-reference");
+    expect(standaloneArtifactReferences(text + "后文").size).toBe(0);
+    expect(standaloneArtifactReferences("- " + text).size).toBe(0);
+  });
+
+  it("resolves old aster display links only against known standalone deliveries", () => {
+    const codeRef = "codeblock:00000000-0000-4000-8000-000000000001:1";
+    const old = `[打开预览](aster://display/${codeRef})`;
+    const content = `检查完成。\n\n${old}`;
+    expect([...standaloneArtifactReferences(content)]).toEqual([codeRef]);
+    expect(renderAgentMarkdown(content, false, false, "[]", JSON.stringify([codeRef])))
+      .toContain(`data-artifact-reference="${codeRef}"`);
+    for (const invalid of [old, old.replace(codeRef, "https://example.com"), old.replace(codeRef, "../x")]) {
+      const node = render(invalid);
+      expect(node.querySelector("a, [data-artifact-reference]")).toBeNull();
+    }
+    expect(standaloneArtifactReferences("说明 " + old).size).toBe(0);
+    expect(standaloneArtifactReferences("~~~md\n" + old + "\n~~~").size).toBe(0);
+  });
+
   it("places an existing code fence in a standalone final paragraph without duplicating its source text", () => {
     const codeRef = "codeblock:00000000-0000-4000-8000-000000000001:1";
     const content = `完成。\n\n[React 作品](${codeRef})\n\n已检查。`;

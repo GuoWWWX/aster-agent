@@ -9,6 +9,7 @@ export {
   useCommandExtensions,
   useConversationWidgetExtensions,
   useExtensionRegistry,
+  useExtensionSnapshot,
   useFileViewerExtension,
   useHasConversationWidgetExtensions,
   useIsActivityPageEnabled,

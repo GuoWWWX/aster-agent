@@ -100,3 +100,14 @@ it("keeps the existing 1000-candidate and 24-result bounds", async () => {
   expect(matches.at(-1)?.runId).toBe("run-1004");
   expect(log.searchCoveredContext(id, "ordinary")).toEqual(matches);
 });
+
+it("finds named topics after a long formatting preamble and inside a natural Chinese question", async () => {
+  const { log, id } = await fixture(0);
+  for (const content of ["当时喝的是紫苏梨饮，茶歇很短。", "扉页题词是月亮落进旧邮筒。", "关联编号 QT-731-K"]) {
+    log.append(id, { type: "user_message", payload: { content, runId: randomUUID() } });
+  }
+  log.append(id, { type: "context_checkpoint", payload: { coveredThroughContextSequence: 3, summary: "covered" } });
+  const prefix = "只返回一个 JSON 对象，以下键对应的值均为字符串，缺信息用未知。";
+  expect(log.searchCoveredContext(id, prefix + "茶歇、扉页题词、编号 QT-731-K").map(m => m.sequence)).toEqual([1, 2, 3]);
+  expect(log.searchCoveredContext(id, "我之前给你说过的扉页题词是什么来着").map(m => m.sequence)).toEqual([2]);
+});

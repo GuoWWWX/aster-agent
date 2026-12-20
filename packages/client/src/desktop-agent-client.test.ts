@@ -43,6 +43,30 @@ describe("createDesktopAgentClient", () => {
     await vi.waitFor(() => expect(subscribe.mock.calls).toEqual([[["A"]], [["C"]]]));
   });
 
+  it("routes 20 concurrent streams only to matching views and preserves global status events", () => {
+    let emit!: (event: ConversationRunEvent) => void;
+    const client = createDesktopAgentClient({
+      onConversationRunEvent: (listener: typeof emit) => { emit = listener; return () => {}; },
+      setConversationStreamSubscriptions: vi.fn().mockResolvedValue(undefined),
+    } as unknown as DesktopBridge);
+    const status = vi.fn();
+    const indicator = vi.fn();
+    client.onConversationRunEvent(status);
+    client.onConversationRunEvent(indicator, [], true);
+    const views = Array.from({ length: 20 }, (_, index) => {
+      const listen = vi.fn();
+      return { listen, detach: client.onConversationRunEvent(listen, [String(index)]) };
+    });
+    for (let i = 0; i < 2000; i++) emit({ type: "assistant.delta", conversationId: String(i % 20), delta: "x" } as ConversationRunEvent);
+    expect(views.map(view => view.listen.mock.calls.length)).toEqual(Array(20).fill(100));
+    expect(status).not.toHaveBeenCalled();
+    views[0]!.detach();
+    emit({ type: "tool.output_delta", conversationId: "0" } as ConversationRunEvent);
+    expect(indicator).toHaveBeenCalledTimes(2000);
+    emit({ type: "run.finished", conversationId: "0" } as ConversationRunEvent);
+    expect(status).toHaveBeenCalledOnce();
+  });
+
   it("shares one bridge event subscription across conversation listeners", () => {
     let bridgeListener: ((event: ConversationRunEvent) => void) | undefined;
     const disposeBridgeListener = vi.fn();

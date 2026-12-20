@@ -68,9 +68,7 @@ function baseProps(client: MockAgentClient, item: TimelineDisplayItem): Timeline
     forkingMessageId: null,
     isCurrentActivity: false,
     item,
-    latestActiveToolId: "tool-live",
     latestUserMessageId: null,
-    liveToolOutputs: {},
     modelActivity: null,
     onChangeApproval: vi.fn(() => Promise.resolve()),
     onCopyMessage: vi.fn(() => Promise.resolve()),
@@ -112,7 +110,7 @@ describe("TimelineItem memo isolation", () => {
 
     await renderWith({
       ...initialProps,
-      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [stableFile] } }],
+      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [{ ...stableFile }] } }],
     });
     expect(metaRenderSpy).toHaveBeenCalledTimes(1);
 
@@ -120,39 +118,29 @@ describe("TimelineItem memo isolation", () => {
     await renderWith({
       ...initialProps,
       item: createMessage("msg-1", "已完成回答"),
-      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [stableFile] } }],
+      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [{ ...stableFile }] } }],
     });
     expect(metaRenderSpy).toHaveBeenCalledTimes(1);
 
-    // Streaming updates recreate liveToolOutputs, modelActivity, runIds, and changeCards wrapper arrays.
+    // Streaming updates recreate modelActivity, runIds, and changeCards wrapper arrays.
     await renderWith({
       ...initialProps,
       activeRunId: "run-next",
       copiedMessageId: "other-message",
       currentToolId: "tool-other",
-      liveToolOutputs: {
-        "tool-other": {
-          exitCode: null,
-          status: "running",
-          stderr: "",
-          stdout: "working...",
-          timedOut: false,
-          truncated: false,
-        },
-      },
       modelActivity: {
         anchorTimelineItemId: "item-active",
         runId: "run-next",
         status: "thinking",
       },
-      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [stableFile] } }],
+      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [{ ...stableFile }] } }],
     });
     expect(metaRenderSpy).toHaveBeenCalledTimes(1);
 
     // Changing this message's copied state triggers a targeted re-render.
     await renderWith({
       ...initialProps,
-      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [stableFile] } }],
+      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [{ ...stableFile }] } }],
       copiedMessageId: "msg-1",
     });
     expect(metaRenderSpy).toHaveBeenCalledTimes(2);
@@ -162,7 +150,7 @@ describe("TimelineItem memo isolation", () => {
       ...initialProps,
       copiedMessageId: "msg-1",
       item: createMessage("msg-1", "更新回答"),
-      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [stableFile] } }],
+      changeCards: [{ runId: "run-1", summary: { additions: 2, deletions: 1, files: [{ ...stableFile }] } }],
     });
     expect(metaRenderSpy).toHaveBeenLastCalledWith("更新回答", true);
   });

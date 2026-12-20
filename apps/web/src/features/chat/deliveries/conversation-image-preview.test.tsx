@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, memo } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { conversationMessageItemSchema, conversationToolItemSchema, type ConversationAttachment } from "@agent/protocol";
@@ -21,18 +21,18 @@ it("keeps attachments visible but indexes Markdown only once the message settles
   const complete = message(imageId, [image], "[进度](output/a.png) ![预览](output/b.jpg)");
   const pending = conversationPreviewImages([{ ...complete, status: "streaming" }], conversationId, client);
   expect(pending.map(entry => entry.key)).toEqual([imageId]);
-  expect(conversationPreviewImages([complete], conversationId, client)).toHaveLength(3);
+  expect(conversationPreviewImages([complete], conversationId, client)).toHaveLength(2);
 });
 
-it("includes local linked images in the gallery without loading before selection", async () => {
+it("includes only embedded images in the gallery without loading before selection", async () => {
   const client = new MockAgentClient();
   const read = vi.spyOn(client, "readProjectPreviewImage").mockResolvedValue({ mimeType: "image/png", data: "AQID" });
   const images = conversationPreviewImages([message(imageId, [], "[A](dir/a.png) ![B](dir/b.png) [A](dir/a.png)")],
     conversationId, client, "D:/example", "demo");
-  expect(images.map(item => item.key)).toEqual(["project:demo:dir/a.png", "project:demo:dir/b.png"]);
+  expect(images.map(item => item.key)).toEqual(["project:demo:dir/b.png"]);
   expect(read).not.toHaveBeenCalled();
   expect(await images[0]?.load()).toBe("data:image/png;base64,AQID");
-  expect(read).toHaveBeenCalledWith({ projectId: "demo", path: "a.png", sourcePath: "dir/a.png" });
+  expect(read).toHaveBeenCalledWith({ projectId: "demo", path: "b.png", sourcePath: "dir/b.png" });
 });
 
 it("collects images from messages, collapsed tools and Markdown without duplicates or loading bytes", async () => {
@@ -59,6 +59,36 @@ it("reuses historical image metadata on unrelated updates and extracts changed e
   expect(conversationPreviewImages([tool, message(imageId, [], "new")], conversationId, client)).toHaveLength(1);
   expect(parse.mock.calls.filter(([input]) => input === raw)).toHaveLength(1);
   expect(conversationPreviewImages([{ ...tool, result: "{}" }], conversationId, client)).toEqual([]);
+});
+
+it("keeps preview subscribers stable through tool updates and opens the latest gallery", async () => {
+  const client = new MockAgentClient();
+  const renders = vi.fn();
+  const Trigger = memo(function Trigger() {
+    const open = useMediaPreview();
+    renders();
+    return <button onClick={() => open({ src: "preview" })}>Open</button>;
+  });
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  const request = vi.fn();
+  window.addEventListener("md-king:open-media-preview", request);
+  try {
+    for (let i = 0; i < 12; i++) {
+      await act(async () => {
+        root.render(<ConversationImagePreviewScope client={client} conversationId={conversationId}
+          timeline={[message(conversationId, i === 11 ? [image] : [], String(i))]}><Trigger /></ConversationImagePreviewScope>);
+        await Promise.resolve();
+      });
+    }
+    expect(renders).toHaveBeenCalledOnce();
+    node.querySelector("button")!.click();
+    expect(request).toHaveBeenCalledOnce();
+    expect((request.mock.calls[0]?.[0] as CustomEvent<{ images: { key: string }[] }>).detail.images[0]?.key).toBe(image.id);
+  } finally {
+    window.removeEventListener("md-king:open-media-preview", request);
+    act(() => root.unmount());
+  }
 });
 
 it("loads earlier conversation pages only when opening and reads the selected old image on navigation", async () => {

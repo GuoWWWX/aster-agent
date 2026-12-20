@@ -27,7 +27,7 @@ function createWorkStore(client: AgentClient) {
         if (before === states[event.runId]?.phase) return;
         // A background status change must not restart a pending conversation render.
         startTransition(() => listeners.get(event.runId)?.forEach(notify => notify()));
-      });
+      }, [], true);
     },
   };
 }

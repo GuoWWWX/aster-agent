@@ -43,7 +43,6 @@ type ProjectCacheEntry = {
   diffRequests: Map<string, Promise<GitFileDiff>>;
   fileVersions: Map<string, number>;
   lastAccessedAt: number;
-  pendingChangedPaths: Set<string>;
   prefetchVersion: number;
   projectId: string;
   refreshTimer: ReturnType<typeof setTimeout> | null;
@@ -163,6 +162,16 @@ export class GitReviewCache {
     projectId: string,
     prioritizedPaths: readonly string[] = [],
   ): Promise<GitReviewSnapshot> {
+    const version = this.ensureProject(projectId).prefetchVersion;
+    const snapshot = await this.readSnapshot(projectId);
+    const entry = this.projects.get(projectId);
+    if (entry?.snapshot === snapshot && entry.prefetchVersion === version) {
+      void this.prefetch(entry, snapshot, prioritizedPaths);
+    }
+    return snapshot;
+  }
+
+  public async readSnapshot(projectId: string): Promise<GitReviewSnapshot> {
     const entry = this.ensureProject(projectId);
     this.touch(entry);
     const now = this.options.now();
@@ -174,7 +183,6 @@ export class GitReviewCache {
       if (timeExpired && !versionChanged) entry.snapshotVersion += 1;
       next = await this.requestSnapshot(entry, timeExpired);
     }
-    void this.prefetch(entry, next, prioritizedPaths);
     return next;
   }
 
@@ -246,19 +254,18 @@ export class GitReviewCache {
   }
 
   public noteFileChange(projectId: string, path: string): void {
-    const entry = this.ensureProject(projectId);
+    const entry = this.projects.get(projectId);
+    if (!entry) return;
     this.invalidateFile(entry, path);
     entry.snapshotVersion += 1;
-    entry.pendingChangedPaths.add(path);
+    // A file receipt should never start Git before the user asks for review.
+    if (!this.listeners.has(projectId)) return;
     this.touch(entry);
     if (entry.refreshTimer !== null) clearTimeout(entry.refreshTimer);
     entry.refreshTimer = setTimeout(() => {
       entry.refreshTimer = null;
-      const prioritizedPaths = [...entry.pendingChangedPaths];
-      entry.pendingChangedPaths.clear();
-      void this.requestSnapshot(entry, false).then((next) => {
-        void this.prefetch(entry, next, prioritizedPaths);
-      }).catch(() => {
+      if (!this.listeners.has(projectId)) return;
+      void this.requestSnapshot(entry, false).catch(() => {
         // The active Git workspace reports foreground failures; warming must stay non-blocking.
       });
     }, this.options.fileChangeDebounceMs);
@@ -273,7 +280,14 @@ export class GitReviewCache {
     this.listeners.set(projectId, listeners);
     return () => {
       listeners.delete(listener);
-      if (listeners.size === 0) this.listeners.delete(projectId);
+      if (listeners.size === 0) {
+        this.listeners.delete(projectId);
+        const entry = this.projects.get(projectId);
+        if (entry) {
+          this.cancelPendingRefresh(entry);
+          entry.prefetchVersion += 1;
+        }
+      }
     };
   }
 
@@ -298,7 +312,6 @@ export class GitReviewCache {
       diffRequests: new Map(),
       fileVersions: new Map(),
       lastAccessedAt: this.options.now(),
-      pendingChangedPaths: new Set(),
       prefetchVersion: 0,
       projectId,
       refreshTimer: null,
@@ -337,6 +350,7 @@ export class GitReviewCache {
         if (entry.snapshot !== null && entry.snapshotLoadedVersion === entry.snapshotVersion) {
           return entry.snapshot;
         }
+        if (!this.listeners.has(entry.projectId)) return next;
         return this.requestSnapshot(entry, entry.snapshotInvalidatesDiffs.has(version));
       }
       if (entry.snapshotInvalidatesDiffs.has(version)) this.clearDiffs(entry);
@@ -367,6 +381,7 @@ export class GitReviewCache {
     snapshot: GitReviewSnapshot,
     prioritizedPaths: readonly string[],
   ): Promise<void> {
+    if (snapshot.changes.length > this.options.prefetchLimit || snapshot.changes.some(change => change.statsDeferred)) return;
     const paths = backgroundDiffPaths(snapshot.changes, this.options.prefetchLimit, prioritizedPaths);
     if (paths.length === 0) return;
     const prefetchVersion = entry.prefetchVersion + 1;
@@ -408,7 +423,6 @@ export class GitReviewCache {
   private cancelPendingRefresh(entry: ProjectCacheEntry): void {
     if (entry.refreshTimer !== null) clearTimeout(entry.refreshTimer);
     entry.refreshTimer = null;
-    entry.pendingChangedPaths.clear();
   }
 
   private removeProject(projectId: string, entry: ProjectCacheEntry): void {

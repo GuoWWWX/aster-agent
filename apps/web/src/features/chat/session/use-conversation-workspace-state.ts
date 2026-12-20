@@ -1,3 +1,4 @@
+import { useOutgoingMessage } from "../composer/outgoing-message.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { appMessage, showMessage } from "@agent/ui";
 import { insertInlineQuoteIntoDraft, type ComposerQuoteItem } from "../../../components/selection/text-selection-actions.js";
@@ -396,6 +397,7 @@ export function useConversationWorkspaceState({
     [],
   );
 
+  const outgoing = useOutgoingMessage(session.id, paging.timeline, timelineSession.pendingMessages);
   const scrollAnchor = useConversationScrollAnchor({
     active,
     composerOverlayRef,
@@ -414,20 +416,25 @@ export function useConversationWorkspaceState({
     sessionId: session.id,
     shouldStickToBottomRef,
     taskList: timelineSession.taskList,
-    timeline: paging.timeline,
+    timeline: outgoing.timeline,
     timelineAfterSequenceRef: paging.timelineAfterSequenceRef,
     timelineRevealRequestRef: paging.timelineRevealRequestRef,
   });
 
+  const pendingId = outgoing.pendingId;
   const timelineView = useConversationTimelineView({
     activeRunId: timelineSession.activeRunId,
     agentClient,
-    modelActivity: timelineSession.modelActivity,
+    modelActivity: pendingId && timelineSession.modelActivity
+      ? { ...timelineSession.modelActivity, anchorTimelineItemId: pendingId }
+      : timelineSession.modelActivity,
     onHtmlGalleryResize: scrollAnchor.handleHtmlGalleryResize,
-    pendingMessages: timelineSession.pendingMessages,
-    runProgresses: timelineSession.runProgresses,
+    pendingMessages: outgoing.pendingMessages,
+    runProgresses: pendingId ? timelineSession.runProgresses.map(progress =>
+      progress.runId === null || progress.runId === timelineSession.activeRunId
+        ? { ...progress, anchorTimelineItemId: pendingId } : progress) : timelineSession.runProgresses,
     subagentConversationIds: timelineSession.subagentConversationIds,
-    timeline: paging.timeline,
+    timeline: outgoing.timeline,
   });
 
   const progressiveWindow = useProgressiveTimelineWindow({
@@ -517,6 +524,7 @@ export function useConversationWorkspaceState({
     mentionSelectionIndex: mentions.mentionSelectionIndex,
     messageDeliveryMode: modelState.messageDeliveryMode,
     modelStatus: modelState.modelStatus,
+    beginOutgoing: outgoing.begin,
     onBeforeSendMessage: scrollAnchor.pinToBottom,
     pendingMessageActionId: actions.pendingMessageActionId,
     permissionMode: modelState.permissionMode,
@@ -645,9 +653,10 @@ export function useConversationWorkspaceState({
     canChangeAgent,
     canChangeProject,
     composer,
-    composerValue,
+    outgoing,
+    composerValue: outgoing.sending ? "" : composerValue,
     conversationAgentAvatars,
-    draftQuotes,
+    draftQuotes: outgoing.sending ? [] : draftQuotes,
     editingMessageId,
     editingPendingMessageId,
     headingId,

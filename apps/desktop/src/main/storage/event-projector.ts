@@ -95,7 +95,7 @@ export class EventProjector {
     if (input.view !== undefined) return this.database.listActiveToolPage(input);
     const conversation = this.database.getConversation(input.conversationId);
     const sourceSignature = this.threadLog.getSourceSignature(input.conversationId);
-    const canCache = conversation.activeRunId === null && sourceSignature !== null;
+    const canCache = input.reviewRunId === undefined && conversation.activeRunId === null && sourceSignature !== null;
     const cacheKey = canCache
       ? `${input.conversationId}:${sourceSignature.sizeBytes}:${sourceSignature.modifiedAtMs}:${input.limit}:${input.beforeSequence ?? ""}:${input.afterSequence ?? ""}:${input.aroundItemId ?? ""}`
       : "";

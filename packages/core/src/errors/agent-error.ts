@@ -184,12 +184,13 @@ function classifyError(
   const name = reason instanceof Error ? reason.name : "";
   const nodeCode = errorCode(reason);
 
-  if (name === "AbortError" || /\b(?:abort|cancel(?:led|ed)?)\b/iu.test(message)) {
-    return classificationForCode("PROCESS_CANCELLED");
-  }
-  if (nodeCode === "TOOL_ARGUMENTS_INVALID") {
+  if (name === "AbortError") return classificationForCode("PROCESS_CANCELLED");
+  // Validation messages may list "cancelled" as a valid enum option.
+  if (nodeCode === "TOOL_ARGUMENTS_INVALID") return classificationForCode("VALIDATION_FAILED");
+  if (name === "ZodError" || (reason !== null && typeof reason === "object" && "issues" in reason)) {
     return classificationForCode("VALIDATION_FAILED");
   }
+  if (/\b(?:abort|cancel(?:led|ed)?)\b/iu.test(message)) return classificationForCode("PROCESS_CANCELLED");
   if (nodeCode === "TERMINAL_LAUNCH_FAILED") {
     return classificationForCode("PROCESS_FAILED");
   }
@@ -223,9 +224,6 @@ function classifyError(
   if (nodeCode === "FILE_CHANGED") return classificationForCode("FILE_CHANGED");
   if (nodeCode === "APPROVAL_EXPIRED") return classificationForCode("APPROVAL_EXPIRED");
   if (nodeCode === "PROJECT_OPERATION_CONFLICT") return classificationForCode("CONFLICT");
-  if (name === "ZodError" || (reason !== null && typeof reason === "object" && "issues" in reason)) {
-    return classificationForCode("VALIDATION_FAILED");
-  }
   // A streamed Responses error can arrive at the host as a plain Error without HTTP metadata.
   if (
     (operation === "agent.run" || operation.startsWith("model.") || operation.startsWith("ipc:model."))

@@ -14,6 +14,7 @@ import type { GitFileDiff, GitReviewSnapshot, GitWorkingTreeChange } from "@agen
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { ResizableDivider } from "../../../components/layout/resizable-divider.js";
 import { cn } from "@agent/ui";
+import { GitChangePage } from "./git-change-page.js";
 import { DiffViewer } from "./git-review-diff-pane.js";
 import {
   COMMIT_PANEL_DEFAULT_HEIGHT,
@@ -37,6 +38,7 @@ export function GitReviewChangesPane({
   diffContextLines,
   isBusy,
   isLoading,
+  focusPath,
   selectedPath,
   selectedPaths,
   snapshot,
@@ -61,6 +63,7 @@ export function GitReviewChangesPane({
   diffContextLines: number;
   isBusy: boolean;
   isLoading: boolean;
+  focusPath: string | null;
   selectedPath: string | null;
   selectedPaths: ReadonlySet<string>;
   snapshot: GitReviewSnapshot | null;
@@ -144,7 +147,7 @@ export function GitReviewChangesPane({
           </button>
           <span className="flex shrink-0 items-center gap-1.5 px-1 text-[length:var(--app-font-size-caption)]">
             {change.additions === null || change.deletions === null ? (
-              <span className="text-[var(--app-muted-foreground)]">二进制</span>
+              <span className="text-[var(--app-muted-foreground)]">{change.statsDeferred ? "未统计" : "二进制"}</span>
             ) : (
               <>
                 <span className="text-emerald-600 dark:text-emerald-400">+{change.additions}</span>
@@ -177,7 +180,7 @@ export function GitReviewChangesPane({
         <div>
           <div className="flex h-9 items-center gap-1 px-1">
             <strong className="text-xs font-semibold">更改</strong>
-            <span className="text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">{snapshot.changes.length} 个文件</span>
+            <span className="text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)]">{snapshot.changes.length} 个文件{snapshot.changes.some(change => change.statsDeferred) ? " · 部分行数未统计" : ""}</span>
             <span className="ml-auto flex items-center gap-1.5 pr-1 text-[length:var(--app-font-size-caption)]">
               <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
               <span className="text-red-600 dark:text-red-400">-{deletions}</span>
@@ -222,7 +225,7 @@ export function GitReviewChangesPane({
                     <Minus aria-hidden="true" size={14} />
                   </IconButton>
                 </div>
-                {trackedExpanded ? <div className="ml-3">{trackedChanges.map(renderChange)}</div> : null}
+                {trackedExpanded ? <div className="ml-3"><GitChangePage changes={trackedChanges} focusPath={focusPath} renderChange={renderChange} /></div> : null}
               </section>
             ) : null}
             {untrackedChanges.length > 0 ? (
@@ -263,7 +266,7 @@ export function GitReviewChangesPane({
                     <Plus aria-hidden="true" size={14} />
                   </IconButton>
                 </div>
-                {untrackedExpanded ? <div className="ml-3">{untrackedChanges.map(renderChange)}</div> : null}
+                {untrackedExpanded ? <div className="ml-3"><GitChangePage changes={untrackedChanges} focusPath={focusPath} renderChange={renderChange} /></div> : null}
               </section>
             ) : null}
           </div>

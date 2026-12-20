@@ -171,7 +171,15 @@ export function updateSessionRunState(
   event: SessionRunEvent,
   now = new Date().toISOString(),
 ): ProjectSession[] {
-  if (!sessions.some((session) => session.id === event.conversationId)) {
+  const target = sessions.find(session => session.id === event.conversationId);
+  if (!target) return sessions;
+  // The authoritative conversation update may arrive first. Do not replace
+  // its timestamp, revive an acknowledged badge, or finish a newer run.
+  if (event.type === "run.started") {
+    if (target.activeRunId === event.runId && target.lastRunStatus === "running") return sessions;
+  } else if (target.activeRunId !== null
+    ? target.activeRunId !== event.runId
+    : target.lastRunStatus === event.status) {
     return sessions;
   }
   return sessions.map((session) => {

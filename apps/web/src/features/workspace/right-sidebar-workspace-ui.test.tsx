@@ -10,6 +10,7 @@ import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationRunEvent, type 
 import { AppShell } from "../../components/layout/app-shell.js";
 import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "@agent/client";
+import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import type { ProjectSession } from "../projects/sessions/project-session-model.js";
@@ -104,7 +105,10 @@ async function coordinationFixture() {
 function sidebarTab(container: HTMLElement) {
   return container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="默认 Agent · 后台协调"]')!;
 }
-it("opens coordination in the actual shared sidebar with the ordinary tab menu and closes without deleting its history", async () => {
+it("opens coordination in the actual shared sidebar with the ordinary tab menu and closes without deleting its history", async ({ onTestFinished }) => {
+  const original = useApplicationSettingsStore.getState().showRawToolCalls;
+  useApplicationSettingsStore.setState({ showRawToolCalls: true });
+  onTestFinished(() => { useApplicationSettingsStore.setState({ showRawToolCalls: original }); });
   const f = await coordinationFixture();
   const send = vi.spyOn(f.client, "sendConversationMessage");
   const remove = vi.spyOn(f.client, "deleteConversation");
@@ -123,7 +127,10 @@ it("opens coordination in the actual shared sidebar with the ordinary tab menu a
   if (process !== null) act(() => { process.click(); });
   expect(panel.textContent).toContain("已结合资料选好了回答成员。");
   expect(panel.querySelector('.tool-activity-row')).not.toBeNull();
-  act(() => { panel.querySelector<HTMLButtonElement>('[aria-label="查看调用情况"]')!.click(); });
+  await act(async () => {
+    panel.querySelector<HTMLButtonElement>('[aria-label="查看调用情况"]')!.click();
+    await Promise.resolve();
+  });
   const raw = document.querySelector('[aria-label="read_file 原始调用"]')!;
   expect(raw.textContent).toContain("roster.txt"); expect(raw.textContent).toContain("完整的执行结果");
   act(() => { document.querySelector<HTMLButtonElement>('[aria-label="关闭原始调用"]')!.click(); });

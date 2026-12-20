@@ -1,3 +1,4 @@
+import { presentTimelinePage } from "./tool-presentation.js";
 import { ConversationStreamSubscriptions } from "./conversation-stream-subscriptions.js";
 import { appUpdateStateSchema, htmlPreviewRequestSchema, htmlPreviewResponseSchema } from "@agent/protocol";
 import {
@@ -568,8 +569,10 @@ export function registerMainIpcHandlers(
     IPC_CHANNELS.conversationListTimelinePage,
     (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
-      const [input] = conversationTimelinePageIpcArgumentsSchema.parse(args);
-      return eventProjector.listTimelinePageAsync(input);
+      const [{ rawTool, displayTool, ...input }] = conversationTimelinePageIpcArgumentsSchema.parse(args);
+      const target = rawTool || displayTool ? input.aroundItemId : undefined;
+      return eventProjector.listTimelinePageAsync(target ? { ...input, limit: 1 } : input)
+        .then(page => presentTimelinePage(page, target, displayTool ? "display" : "raw"));
     },
   );
 

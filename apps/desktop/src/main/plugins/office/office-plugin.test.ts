@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { assert, afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationRunEvent } from "@agent/protocol";
 import { AgentRuntime } from "../../agent/agent-runtime.js";
 import type { ComputerUseTool } from "../../computer-use/computer-use-tool.js";
@@ -52,7 +52,7 @@ describe("Office backend plugin", () => {
     });
     expect(docxWrite.operation).toBe("create");
     const docxRead = await service.readDocument({ path: "docs/report.docx", projectId: project.id });
-    expect(docxRead.format).toBe("docx");
+    assert(docxRead.format === "docx");
     expect(docxRead.plainText).toContain("季度总结");
     const docxPreview = await service.readPreview({ path: "docs/report.docx", projectId: project.id });
     expect(docxPreview.kind).toBe("docx");

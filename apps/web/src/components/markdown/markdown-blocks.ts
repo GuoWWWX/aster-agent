@@ -1,7 +1,7 @@
 import type { MarkdownIt, Token } from "markdown-it";
 
 export type MarkdownPart = string | {
-  target: "ol" | "ul" | "tbody";
+  target: "ol" | "ul" | "tbody" | "p";
   open: string;
   groups: string[];
   close: string;
@@ -38,6 +38,28 @@ function groupRows(
   return { target: table ? "tbody" : tag, open: render(start, rows[0]!), groups, close: render(close, end) };
 }
 
+// A Markdown paragraph may contain thousands of spans or line breaks.
+// Yield complete inline siblings, keeping emphasis, links and images intact.
+function groupParagraph(
+  renderer: MarkdownIt, tokens: Token[], start: number, end: number,
+  render: (from: number, to: number) => string, environment: Record<string, unknown>,
+): Exclude<MarkdownPart, string> | null {
+  const children = tokens[start + 1]?.children;
+  if (end !== start + 3 || !children || children.length < 256) return null;
+  const groups: string[] = [];
+  let offset = 0;
+  for (let i = 0; i < children.length; i++) {
+    const token = children[i]!;
+    if (i + 1 - offset < 128 || token.level !== 0 || token.nesting === 1) continue;
+    groups.push(renderer.renderer.renderInline(children.slice(offset, i + 1), renderer.options, environment));
+    offset = i + 1;
+  }
+  if (offset < children.length) {
+    groups.push(renderer.renderer.renderInline(children.slice(offset), renderer.options, environment));
+  }
+  return { target: "p", open: render(start, start + 1).trimEnd(), groups, close: render(end - 1, end) };
+}
+
 // Parse once to resolve references across blocks. Yield only complete elements.
 export function* renderMarkdownBlocks(
   renderer: MarkdownIt,
@@ -56,7 +78,9 @@ export function* renderMarkdownBlocks(
       blockStart = index;
       continue;
     }
-    const group = token.nesting === -1 ? groupRows(tokens, blockStart, index + 1, render) : null;
+    const group = token.nesting !== -1 ? null : token.type === "paragraph_close"
+      ? groupParagraph(renderer, tokens, blockStart, index + 1, render, environment)
+      : groupRows(tokens, blockStart, index + 1, render);
     if (group) {
       if (start < blockStart) yield render(start, blockStart);
       yield group;

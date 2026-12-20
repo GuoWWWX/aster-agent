@@ -122,21 +122,32 @@ export function useConversationScrollAnchor({
     // deliver that scroll after the next block grows. Only input in this
     // viewport should interrupt tail following during those layout changes.
     const record = () => { lastScrollInput.current = performance.now(); };
+    const wheel = (event: WheelEvent) => {
+      record();
+      if (event.ctrlKey || event.deltaY >= 0 || Math.abs(event.deltaX) > -event.deltaY) return;
+      // Stop a queued bottom snap before the browser delivers the scroll event.
+      // Nested terminals, code blocks and editors have their own scroll position.
+      if (event.target instanceof Element && event.target.closest("pre, .cm-scroller, .xterm-viewport, textarea")) return;
+      if (lastKnownScrollHeightRef.current <= lastKnownClientHeightRef.current) return;
+      isReturningToBottomRef.current = false;
+      shouldStickToBottomRef.current = false;
+      programmaticScrollTopRef.current = null;
+    };
     const drag = (event: PointerEvent) => { if (event.buttons !== 0) record(); };
     const options = { passive: true, capture: true };
-    messages.addEventListener("wheel", record, options);
+    messages.addEventListener("wheel", wheel, options);
     messages.addEventListener("touchmove", record, options);
     messages.addEventListener("pointerdown", record, options);
     messages.addEventListener("pointermove", drag, options);
     messages.addEventListener("keydown", record, options);
     return () => {
-      messages.removeEventListener("wheel", record, true);
+      messages.removeEventListener("wheel", wheel, true);
       messages.removeEventListener("touchmove", record, true);
       messages.removeEventListener("pointerdown", record, true);
       messages.removeEventListener("pointermove", drag, true);
       messages.removeEventListener("keydown", record, true);
     };
-  }, [active, messagesRef]);
+  }, [active, messagesRef, shouldStickToBottomRef]);
 
   const handleMessagesScroll = useCallback((): void => {
     const messages = messagesRef.current;
@@ -144,7 +155,9 @@ export function useConversationScrollAnchor({
     const previousScrollTop = lastKnownScrollTopRef.current;
     const previousScrollHeight = lastKnownScrollHeightRef.current;
     const previousClientHeight = lastKnownClientHeightRef.current;
-    const isAtBottom = timelineAfterSequenceRef.current === null && isConversationScrolledToBottom(messages);
+    const threshold = !shouldStickToBottomRef.current && performance.now() - lastScrollInput.current < 250
+      ? 1 : DEFAULT_BOTTOM_THRESHOLD_PX;
+    const isAtBottom = timelineAfterSequenceRef.current === null && isConversationScrolledToBottom(messages, threshold);
     const layoutChangedWhileStuck =
       shouldStickToBottomRef.current
       && !isAtBottom
@@ -393,6 +406,9 @@ export function useConversationScrollAnchor({
       snapScrollToBottom(messages);
       setIsScrolledAwayFromBottom(false);
     }
+    // Tool status and model events often change no geometry. The layout
+    // observer below already follows the tail when a tool row actually grows.
+    if (overlayHeightDelta === 0 && timeline.at(-1)?.kind === "tool" && typeof ResizeObserver !== "undefined") return;
     if (pendingBottomSnapFrameRef.current === null) {
       pendingBottomSnapFrameRef.current = window.requestAnimationFrame(() => {
         pendingBottomSnapFrameRef.current = null;

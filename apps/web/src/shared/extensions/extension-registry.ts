@@ -82,37 +82,38 @@ function normalizeExtensionFilter(extension: string): string {
   return trimmed.startsWith(".") ? trimmed : `.${trimmed}`;
 }
 
-/** Resolves the highest-priority registered file viewer matching the path suffix. */
+export const BINARY_DOCUMENT = /\.(?:docx|xlsx|pptx|pdf)$/iu;
+export const DOCUMENT_SUFFIXES = [".docx", ".xlsx", ".pptx", ".csv", ".pdf"] as const;
+export const HOST_VIEWER = "@host";
+
+/** A preference applies only to a matching, currently registered contribution.
+ * Binary documents never go to an external frame merely because it declared high priority. */
 export function resolveFileViewerForSnapshot(
   snapshot: ExtensionSnapshot,
   filePath: string | null,
+  defaults: Readonly<Record<string, string>> = {},
 ): FileViewerExtension | null {
-  if (filePath === null) return null;
-  const normalizedPath = filePath.split(/[?#]/, 1)[0]?.trim().toLocaleLowerCase() ?? "";
-  if (normalizedPath.length === 0) return null;
+  const path = filePath?.split(/[?#]/, 1)[0]?.trim().toLowerCase();
+  if (!path) return null;
+  const suffix = Object.keys(defaults).filter(key => path.endsWith(key)).sort((a, b) => b.length - a.length)[0];
+  const preferred = suffix && defaults[suffix];
+  if (preferred === HOST_VIEWER) return null;
 
-  let best: FileViewerExtension | null = null;
-  let bestPriority = -Infinity;
-  let bestLength = -1;
-
-  for (const viewer of snapshot.fileViewers) {
-    const priority = viewer.priority ?? 0;
-    for (const rawExtension of viewer.extensions) {
-      const filter = normalizeExtensionFilter(rawExtension);
-      if (!normalizedPath.endsWith(filter)) continue;
-      if (
-        best === null
-        || priority > bestPriority
-        || (priority === bestPriority && filter.length > bestLength)
-      ) {
-        best = viewer;
-        bestPriority = priority;
-        bestLength = filter.length;
-      }
-    }
+  const candidates = snapshot.fileViewers.flatMap(viewer => {
+    const length = Math.max(0, ...viewer.extensions.map(normalizeExtensionFilter)
+      .filter(filter => path.endsWith(filter)).map(filter => filter.length));
+    return length > 0 ? [{ viewer, length }] : [];
+  });
+  if (preferred) {
+    const chosen = candidates.find(({ viewer }) => viewer.id === preferred);
+    if (chosen) return chosen.viewer;
   }
-
-  return best;
+  const builtinIds = new Set(snapshot.extensions.filter(extension => extension.trustTier === "builtin")
+    .flatMap(extension => extension.fileViewers?.map(viewer => viewer.id) ?? []));
+  const protect = !!preferred || DOCUMENT_SUFFIXES.some(ext => path.endsWith(ext));
+  return candidates.filter(({ viewer }) => !protect || builtinIds.has(viewer.id))
+    .sort((a, b) => (b.viewer.priority ?? 0) - (a.viewer.priority ?? 0)
+      || b.length - a.length || a.viewer.id.localeCompare(b.viewer.id))[0]?.viewer ?? null;
 }
 
 /** Finds the first registered tool-result renderer claiming the given tool name. */

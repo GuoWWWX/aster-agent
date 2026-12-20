@@ -146,6 +146,18 @@ export class ProjectsAndConversationsReadStore {
     });
   }
 
+  /** Command ownership follows descendants, including archived conversations.
+   * UNION also stops malformed parent cycles without scanning unrelated trees. */
+  public listConversationTreeIds(rootId: string): string[] {
+    return this.ctx.database.prepare(
+      `WITH RECURSIVE tree(id) AS (
+         SELECT ? UNION
+         SELECT c.id FROM conversations c JOIN tree ON c.parent_conversation_id = tree.id
+          WHERE c.deletion_pending = 0
+       ) SELECT id FROM tree`,
+    ).all(rootId).map(row => asString(row, "id"));
+  }
+
   public listConversationHierarchy(): ConversationSummary[] {
     return this.listConversationDirectoryProjection("hierarchy");
   }

@@ -103,7 +103,7 @@ export function ResizableDivider({
     const divider = event.currentTarget;
     const axis = orientation === "horizontal" ? "y" : "x";
     const resolvedMax = getMax ? getMax() : max;
-    let baseWidth = collapsed ? min : size;
+    let baseWidth = collapsed ? min : Math.min(size, resolvedMax);
     let origin = axis === "x" ? event.clientX : event.clientY;
     let collapsedDuringDrag = collapsed;
 
@@ -191,14 +191,14 @@ export function ResizableDivider({
     if (orientation === "vertical" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       event.preventDefault();
       const amount = event.key === "ArrowRight" ? grow : -grow;
-      commit?.(clampResizablePanelWidth(size + amount, min, resolvedMax));
+      commit?.(clampResizablePanelWidth(Math.min(size, resolvedMax) + amount, min, resolvedMax));
       return;
     }
 
     if (orientation === "horizontal" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
       const amount = event.key === "ArrowDown" ? grow : -grow;
-      commit?.(clampResizablePanelWidth(size + amount, min, resolvedMax));
+      commit?.(clampResizablePanelWidth(Math.min(size, resolvedMax) + amount, min, resolvedMax));
     }
   }
 

@@ -30,6 +30,7 @@ import {
 import { readBoundedFilePreview } from "./read-bounded-file-preview.js";
 
 const MAX_DIRECTORY_ENTRIES = 1_000;
+const ENTRY_METADATA_BATCH_SIZE = 16;
 const MAX_FILE_PREVIEW_BYTES = 2 * 1024 * 1024;
 const MAX_JAVA_DECLARATION_BYTES = 128 * 1024;
 /** Generous for embedded document images; rejected outright above this — base64 cannot be safely truncated. */
@@ -511,27 +512,30 @@ export class ProjectRegistry {
       }))
       .sort(compareEntries)
       .slice(0, MAX_DIRECTORY_ENTRIES);
-    const enrichedEntries = await Promise.all(
-      entries.map(async (entry): Promise<ProjectEntry> => {
-        const entryPath = path.join(canonicalDirectoryPath, entry.name);
-        const modifiedAt = await lstat(entryPath)
-          .then((entryInfo) => entryInfo.mtime.toISOString())
-          .catch(() => undefined);
-        const entryWithModifiedAt: ProjectEntry = modifiedAt === undefined
-          ? entry
-          : { ...entry, modifiedAt };
-        if (entry.kind !== "file" || path.extname(entry.name).toLowerCase() !== ".java") {
-          return entryWithModifiedAt;
-        }
-        const javaDeclarationKind = await readJavaDeclarationKind(
-          entryPath,
-          entry.name
-        );
-        return javaDeclarationKind === undefined
-          ? entryWithModifiedAt
-          : { ...entryWithModifiedAt, javaDeclarationKind };
-      })
-    );
+    const enrich = async (entry: ProjectEntry): Promise<ProjectEntry> => {
+      const entryPath = path.join(canonicalDirectoryPath, entry.name);
+      const modifiedAt = await lstat(entryPath)
+        .then((entryInfo) => entryInfo.mtime.toISOString())
+        .catch(() => undefined);
+      const entryWithModifiedAt: ProjectEntry = modifiedAt === undefined
+        ? entry
+        : { ...entry, modifiedAt };
+      if (entry.kind !== "file" || path.extname(entry.name).toLowerCase() !== ".java") {
+        return entryWithModifiedAt;
+      }
+      const javaDeclarationKind = await readJavaDeclarationKind(
+        entryPath,
+        entry.name
+      );
+      return javaDeclarationKind === undefined
+        ? entryWithModifiedAt
+        : { ...entryWithModifiedAt, javaDeclarationKind };
+    };
+    const enrichedEntries: ProjectEntry[] = [];
+    for (let i = 0; i < entries.length; i += ENTRY_METADATA_BATCH_SIZE) {
+      const batch = entries.slice(i, i + ENTRY_METADATA_BATCH_SIZE);
+      enrichedEntries.push(...await Promise.all(batch.map(enrich)));
+    }
 
     return {
       directoryPath: validatedInput.directoryPath,

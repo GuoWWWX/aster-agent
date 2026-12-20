@@ -197,3 +197,58 @@ describe("AgentRuntime output token budget & truncation recovery", () => {
     expect(streamedForFinal).toBe(finalAssistant?.content);
   });
 });
+
+describe("current-run checklist recovery", () => {
+  it.each(["finish", "stalled", "blocked"])("checks a premature text-only stop without looping (%s)", async scenario => {
+    const requests: CompleteTurnInput[] = [];
+    const fence = "~~~jsx\nexport default function Demo(){return <svg/>}\n~~~";
+    const model: ModelProviderAdapter = {
+      completeTurn: (input): Promise<ModelTurnResult> => {
+        requests.push(input);
+        const turn = requests.length;
+        const close = turn === 3 && scenario === "finish";
+        if (turn === 1 || close) {
+          const status = close ? "completed" : scenario === "blocked" ? "blocked" : "running";
+          const tasks = [
+            { title: "制作动画", status: "completed" },
+            { title: "检查并修正", status, ...(status === "blocked" ? { reason: "需要补充权限" } : {}) },
+          ];
+          return Promise.resolve({ content: "", finishReason: "tool_calls", toolCalls: [{
+            name: "update_task_list", id: "check_" + turn, arguments: JSON.stringify({ tasks, close }),
+          }] });
+        }
+        const content = turn === 2 ? fence : "核对结果";
+        input.onTextDelta(content);
+        return Promise.resolve({ content, finishReason: "stop", toolCalls: [] });
+      },
+    };
+    const { database, runtime, conversation } = createRuntime(() => ({
+      apiKey: "fixture", apiFormat: "openai-chat-completions", baseUrl: "https://example.test/v1",
+      modelId: "test-model", reasoningOptions: [],
+    }), model);
+    const send = (content: string) => new Promise<void>((resolve, reject) => {
+      runtime.sendMessage({ conversationId: conversation.id, content }, event => {
+        if (event.type === "run.finished") {
+          if (event.status === "completed") resolve();
+          else reject(new Error(event.error ?? event.status));
+        }
+      });
+    });
+    await send("制作并检查 React 动画");
+    expect(requests).toHaveLength(scenario === "finish" ? 4 : scenario === "blocked" ? 2 : 3);
+    if (scenario !== "blocked") {
+      expect(requests[2]?.messages.some(message => message.content.includes("unfinished checklist"))).toBe(true);
+      expect(requests[2]?.messages.some(message => message.content.includes("function Demo"))).toBe(true);
+    }
+    const stored = database.listTimeline(conversation.id).filter(item => item.kind === "message" && item.content === fence);
+    expect(stored).toHaveLength(1);
+    if (scenario === "finish") {
+      expect(database.getTaskList(conversation.id)).toBeNull();
+      expect(requests[3]?.messages.some(message => message.runtimeContext === "checklist"
+        && message.content.includes("Fix and recheck in-scope defects"))).toBe(true);
+    } else expect(database.getTaskList(conversation.id)?.tasks[1]?.status).toBe(scenario === "blocked" ? "blocked" : "running");
+    const before = requests.length;
+    await send("一个不相关的问题");
+    expect(requests).toHaveLength(before + 1);
+  });
+});

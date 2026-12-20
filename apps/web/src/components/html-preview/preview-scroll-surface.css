@@ -1,0 +1,24 @@
+/* The frame stays inside its card until the card leaves the scrollport.
+   A single transparent pixel then keeps Chromium from dropping its surface.
+   Equal negative margin preserves the exact height and scroll position. */
+[data-deferred-scroll-root]:not([data-viewport-inactive]) section[data-preview-retained]:not([data-preview-sizing]) {
+  overflow: visible;
+  display: flow-root;
+}
+
+[data-deferred-scroll-root]:not([data-viewport-inactive]) section[data-preview-retained]:not([data-preview-sizing]) > div:has(> iframe) {
+  height: calc(var(--preview-height) + var(--preview-travel, 0px));
+  margin-top: calc(-1 * var(--preview-travel, 0px));
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+[data-deferred-scroll-root]:not([data-viewport-inactive]) section[data-preview-retained]:not([data-preview-sizing]) > div > iframe {
+  position: sticky;
+  bottom: calc(1px - var(--preview-height));
+  /* Geometric clipping removes the last visible tile. Mask only its colour. */
+  mask-image: linear-gradient(transparent 1px, black 1px);
+  border-radius: 0 0 var(--app-radius) var(--app-radius);
+  pointer-events: auto;
+}

@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import manifest from "../package.json" with { type: "json" };
 import {
   createControlClient,
   createJsonRpcError,
@@ -14,7 +15,7 @@ export const ACP_PROTOCOL_VERSION = 1;
 export const ASTER_ACP_AGENT_INFO = {
   name: "aster",
   title: "Aster",
-  version: "0.1.0-beta.2",
+  version: manifest.version,
 };
 
 export function extractPromptText(prompt) {

@@ -107,3 +107,23 @@ it("defers offscreen batches during sidebar scrolling without blocking visible m
   expect(nextPage).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("ignores a queued intersection for a hidden tab and prioritizes the tail on return", () => {
+  act(() => root.render(<section data-deferred-scroll-root="" data-viewport-priority="high"><Message /></section>));
+  const section = document.querySelector("section")!;
+  act(() => {
+    callbacks[0]!(true);
+    section.dataset.viewportInactive = "";
+    vi.advanceTimersToNextFrame();
+  });
+  expect(section.textContent).toBe("pending");
+  delete section.dataset.viewportInactive;
+  act(() => {
+    callbacks[0]!(true);
+    for (let i = 0; i < 4; i++) {
+      window.dispatchEvent(new WheelEvent("wheel"));
+      vi.advanceTimersToNextFrame();
+    }
+  });
+  expect(section.textContent).toBe("ready");
+});

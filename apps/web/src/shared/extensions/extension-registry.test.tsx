@@ -4,6 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { TASK_BOARD_PLUGIN_ID } from "@agent/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveFileViewerForSnapshot } from "./extension-registry.js";
+import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import {
   ExtensionRegistryProvider,
@@ -31,6 +33,9 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  vi.restoreAllMocks();
+  useApplicationSettingsStore.getState().setFileViewerDefault(".csv", "");
+  useApplicationSettingsStore.getState().setFileViewerDefault(".pdf", "");
   document.body.replaceChildren();
 });
 
@@ -96,7 +101,7 @@ describe("WorkbenchExtensionRegistry", () => {
           title: "纯文本兜底",
           extensions: [".docx"],
           editable: false,
-          priority: 10,
+          priority: 1000,
           render: ({ filePath }) => <span>{filePath}</span>,
         },
       ],
@@ -116,7 +121,8 @@ describe("WorkbenchExtensionRegistry", () => {
     officeDisposable.dispose();
     officeDisposable.dispose();
     expect(registry.has("aster.office")).toBe(false);
-    expect(registry.resolveFileViewer("QuarterlyReport.DOCX")?.id).toBe("fallback.docx");
+    expect(registry.resolveFileViewer("QuarterlyReport.DOCX")).toBeNull();
+    expect(resolveFileViewerForSnapshot(registry.getSnapshot(), "file.DOCX", { ".docx": "fallback.docx" })?.id).toBe("fallback.docx");
     expect(registry.listWorkspaceTabs()).toHaveLength(0);
   });
 
@@ -265,9 +271,70 @@ describe("WorkbenchExtensionRegistry", () => {
       await Promise.resolve();
     });
 
+    expect(container.querySelector("[data-ext-viewer]")?.textContent).toBe("CSV 表格");
+    act(() => useApplicationSettingsStore.getState().setFileViewerDefault(".csv", "demo.ui-ext:csv-viewer"));
     expect(container.querySelector("[data-ext-viewer]")?.textContent).toBe("CSV 预览");
+    expect(resolveFileViewerForSnapshot(registry.getSnapshot(), "file.PDF", { ".pdf": "demo.ui-ext:csv-viewer" })?.id).toBe("builtin.office.pdf");
+    expect(resolveFileViewerForSnapshot(registry.getSnapshot(), "file.csv", { ".csv": "missing" })?.id).toBe("builtin.office.csv");
     expect(container.querySelector("[data-ext-renderer]")?.textContent).toBe("自定义卡片");
     expect(container.querySelector("[data-ext-tabs]")?.textContent).toBe("扩展工作台");
+  });
+
+  it("delivers one selected binary file and falls back as soon as viewer permission is revoked", async () => {
+    const registry = createDefaultExtensionRegistry();
+    const plugin = {
+      id: "vendor.docs", enabled: true, name: "Reader", version: "1.0.0", trustTier: "local",
+      grantedPermissions: ["ui:file-viewer"],
+      uiContributions: {
+        fileViewers: [{ id: "pdf", extensions: [".pdf"], priority: 1000, title: "Reader", entry: "view.html" }],
+        toolRenderers: [], workspaceTabs: [],
+      },
+    };
+    const read = vi.fn().mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
+    const client = {
+      listPlugins: vi.fn().mockResolvedValue([plugin]),
+      readPluginUiEntry: vi.fn().mockResolvedValue({ html: "<body>Test</body>" }),
+      readProjectDocumentBytes: read,
+    } as unknown as Parameters<typeof ExtensionRegistryProvider>[0]["agentClient"];
+    function Probe() {
+      const viewer = useFileViewerExtension("demo.pdf");
+      return viewer?.id === "vendor.docs:pdf"
+        ? viewer.render({ content: null, filePath: "demo.pdf", readOnly: true, projectId: "p" })
+        : <span>{viewer?.id}</span>;
+    }
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<ExtensionRegistryProvider agentClient={client} registry={registry}><Probe /></ExtensionRegistryProvider>);
+      await Promise.resolve();
+    });
+    expect(container.textContent).toBe("builtin.office.pdf");
+    expect(read).not.toHaveBeenCalled();
+    const post = vi.fn();
+    const frameWindow = vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get")
+      .mockReturnValue({ postMessage: post } as unknown as Window);
+    await act(async () => {
+      useApplicationSettingsStore.getState().setFileViewerDefault(".pdf", "vendor.docs:pdf");
+      await Promise.resolve();
+    });
+    expect(read).toHaveBeenCalledExactlyOnceWith({ projectId: "p", path: "demo.pdf" });
+    const frame = container.querySelector("iframe")!;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    expect(post.mock.calls[0]?.[0]).toMatchObject({
+      type: "aster:context",
+      payload: { content: null, bytes: new Uint8Array([37, 80, 68, 70]), readOnly: true },
+    });
+    frameWindow.mockRestore();
+    plugin.grantedPermissions = [];
+    await act(async () => {
+      useWorkbenchUiStore.getState().notifyPluginCatalogChanged();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toBe("builtin.office.pdf");
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it("registers conversationWidgets by slot order and exposes reactive plugin configs", () => {

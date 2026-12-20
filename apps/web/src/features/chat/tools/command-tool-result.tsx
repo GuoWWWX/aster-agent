@@ -1,9 +1,10 @@
 import type { ConversationToolItem } from "@agent/protocol";
 import { Check, Copy } from "lucide-react";
-import { useRef, useState, type ReactElement } from "react";
+import { useMemo, useRef, useState, type ReactElement } from "react";
 import { IconButton } from "@agent/ui";
 import { TerminalText } from "@/shared/ui/terminal-text.js";
 import { useStreamingScroll } from "@/shared/ui/use-streaming-scroll.js";
+import { useCommandOutput } from "../timeline/live-tool-outputs.js";
 import { CommandExecutionStatus } from "./command-execution-status.js";
 import {
   commandExecutionState,
@@ -13,7 +14,6 @@ import {
   parseCommandInvocation,
   parseCommandLifecycleResult,
   parseCommandResult,
-  type LiveToolOutput,
 } from "./command-tool-result-model.js";
 import { StructuredToolResult, ToolResultNotice, copyTextWithFeedback } from "./tool-result-content.js";
 import { parseToolValue } from "./tool-result-payload.js";
@@ -22,24 +22,24 @@ export function CommandTerminal({
   writeClipboardText,
   argumentsPayload,
   createdAt,
-  liveOutput,
+  toolId,
   resultPayload,
   status,
 }: {
   writeClipboardText: (text: string) => Promise<void>;
   argumentsPayload: string;
   createdAt?: string;
-  liveOutput?: LiveToolOutput;
+  toolId?: string;
   resultPayload: string | null;
   status: ConversationToolItem["status"];
 }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const invocation = parseCommandInvocation(argumentsPayload);
-  const command = invocation?.command ?? "命令参数无法识别，请查看原始调用。";
-  const result = resultPayload === null ? null : parseCommandResult(resultPayload);
-  const output = commandTerminalOutput(resultPayload, status, liveOutput);
-  const clipboardText = commandTerminalClipboardText(command, output);
   const scrollHost = useRef<HTMLElement>(null);
+  const liveOutput = useCommandOutput(toolId, scrollHost);
+  const [copied, setCopied] = useState(false);
+  const invocation = useMemo(() => parseCommandInvocation(argumentsPayload), [argumentsPayload]);
+  const command = invocation?.command ?? "命令参数无法识别。";
+  const result = useMemo(() => resultPayload === null ? null : parseCommandResult(resultPayload), [resultPayload]);
+  const output = commandTerminalOutput(resultPayload, status, liveOutput, result);
   useStreamingScroll(scrollHost, output, (liveOutput?.status ?? result?.status ?? status) === "running");
 
   return (
@@ -47,14 +47,14 @@ export function CommandTerminal({
       <header className="tool-command-terminal__header">
         <span>{commandTerminalHeaderLabel(result?.terminal ?? null)}</span>
         <div className="flex shrink-0 items-center gap-[5px]">
-          <CommandExecutionStatus execution={commandExecutionState(status, resultPayload, liveOutput, createdAt)} />
+          <CommandExecutionStatus execution={commandExecutionState(status, result, liveOutput, createdAt)} />
         </div>
         <IconButton
           className="tool-command-terminal__copy"
           label={copied ? "已复制终端内容" : "复制终端内容"}
           size="compact"
           variant="quiet"
-          onClick={() => void copyTextWithFeedback(clipboardText, setCopied, writeClipboardText)}
+          onClick={() => void copyTextWithFeedback(commandTerminalClipboardText(command, output), setCopied, writeClipboardText)}
         >
           {copied ? <Check aria-hidden="true" size={15} /> : <Copy aria-hidden="true" size={15} />}
         </IconButton>

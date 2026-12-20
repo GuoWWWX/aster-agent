@@ -10,6 +10,7 @@ export const gitReviewInputSchema = z.object({
 }).strict();
 
 export const gitWorkingTreeChangeSchema = z.object({
+  statsDeferred: z.literal(true).optional(),
   additions: z.number().int().nonnegative().nullable(),
   deletions: z.number().int().nonnegative().nullable(),
   isStaged: z.boolean(),

@@ -7,6 +7,7 @@ import { QuickCoordinationTool } from "../agent/quick-coordination-tool.js";
 import type { ModelToolDefinition } from "@agent/core";
 import { modelToolParameters } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
+import { TeamWorkItemTool } from "../agent/team-work-item-tool.js";
 import { TaskListTool } from "../tasks/task-list-tool.js";
 import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "./project-tool-registry.js";
@@ -61,6 +62,7 @@ describe("model tool definitions", () => {
     try {
       const full = [
         ...new TaskListTool(database).getDefinitions(),
+        ...new TeamWorkItemTool(database, () => null, () => null).getDefinitions(),
         ...new ProjectToolRegistry(new ProjectRegistry()).getDefinitions(),
       ];
       const original = JSON.stringify(full);
@@ -70,6 +72,11 @@ describe("model tool definitions", () => {
       expect(constraints(compact)).toEqual(constraints(full));
       expect(JSON.stringify(full)).toBe(original);
       expect(JSON.stringify(compact).length).toBeLessThan(original.length - 2_500);
+      const submit = definition(compact, "submit_team_work_item");
+      expect(JSON.stringify(submit).length).toBeLessThan(JSON.stringify(definition(full, submit.name)).length - 500);
+      expect(submit.description).toContain("explicit");
+      expect(property(compact, submit.name, "providerId").description).toContain("modelId");
+      expect(property(compact, submit.name, "reasoning").description).toContain("null");
       expect(definition(compact, "run_command").description).toContain("SAME assistant turn");
       expect(property(compact, "run_command", "parallel")).toMatchObject({ default: true });
       expect(property(compact, "read_file", "endLine").description).toContain("inclusive");

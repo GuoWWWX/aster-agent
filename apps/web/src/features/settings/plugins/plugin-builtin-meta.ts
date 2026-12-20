@@ -9,6 +9,16 @@ export interface BuiltinPluginMeta {
 }
 
 const BUILTIN_META_BY_ID: Record<string, BuiltinPluginMeta> = {
+  "builtin.preview-libraries": {
+    categoryLabel: "文件预览",
+    settingsSection: null,
+    menuHint: "插件中心管理",
+    capabilities: [
+      "React 支持 antd，Vue 支持 element-plus 并自动载入样式。两者均可使用 echarts 和 dayjs。",
+      "首次使用仅向 jsDelivr 请求指定版本的公开文件，代码和对话不会随请求上传。",
+      "组件库按包名和版本存放在应用数据目录的 dependencies/npm 下。禁用后新预览不能引用这些组件库。",
+    ],
+  },
   "builtin.office": {
     capabilities: [
       "侧边栏预览渲染：在项目文件树点击 .docx / .xlsx / .pptx 直接在右侧工作区渲染查看。",

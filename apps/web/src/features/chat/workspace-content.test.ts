@@ -1382,7 +1382,7 @@ describe("tool batch summary", () => {
   });
 
   it("summarizes the unified browser tool as browser activity", () => {
-    expect(toolBatchLabel([tool("browser_control")])).toBe("操作 1 次浏览器");
+    expect(toolBatchLabel([tool("browser_control")])).toBe("浏览器操作 1 次");
     expect(representativeToolName([tool("browser_control")])).toBe("browser_control");
   });
 

@@ -40,7 +40,7 @@ async function show(content: string, client = new MockAgentClient(), streaming =
 it("renders a standalone file and groups two adjacent images, with one disk read per path", async () => {
   const client = new MockAgentClient();
   const read = vi.spyOn(client, "readProjectPreviewImage").mockResolvedValue({ mimeType: "image/png", data: "AQID" });
-  await show("[封面](docs/封面.png)\n\n![同一张](docs/封面.png) [细节](docs/细节.jpg)\n\n[说明](docs/手册.md)", client);
+  await show("[文件](docs/链接.png)\n\n![封面](docs/封面.png)\n\n![同一张](docs/封面.png) ![细节](docs/细节.jpg)\n\n[说明](docs/手册.md)", client);
   const rows = [...host.querySelectorAll(".agent-markdown__image-row")];
   expect(rows.map(row => row.querySelectorAll("img").length)).toEqual([1, 2]);
   expect(read).toHaveBeenCalledTimes(2);
@@ -58,10 +58,25 @@ it("renders a standalone file and groups two adjacent images, with one disk read
 it("keeps missing image links clickable and never reads external, escaped or code links as local images", async () => {
   const client = new MockAgentClient();
   const read = vi.spyOn(client, "readProjectPreviewImage").mockRejectedValue(new Error("not found"));
-  await show("[缺图](miss.png)\n\n[外部](https://example.com/x.png) [越界](../x.png) `[代码](code.png)`", client);
+  await show("[缺图](miss.png)\n\n![加载失败](missing.png)\n\n[外部](https://example.com/x.png) [越界](../x.png) `[代码](code.png)`", client);
   expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith({ path: "missing.png", projectId, sourcePath: "missing.png" });
   expect(host.querySelector('a[data-file-ref-href="miss.png"]')).not.toBeNull();
   expect(host.querySelector("img[data-image-key]")?.hasAttribute("hidden")).toBe(true);
+});
+
+it("loads an ordinary managed image link only on click in its owning conversation", async () => {
+  const client = new MockAgentClient();
+  const read = vi.spyOn(client, "readConversationAttachmentPreview").mockResolvedValue({ mimeType: "image/png", data: "AQID" });
+  const id = "00000000-0000-4000-8000-000000000002";
+  await show(`[截图](attachments/${id}.png)`, client);
+  expect(host.querySelector("img")).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+  const preview = vi.fn();
+  window.addEventListener(mediaPreviewRequestEvent, preview, { once: true });
+  await act(async () => { host.querySelector<HTMLAnchorElement>("a[data-file-ref-href]")!.click(); await Promise.resolve(); });
+  expect(read).toHaveBeenCalledExactlyOnceWith({ attachmentId: id, conversationId: "chat" });
+  expect(preview).toHaveBeenCalledOnce();
 });
 
 it("keeps chat attachments and the workspace attachments directory separate", async () => {
@@ -69,7 +84,7 @@ it("keeps chat attachments and the workspace attachments directory separate", as
   const read = vi.spyOn(client, "readProjectPreviewImage").mockResolvedValue({ mimeType: "image/png", data: "AQID" });
   const attachment = vi.spyOn(client, "readConversationAttachmentPreview").mockResolvedValue({ mimeType: "image/png", data: "AQID" });
   const id = "00000000-0000-4000-8000-000000000002";
-  await show(`[截图](attachments/${id}.png) [文件](./attachments/${id}.png)`, client);
+  await show(`![截图](attachments/${id}.png) ![文件](./attachments/${id}.png)`, client);
   expect(attachment).toHaveBeenCalledExactlyOnceWith({ attachmentId: id, conversationId: "chat" });
   expect(read).toHaveBeenCalledExactlyOnceWith({ path: `${id}.png`, sourcePath: `attachments/${id}.png`, projectId });
 });
@@ -77,9 +92,9 @@ it("keeps chat attachments and the workspace attachments directory separate", as
 it("does not re-read workspace images on each partial response", async () => {
   const client = new MockAgentClient();
   const read = vi.spyOn(client, "readProjectPreviewImage").mockResolvedValue({ mimeType: "image/png", data: "AQID" });
-  await show("[图片](demo.png)", client, true);
+  await show("![图片](demo.png)", client, true);
   expect(read).not.toHaveBeenCalled();
-  await show("[图片](demo.png)", client);
+  await show("![图片](demo.png)", client);
   expect(read).toHaveBeenCalledOnce();
 });
 

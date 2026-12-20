@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { conversationRunEventSchema, type ConversationRunEvent } from "@agent/protocol";
+import { presentTimelinePage, presentTool } from "./tool-presentation.js";
 import { ConversationStreamSubscriptions } from "./conversation-stream-subscriptions.js";
 
 const conversationId = "00000000-0000-4000-8000-000000000001";
@@ -13,6 +14,75 @@ afterEach(() => { streams.dispose(); vi.useRealTimers(); });
 const target = () => ({ send: vi.fn<(channel: string, event: ConversationRunEvent) => void>(), isDestroyed: () => false });
 
 describe("ConversationStreamSubscriptions", () => {
+  it("projects only display fields for the active renderer and returns one original on demand", () => {
+    const view = target();
+    streams.subscribe(view, [conversationId]);
+    const content = "sensitive text".repeat(4000);
+    const tool = { arguments: '{"path":"a.ts"}', batchId: null, conversationId, createdAt: "2026-12-08T12:00:00.000Z",
+      diff: null, id: runId, kind: "tool" as const, name: "read_file", runId, status: "completed" as const,
+      result: JSON.stringify({ ok: true, value: { path: "a.ts", startLine: 1, endLine: 4, totalLines: null, content } }) };
+    streams.publish(view, { type: "tool.completed", tool, conversationId, runId });
+    const delivered = view.send.mock.calls.at(-1)?.[1];
+    expect(conversationRunEventSchema.safeParse(delivered).success).toBe(true);
+    const page = { items: [tool, { ...tool, id: conversationId }], hasMore: false, nextBeforeSequence: null };
+    const header = presentTimelinePage(page).items[0];
+    expect(delivered).toMatchObject({ tool: header });
+    expect(header).toMatchObject({ deferredPayload: "raw" });
+    expect(header?.kind === "tool" ? header.result : null).toContain('"endLine":4');
+    expect(JSON.stringify(delivered)).not.toContain("sensitive text");
+    expect(presentTimelinePage(page, runId).items).toEqual([tool]);
+    expect(tool.result).toContain(content);
+    const write = { ...tool, name: "write_file", arguments: JSON.stringify({ path: "a.ts", content }), result: null };
+    expect(presentTool(write).arguments).toBe('{"path":"a.ts"}');
+    const approval = { ...write, status: "awaiting_approval" as const };
+    expect(presentTool(approval)).toBe(approval);
+    const failure = presentTool({ ...write, status: "failed", result: '{"ok":false,"error":"denied"}' });
+    expect(failure.arguments).not.toContain(content);
+    expect(failure.result).toContain("denied");
+  });
+
+  it("keeps developer-only request and response data out of live and historical rows", () => {
+    const view = target();
+    streams.subscribe(view, [conversationId]);
+    const tool = { id: runId, kind: "tool" as const, conversationId, runId, batchId: null, diff: null,
+      createdAt: "2026-12-08T12:00:00.000Z", status: "completed" as const, name: "browser_control",
+      arguments: '{"action":"click","selector":"request-only"}',
+      result: '{"ok":true,"value":{"observation":"response-only"}}' };
+    const page = { items: [tool], hasMore: false, nextBeforeSequence: null };
+    streams.publish(view, { type: "tool.started", tool: { ...tool, status: "running", result: null }, conversationId, runId });
+    streams.publish(view, { type: "tool.completed", tool, conversationId, runId });
+    expect(JSON.stringify([view.send.mock.calls, presentTimelinePage(page)])).not.toMatch(/request-only|response-only/u);
+    expect(presentTimelinePage(page, runId).items).toEqual([tool]);
+    expect(presentTimelinePage(page, conversationId).items).toEqual([]);
+    const opaque = presentTool({ ...tool, name: "mcp__demo__inspect" });
+    expect(opaque.arguments).toBe("{}");
+    expect(opaque.result).toBeNull();
+  });
+
+  it("defers short and long terminal output and limits the expanded view to display fields", () => {
+    const command = (stdout: string) => ({
+      id: runId, kind: "tool" as const, conversationId, runId, batchId: null, arguments: "{}", diff: null,
+      name: "run_command", createdAt: "2026-12-08T12:00:00.000Z", status: "completed" as const,
+      result: JSON.stringify({ ok: true, value: { stdout, stderr: "", exitCode: 0, status: "completed" } }),
+    });
+    const short = command("56");
+    expect(presentTool(short).result).not.toContain("56");
+    const source = { ...short, arguments: '{"description":"compute","command":"print value","private":"extra"}' };
+    const page = { items: [source], hasMore: false, nextBeforeSequence: null };
+    const row = presentTool(source);
+    expect(row.arguments).toBe('{"description":"compute"}');
+    const display = presentTimelinePage(page, runId, "display").items[0];
+    expect(display).toMatchObject({ arguments: '{"command":"print value"}' });
+    expect(display?.kind === "tool" ? display.result : null).toContain("56");
+    expect(presentTimelinePage(page, runId, "raw").items).toEqual([source]);
+    const large = command("x".repeat(65536));
+    const rendered = presentTool(large);
+    expect(rendered.deferredPayload).toBe("command");
+    expect(rendered.result).toContain('"exitCode":0');
+    expect(rendered.result!.length).toBeLessThan(200);
+    expect(large.result.length).toBeGreaterThan(65536);
+  });
+
   it("announces optional page versions after subscribing and rejects invalid revisions", () => {
     const view = target();
     const sourceWatermark = { generation: 2, sequence: 34 };

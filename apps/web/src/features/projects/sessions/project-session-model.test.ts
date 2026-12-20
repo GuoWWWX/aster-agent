@@ -117,6 +117,19 @@ describe("project session model", () => {
     });
   });
 
+  it("retains committed timestamps and read state across duplicate and late run events", () => {
+    const session = createProjectSession("project-a", [], "session");
+    const start = { type: "run.started" as const, conversationId: session.id, modelId: "model", runId: "r" };
+    const finish = { type: "run.finished" as const, conversationId: session.id, runId: "r",
+      status: "completed" as const, agentError: null, error: null };
+    const running = updateSessionRunState([session], start);
+    expect(updateSessionRunState(running, start)).toBe(running);
+    const viewed = updateSessionRunState(running, finish).map(row => ({ ...row, hasUnreadResult: false }));
+    expect(updateSessionRunState(viewed, finish)).toBe(viewed);
+    const next = updateSessionRunState(viewed, { ...start, runId: "next" });
+    expect(updateSessionRunState(next, finish)).toBe(next);
+  });
+
   it("keeps the session collection stable for an unknown Agent run", () => {
     const sessions = [createProjectSession("project-a", [], "session")];
 

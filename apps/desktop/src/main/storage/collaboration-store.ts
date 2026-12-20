@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises";
+import { TaskRevisionJournal } from "./task-revision-journal.js";
 import { CollaborationError } from "@agent/core";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -91,7 +93,8 @@ export class CollaborationStore {
   private sourceExists: StoreContext["sourceExists"];
   private readonly coordinatorRooms = new Map<string, { teamInstanceId: string; agentId: string }>();
   public constructor(private readonly db: DatabaseSync, private readonly context: StoreContext,
-    private readonly journal = new TeamChatJournal(null)) {
+    private readonly journal = new TeamChatJournal(null),
+    private readonly revisions = new TaskRevisionJournal(db, null)) {
     this.sourceExists = context.sourceExists;
     this.restoreJournal();
   }
@@ -242,7 +245,7 @@ export class CollaborationStore {
   private task(id: string): TaskContext {
     const row = this.db.prepare("SELECT payload_json FROM current_tasks WHERE id = ?").get(id);
     if (typeof row?.payload_json !== "string") throw new CollaborationError("TASK_NOT_FOUND", "Task context is unavailable.");
-    return taskContextSchema.parse(JSON.parse(row.payload_json));
+    return this.revisions.read(row.payload_json);
   }
 
   private conversationRoot(id: string): string {
@@ -285,6 +288,25 @@ export class CollaborationStore {
   }
 
   public listTasks(raw: ListTaskContextsInput): TaskContextPage {
+    const page = this.taskPage(raw);
+    let step = page.next();
+    while (!step.done) step = page.next();
+    return step.value;
+  }
+
+  public async listTasksAsync(raw: ListTaskContextsInput): Promise<TaskContextPage> {
+    const page = this.taskPage(raw);
+    for (;;) {
+      const step = page.next();
+      if (step.done) return step.value;
+      await setImmediate();
+    }
+  }
+
+  // Only the desktop list yields. Never suspend a SQLite transaction or
+  // leave a statement open between slices; synchronous agent callers drain it.
+  private *taskPage(raw: ListTaskContextsInput): Generator<void, TaskContextPage> {
+    let start = performance.now();
     const input = listTaskContextsInputSchema.parse(raw); const clauses = ["1 = 1"]; const params: SQLInputValue[] = [];
     if (input.conversationId !== undefined) {
       clauses.push("(owner_id = ? OR EXISTS (SELECT 1 FROM task_context_sources s WHERE s.task_id = current_tasks.id AND s.container_id = ?))");
@@ -298,6 +320,7 @@ export class CollaborationStore {
       const linked = this.db.prepare(`SELECT s.task_id, s.container_id, s.message_id FROM task_context_sources s
         WHERE s.kind = 'group' AND s.task_id IN (SELECT id FROM current_tasks WHERE ${clauses.join(" AND ")})`).all(...params);
       const matched = new Set<string>();
+      const matchedRevisions: string[] = [];
       const needle = input.query.toLowerCase();
       for (const roomId of new Set(linked.map(row => String(row.container_id)))) {
         const sources = linked.filter(row => row.container_id === roomId);
@@ -305,22 +328,36 @@ export class CollaborationStore {
         const ids = new Set(messages.filter(message => message.senderConversationId === null && message.content.toLowerCase().includes(needle)).map(message => message.id));
         for (const source of sources) if (ids.has(String(source.message_id))) matched.add(String(source.task_id));
       }
-      clauses.push(`(instr(lower(json_extract(payload_json, '$.title')), lower(?)) > 0
-        OR instr(lower(json_extract(payload_json, '$.goal')), lower(?)) > 0
-        OR EXISTS (SELECT 1 FROM task_context_sources s JOIN conversation_timeline t ON t.conversation_id = s.container_id AND t.id = s.message_id
+      // Scope by the indexed metadata first. Open task bodies only for a
+      // keyword search or for the requested result page.
+      const candidates = this.db.prepare(`SELECT payload_json FROM current_tasks WHERE ${clauses.join(" AND ")}`).all(...params);
+      for (const task of this.revisions.forSearch(candidates.map(row => String(row.payload_json)))) {
+        if (performance.now() - start >= 4) { yield; start = performance.now(); }
+        if ([task.title, task.goal, task.summary, task.decisions, task.nextStep, ...(task.keywords ?? [])]
+          .some(field => field.toLowerCase().includes(needle))) matchedRevisions.push(task.id + ":" + task.revision);
+      }
+      clauses.push(`(EXISTS (SELECT 1 FROM task_context_sources s JOIN conversation_timeline t ON t.conversation_id = s.container_id AND t.id = s.message_id
           WHERE s.task_id = current_tasks.id AND s.kind = 'conversation' AND t.kind = 'message' AND json_extract(t.payload_json, '$.role') = 'user'
             AND substr(json_extract(t.payload_json, '$.content'), 1, 12) <> '[Team group '
             AND instr(lower(json_extract(t.payload_json, '$.content')), lower(?)) > 0)
-        OR id IN (SELECT value FROM json_each(?)))`);
-      params.push(input.query, input.query, input.query, JSON.stringify([...matched]));
+        OR id IN (SELECT value FROM json_each(?))
+        OR (id || ':' || json_extract(payload_json, '$.revision')) IN (SELECT value FROM json_each(?)))`);
+      params.push(input.query, JSON.stringify([...matched]), JSON.stringify(matchedRevisions));
     }
     const total = Number(this.db.prepare(`SELECT count(*) AS count FROM current_tasks WHERE ${clauses.join(" AND ")}`).get(...params)?.count ?? 0);
     if (input.beforeId !== undefined) {
-      const before = this.task(input.beforeId);
-      clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))"); params.push(before.updatedAt, before.updatedAt, before.id);
+      const before = this.db.prepare("SELECT updated_at FROM current_tasks WHERE id = ?").get(input.beforeId);
+      if (typeof before?.updated_at !== "string") throw new CollaborationError("TASK_NOT_FOUND", "Task context is unavailable.");
+      clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
+      params.push(before.updated_at, before.updated_at, input.beforeId);
     }
     const rows = this.db.prepare(`SELECT payload_json FROM current_tasks WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ?`).all(...params, input.limit + 1);
-    const items = rows.slice(0, input.limit).map(row => { const task = taskContextSchema.parse(JSON.parse(String(row.payload_json))); return { ...task, userMessageCount: this.userMessageCount(task.id) }; });
+    const items: TaskContextPage["items"] = [];
+    for (const row of rows.slice(0, input.limit)) {
+      if (performance.now() - start >= 4) { yield; start = performance.now(); }
+      const task = this.revisions.forList(String(row.payload_json));
+      items.push({ ...task, userMessageCount: this.userMessageCount(task.id) });
+    }
     const unclassified = input.conversationId === undefined ? [] : this.db.prepare(`SELECT t.id, t.run_id FROM conversation_timeline t
       WHERE t.conversation_id = ? AND t.kind = 'message' AND json_extract(t.payload_json, '$.role') = 'user'
       AND NOT EXISTS (SELECT 1 FROM task_context_sources s WHERE s.message_id = t.id AND s.container_id = t.conversation_id)
@@ -332,15 +369,18 @@ export class CollaborationStore {
   }
 
   public syncWorkItems(items: readonly TeamWorkItemView[]): void {
+    if (!items.length) return;
+    const current = this.db.prepare(`SELECT payload_json, updated_at, json_extract(payload_json, '$.status') AS status
+      FROM current_tasks WHERE id = ?`);
     for (const item of items) {
       const team = item.teamInstanceId === undefined ? null : this.context.team(item.teamInstanceId);
       const ownerId = item.executionConversationId ?? team?.rootConversationId ?? item.sourceConversationId;
       if (ownerId === null || ownerId === undefined) continue;
-      const previousRow = this.db.prepare("SELECT payload_json FROM current_tasks WHERE id = ?").get(item.id);
-      const previous = previousRow === undefined ? null : taskContextSchema.parse(JSON.parse(String(previousRow.payload_json)));
+      const previousRow = current.get(item.id);
       const status = ["completed", "failed", "cancelled", "blocked"].includes(item.status) ? item.status
         : ["inbox", "triaging", "needs_clarification", "planned", "queued"].includes(item.status) ? "pending" : "running";
-      if (previous !== null && previous.updatedAt === item.updatedAt && previous.status === status) continue;
+      if (previousRow && previousRow.updated_at === item.updatedAt && previousRow.status === status) continue;
+      const previous = previousRow === undefined ? null : this.revisions.read(String(previousRow.payload_json));
       this.write(() => this.saveTask(taskContextSchema.parse({
         id: item.id, title: item.title, goal: item.requirement.slice(0, 4000),
         summary: (item.resultSummary ?? item.blockedReason ?? "").slice(0, 4000),
@@ -393,7 +433,9 @@ export class CollaborationStore {
       const completionRequested = actor === "agent" && input.status === "completed" && !this.getCompletionPolicy(teamInstanceId !== null && (input.source?.kind === "group"
         || this.db.prepare("SELECT 1 FROM task_context_sources WHERE task_id = ? AND kind = 'group' LIMIT 1").get(previous?.id ?? "") !== undefined)
         ? { teamInstanceId } : { conversationId: previous?.ownerConversationId ?? owner.id }).allowAgentCompletion;
+      const keywords = input.keywords ?? previous?.keywords;
       const task = taskContextSchema.parse({
+        ...(keywords?.length ? { keywords: [...new Set(keywords)] } : {}),
         id: previous?.id ?? randomUUID(), title: input.title, goal: input.goal, summary: input.summary,
         decisions: input.decisions, nextStep: input.nextStep, status: completionRequested ? previous?.status === "completed" ? "completed" : previous?.status ?? "running" : input.status,
         completionRequested: completionRequested && previous?.status !== "completed",
@@ -403,7 +445,8 @@ export class CollaborationStore {
         workItemId: previous?.workItemId ?? null, createdAt: previous?.createdAt ?? now, updatedAt: now,
         revision: (previous?.revision ?? 0) + 1, mergedIntoId: null,
       });
-      const unchanged = previous !== null && (["title", "goal", "summary", "decisions", "nextStep", "status", "completionRequested", "completedBy"] as const)
+      const unchanged = previous !== null && JSON.stringify(previous.keywords) === JSON.stringify(task.keywords)
+        && (["title", "goal", "summary", "decisions", "nextStep", "status", "completionRequested", "completedBy"] as const)
         .every(key => previous[key] === task[key]);
       if (!unchanged) this.saveTask(task);
       if (input.source !== undefined) this.linkTask({ id: task.id, source: input.source });
@@ -419,7 +462,7 @@ export class CollaborationStore {
         AND owner_id IN (${owners.map(() => "?").join(", ")})`,
     ).all(from, ...owners);
     for (const row of rows) {
-      const task = taskContextSchema.parse(JSON.parse(String(row.payload_json)));
+      const task = this.revisions.read(String(row.payload_json));
       if (task.status === "completed" || task.mergedIntoId != null) continue;
       this.saveTask({ ...task, projectId: to, revision: task.revision + 1, updatedAt: new Date().toISOString() });
     }
@@ -432,8 +475,8 @@ export class CollaborationStore {
         WHERE is_current = 1 AND task_id = ? AND revision = ?`).run(task.id, task.revision - 1);
       if (previous.changes !== 1) throw new CollaborationError("TASK_REVISION_CONFLICT", "Task revision changed.");
     }
-    this.db.prepare(`INSERT INTO task_activity(kind, task_id, revision, payload_json, updated_at, is_current)
-      VALUES ('revision', ?, ?, ?, ?, 1)`).run(task.id, task.revision, JSON.stringify(task), task.updatedAt);
+    this.db.prepare(`INSERT INTO task_activity(kind, task_id, revision, payload_json, updated_at, is_current, container_id)
+      VALUES ('revision', ?, ?, ?, ?, 1, ?)`).run(task.id, task.revision, this.revisions.append(task), task.updatedAt, task.ownerConversationId);
   }
 
   public linkTask(raw: LinkTaskContextInput): void {

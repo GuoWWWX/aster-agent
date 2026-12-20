@@ -2,6 +2,8 @@ import { parseLineRangeFragment } from "@agent/markdown";
 import { relativeProjectPathSchema } from "@agent/protocol";
 
 export type WorkspaceFileRevealTarget = {
+  preview?: boolean;
+  splitPreview?: boolean;
   directoryHint?: boolean;
   fragment?: string;
   startLine?: number;

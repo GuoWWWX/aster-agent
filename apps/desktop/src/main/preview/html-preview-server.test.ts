@@ -32,6 +32,34 @@ describe("HTML preview server", () => {
   });
   afterEach(async () => { server.dispose(); await rm(root, { recursive: true, force: true }); });
 
+  it.each([
+    ["jsx", 'export default () => <b>revisionOne</b>', "revisionOne"],
+    ["tsx", 'const text:string = "revisionOne"; export default () => <b>{text}</b>', "revisionOne"],
+    ["vue", '<template><b>revisionOne</b></template>', "revisionOne"],
+    ["svg", '<svg xmlns="http://www.w3.org/2000/svg"><text>revisionOne</text></svg>', "data:image/svg+xml"],
+  ])("previews a workspace %s file and reloads only the changed revision", async (ext, code, marker) => {
+    const file = "pages/card." + ext;
+    const open = () => server.create({ kind: "file", conversationId, path: file });
+    await writeFile(path.join(root, file), code);
+    const first = await open();
+    expect(first.source).toBe(code);
+    const page = await fetch(first.url);
+    expect(page.headers.get("content-security-policy")).toContain("sandbox");
+    expect(await page.text()).toContain(marker);
+    await writeFile(path.join(root, file), code.replace("revisionOne", "revisionTwo"));
+    const next = await open();
+    expect(next.source).toContain("revisionTwo");
+    expect(first.source).toContain("revisionOne");
+    server.release(first.id, conversationId);
+    server.release(next.id, conversationId);
+  });
+
+  it("rejects arbitrary project imports and invalid component paths", async () => {
+    await writeFile(path.join(root, "bad.tsx"), 'import "./secret"; export default () => <div/>');
+    await expect(server.create({ kind: "file", conversationId, path: "bad.tsx" })).rejects.toThrow(/import/u);
+    await expect(server.create({ kind: "file", conversationId, path: "../bad.tsx" })).rejects.toThrow();
+  });
+
   it("serves a snapshot, relative assets and sandbox headers; reopening reads edits", async () => {
     const preview = await server.create({ kind: "file", conversationId, path: "pages/demo.html" });
     const response = await fetch(preview.url);

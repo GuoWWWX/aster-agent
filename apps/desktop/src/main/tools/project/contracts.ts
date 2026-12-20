@@ -4,6 +4,7 @@ import {
   type AgentPermissionTool,
 } from "@agent/protocol";
 import { z } from "zod";
+import { MAX_COMMAND_TIMEOUT_MS, MAX_SERVICE_NAME_LENGTH } from "@agent/core";
 import type { PreparedCommand } from "../command-session-runner.js";
 import type { ToolExecutionResult } from "../tool-execution-result.js";
 
@@ -14,10 +15,9 @@ export const MAX_EDITABLE_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_READ_LINES = 400;
 export const MAX_FIND_RESULTS = 500;
 export const MAX_COMMAND_LENGTH = 4_000;
-export const MAX_COMMAND_TIMEOUT_MS = 30 * 60_000;
+export { MAX_COMMAND_TIMEOUT_MS, MAX_SERVICE_NAME_LENGTH };
 export const MAX_COMMAND_WAIT_MS = 10 * 60_000;
 export const MAX_COMMAND_YIELD_MS = 30_000;
-export const MAX_SERVICE_NAME_LENGTH = 120;
 
 export const PARALLEL_READ_TOOL_NAMES = new Set([
   "list_project_operations",

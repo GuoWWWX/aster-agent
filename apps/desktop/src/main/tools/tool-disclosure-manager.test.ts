@@ -189,6 +189,7 @@ function buildFullMockPlugins(options?: {
   });
   const computerUseTool = new ComputerUseTool(
     {
+      supported: true,
       execute: computerExecute,
       getStatus: () => ({ elevated: false, running: true, supported: true }),
       releaseRun: vi.fn(),
@@ -224,6 +225,7 @@ function buildFullMockPlugins(options?: {
   } as unknown as MemoryController;
 
   const voiceController = {
+    isCallToolAvailable: () => true,
     describeSelectedVoice: () => "default",
     getConfiguration: () => ({ activeSttModelId: "stt", activeTtsModelId: "tts", activeVoiceId: "v1", sttMode: "local", ttsMode: "local" }),
     getStatus: () => ({ sessionActive: false, sttReady: true, supported: true, ttsReady: true }),
@@ -359,14 +361,14 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     const activate = (...toolkitIds: string[]) => manager.activateToolkits({ ...options, toolkitIds });
     const initial = select();
     expect(activate(...independent).linkedSkillIds).toEqual([]);
-    expect(select().activeToolkits.map(kit => kit.toolkitId)).toEqual(["workspace-ops", "media-visual"]);
+    expect(select().activeToolkits.map(kit => kit.toolkitId)).toEqual(["workspace-ops", "headless-browser"]);
     for (const toolName of independent) manager.recordToolUse({ ...options, rawArguments: "{}", toolName });
     expect(activeSkills()).toEqual([]);
     expect(activate("create_skill", "generate_images").linkedSkillIds).toEqual(["skill-creator", "imagegen"]);
     expect(activate("PRESENT_HTML").linkedSkillIds).toEqual([]);
     expect(activeSkills()).toEqual(["skill-creator", "imagegen"]);
     expect(select().advertised).toEqual(initial.advertised);
-    manager.deactivateToolkits(options.conversationId, ["workspace-ops", "media-visual"]);
+    manager.deactivateToolkits(options.conversationId, ["workspace-ops", "headless-browser", "media-visual"]);
     manager.recordToolUse({ ...options, rawArguments: "{}", toolName: "list_background_commands" });
     expect(activeSkills()).toEqual([]);
     expect(activate("workspace-ops").linkedSkillIds).toEqual(["skill-creator"]);
@@ -374,31 +376,15 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
 
   it("keeps native definitions identical across activation, reuse, deactivation and the former 32-tool threshold", () => {
     const manager = new ToolDisclosureManager();
-    const coreNames = [
-      "activate_toolkit",
-      "apply_patch",
-      "close_task_list",
-      "delete_file",
-      "find_files",
-      "get_tool_manual",
-      "load_skill",
-      "read_command_output",
-      "read_file",
-      "read_skill_reference",
-      "replace_in_file",
-      "request_user_input",
-      "run_command",
-      "search_text",
-      "stop_command",
-      "update_task_list",
-      "wait_for_user_input",
-      "web_search",
-      "write_file",
+    const originalNames = [
+      "activate_toolkit", "apply_patch", "close_task_list", "delete_file", "find_files", "get_tool_manual", "load_skill",
+      "read_command_output", "read_file", "read_skill_reference", "replace_in_file", "request_user_input", "run_command",
+      "search_text", "stop_command", "update_task_list", "wait_for_user_input", "web_search", "write_file",
     ];
     const extraMcpA = Array.from({ length: 8 }, (_, idx) => `mcp__a__t${idx}`);
     const extraMcpB = Array.from({ length: 8 }, (_, idx) => `mcp__b__t${idx}`);
     const allDefinitions: ModelToolDefinition[] = [
-      ...coreNames,
+      ...originalNames,
       ...extraMcpA,
       ...extraMcpB,
       "computer_use",
@@ -422,6 +408,8 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
       pluginDescriptors,
       role: "conversation",
     });
+    const coreNames = ["activate_toolkit", "apply_patch", "find_files", "get_tool_manual", "load_skill",
+      "read_command_output", "read_file", "request_user_input", "run_command", "search_text", "update_task_list", "write_file"];
     expect(turn1.coreCount).toBe(coreNames.length);
     expect(turn1.advertised.length).toBeLessThanOrEqual(20);
     const options = { allDefinitions, conversationId: "conv-1", pluginDescriptors, role: "conversation" as const };
@@ -526,6 +514,8 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     const turn1Names = requests[0]!.tools.map((t) => t.name);
     expect(turn1Names.length).toBeLessThanOrEqual(20);
     expect(turn1Names).toContain("call_tool");
+    expect(turn1Names).toContain("run_command");
+    expect(turn1Names).not.toContain("terminal_control");
     expect(turn1Names).not.toContain("list_project_operations");
     expect(turn1Names).not.toContain("wait_for_project_operation");
     expect(turn1Names).toContain("read_file");
@@ -539,6 +529,7 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     const systemPrompt = requests[0]!.messages.find((m) => m.role === "system")?.content ?? "";
     expect(systemPrompt).toContain("## 按需工具");
     expect(systemPrompt).toContain("read_app_manual 查阅 Aster");
+    expect(systemPrompt).toContain("terminal_control 仅显式侧边终端");
     expect(systemPrompt).toContain("computer_use");
     expect(systemPrompt).toContain("mcp:github");
     expect(systemPrompt).not.toMatch(/\[(?:desktop-control|office-documents|app-manual|plugin:demo\.pack)\]/u);
@@ -784,6 +775,34 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     expect(fixture.database.listTimeline(fixture.conversation.id)).toContainEqual(expect.objectContaining({
       kind: "tool", name: target, arguments: '{"target":"report"}',
     }));
+  });
+
+  it.each(["allow", "deny", "read_only"] as const)("checks permissions for direct deferred edits (%s)", async decision => {
+    const requests: CompleteTurnInput[] = [];
+    const args = { path: "src/app.ts", oldText: "a = 1", newText: "a = 7" };
+    const f = await setupRuntimeFixture({ model: { completeTurn: input => {
+      requests.push(input);
+      return Promise.resolve(requests.length === 1 ? toolCallResult({
+        id: "edit", name: "call_tool", arguments: JSON.stringify({ tool: "replace_in_file", arguments: args }),
+      }) : finalStopResult);
+    } } });
+    const approvals: string[] = [];
+    const status = await new Promise<string>(resolve => {
+      f.runtime.sendMessage({ content: "调整变量", conversationId: f.conversation.id,
+        permissionMode: decision === "read_only" ? "read_only" : "request_approval" }, event => {
+        if (event.type === "tool.approval_requested") {
+          approvals.push(event.tool.name);
+          f.runtime.approveToolChange({ approved: decision === "allow", runId: event.runId, toolId: event.tool.id });
+        }
+        if (event.type === "run.finished") resolve(event.status);
+      });
+    });
+    expect(status).toBe("completed");
+    expect(approvals).toEqual(decision === "read_only" ? [] : ["replace_in_file"]);
+    expect(await readFile(path.join(f.workspaceRoot, args.path), "utf8")).toContain(decision === "allow" ? "a = 7" : "a = 1");
+    expect(requests[0]?.tools.map(tool => tool.name)).not.toContain("replace_in_file");
+    expect(requests[1]?.messages.some(item => item.toolCallId === "edit")).toBe(true);
+    expect(requests[1]?.messages.flatMap(item => item.toolCalls)).toContainEqual(expect.objectContaining({ id: "edit", name: "call_tool" }));
   });
 
   it("reports invalid dispatches per call without blocking other calls in a batch", async () => {

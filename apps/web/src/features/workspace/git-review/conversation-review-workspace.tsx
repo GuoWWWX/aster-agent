@@ -1,7 +1,8 @@
 import { getUserErrorMessage, type AgentClient } from "@agent/client";
 import { IconButton, LoadingState, TooltipAnchor, showMessage } from "@agent/ui";
 import { ChevronDown, ChevronRight, FileDiff, PanelRightOpen, RefreshCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import type { ConversationTimelineItem } from "@agent/protocol";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { createDiffPresentation, DiffView } from "../../../components/diff/diff-view.js";
@@ -13,6 +14,10 @@ import { TextSelectionOverlay } from "../../../components/selection/selection-ac
 import { fileBaseName } from "../../../components/selection/text-selection-actions.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { collectFileChangeReview, type ReviewedFileChange } from "../../chat/deliveries/task-file-change-summary.js";
+
+const ReviewDiff = memo(function ReviewDiff({ diff }: { diff: string }) {
+  return <DiffView fillHeight presentation={createDiffPresentation(diff)} />;
+});
 
 function ReviewedFileDiffList({
   active,
@@ -63,7 +68,7 @@ function ReviewedFileDiffList({
               第 {index + 1} 次修改
             </div>
           ) : null}
-          <DiffView fillHeight presentation={createDiffPresentation(diff)} />
+          <ReviewDiff diff={diff} />
         </div>
       ))}
     </div>
@@ -108,24 +113,42 @@ export function ConversationReviewWorkspace({
   useEffect(() => {
     if (!active) return;
     let disposed = false;
-    let sequence = 0;
+    let reading = false;
+    let pending = false;
     const refresh = async (): Promise<void> => {
-      const request = ++sequence;
+      if (reading) { pending = true; return; }
+      reading = true;
       try {
-        const timeline = await agentClient.listConversationTimeline({ conversationId });
-        if (disposed || request !== sequence) return;
-        const next = collectFileChangeReview(runId === null ? timeline : timeline.filter(item => item.runId === runId));
+        const pages: ConversationTimelineItem[][] = [];
+        let beforeSequence: number | undefined;
+        do {
+          const page = await agentClient.listConversationTimelinePage({
+            conversationId, reviewRunId: runId, limit: 120,
+            ...(beforeSequence === undefined ? {} : { beforeSequence }),
+          });
+          if (disposed) return;
+          pages.push(page.items);
+          const next = page.nextBeforeSequence;
+          if (!page.hasMore || next === null || (beforeSequence !== undefined && next >= beforeSequence)) break;
+          beforeSequence = next;
+        } while (!disposed);
+        const next = collectFileChangeReview(pages.reverse().flat());
         setFiles(next); setError(null); setLoaded(true);
         setExpanded(current => current.size > 0 || next[0] === undefined ? current : new Set([next[0].path]));
       } catch (cause) {
-        if (!disposed && request === sequence) { setError(getUserErrorMessage(cause, "无法读取对话变更。")); setLoaded(true); }
+        if (!disposed) { setError(getUserErrorMessage(cause, "无法读取对话变更。")); setLoaded(true); }
+      } finally {
+        reading = false;
+        if (!disposed && pending) { pending = false; void refresh(); }
       }
     };
     void refresh();
     const unsubscribe = agentClient.onConversationRunEvent(event => {
-      if ((event.type === "tool.completed" || event.type === "run.finished"
-        || (event.type === "tool.activity" && event.activity === "completed"))
-        && event.conversationId === conversationId && (runId === null || event.runId === runId)) void refresh();
+      if (event.type === "run.finished"
+        || (event.type === "tool.completed" && (event.tool.diff != null || event.fileChange))
+        || (event.type === "tool.activity" && event.activity === "completed" && event.fileChange)) {
+        if (event.conversationId === conversationId && (runId === null || event.runId === runId)) void refresh();
+      }
     });
     return () => { disposed = true; unsubscribe(); };
   }, [active, agentClient, conversationId, revision, runId]);

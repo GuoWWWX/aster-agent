@@ -9,7 +9,7 @@ describe("requestFingerprint", () => {
   it("keeps stable prefix hashes on append and identifies changed messages, tools, and settings", () => {
     const first = requestFingerprint(JSON.stringify(body));
     const appended = requestFingerprint(JSON.stringify({ ...body, messages: [...messages, { role: "assistant", content: "answer" }] }));
-    expect(first).toBeDefined();
+    expect(first?.transport).toBe("http");
     expect(appended?.messageHashes.slice(0, 2)).toEqual(first?.messageHashes);
     expect(appended?.toolsHash).toEqual(first?.toolsHash);
     expect(appended?.settingsHash).toEqual(first?.settingsHash);

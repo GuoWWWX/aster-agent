@@ -54,7 +54,7 @@ function shouldIgnoreSurfaceExpandClick(target: EventTarget | null): boolean {
 }
 
 /** Fold only the visible body; copying, search and model history keep the full text. */
-export function UserMessageContent({ content, children, inlineReferences = [] }: { content: string; children?: ReactNode; inlineReferences?: readonly InlineReference[] }): ReactElement {
+export function UserMessageContent({ content, children, inlineReferences = [], immediate = false }: { content: string; immediate?: boolean; children?: ReactNode; inlineReferences?: readonly InlineReference[] }): ReactElement {
   const references = [...inlineReferences, ...useChatReferences(content, false, "mention")];
   const quoteSegments = children === undefined ? parseUserMessageQuoteSegments(content) : null;
   const hasQuoteBlocks = quoteSegments !== null;
@@ -157,7 +157,7 @@ export function UserMessageContent({ content, children, inlineReferences = [] }:
         {quoteSegments.map((segment, index) => (
           segment.kind === "text" ? (
             <div key={`text-${index}`} className="user-message-content__markdown">
-              <AgentMarkdown content={segment.text} inlineReferences={references} trimTrailingLinebreak />
+              <AgentMarkdown immediate={immediate} content={segment.text} inlineReferences={references} trimTrailingLinebreak />
             </div>
           ) : (
             <blockquote
@@ -194,7 +194,7 @@ export function UserMessageContent({ content, children, inlineReferences = [] }:
           ? "user-message-content__markdown"
           : "user-message-content__markdown user-message-content__markdown--collapsed"}
       >
-        <AgentMarkdown content={content} inlineReferences={references} trimTrailingLinebreak />
+        <AgentMarkdown immediate={immediate} content={content} inlineReferences={references} trimTrailingLinebreak />
       </div>
     )}
     {overflows ? (

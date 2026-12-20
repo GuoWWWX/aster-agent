@@ -29,6 +29,7 @@ import {
   type ModelTurnResult,
 } from "@agent/core";
 import { mapModelSseLines } from "./model-sse.js";
+import { runtimeProgressByUser } from "./model-runtime-context.js";
 import { requestFingerprint, type RequestFingerprint, type RequestFingerprintContext } from "./request-fingerprint.js";
 import { captureStreamedProviderUsage, nonNegativeTokenCount, observeAnthropicUsageLine, observeGeminiStreamUsage, type StreamUsageObserver } from "./streamed-provider-usage.js";
 import { compactProviderReplayState } from "./provider-replay-state.js";
@@ -417,6 +418,7 @@ function authenticatedModelRequest(
       }
       const sessionId = chatGptSessionId(input.cacheKey);
       return createChatGptPlanFetch(authentication.getAccessToken, request, {
+        runtimeProgress: runtimeProgressByUser(input.messages),
         ...(sessionId === undefined ? {} : { sessionId }),
         ...(sessionId !== undefined && context?.chatGptWebSocketPool !== undefined
           ? { webSocketPool: context.chatGptWebSocketPool }
@@ -802,7 +804,10 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
     let firstTokenLatencyMs: number | undefined;
     let firstTokenReceivedAt: number | undefined;
     const wrappedRequest: typeof fetch = (url, options) => {
-      fingerprint = requestFingerprint(options?.body);
+      // ChatGPT already observes its adapted body (including HTTP fallback) before sending.
+      if (this.factory !== defaultFactory || effectiveInput.configuration.authentication?.type !== "chatgpt-plan") {
+        fingerprint = requestFingerprint(options?.body);
+      }
       requestStartedAt = performance.now();
       return this.request(url, options);
     };

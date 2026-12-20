@@ -92,7 +92,8 @@ export function createLocalTurnSummary(messages: readonly ManagedContextSourceMe
     .filter((content) => content.length > 0)
     .slice(-2);
   return JSON.stringify({
-    artifactRefs: [],
+    artifactRefs: [...new Set(messages.flatMap(message =>
+      (message.attachments ?? []).flatMap(item => item.readPath ? [item.readPath] : [])))].slice(-100),
     commands: [],
     constraints: [],
     decisions: [],

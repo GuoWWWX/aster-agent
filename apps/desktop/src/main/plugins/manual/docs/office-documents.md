@@ -4,7 +4,9 @@
 
 ## 1. 读取文档：`office_read_document`
 
-- `path`（必填）：工作区相对路径，必须以 `.docx`、`.xlsx` 或 `.pptx` 结尾。
+- `path`（必填）：工作区相对路径，支持 `.docx`、`.xlsx`、`.pptx`、`.csv` 和 `.pdf`。
+- UTF-8 CSV 按记录解析，`maxRows` 默认 200、最多 500。检查 `truncated`，不要把截取的行数当作总数。修改 CSV 使用文本编辑工具。
+- PDF 按 `startPage` 从第 1 页起每次最多读取 5 页文字，检查 `pageCount` 和各页的 `truncated`。扫描件可能没有文本层。PDF、CSV 不支持 Office 写入、局部编辑或截图工具。
 - `.xlsx` 可选 `sheetName`、`maxRows`（`1..500`，默认 `200`）；`.pptx` 可选 `startSlide` / `endSlide`。
 
 ## 2. 创作或覆盖文档：`office_write_document`

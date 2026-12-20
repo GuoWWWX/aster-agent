@@ -83,7 +83,7 @@ const TOOL_METADATA_LIST: readonly ToolDisplayMetadata[] = [
   entry("read_attachment", "media", "读取附件", "Read Attachment"),
   entry("generate_images", "media", "生成图片", "Generate Images"),
   entry("annotate_image", "media", "标注图片", "Annotate Image"),
-  entry("present_html", "media", "展示网页预览", "Present HTML Preview"),
+  entry("present_html", "browser", "网页截图与预览", "Page Screenshot and Preview"),
 
   // Office
   entry("office_read_document", "office", "读取 Office 文档", "Read Office Document"),
@@ -110,7 +110,7 @@ const TOOL_METADATA_LIST: readonly ToolDisplayMetadata[] = [
   entry("computer_use", "computer", "控制电脑", "Computer Use"),
 
   // Skills, memory, automation, voice & system
-  entry("activate_toolkit", "skill", "启用工具包", "Activate Toolkit"),
+  entry("activate_toolkit", "skill", "加载工具", "Load Tools"),
   entry("get_tool_manual", "skill", "查看工具手册", "Read Tool Manual"),
   entry("load_skill", "skill", "加载技能", "Load Skill"),
   entry("read_skill_reference", "skill", "读取技能参考", "Read Skill Reference"),

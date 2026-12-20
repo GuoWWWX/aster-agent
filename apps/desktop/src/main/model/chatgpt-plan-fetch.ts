@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
+import { isRecord } from "@agent/protocol";
 import { ModelRequestError, ModelResponseError } from "@agent/core";
 
 import type { RequestFingerprintContext } from "./request-fingerprint.js";
@@ -7,6 +9,34 @@ const requestSchema = z.object({
   input: z.array(z.unknown()),
   tools: z.array(z.object({ type: z.enum(["function", "custom"]) }).passthrough()).optional(),
 }).passthrough();
+
+const conversationKey = z.uuid();
+const defaultUuidPattern = z.toJSONSchema(z.uuid(), { io: "input" }).pattern;
+const builtInIds = new Map<string, readonly string[]>([
+  ["read_command_output", ["commandId"]],
+  ["stop_command", ["commandId"]],
+  ["wait_for_user_input", ["questionIds"]],
+  ["get_team_work_item_status", ["workItemId"]],
+  ["submit_team_work_item", ["teamInstanceId", "providerId"]],
+]);
+
+// This copy belongs to the parsed plan request. Leave strict schemas, custom
+// patterns and the original execution/approval manifests untouched.
+function compactPlanToolIds(tools: NonNullable<z.infer<typeof requestSchema>["tools"]>): void {
+  for (const tool of tools) {
+    if (tool.type !== "function" || tool.strict === true || typeof tool.name !== "string") continue;
+    const names = builtInIds.get(tool.name);
+    if (!names || !isRecord(tool.parameters) || !isRecord(tool.parameters.properties)) continue;
+    for (const name of names) {
+      const field = tool.parameters.properties[name];
+      if (!isRecord(field)) continue;
+      const id = name === "questionIds" && field.type === "array" ? field.items : field;
+      if (isRecord(id) && id.type === "string" && id.format === "uuid" && id.pattern === defaultUuidPattern) {
+        delete id.pattern;
+      }
+    }
+  }
+}
 
 const unsupported = [
   "background", "conversation", "max_output_tokens", "max_tool_calls", "metadata", "moderation",
@@ -25,14 +55,16 @@ export type ChatGptPlanWebSocketSender = {
     payload: AdaptedChatGptPlanRequest;
     sessionId: string;
     runtimeContextTail?: readonly string[];
+    runtimeProgress?: ReadonlyMap<number, string>;
     signal?: AbortSignal;
-    onRequestBody?: (body: string) => void;
+    onRequestBody?: (body: string, usedPreviousResponseId: boolean) => void;
   }): Promise<Response | null>;
 };
 
 export type ChatGptPlanFetchOptions = {
   onRequestBody?: (body: string, context?: RequestFingerprintContext) => void;
   runtimeContextTail?: readonly string[];
+  runtimeProgress?: ReadonlyMap<number, string>;
   sessionId?: string;
   webSocketPool?: ChatGptPlanWebSocketSender;
 };
@@ -75,17 +107,34 @@ export function adaptChatGptPlanRequest(
   const parsed: unknown = JSON.parse(body);
   const payload = requestSchema.parse(parsed);
   const { tools, ...rest } = payload;
+  if (tools !== undefined) compactPlanToolIds(tools);
   for (const key of unsupported) delete rest[key];
   if (typeof rest.prompt_cache_key === "string") {
     const normalizedKey = normalizeChatGptSessionId(rest.prompt_cache_key);
     if (normalizedKey === undefined) delete rest.prompt_cache_key;
-    else rest.prompt_cache_key = normalizedKey;
+    else if (tools?.length && rest.prompt_cache_key.startsWith("aster:") && conversationKey.safeParse(normalizedKey).success) {
+      // Route identical leading tool catalogs together. Session headers,
+      // sockets and previous_response_id remain strictly conversation-local.
+      rest.prompt_cache_key = "aster-tools-" + createHash("sha256")
+        .update(JSON.stringify([rest.model, tools])).digest("hex").slice(0, 32);
+    } else rest.prompt_cache_key = normalizedKey;
   }
   const input = rest.input.map((item) => {
     if (item === null || typeof item !== "object" || Array.isArray(item)) return item;
     const entry = item as Record<string, unknown>;
     return entry.role === "system" ? { ...entry, role: "developer" } : item;
   });
+  // Keep the stable catalog and policies in a complete developer message.
+  // Only split Aster's leading workspace block, never user or tool content.
+  const first = input[0];
+  if (isRecord(first) && first.role === "developer" && typeof first.content === "string"
+    && typeof rest.prompt_cache_key === "string" && rest.prompt_cache_key.startsWith("aster-tools-")) {
+    const boundary = first.content.search(/\nCurrent (?:conversation working directory|project): [^\n]+\nAuthorized root: /u);
+    if (boundary > 0) {
+      input.splice(0, 1, { ...first, content: first.content.slice(0, boundary) },
+        { ...first, content: first.content.slice(boundary) });
+    }
+  }
   return {
     ...rest,
     input: tools === undefined || tools.length === 0
@@ -163,10 +212,12 @@ export function createChatGptPlanFetch(
         accessToken,
         payload: wsPayload,
         sessionId,
+        ...(options.runtimeProgress === undefined ? {} : { runtimeProgress: options.runtimeProgress }),
         ...(options.runtimeContextTail === undefined ? {} : { runtimeContextTail: options.runtimeContextTail }),
         ...(init.signal == null ? {} : { signal: init.signal }),
         ...(options.onRequestBody === undefined ? {} : {
-          onRequestBody: (body: string) => options.onRequestBody?.(body, {
+          onRequestBody: (body, usedPreviousResponseId) => options.onRequestBody?.(body, {
+            transport: usedPreviousResponseId ? "ws-delta" : "ws-full",
             request: wsPayload,
             sourceBytes: typeof init.body === "string" ? Buffer.byteLength(init.body) : 0,
           }),

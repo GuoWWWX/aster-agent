@@ -2,7 +2,7 @@ import { shallow } from "zustand/vanilla/shallow";
 import { useChatCallback } from "./session/use-chat-callback.js";
 import { Button, LoadingState, showMessage } from "@agent/ui";
 import { PanelsTopLeft, Puzzle } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { TextSelectionOverlay } from "../../components/selection/selection-action-popover.js";
 import {
   AgentClientError,
@@ -12,6 +12,7 @@ import {
   type ProjectSummary,
   type TeamInstanceView,
 } from "@agent/protocol";
+import { prepareMarkdownWorker } from "../../components/markdown/markdown-render-queue.js";
 import { AgentMarkdownWorkspaceScope } from "../../components/markdown/agent-markdown.js";
 import { ChatReferenceScope } from "../../components/markdown/chat-reference-scope.js";
 import { ReferenceHoverPreview, type ReferenceHoverPreviewTarget } from "../../components/markdown/reference-hover-preview.js";
@@ -187,6 +188,12 @@ export function WorkspaceContent({
 }: WorkspaceContentProps): ReactElement {
   const activeActivity = useWorkbenchUiStore((state) => state.activeActivity);
   const isSettingsActive = activeActivity === "settings";
+  // Parse the first long reply without starting the shared worker on a click.
+  useEffect(() => {
+    if (typeof window.requestIdleCallback !== "function") return;
+    const job = window.requestIdleCallback(() => { void prepareMarkdownWorker(); });
+    return () => window.cancelIdleCallback(job);
+  }, []);
   const [hasMountedSettings, setHasMountedSettings] = useState(isSettingsActive);
   if (isSettingsActive && !hasMountedSettings) {
     setHasMountedSettings(true);
@@ -668,7 +675,7 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
           projectId={resolvedWorkspaceProjectId}
           projectRootPath={fileRoot}
         >
-          <HtmlPreviewScope client={agentClient} conversationId={session.id}>
+          <HtmlPreviewScope client={agentClient} conversationId={session.id} onOpenFile={onOpenProjectFile} projectRootPath={fileRoot}>
             <ToolConversationContext.Provider value={state.toolConversations}>
               <section
                 className="conversation-workspace"

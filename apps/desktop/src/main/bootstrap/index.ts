@@ -231,6 +231,9 @@ async function bootstrap(): Promise<void> {
   );
   app.once("will-quit", stopMonitor);
   services.appUpdates.start();
+  const checkOnFocus = (): void => services?.appUpdates.checkWhenDue();
+  app.on("browser-window-focus", checkOnFocus);
+  app.once("will-quit", () => { app.off("browser-window-focus", checkOnFocus); });
   services.scheduledTasks.start();
   services.companions.start();
   dispatchBackendSendCommand(process.argv);

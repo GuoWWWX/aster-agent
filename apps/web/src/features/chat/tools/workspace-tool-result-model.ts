@@ -222,20 +222,17 @@ export function parseFindFilesResult(payload: string): {
 }
 
 export function parseFileReadResult(payload: string): {
-  content: string;
   endLine: number;
   path: string;
   startLine: number;
   totalLines: number | null;
 } | null {
   const result = parseToolValue(payload);
-  return typeof result?.content === "string" &&
-    typeof result.endLine === "number" &&
+  return typeof result?.endLine === "number" &&
     typeof result.path === "string" &&
     typeof result.startLine === "number" &&
     (result.totalLines === null || typeof result.totalLines === "number")
     ? {
-      content: result.content,
       endLine: result.endLine,
       path: result.path,
       startLine: result.startLine,
@@ -276,7 +273,11 @@ export type ViewedImageItem =
 
 export function parseViewedImageItems(payload: string): ViewedImageItem[] | null {
   const result = parseToolValue(payload);
-  if (!Array.isArray(result?.items) || result.items.length === 0) return null;
+  if (!Array.isArray(result?.items) || result.items.length === 0) {
+    const legacy = conversationAttachmentListSchema.safeParse(result?.attachments);
+    return legacy.success && legacy.data.length > 0 && legacy.data.every(file => file.kind === "image")
+      ? legacy.data.map(attachment => ({ kind: "attachment", attachment })) : null;
+  }
   const parsed: ViewedImageItem[] = [];
   for (const entry of result.items) {
     if (!isRecord(entry)) continue;

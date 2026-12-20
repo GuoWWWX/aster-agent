@@ -9,7 +9,6 @@ import type {
 import { AgentMarkdown } from "../../../components/markdown/agent-markdown.js";
 import { useUiLanguage } from "@/shared/i18n/ui-language.js";
 import type { AgentClient } from "@agent/client";
-import type { LiveToolOutput } from "./command-tool-result-model.js";
 import { RunElapsedLabel } from "../timeline/conversation-run-indicators.js";
 import {
   formatRunDuration,
@@ -29,6 +28,7 @@ import type {
   ToolBatchTimelineItem as ToolBatchProjection,
 } from "../timeline/conversation-timeline-projection.js";
 import { ToolTypeIcon, toolItemHasFailure } from "./conversation-tool-presentation.js";
+import { toolDefaultsExpanded } from "./tool-detail.js";
 import { ToolTimelineItem } from "./conversation-tool-timeline-item.js";
 import {
   representativeToolName,
@@ -47,6 +47,11 @@ export type RunActivityDisplayItem =
   | ConversationToolItem
   | RunActivityTextItem
   | ToolBatchProjection;
+
+function isViewedImage(item: RunActivityItem): boolean {
+  return item.kind === "tool" && (item.name === "view_image" || item.name === "view_attachments")
+    && toolDefaultsExpanded(item);
+}
 
 export function groupRunActivityItems(
   items: RunActivityItem[],
@@ -72,7 +77,7 @@ export function groupRunActivityItems(
   };
 
   for (const item of items) {
-    if (item.kind === "tool") {
+    if (item.kind === "tool" && !isViewedImage(item)) {
       tools.push(item);
       continue;
     }
@@ -90,7 +95,6 @@ export function RunActivityTimelineItem({
   teamManaged,
   activeRunId,
   isCurrentActivity,
-  latestActiveToolId,
   currentToolId,
   modelActivity,
   runProgress,
@@ -99,7 +103,6 @@ export function RunActivityTimelineItem({
   onOpenSubagent,
   onOpenProjectFile,
   onChangeApproval,
-  liveToolOutputs,
   liveEnter = false,
   liveItemIds,
 }: {
@@ -109,7 +112,6 @@ export function RunActivityTimelineItem({
   teamManaged: boolean;
   activeRunId: string | null;
   isCurrentActivity: boolean;
-  latestActiveToolId: string | null;
   currentToolId: string | null;
   modelActivity: ModelActivity | null;
   runProgress: RunProgress | null;
@@ -122,7 +124,6 @@ export function RunActivityTimelineItem({
     approved: boolean,
     scope?: ApproveToolChangeInput["scope"],
   ) => Promise<void>;
-  liveToolOutputs: Readonly<Record<string, LiveToolOutput>>;
   liveEnter?: boolean | undefined;
   liveItemIds?: ReadonlySet<string> | undefined;
 }): ReactElement {
@@ -131,12 +132,13 @@ export function RunActivityTimelineItem({
   const reveal = useContext(ToolRevealContext);
   const disclosureChoices = useContext(ToolDisclosureContext);
   const revealThisRun = item.items.some((entry) => entry.kind === "tool" && entry.id === reveal?.id);
-  const [expandedChoice, setIsExpanded] = useToolDisclosure(item.id, [], isInProgress);
+  const hasImages = item.items.some(isViewedImage);
+  const [expandedChoice, setIsExpanded] = useToolDisclosure(item.id, [], isInProgress || hasImages);
   const isExpanded = isInProgress || expandedChoice;
   useEffect(() => { if (revealThisRun) setIsExpanded(true); }, [reveal?.requestId, revealThisRun, setIsExpanded]);
   useEffect(() => {
-    if (!isInProgress && !revealThisRun && !disclosureChoices?.has(item.id)) setIsExpanded(false);
-  }, [isInProgress, revealThisRun, disclosureChoices, item.id, setIsExpanded]);
+    if (!isInProgress && !hasImages && !revealThisRun && !disclosureChoices?.has(item.id)) setIsExpanded(false);
+  }, [isInProgress, hasImages, revealThisRun, disclosureChoices, item.id, setIsExpanded]);
   const contentId = useId();
   const [fallbackStartedAt] = useState(() => Date.now());
   // Don't build closed history on first paint. Keep its contents while the panel animates out.
@@ -204,9 +206,7 @@ export function RunActivityTimelineItem({
           key={entry.id}
           liveEnter={entryLiveEnter}
           liveItemIds={liveItemIds}
-          latestActiveToolId={latestActiveToolId}
           currentToolId={currentToolId}
-          liveToolOutputs={liveToolOutputs}
           modelActivity={entry.tools.some(tool => tool.id === currentToolId) ? currentModelActivity : null}
           onChangeApproval={onChangeApproval}
           onOpenSubagent={onOpenSubagent}
@@ -224,8 +224,6 @@ export function RunActivityTimelineItem({
         item={entry}
         key={entry.id}
         liveEnter={entryLiveEnter}
-        latestActiveToolId={latestActiveToolId}
-        liveOutput={liveToolOutputs[entry.id]}
         onChangeApproval={onChangeApproval}
         onOpenSubagent={onOpenSubagent}
         onOpenProjectFile={onOpenProjectFile}
@@ -281,7 +279,6 @@ export function ToolBatchTimelineItem({
   item,
   teamManaged,
   activeRunId,
-  latestActiveToolId,
   currentToolId,
   modelActivity,
   approvalErrors,
@@ -289,7 +286,6 @@ export function ToolBatchTimelineItem({
   onOpenSubagent,
   onOpenProjectFile,
   onChangeApproval,
-  liveToolOutputs,
   liveEnter = false,
   liveItemIds,
 }: {
@@ -297,7 +293,6 @@ export function ToolBatchTimelineItem({
   item: Extract<TimelineDisplayItem, { kind: "tool_batch" }>;
   teamManaged: boolean;
   activeRunId: string | null;
-  latestActiveToolId: string | null;
   currentToolId: string | null;
   modelActivity: ModelActivity | null;
   approvalErrors: Readonly<Record<string, string>>;
@@ -309,12 +304,11 @@ export function ToolBatchTimelineItem({
     approved: boolean,
     scope?: ApproveToolChangeInput["scope"],
   ) => Promise<void>;
-  liveToolOutputs: Readonly<Record<string, LiveToolOutput>>;
   liveEnter?: boolean | undefined;
   liveItemIds?: ReadonlySet<string> | undefined;
 }): ReactElement {
   const locale = useUiLanguage();
-  const [isExpanded, setIsExpanded] = useToolDisclosure(item.id, item.tools.map((tool) => tool.id));
+  const [isExpanded, setIsExpanded] = useToolDisclosure(item.id, item.tools.map((tool) => tool.id), item.tools.some(isViewedImage));
   const reveal = useContext(ToolRevealContext);
   const revealThisBatch = item.tools.some((tool) => tool.id === reveal?.id);
   useEffect(() => { if (revealThisBatch) setIsExpanded(true); }, [reveal?.requestId, revealThisBatch, setIsExpanded]);
@@ -389,7 +383,6 @@ export function ToolBatchTimelineItem({
               item={tool}
               liveEnter={liveItemIds?.has(tool.id) ?? false}
               teamManaged={teamManaged}
-              latestActiveToolId={latestActiveToolId}
               approvalActionable={tool.runId === activeRunId}
               approvalError={approvalErrors[tool.id] ?? null}
               isApproving={approvingToolId === tool.id}
@@ -397,7 +390,6 @@ export function ToolBatchTimelineItem({
               onOpenProjectFile={onOpenProjectFile}
               variant="activity"
               onChangeApproval={onChangeApproval}
-              liveOutput={liveToolOutputs[tool.id]}
             />
           ))}
         </div>

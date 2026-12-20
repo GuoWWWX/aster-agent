@@ -16,7 +16,6 @@ import { AgentAvatar, SubagentAvatar } from "../../team/avatar/agent-avatar.js";
 import { TeamChatSourceContent, TeamChatSourceHeader } from "../../team/chat/team-chat-source-content.js";
 import { ChatMessageBubble } from "./chat-message-bubble.js";
 import { ChatMessageMeta } from "./chat-message-meta.js";
-import type { LiveToolOutput } from "../tools/command-tool-result-model.js";
 import { AttachmentChip, AttachmentStrip } from "../composer/conversation-attachments.js";
 import { ContextCompactionTimelineItem } from "./conversation-compaction-item.js";
 import { ConversationErrorContent } from "./conversation-error.js";
@@ -65,7 +64,6 @@ export type TimelineItemProps = {
   teamManaged: boolean;
   activeRunId: string | null;
   isCurrentActivity: boolean;
-  latestActiveToolId: string | null;
   currentToolId: string | null;
   modelActivity: ModelActivity | null;
   runProgress: RunProgress | null;
@@ -93,7 +91,6 @@ export type TimelineItemProps = {
   onOpenSubagent?: ((conversationId: string) => void) | undefined;
   onOpenProjectFile: ((path: string) => void) | undefined;
   onSessionSelected: ((sessionId: string) => void) | undefined;
-  liveToolOutputs: Readonly<Record<string, LiveToolOutput>>;
   liveEnter?: boolean | undefined;
   liveItemIds?: ReadonlySet<string> | undefined;
 };
@@ -107,7 +104,7 @@ function areChangeSummariesEqual(
     previous.additions === next.additions
     && previous.deletions === next.deletions
     && previous.files.length === next.files.length
-    && previous.files.every((file, index) => file === next.files[index])
+    && previous.files.every((file, index) => shallow(file, next.files[index]))
   );
 }
 
@@ -135,11 +132,9 @@ function areToolStatesEqualForIds(
 ): boolean {
   for (const toolId of toolIds) {
     if (
-      (previous.latestActiveToolId === toolId) !== (next.latestActiveToolId === toolId)
-      || (previous.currentToolId === toolId) !== (next.currentToolId === toolId)
+      (previous.currentToolId === toolId) !== (next.currentToolId === toolId)
       || previous.approvalErrors[toolId] !== next.approvalErrors[toolId]
       || (previous.approvingToolId === toolId) !== (next.approvingToolId === toolId)
-      || previous.liveToolOutputs[toolId] !== next.liveToolOutputs[toolId]
     ) {
       return false;
     }
@@ -152,9 +147,9 @@ function areToolStatesEqualForIds(
 function sameDisplayItem(a: TimelineDisplayItem, b: TimelineDisplayItem): boolean {
   if (a === b) return true;
   if (a.kind === "message" && b.kind === "message") {
-    const { attachments: left, ...previous } = a;
-    const { attachments: right, ...next } = b;
-    return shallow(previous, next) && shallow(left, right);
+    const { attachments: left, continuationMessages: leftParts, ...previous } = a;
+    const { attachments: right, continuationMessages: rightParts, ...next } = b;
+    return shallow(previous, next) && shallow(left, right) && shallow(leftParts, rightParts);
   }
   if (a.kind === "run_activity" && b.kind === "run_activity") {
     return a.id === b.id && a.runId === b.runId && a.streaming === b.streaming
@@ -236,14 +231,16 @@ function areTimelineItemPropsEqual(
 
   if (item.kind === "tool_batch") {
     return (
-      previous.activeRunId === next.activeRunId
+      (previous.activeRunId === next.activeRunId
+        || !item.tools.some(tool => tool.runId === previous.activeRunId || tool.runId === next.activeRunId))
       && previous.modelActivity === next.modelActivity
       && areToolStatesEqualForIds(previous, next, item.tools.map((tool) => tool.id))
     );
   }
 
   return (
-    previous.activeRunId === next.activeRunId
+    (previous.activeRunId === next.activeRunId
+      || !item.runIds.some(id => id === previous.activeRunId || id === next.activeRunId))
     && previous.isCurrentActivity === next.isCurrentActivity
     && previous.modelActivity === next.modelActivity
     && previous.runProgress === next.runProgress
@@ -269,7 +266,6 @@ export const TimelineItem = memo(function TimelineItem({
   teamManaged,
   activeRunId,
   isCurrentActivity,
-  latestActiveToolId,
   currentToolId,
   modelActivity,
   runProgress,
@@ -293,7 +289,6 @@ export const TimelineItem = memo(function TimelineItem({
   onOpenSubagent,
   onOpenProjectFile,
   onSessionSelected,
-  liveToolOutputs,
   liveEnter = false,
   liveItemIds,
 }: TimelineItemProps): ReactElement | null {
@@ -319,7 +314,6 @@ export const TimelineItem = memo(function TimelineItem({
         teamManaged={teamManaged}
         activeRunId={activeRunId}
         isCurrentActivity={isCurrentActivity}
-        latestActiveToolId={latestActiveToolId}
         currentToolId={currentToolId}
         modelActivity={modelActivity}
         runProgress={runProgress}
@@ -328,7 +322,6 @@ export const TimelineItem = memo(function TimelineItem({
         onOpenSubagent={onOpenSubagent}
         onOpenProjectFile={onOpenProjectFile}
         onChangeApproval={onChangeApproval}
-        liveToolOutputs={liveToolOutputs}
       />
     );
   }
@@ -343,7 +336,6 @@ export const TimelineItem = memo(function TimelineItem({
         liveItemIds={liveItemIds}
         teamManaged={teamManaged}
         activeRunId={activeRunId}
-        latestActiveToolId={latestActiveToolId}
         currentToolId={currentToolId}
         modelActivity={modelActivity}
         approvalErrors={approvalErrors}
@@ -351,7 +343,6 @@ export const TimelineItem = memo(function TimelineItem({
         onOpenSubagent={onOpenSubagent}
         onOpenProjectFile={onOpenProjectFile}
         onChangeApproval={onChangeApproval}
-        liveToolOutputs={liveToolOutputs}
       />
     );
   }
@@ -374,7 +365,6 @@ export const TimelineItem = memo(function TimelineItem({
         item={item}
         liveEnter={liveEnter}
         teamManaged={teamManaged}
-        latestActiveToolId={latestActiveToolId}
         approvalActionable={item.runId === activeRunId}
         approvalError={approvalErrors[item.id] ?? null}
         isApproving={approvingToolId === item.id}
@@ -382,7 +372,6 @@ export const TimelineItem = memo(function TimelineItem({
         onOpenProjectFile={onOpenProjectFile}
         variant="activity"
         onChangeApproval={onChangeApproval}
-        liveOutput={liveToolOutputs[item.id]}
       />
     );
   }
@@ -545,7 +534,11 @@ export const TimelineItem = memo(function TimelineItem({
                 : `${prompt.title}：${questionAnswer.answers?.[prompt.id] ?? ""}`,
             ).join("\n\n")} />
           ) : (
-            renderedMessageContent.length > 0 ? <TeamChatSourceContent content={renderedMessageContent} source={item.groupSource} /> : null
+            renderedMessageContent.length > 0 ? (
+              <TeamChatSourceContent content={renderedMessageContent} source={item.groupSource}>
+                <UserMessageContent content={renderedMessageContent} immediate={liveEnter} />
+              </TeamChatSourceContent>
+            ) : null
           )}
         </ChatMessageBubble>
       ) : null}

@@ -32,7 +32,7 @@ const NOTIFICATION_CUES = new Set<AppSoundCue>([
 
 const CUE_COOLDOWN_MS = 450;
 const lastPlayedAt = new Map<AppSoundCue, number>();
-let sharedAudioContext: AudioContext | null = null;
+const renderedCues = new Map<AppSoundCue, { theme: SoundEffectTheme; volume: number; audio: Blob }>();
 
 const THEME_RECIPES: Record<SoundEffectTheme, ThemeRecipe> = {
   gentle: {
@@ -149,27 +149,45 @@ function isCueEnabled(cue: AppSoundCue, settings: ApplicationSoundEffectsConfigu
   }
 }
 
-function resolveAudioContext(): AudioContext | null {
-  if (typeof window === "undefined") return null;
-  const Ctor =
-    window.AudioContext ??
-    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (typeof Ctor !== "function") return null;
-  if (sharedAudioContext === null || sharedAudioContext.state === "closed") {
-    try {
-      sharedAudioContext = new Ctor();
-    } catch {
-      return null;
-    }
+// Use asynchronous media playback. Creating a live AudioContext here can
+// synchronously wait hundreds of milliseconds for the default output device.
+function playClip(clip: Blob): void {
+  const audio = new Audio();
+  const url = URL.createObjectURL(clip);
+  const release = () => {
+    audio.onended = audio.onerror = null;
+    URL.revokeObjectURL(url);
+  };
+  audio.onended = audio.onerror = release;
+  audio.src = url;
+  void audio.play().catch(release);
+}
+
+function monoWav(buffer: AudioBuffer): Blob {
+  const samples = buffer.getChannelData(0);
+  const bytes = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(bytes);
+  view.setUint32(0, 0x52494646); // RIFF
+  view.setUint32(4, bytes.byteLength - 8, true);
+  view.setUint32(8, 0x57415645); // WAVE
+  view.setUint32(12, 0x666d7420); // fmt
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true);
+  view.setUint32(24, buffer.sampleRate, true);
+  view.setUint32(28, buffer.sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(36, 0x64617461); // data
+  view.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, samples[i]!)) * 32767), true);
   }
-  if (sharedAudioContext.state === "suspended") {
-    void sharedAudioContext.resume().catch(() => undefined);
-  }
-  return sharedAudioContext;
+  return new Blob([bytes], { type: "audio/wav" });
 }
 
 function scheduleSingleTone(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   destination: AudioNode,
   start: number,
   durationSec: number,
@@ -222,14 +240,21 @@ export function playAppSoundCue(
     }
   }
 
-  const ctx = resolveAudioContext();
-  if (ctx === null) return false;
+  if (typeof OfflineAudioContext !== "function" || typeof Audio !== "function") return false;
 
   const effectiveVolume = preview ? (rawVolume > 0 ? rawVolume : 0.45) : rawVolume;
   const volumeScale = effectiveVolume * 1.25;
   const recipe = THEME_RECIPES[theme];
 
   try {
+    const cached = renderedCues.get(cue);
+    if (cached?.theme === theme && cached.volume === effectiveVolume) {
+      playClip(cached.audio);
+      return true;
+    }
+    const sampleRate = 44_100;
+    const duration = Math.max(...recipe.notes[cue].map(note => note.delaySec + note.durationSec)) + 0.03;
+    const ctx = new OfflineAudioContext(1, Math.ceil(duration * sampleRate), sampleRate);
     let destination: AudioNode = ctx.destination;
     if (typeof ctx.createBiquadFilter === "function") {
       const filter = ctx.createBiquadFilter();
@@ -266,17 +291,18 @@ export function playAppSoundCue(
         );
       }
     }
+    void ctx.startRendering().then(buffer => {
+      const audio = monoWav(buffer);
+      renderedCues.set(cue, { theme, volume: effectiveVolume, audio });
+      playClip(audio);
+    }).catch(() => undefined);
     return true;
   } catch {
     return false;
   }
 }
 
-/** Resets cached Web Audio state and cooldown timestamps between unit tests. */
 export function resetSoundEffectRuntimeForTests(): void {
   lastPlayedAt.clear();
-  if (sharedAudioContext !== null) {
-    void sharedAudioContext.close?.()?.catch?.(() => undefined);
-    sharedAudioContext = null;
-  }
+  renderedCues.clear();
 }

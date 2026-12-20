@@ -131,6 +131,12 @@ export type ConversationAttachmentBytesInput = {
   mimeType?: string;
 };
 
+// Forks share immutable bytes but have their own conversation-scoped attachment IDs.
+function imageReadPath(attachment: StoredConversationAttachment): string {
+  const extension = attachment.source === "browser" ? ".jpg" : path.extname(attachment.storedPath);
+  return `attachments/${attachment.id}${extension}`;
+}
+
 export class ConversationAttachmentStore {
   private readonly directories: ConversationDirectories;
 
@@ -275,6 +281,22 @@ export class ConversationAttachmentStore {
     } catch (error) { await this.removeFile(storedPath); throw error; }
   }
 
+  /** Resolve only the owned image snapshot, including a fork's shared original. */
+  public async resolveImageFile(conversationId: string, attachmentId: string): Promise<string> {
+    const image = this.database.getConversationAttachment(conversationId, attachmentId);
+    const managed = this.resolveCurrentManagedPath(image.storedPath);
+    const extension = path.extname(image.storedPath).toLowerCase();
+    if (image.kind !== "image" || !MODEL_IMAGE_MIME_TYPES.has(image.mimeType)
+      || EXTENSION_MIME_TYPES[extension] !== image.mimeType || managed !== image.storedPath) {
+      throw new Error("无法打开此图片附件。");
+    }
+    const [root, file] = await Promise.all([realpath(this.directories.root), realpath(managed)]);
+    const relative = path.relative(this.directories.root, managed);
+    if (relative.startsWith("..") || path.isAbsolute(relative) || path.relative(root, file) !== relative
+      || !(await stat(file)).isFile()) throw new Error("图片附件路径无效。");
+    return file;
+  }
+
   public readImagePreview(
     conversationId: string,
     attachmentId: string,
@@ -411,6 +433,12 @@ export class ConversationAttachmentStore {
     return managed !== null && path.relative(managed, filePath) === "";
   }
 
+  public imageSummaryReferences(conversationId: string, attachmentIds: readonly string[]): ModelMessageAttachment[] {
+    return this.database.listConversationAttachmentsByIds(conversationId, attachmentIds)
+      .filter(item => item.kind === "image")
+      .map(item => this.toModelAttachment(item, false, true));
+  }
+
   public toModelAttachments(
     conversationId: string,
     attachmentIds: readonly string[],
@@ -453,7 +481,7 @@ export class ConversationAttachmentStore {
     const match = /^attachments\/([0-9a-f-]{36})\.[a-z0-9]+$/iu.exec(imagePath);
     if (match?.[1] === undefined) throw new Error("Invalid conversation attachment path.");
     const attachment = this.database.getConversationAttachment(conversationId, match[1]);
-    const expectedPath = attachment.source === "browser" ? `attachments/${attachment.id}.jpg` : `attachments/${path.basename(attachment.storedPath)}`;
+    const expectedPath = imageReadPath(attachment);
     if (imagePath !== expectedPath || attachment.kind !== "image") {
       throw new Error("Path is not an image belonging to this conversation.");
     }
@@ -649,14 +677,16 @@ export class ConversationAttachmentStore {
     describeImage: boolean,
   ): ModelMessageAttachment {
     if (attachment.kind === "image") {
+      const readPath = imageReadPath(attachment);
       if (describeImage) {
         const content = [
           "[历史图片未自动重复发送]",
-          modelImageAttachmentCaption({ ...attachment, readPath: `attachments/${attachment.source === "browser" ? `${attachment.id}.jpg` : path.basename(attachment.storedPath)}` }),
+          modelImageAttachmentCaption({ ...attachment, readPath }),
           "需要重新查看图片内容时调用 view_attachments，paths 使用上面的 path。",
         ].join("\n");
         return {
           content,
+          readPath,
           contextTokens: estimateContextTokens(content),
           id: attachment.id,
           kind: "text",
@@ -670,7 +700,7 @@ export class ConversationAttachmentStore {
       }
       return {
         contextTokens: attachment.contextTokens,
-        readPath: `attachments/${attachment.source === "browser" ? `${attachment.id}.jpg` : path.basename(attachment.storedPath)}`,
+        readPath,
         data: includeImageData
           ? readFileSync(attachment.storedPath).toString("base64")
           : null,

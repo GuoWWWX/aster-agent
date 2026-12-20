@@ -2,6 +2,25 @@ import { describe, expect, it } from "vitest";
 import { highlightCode } from "./code-highlighter.js";
 
 describe("bounded code highlighting", () => {
+  it("matches fresh JSX parsing across partial template expressions, tag closures and replacements", () => {
+    let source = 'const Scene = () => <main><style>{`' + '.a { margin: 1px; }\n'.repeat(170);
+    for (const chunk of ['.card { width: $', '{size', '}px; }', '`}</style>', '<svg><g', ' /></svg></main>']) {
+      source += chunk;
+      expect(highlightCode(source, "jsx", true)).toBe(highlightCode(source, "jsx"));
+    }
+    const edit = source.replace("margin", "padding");
+    expect(highlightCode(edit, "jsx", true)).toBe(highlightCode(edit, "jsx"));
+    expect(highlightCode(edit, "tsx", true)).toBe(highlightCode(edit, "tsx"));
+  });
+
+  it("escapes JSX and leaves other template strings outside the embedded CSS grammar", () => {
+    const source = 'const x = <div>{`.card { width: 3px; } <script>alert(1)</script>`}</div>';
+    const html = highlightCode(source, "jsx", true);
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain('class="hljs-property"');
+    expect(html).toContain("&lt;script&gt;");
+  });
+
   it("keeps syntax highlighting for ordinary source", () => {
     expect(highlightCode('<h1 class="title">标题</h1>', "html")).toContain('class="hljs-name"');
   });

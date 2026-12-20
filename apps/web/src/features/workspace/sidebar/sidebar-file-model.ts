@@ -14,6 +14,7 @@ export function languageForPath(path: string): DocumentCodeLanguage {
     case "htm":
     case "html":
     case "vue":
+    case "svg":
     case "xml":
       return "html";
     case "java":

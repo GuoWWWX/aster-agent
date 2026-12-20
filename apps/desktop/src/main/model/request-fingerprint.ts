@@ -6,6 +6,7 @@ const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
 export type RequestFingerprintContext = {
   request: Record<string, unknown>;
   sourceBytes: number;
+  transport?: "ws-full" | "ws-delta";
 };
 
 /** Local diagnostics only; never replay these fields to the provider. */
@@ -13,6 +14,8 @@ export type RequestFingerprint = {
   version: 2;
   bodyHash: string;
   bodyBytes: number;
+  /** How the request was sent. Only provider usage indicates a prompt cache hit. */
+  transport?: "http" | "ws-full" | "ws-delta";
   systemHash: string;
   toolsHash: string;
   settingsHash: string;
@@ -58,12 +61,16 @@ export function requestFingerprint(body: unknown, context?: RequestFingerprintCo
       tools.push(...additionalTools);
     }
   }
-  const prefix = createHash("sha256");
+  const messageHashes: string[] = [];
   const messagePrefixHashes: Record<string, string> = {};
-  for (const [index, message] of messages.slice(0, 256).entries()) {
-    prefix.update(JSON.stringify(message) ?? "null");
+  const prefix = messages.length >= 40 ? createHash("sha256") : undefined;
+  const limit = prefix === undefined ? Math.min(32, messages.length) : Math.min(256, messages.length - messages.length % 8);
+  for (let index = 0; index < limit; index++) {
+    const serialized = JSON.stringify(messages[index]) ?? "null";
+    if (index < 32) messageHashes.push(createHash("sha256").update(serialized).digest("hex"));
+    prefix?.update(serialized);
     const count = index + 1;
-    if (count >= 40 && count % 8 === 0) {
+    if (prefix !== undefined && count >= 40 && count % 8 === 0) {
       messagePrefixHashes[String(count)] = prefix.copy().digest("hex").slice(0, 32);
     }
   }
@@ -71,11 +78,12 @@ export function requestFingerprint(body: unknown, context?: RequestFingerprintCo
     version: 2,
     bodyHash: createHash("sha256").update(body).digest("hex"),
     bodyBytes,
+    transport: context?.transport ?? "http",
     systemHash: hash([fields.system ?? fields.instructions ?? null, ...system]),
     toolsHash: hash(tools),
     settingsHash: hash(settings),
     messageCount: messages.length,
-    messageHashes: messages.slice(0, 32).map(hash),
+    messageHashes,
     messagePrefixHashes,
   };
 }

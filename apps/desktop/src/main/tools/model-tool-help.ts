@@ -5,6 +5,23 @@ import { isRecord } from "@agent/protocol";
 // detailed manuals and queued-run compatibility hashes.
 type ToolHelp = { summary: string; fields?: Readonly<Record<string, string>> };
 const nativeHelp = new Map<string, ToolHelp>([
+  ["submit_team_work_item", {
+    summary: "Queue durable work only on explicit Team @mention or handoff request. Reuse the exact visible instance and scope. Never create a Team. Enabled Teams dispatch automatically when capacity allows.",
+    fields: {
+      acceptanceCriteria: "Concrete acceptance checks.",
+      modelId: "Pair with providerId or omit both to inherit.",
+      providerId: "UUID from list_models. Requires modelId.",
+      reasoning: "Inherit if omitted. Override alone or with the model pair. Use null for auto/default.",
+      priority: "Normal unless explicitly requested otherwise.",
+      requirement: "Complete user requirement and essential context.",
+      teamInstanceId: "Exact ID from the visible Team directory.",
+      title: "Specific Team board title.",
+    },
+  }],
+  ["get_team_work_item_status", {
+    summary: "Read this conversation's Team progress and results when requested or needed. No canvas. Avoid polling.",
+    fields: { workItemId: "Submission ID. Omit to list recent IDs." },
+  }],
   ["run_command", {
     summary: "Run one non-interactive workspace command. When several jobs are independent, emit ALL their run_command calls in the SAME assistant turn before waiting. One call per job. A single call with parallel=true cannot overlap later turns. Set parallel=false for shared state. Use terminal_control for interactive SSH/REPL. Nonzero final exit means failure.",
     fields: {
@@ -63,7 +80,7 @@ const nativeHelp = new Map<string, ToolHelp>([
     summary: "Wait for selected question IDs here or from children without polling. Timeout leaves questions open.",
   }],
   ["update_task_list", {
-    summary: "Resubmit the full local checklist in one update. Use running for each active step. Provide reason only for blocked or failed steps (required). Close all-complete lists with close=true. Persistent goals are separate.",
+    summary: "Start the local checklist for complex work or when explicitly requested, even for one step. Resubmit all steps together. Use running for each active step. Provide reason only for blocked or failed steps (required). Close all-complete lists with close=true. Persistent goals are separate.",
   }],
   ["load_skill", {
     summary: "Read one enabled SKILL.md on the next turn. Reuse active skills. References load separately.",

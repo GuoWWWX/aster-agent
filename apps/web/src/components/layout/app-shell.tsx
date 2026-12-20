@@ -547,6 +547,12 @@ export function AppShell({
         collapsed={!activeFilePanelOpen}
         direction="from-end"
         liveResizeId="right-workspace"
+        getMax={() => {
+          // Match the live grid constraint in shell.css, even after the window shrinks.
+          const width = filePanelRef.current?.parentElement?.clientWidth;
+          return width ? Math.min(FILE_PANEL_WIDTH_RANGE.max, Math.max(FILE_PANEL_WIDTH_RANGE.min, width - 360))
+            : FILE_PANEL_WIDTH_RANGE.max;
+        }}
         max={FILE_PANEL_WIDTH_RANGE.max}
         min={FILE_PANEL_WIDTH_RANGE.min}
         size={activeFilePanelWidth}

@@ -53,6 +53,8 @@ const PLATFORM_BACKEND_META: Record<
  * - Linux (`linux`): Helper using `AT-SPI2` + `xdotool`/`ydotool` + `xrandr`/Wayland headless outputs, bundled in `linux.extraResources`.
  */
 export class UnsupportedPlatformComputerController implements DesktopComputerControlPort {
+  public readonly supported = false;
+
   public constructor(
     private readonly platform: Exclude<ComputerUsePlatform, "win32">,
     private readonly presentation: ScreenPresentationPort | null = null,
@@ -62,7 +64,7 @@ export class UnsupportedPlatformComputerController implements DesktopComputerCon
     const meta = PLATFORM_BACKEND_META[this.platform];
     const displays = this.presentation?.listDisplays() ?? [];
     return {
-      supported: false,
+      supported: this.supported,
       running: false,
       elevated: false,
       platform: this.platform,

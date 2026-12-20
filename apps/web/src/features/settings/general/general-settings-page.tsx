@@ -1,5 +1,5 @@
 import { Spinner, TooltipAnchor } from "@agent/ui";
-import { AppWindow, Database, FolderOpen, MessageSquareText, PanelRight, SlidersHorizontal } from "lucide-react";
+import { AppWindow, Code2, Database, FolderOpen, MessageSquareText, PanelRight, SlidersHorizontal } from "lucide-react";
 import { SettingsInlineSkeleton } from "../components/settings-loading-view.js";
 import { SettingsSectionHeader } from "../components/settings-section-header.js";
 import { getSettingsSnapshot, patchSettingsSnapshot } from "../settings-snapshot-cache.js";
@@ -26,6 +26,8 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
   );
   const sendShortcut = useApplicationSettingsStore((state) => state.sendShortcut);
   const setSendShortcut = useApplicationSettingsStore((state) => state.setSendShortcut);
+  const showRawToolCalls = useApplicationSettingsStore(state => state.showRawToolCalls);
+  const setShowRawToolCalls = useApplicationSettingsStore(state => state.setShowRawToolCalls);
   const showContextUsage = useApplicationSettingsStore((state) => state.showContextUsage);
   const setShowContextUsage = useApplicationSettingsStore((state) => state.setShowContextUsage);
   const openPluginDetail = useWorkbenchUiStore((state) => state.openPluginDetail);
@@ -346,6 +348,30 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
                 恢复默认
               </button>
             </div>
+          </article>
+        </div>
+      </section>
+
+      <section className="settings-general-category" aria-labelledby="developer-mode-heading">
+        <h3 id="developer-mode-heading">
+          <Code2 aria-hidden="true" size={15} className="shrink-0 text-[var(--app-muted-foreground)]" />
+          开发者模式
+        </h3>
+        <div className="settings-general-card">
+          <article className="settings-general-row">
+            <div>
+              <h4>显示工具原始调用</h4>
+              <p>在工具行显示眼睛按钮。点击时读取该次调用的参数和返回结果，重新打开可获取最新状态。</p>
+            </div>
+            <label className="settings-switch">
+              <input
+                aria-label="显示工具原始调用"
+                checked={showRawToolCalls}
+                type="checkbox"
+                onChange={event => setShowRawToolCalls(event.target.checked)}
+              />
+              <span aria-hidden="true" />
+            </label>
           </article>
         </div>
       </section>

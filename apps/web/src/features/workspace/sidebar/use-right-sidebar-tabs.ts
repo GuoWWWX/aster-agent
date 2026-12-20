@@ -1,3 +1,5 @@
+import { useFileTreePreference } from "./use-file-tree-preference.js";
+import { rememberSidebarFile } from "../../../stores/workbench-session.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { WorkspaceFileRevealTarget } from "../../../components/markdown/workspace-file-link.js";
 import type {
@@ -79,7 +81,6 @@ export function useRightSidebarTabs({
   onSessionViewed,
   onSessionsDeleted,
   sessions,
-  setIsTreeCollapsed,
   setMenuOpen,
   teamChat,
   teamMemberOpenRequest,
@@ -95,7 +96,6 @@ export function useRightSidebarTabs({
   onSessionViewed: (sessionId: string) => void;
   onSessionsDeleted?: ((sessionIds: readonly string[]) => void) | undefined;
   sessions: readonly ProjectSession[];
-  setIsTreeCollapsed: Dispatch<SetStateAction<boolean>>;
   setMenuOpen: Dispatch<SetStateAction<boolean>>;
   teamChat: TeamInstanceView | null;
   teamMemberOpenRequest: TeamMemberOpenRequest | null;
@@ -287,8 +287,7 @@ export function useRightSidebarTabs({
     setActiveTabForCurrentSession(tab.id);
     setFilePanelOpen(true);
     setIsFileBrowserOpen(false);
-    setIsTreeCollapsed(false);
-  }, [setActiveTabForCurrentSession, setFilePanelOpen, setIsTreeCollapsed]);
+  }, [setActiveTabForCurrentSession, setFilePanelOpen]);
 
   const openConfigurationFile = useCallback((target: ConfigurationWorkspaceTarget, path: string): void => {
     const tab: ConfigurationFileTab = {
@@ -303,9 +302,8 @@ export function useRightSidebarTabs({
     setFileTabs((current) => appendFileTabIfMissing(current, tab));
     setActiveTabForCurrentSession(tab.id);
     setIsFileBrowserOpen(false);
-    setIsTreeCollapsed(false);
     if (!hasUnsavedConfigurationFile(tab.id)) void loadConfigurationFile(tab);
-  }, [hasUnsavedConfigurationFile, loadConfigurationFile, setActiveTabForCurrentSession, setIsTreeCollapsed]);
+  }, [hasUnsavedConfigurationFile, loadConfigurationFile, setActiveTabForCurrentSession]);
 
   const createSideChat = useCallback(async (): Promise<ProjectSession | null> => {
     if (activeSession === null || isCreatingChat) return null;
@@ -362,16 +360,24 @@ export function useRightSidebarTabs({
   const activeConfigurationPreview = activeConfigurationTab === null ? undefined : configurationFilePreviews[activeConfigurationTab.id];
   const activeAgentPromptTab = activeTab?.kind === "agent-prompt" ? activeTab : null;
   const activeFileTab = activeTab?.kind === "file" ? activeTab : null;
+  useEffect(() => {
+    if (!sidebarVisible || activeFileTab === null) rememberSidebarFile(undefined);
+  }, [sidebarVisible, activeFileTab]);
   const activeFilePreview = activeFileTab === null ? undefined : filePreviews[activeFileTab.id];
   const activeImageNavigation = useProjectImageNavigation(activeFileTab?.path ?? null, tree.directories);
-  const [fileRevealRequest, setFileRevealRequest] = useState<SidebarFileRevealRequest | null>(null);
+  const [fileRevealRequest, setFileRevealRequest] = useState<(SidebarFileRevealRequest & { tabId: string }) | null>(null);
   const fileRevealRequestIdRef = useRef(0);
   const requestFileReveal = useCallback((path: string, reveal: WorkspaceFileRevealTarget): void => {
-    setFileRevealRequest({ path, reveal, requestId: ++fileRevealRequestIdRef.current });
-  }, []);
+    if (activeProject !== null) {
+      setFileRevealRequest({ tabId: fileTabId(activeProject.id, path), path, reveal, requestId: ++fileRevealRequestIdRef.current });
+    }
+  }, [activeProject]);
   const { openProjectFile, openProjectFilePath } = useSidebarFileNavigation({
     activeConfigurationTab, activeFileTab, flushConfigurationFile, flushFileSave, openFile, onRevealFile: requestFileReveal,
   });
+  const { isTreeCollapsed, setIsTreeCollapsed } = useFileTreePreference(
+    activeFileTab?.projectId ?? activeProject?.id ?? null, activeConfigurationTarget,
+  );
   const showFileWorkspace = activeTab?.kind === "file" || activeConfigurationTab !== null || isFileBrowserOpen;
 
   useRightSidebarRequests({
@@ -380,7 +386,7 @@ export function useRightSidebarTabs({
     ensureProjectRootLoaded: tree.ensureRootLoaded, fileOpenRequest, fileTabs, flushConfigurationFile, flushFileSave,
     gitReviewOpenRequest, hasPendingConfigurationFile, openAgentPromptTab, openChatIds, openConfigurationFile, openGitReview,
     openManagedBrowser, openProjectFilePath, openTerminal, setActiveTabForCurrentSession, setFilePanelOpen,
-    setIsFileBrowserOpen, setIsTreeCollapsed, setToolTabs, showFileWorkspace, sideSessions, sidebarVisible, syncBrowserTabGroups, teamChat, toolTabs, workspaceId,
+    setIsFileBrowserOpen, setToolTabs, showFileWorkspace: showFileWorkspace && (!isTreeCollapsed || activeImageNavigation !== null), sideSessions, sidebarVisible, syncBrowserTabGroups, teamChat, toolTabs, workspaceId,
   });
 
   const activateTab = async (tab: SidebarTab): Promise<void> => {
@@ -437,11 +443,9 @@ export function useRightSidebarTabs({
     if (shouldCollapseRightSidebar) {
       setActiveTabForCurrentSession(null);
       setIsFileBrowserOpen(false);
-      setIsTreeCollapsed(false);
     } else if (activeTabId !== null && tabIds.has(activeTabId)) {
       setActiveTabForCurrentSession(nextActiveTabId);
       setIsFileBrowserOpen(false);
-      setIsTreeCollapsed(false);
       const nextActiveTab = tabs.find((tab) => tab.id === nextActiveTabId);
       if (nextActiveTab?.kind === "chat") onSessionViewed(nextActiveTab.session.id);
     }
@@ -476,7 +480,7 @@ export function useRightSidebarTabs({
   return {
     activeActivity, activeAgentPromptTab, activeConfigurationPreview, activeConfigurationTab, activeConfigurationTarget,
     activeFilePreview,
-    activeFileRevealRequest: activeFileTab !== null && fileRevealRequest !== null && fileRevealRequest.path === activeFileTab.path
+    activeFileRevealRequest: activeFileTab !== null && fileRevealRequest !== null && fileRevealRequest.tabId === activeFileTab.id
       ? fileRevealRequest
       : null,
     activeFileTab, activeImageNavigation, activeTab, activateTab, browserTabGroups, capabilities, closeTabs,
@@ -510,7 +514,7 @@ export function useRightSidebarTabs({
         && tab.configurationKind === target.kind && (tab.path === path || tab.path.startsWith(`${path}/`))
       )));
     },
-    retainedSideSessions, retainedToolTabs, setOperationError, setTabContextMenu, showFileWorkspace, sidebarVisible,
+    isTreeCollapsed, setIsTreeCollapsed, retainedSideSessions, retainedToolTabs, setOperationError, setTabContextMenu, showFileWorkspace, sidebarVisible,
     tabContextMenu, tabs, toggleBrowserTabGroupCollapsed, updateSideSession,
   };
 }

@@ -1,4 +1,5 @@
 import type { ConversationMessageItem, ConversationTimelineItem } from "@agent/protocol";
+import { shallow } from "zustand/vanilla/shallow";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
 
 import { TooltipAnchor } from "@agent/ui";
@@ -571,6 +572,19 @@ export const ConversationTurnNavigator = memo(function ConversationTurnNavigator
       </div>
     </nav>
   );
+}, ({ timeline: previous, ...left }, { timeline: next, ...right }) => {
+  // The rail indexes user questions and assistant replies only. A tool
+  // changing status must not rebuild every marker and tooltip.
+  if (!shallow(left, right)) return false;
+  if (previous === next) return true;
+  let index = 0;
+  for (const item of next) {
+    if (item.kind !== "message") continue;
+    while (index < previous.length && previous[index]?.kind !== "message") index++;
+    if (previous[index++] !== item) return false;
+  }
+  for (; index < previous.length; index++) if (previous[index]?.kind === "message") return false;
+  return true;
 });
 
 function stringSetsEqual(current: ReadonlySet<string>, next: ReadonlySet<string>): boolean {

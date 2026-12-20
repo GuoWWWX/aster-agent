@@ -1,11 +1,41 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, memo } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { ChatReference } from "@agent/protocol";
 import { AgentMarkdown } from "./agent-markdown.js";
-import { ChatReferenceScope, proseReferenceIds } from "./chat-reference-scope.js";
+import { ChatReferenceScope, proseReferenceIds, useChatReferences } from "./chat-reference-scope.js";
 import { UserMessageContent } from "../../features/chat/timeline/user-message-content.js";
+
+it("does not invalidate plain text for reference changes, but subscribes when an ID appears", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(document.createElement("div"));
+  const render = vi.fn();
+  const lookup = vi.fn().mockResolvedValue([]);
+  const Row = memo(function Row({ content }: { content: string }) {
+    useChatReferences(content, false);
+    render();
+    return null;
+  });
+  const show = async (content: string) => {
+    await act(async () => {
+      root.render(<ChatReferenceScope scopeKey="session" resolve={lookup} onOpen={vi.fn()}>
+        <Row content={content} />
+      </ChatReferenceScope>);
+      await Promise.resolve();
+    });
+  };
+  try {
+    await show("hello");
+    await show("hello");
+    expect(render).toHaveBeenCalledOnce();
+    const id = crypto.randomUUID();
+    await show(id);
+    expect(lookup).toHaveBeenCalledWith([id]);
+  } finally {
+    act(() => root.unmount());
+  }
+});
 
 it("turns legacy inline-code message IDs and task IDs into source quotes and named task links", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

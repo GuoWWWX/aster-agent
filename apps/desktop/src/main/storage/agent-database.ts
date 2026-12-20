@@ -1,3 +1,5 @@
+import { ConversationDirectories } from "./conversation-directories.js";
+import { TaskRevisionJournal } from "./task-revision-journal.js";
 import { migrateAgentDatabaseSchema } from "./agent-schema-migrations.js";
 import type { UserQuestion, AcceptTeamWorkItemInput, AddTeamWorkItemCommentInput, DeleteTeamWorkItemInput, AgentDirectoryConfiguration, ConversationAttachment, ConversationAgentMessageItem, ConversationMessageItem, ConversationModelRetryItem, ConversationModelSelection, ConversationPendingMessage, ConversationRunFileChange, ConversationSearchInput, ConversationSearchResult, ConversationAgentBinding, ConversationSummary, ConversationTaskList, ConversationTimelineItem, ConversationTimelinePage, ConversationTimelinePageInput, ConversationToolItem, CreateConversationInput, CreateTeamInstanceInput, ListTeamInstancesInput, ProjectSummary, RenameTeamInstanceInput, SendConversationMessageInput, SubmitTeamWorkItemInput, UpdateTeamWorkItemInput, UpdateTeamWorkItemPermissionInput, TeamWorkItemExecutionView, TeamWorkItemView, TeamInstanceView, TeamNavigationSnapshot, SetTeamCollaborationPlanInput, TeamCollaborationProjection } from "@agent/protocol";
 import { createRequire } from "node:module";
@@ -52,14 +54,16 @@ export class AgentDatabase {
   private readonly threadLogRestore: ThreadLogRestoreStore;
   private readonly threadLogLegacySnapshot: ThreadLogLegacySnapshotStore;
 
-  public constructor(databasePath: string, teamChatJournal?: TeamChatJournal) {
+  public constructor(databasePath: string, teamChatJournal?: TeamChatJournal, directories?: ConversationDirectories) {
     const database = new DatabaseSync(databasePath);
     database.exec("PRAGMA foreign_keys = ON;");
     if (databasePath !== ":memory:") {
       database.exec("PRAGMA journal_mode = WAL;");
     }
     try {
-      migrateAgentDatabaseSchema(database, () => isJsonlConversationStorageFinalizedDatabase(database));
+      const tasks = new TaskRevisionJournal(database, databasePath === ":memory:" ? null
+        : directories ?? new ConversationDirectories(path.join(path.dirname(databasePath), "conversations")));
+      migrateAgentDatabaseSchema(database, () => isJsonlConversationStorageFinalizedDatabase(database), tasks);
       this.collaboration = new CollaborationStore(database, {
         conversation: (id) => this.getConversation(id),
         team: (id) => this.getTeamInstance(id),
@@ -79,7 +83,7 @@ export class AgentDatabase {
         },
         outcome: (id, runId) => this.getConversationRunOutcome(id, runId),
         isExecutionPaused: (id) => this.isConversationExecutionPaused(id),
-      }, teamChatJournal ?? new TeamChatJournal(databasePath === ":memory:" ? null : path.join(path.dirname(databasePath), "team-chats")));
+      }, teamChatJournal ?? new TeamChatJournal(databasePath === ":memory:" ? null : path.join(path.dirname(databasePath), "team-chats")), tasks);
       this.runtime = new AgentDatabaseRuntime(database, databasePath, this.collaboration);
     const delegates: AgentDatabaseCrossStoreApi = {
       appendTeamWorkItemEvent: (...args) => this.teamWorkItems.appendTeamWorkItemEvent(...args),
@@ -193,6 +197,7 @@ export class AgentDatabase {
   public reorderProjects(projectIds: readonly string[]): void { this.projectsRead.reorderProjects(projectIds); }
   public deleteProject(projectId: string): void { this.projectsRead.deleteProject(projectId); }
   public listConversations(): ConversationSummary[] { return this.projectsRead.listConversations(); }
+  public listConversationTreeIds(rootId: string): string[] { return this.projectsRead.listConversationTreeIds(rootId); }
   public listConversationHierarchy(): ConversationSummary[] { return this.projectsRead.listConversationHierarchy(); }
   public listAttentionConversations(sourceIds: readonly string[], includeUnread: boolean) {
     return this.projectsRead.listAttentionConversations(sourceIds, includeUnread);

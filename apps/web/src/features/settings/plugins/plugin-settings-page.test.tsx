@@ -8,6 +8,7 @@ import {
 import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
 import { domMax, LazyMotion } from "motion/react";
 import { act, type ReactElement } from "react";
+import { useApplicationSettingsStore } from "../../../stores/application-settings-store.js";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockAgentClient } from "@agent/client";
@@ -120,7 +121,20 @@ describe("PluginSettings & ExternalControl relocation", () => {
       await flushPromises();
     });
 
-    expect(container.textContent).toContain("已安装 (6)");
+    act(() => clickButtonByText(container, "默认打开方式").click());
+    const csv = container.querySelector<HTMLSelectElement>('[aria-label="CSV 默认查看器"]')!;
+    expect(csv.value).toBe("");
+    expect(container.querySelectorAll("select[aria-label$='默认查看器']").length).toBeGreaterThanOrEqual(5);
+    for (const value of ["@host", "builtin.office.csv", ""]) {
+      act(() => {
+        csv.value = value;
+        csv.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(useApplicationSettingsStore.getState().fileViewerDefaults[".csv"] ?? "").toBe(value);
+    }
+    act(() => clickButtonByText(container, "已安装").click());
+    expect(container.textContent).toContain("已安装 (7)");
+    expect(container.textContent).toContain("预览组件库");
     expect(container.textContent).toContain("用量与性能监控");
     expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
     expect(container.textContent).toContain("Word .docx");
@@ -421,7 +435,7 @@ describe("PluginSettings & ExternalControl relocation", () => {
     });
 
     expect(githubSpy).toHaveBeenCalledWith({ ref: "v1.0.0", repository: "aster-dev/sample-suite" });
-    expect(container.textContent).toContain("已安装 (7)");
+    expect(container.textContent).toContain("已安装 (8)");
 
     act(() => {
       clickButtonByText(container, "手动安装").click();
@@ -472,7 +486,7 @@ describe("PluginSettings & ExternalControl relocation", () => {
       name: "自定义主题包",
       template: "theme",
     });
-    expect(container.textContent).toContain("已安装 (8)");
+    expect(container.textContent).toContain("已安装 (9)");
   });
 
   it("renders ExternalControlCard inside GeneralSettings and toggles local control status", async () => {

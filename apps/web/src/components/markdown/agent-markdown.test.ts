@@ -504,6 +504,7 @@ describe("AgentMarkdown", () => {
       "### 4. 对称标题",
       "",
       "说明：",
+      "[源码](PelicanBike.jsx)",
       "",
       "```python",
       "print(1)",
@@ -524,6 +525,9 @@ describe("AgentMarkdown", () => {
     expect(getComputedStyle(plainParagraph).marginBottom).toBe("0px");
     expect(getComputedStyle(plainParagraph).whiteSpace).toBe("pre-wrap");
     expect(getComputedStyle(paragraphs[1]!).marginBottom).toBe("8px");
+    const fileLine = paragraphs[1]!.querySelector("a")!;
+    expect(getComputedStyle(fileLine).marginTop).toBe("8px");
+    expect(getComputedStyle(fileLine).marginLeft).toBe("0px");
     expect(getComputedStyle(paragraphs[1]!).whiteSpace).toBe("normal");
     expect(getComputedStyle(heading).marginTop).toBe("8px");
     expect(getComputedStyle(heading).marginBottom).toBe("8px");
@@ -644,6 +648,23 @@ describe("AgentMarkdown", () => {
       act(() => root.unmount());
       container.remove();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["\n", "  \n"])("spaces standalone file links after a Markdown break %j", (lineBreak) => {
+    const description = "[查看修正后的效果](artifact:00000000-0000-4000-8000-000000000001)";
+    const file = "[React + SVG 源码](PelicanBike.jsx)";
+    const container = document.createElement("div");
+    for (const streaming of [true, false]) {
+      container.innerHTML = renderAgentMarkdown(description + lineBreak + file + "\n\n说明", false, false, "[]", "[]", streaming);
+      const link = container.querySelector("br + a[data-file-line]");
+      expect(link?.textContent).toBe("PelicanBike.jsx");
+      expect(link?.getAttribute("data-file-ref-href")).toBe("PelicanBike.jsx");
+    }
+    for (const content of [description + " " + file, description + "\n\n" + file,
+      "说明\n请看 " + file, "说明\n" + file + " 是源文件", "说明\n[外链](https://example.com)"]) {
+      container.innerHTML = renderAgentMarkdown(content);
+      expect(container.querySelector("[data-file-line]")).toBeNull();
     }
   });
 

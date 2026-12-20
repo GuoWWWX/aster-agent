@@ -36,9 +36,10 @@ import type { ModelActivity, RunProgress } from "../timeline/conversation-run-pr
 import type { ComposerInputHandle } from "./composer-input-handle.js";
 import type { SubmitActiveUserQuestionInput } from "./use-conversation-user-questions.js";
 import { useComposerHistory } from "./use-composer-history.js";
-import { useConversationComposerSubmit } from "./use-conversation-composer-submit.js";
+import { useConversationComposerSubmit, type ComposerSubmitOptions } from "./use-conversation-composer-submit.js";
 
 export type ComposerControllerOptions = {
+  beginOutgoing: ComposerSubmitOptions["beginOutgoing"];
   activeModel: ModelProfile | undefined;
   activeProjectFileMentions: readonly ProjectFileMention[];
   activeQuestionSubmit?: {

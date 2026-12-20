@@ -202,6 +202,15 @@ export class VoiceRuntimeController {
     return effective;
   }
 
+  /** Tool discovery never needs a local model inventory. Online-only hosts
+   * still check the current selection and credentials on each lookup. */
+  public isCallToolAvailable(): boolean {
+    if (this.supported) return true;
+    const config = this.options.voiceConfiguration.getConfiguration();
+    return (config.sttMode === "online" && this.resolveOnlineModelConfig(config.onlineSttModel, "stt") !== null)
+      || (config.ttsMode === "online" && this.resolveOnlineModelConfig(config.onlineTtsModel, "tts") !== null);
+  }
+
   public getStatus(): VoiceRuntimeStatus {
     const config = this.getConfiguration();
     const localSttInstalled = this.modelManager.resolveModelFiles(config.activeSttModelId) !== null;

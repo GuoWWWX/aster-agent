@@ -1,3 +1,4 @@
+import { readViewerDocument } from "../plugins/office/viewer-document.js";
 import { access } from "node:fs/promises";
 import { dialog, shell } from "electron";
 import {
@@ -119,6 +120,15 @@ export function registerProjectHandlers(
       return projectDirectoryListingSchema.parse(
         await projectRegistry.listEntries(input)
       );
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.projectReadDocumentBytes,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      const [input] = readProjectFileIpcArgumentsSchema.parse(args);
+      return readViewerDocument(projectRegistry, input);
     }
   );
 

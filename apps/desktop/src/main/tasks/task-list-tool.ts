@@ -53,7 +53,7 @@ const taskListUpdateSchema = z
           "Omit by default. Leave omitted for ordinary or straightforward steps; NEVER use description to restate the title or narrate routine actions. Populate ONLY during /plan execution or for genuinely complex/high-risk steps carrying non-obvious constraints, multi-file contracts, or multi-item acceptance criteria that cannot fit in the title. Title-only and detailed steps may be mixed in the same list."
         ),
       }).strict()
-    ).min(2).max(20).describe("Complete task list. Resubmit every step on each update.")
+    ).min(1).max(20).describe("Resubmit all steps. One real step is enough for an explicitly requested checklist; never invent filler.")
   })
   .strict()
   .superRefine((value, context) => {
@@ -117,7 +117,7 @@ export class TaskListTool {
     return [
       {
         description: [
-          "Create or update this conversation's local execution checklist (to-do list) above its input for multi-step work. This does not create or update persistent task records in the conversation header.",
+          "Create or update this conversation's local execution checklist (to-do list) above its input for complex work or whenever the user asks for a checklist, including a single step. This does not create or update persistent task records in the conversation header.",
           "Send one complete list combining every currently known step change (for example, finish the previous step and start the next together). Default to title-only steps: omit description for simple or routine steps and never restate the title in description. Add description ONLY in /plan execution or for genuinely complex steps carrying non-obvious constraints, multi-file contracts, or multi-item acceptance checklists (mixing title-only and detailed steps in one list is supported); when a step has description notes, verify them before marking completed. Do not submit separate updates per step or bookkeeping-only transitions. Set close=true with all steps completed to finish and close in one call; no separate close_task_list is needed. Multiple tasks may be running at once. Blocked and failed tasks require a short reason."
         ].join(" "),
         name: UPDATE_TASK_LIST_TOOL_NAME,

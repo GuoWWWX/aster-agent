@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConversationMessageItem, ConversationRunEvent } from "@agent/protocol";
-import { createLiveReplyStore, createReplyBuffer } from "./live-reply.js";
+import { createLiveReplyStore, createReplyBuffer, subscribeLiveReply } from "./live-reply.js";
 
 const base: ConversationMessageItem = {
   kind: "message", role: "assistant", conversationId: "session", runId: "run", id: "reply",
@@ -71,4 +72,61 @@ it("routes first text, replays, different runs and artifact references through t
   expect(reply.append(delta("artifact:html"), reset)).toBe(false);
   expect(reply.append(delta("continued"), { ...base, status: "completed" })).toBe(false);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("defers history projection through wheel pauses, but never delays tool boundaries", () => {
+  vi.useFakeTimers();
+  const store = createLiveReplyStore();
+  const write = vi.fn();
+  let scrolling = true;
+  const reply = createReplyBuffer(store, write, () => scrolling);
+  for (let i = 0; i < 5; i++) {
+    reply.append(delta("字"), base);
+    vi.advanceTimersByTime(320);
+  }
+  expect(write).not.toHaveBeenCalled();
+  expect(store.getState()?.content).toBe(base.content + "字".repeat(5));
+  scrolling = false;
+  vi.advanceTimersByTime(200);
+  expect(write).toHaveBeenCalledExactlyOnceWith(delta("字".repeat(5)));
+  scrolling = true;
+  reply.append(delta("末"), base);
+  reply.boundary();
+  expect(write).toHaveBeenLastCalledWith(delta("末"));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("publishes only the latest hidden reply on re-entry and never defers a reset", () => {
+  const root = document.createElement("main");
+  root.innerHTML = "<div data-conversation-composer-clearance></div>";
+  let enter!: (visible: boolean) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+      enter = visible => callback([{ isIntersecting: visible }]);
+    }
+    observe = vi.fn();
+    disconnect = disconnect;
+  });
+  const store = createLiveReplyStore();
+  const notify = vi.fn(() => store.getState()?.content);
+  const stop = subscribeLiveReply(store, root, notify);
+  try {
+    enter(false);
+    for (let i = 0; i < 100; i++) store.setState({ messageId: "m", runId: "r", content: String(i) }, true);
+    expect(notify).not.toHaveBeenCalled();
+    enter(true);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(notify).toHaveLastReturnedWith("99");
+    enter(false);
+    store.setState({ messageId: "m", runId: "r", content: "pending" }, true);
+    store.setState(null, true);
+    expect(notify).toHaveBeenCalledTimes(2);
+    enter(true);
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
+  expect(disconnect).toHaveBeenCalledOnce();
 });

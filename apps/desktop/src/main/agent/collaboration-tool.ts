@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
-  listTaskContextsInputSchema, getTaskContextInputSchema, updateTaskContextInputSchema,
+  isRecord, listTaskContextsInputSchema, getTaskContextInputSchema, updateTaskContextInputSchema,
   linkTaskContextInputSchema, postTeamChatInputSchema, readTeamChatInputSchema,
   type PostTeamChatInput, type TeamChatMessage, type TaskContext,
 } from "@agent/protocol";
@@ -21,11 +21,43 @@ import {
 
 const listSchema = listTaskContextsInputSchema.omit({ conversationId: true, projectId: true, teamInstanceId: true })
   .extend({ limit: listTaskContextsInputSchema.shape.limit.default(5) });
-const updateSchema = z.object(updateTaskContextInputSchema.shape).omit({ conversationId: true, requestId: true }).extend({
+const taskFields = updateTaskContextInputSchema.shape;
+const updateSchema = z.object(taskFields).omit({ conversationId: true, requestId: true }).extend({
+  title: taskFields.title.optional(),
+  goal: taskFields.goal.optional(),
+  summary: taskFields.summary.removeDefault().optional(),
+  decisions: taskFields.decisions.removeDefault().optional(),
+  nextStep: taskFields.nextStep.removeDefault().optional(),
+  status: z.union([taskFields.status.removeDefault(), z.literal("in_progress").transform(() => "running" as const)]).optional(),
+  keywords: updateTaskContextInputSchema.shape.keywords.describe("Up to six short search phrases from the original request, e.g. feature name or issue ID. Omit to keep, [] to clear. No secrets."),
   id: updateTaskContextInputSchema.shape.id.describe("For progress or completion, use the exact task id returned when creating or listing the task, together with expectedRevision. Omit both only when creating a new task; never omit id on an update."),
   expectedRevision: updateTaskContextInputSchema.shape.expectedRevision.describe("Use the existing task revision together with its id. Omit both only for a new task. If either field is missing, read the existing task; do not create another record for the same goal."),
   source: updateTaskContextInputSchema.shape.source.describe("Optional. For the current accepted request, omit source: the runtime binds its real original message. Never invent conversation/message IDs or use placeholders. When several independent requests share a Run or you select an earlier request, use its exact source from list_task_contexts/get_task_context; do not attach another task's latest input."),
-}).strict();
+}).strict().superRefine((update, context) => {
+  if (update.id !== undefined || update.expectedRevision !== undefined) return;
+  for (const key of ["title", "goal"] as const) {
+    if (update[key] === undefined) context.addIssue({ code: "custom", path: [key], message: "New tasks need title and goal. For an update supply id and expectedRevision." });
+  }
+});
+// Accept compact progress updates without ever allowing a model to write
+// the stored confirmation flag, change the owner or bypass revision checks.
+function taskUpdateArguments(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const existing = typeof value.id === "string" && value.expectedRevision !== undefined;
+  const creating = value.id === undefined && value.expectedRevision === undefined
+    && typeof value.title === "string" && typeof value.goal === "string";
+  if (!existing && !creating) return value;
+  const { changes, ...fields } = value;
+  if (changes !== undefined && (!isRecord(changes) || Object.keys(changes).some(key =>
+    key in fields || !["title", "goal", "summary", "decisions", "nextStep", "keywords", "status", "completionRequested"].includes(key)))) return value;
+  const patch = isRecord(changes) ? { ...fields, ...changes } : fields;
+  if (existing && patch.completionRequested === true && (patch.status === undefined || patch.status === "running" || patch.status === "completed")) {
+    delete patch.completionRequested;
+    patch.status = "completed";
+  }
+  return patch;
+}
+
 const updateBatchSchema = z.object({ updates: z.array(updateSchema).min(1).max(20)
   .describe("One entry per persistent task. Include every known field/status/evidence change for that task in the same entry. Use one entry for one task; batch independent tasks whose changes are already known.") }).strict().superRefine((input, context) => {
   const seen = new Set<string>();
@@ -67,7 +99,7 @@ export class CollaborationTool {
     const result = [
       { name: "list_task_contexts", parameters: modelToolParameters(listSchema), description: "Find relevant persistent tasks before creating a new task; use query/status to narrow discovery. Compare goals and acceptance criteria, not only titles. Results are scoped to the current project/team or conversation: 5 brief records by default, at most 20 per page. Read full decisions/evidence with get_task_context only as needed. Reuse IDs/revisions already in context; do not relist after a successful update without a new question or conflict." },
       { name: "get_task_context", parameters: modelToolParameters(getTaskContextInputSchema), description: "Read a task's current summary, revision and paginated original message references. Continue with nextBeforeSourceSequence. Read full evidence with read_agent_conversation. A task can span several conversations and Runs." },
-      { name: "update_task_context", parameters: modelToolParameters(updateBatchSchema), description: "Use updates:[{...}] to create or revise 1–20 persistent tasks atomically in one call. Combine all currently known changes to a task into one entry; never split status, summary, decisions and nextStep into separate calls or repeat an unchanged snapshot. If the result is already known, record it directly instead of creating a running placeholder then immediately completing it. Real later progress can be recorded in a later call. Include planned assignments in registration; after a handoff proceeds as planned, wait for a result instead of rewriting the same waiting status. When updating several existing tasks, omitted source preserves their existing references instead of binding the latest unrelated user input. One invalid/stale entry rolls back the whole batch; fix it and resubmit the intended batch. The result value.tasks returns every task ID/revision. Create a persistent task for a substantive new goal, or update the same task for progress/rework. List relevant tasks first. Existing tasks require id and expectedRevision; stale updates are rejected. Update only for material progress, decisions or next steps, not cosmetic summary rewrites. This binds subsequent work to the task; do not create tasks for greetings or acknowledgements. Preserve the original goal on follow-ups. Only the owner or Team Lead maintains the overall summary. completionRequested=true means the completion request succeeded and awaits user confirmation, even when status remains running. Do not resubmit completion or reset the status just to reconcile those fields. Report the returned state accurately. Never print internal task or message IDs in user-facing prose; use [Task name](task://id) or [Source message](message://id) so the UI renders the named task or original-message quote." },
+      { name: "update_task_context", parameters: modelToolParameters(updateBatchSchema), description: "Use updates:[{...}] for 1–20 tasks atomically. New tasks need title and goal. For updates send id, expectedRevision and changed fields directly on each entry. Use status=completed to request completion. Omitted details are preserved. Combine all currently known changes to a task into one entry; never split status, summary, decisions and nextStep into separate calls or repeat an unchanged snapshot. If the result is already known, record it directly instead of creating a running placeholder then immediately completing it. Real later progress can be recorded in a later call. Include planned assignments in registration; after a handoff proceeds as planned, wait for a result instead of rewriting the same waiting status. When updating several existing tasks, omitted source preserves their existing references instead of binding the latest unrelated user input. One invalid/stale entry rolls back the whole batch; fix it and resubmit the intended batch. The result value.tasks returns every task ID/revision. Create a persistent task for a substantive new goal, or update the same task for progress/rework. List relevant tasks first. Existing tasks require id and expectedRevision; stale updates are rejected. Update only for material progress, decisions or next steps, not cosmetic summary rewrites. This binds subsequent work to the task; do not create tasks for greetings or acknowledgements. Preserve the original goal on follow-ups. Only the owner or Team Lead maintains the overall summary. completionRequested=true means the completion request succeeded and awaits user confirmation, even when status remains running. Do not resubmit completion or reset the status just to reconcile those fields. Report the returned state accurately. Never print internal task or message IDs in user-facing prose; use [Task name](task://id) or [Source message](message://id) so the UI renders the named task or original-message quote." },
       { name: "link_task_context", parameters: modelToolParameters(linkTaskContextInputSchema), description: "Associate a verified existing message with a task, including another conversation in the same project/team. Members link progress and verification evidence without overwriting the overall summary. Never fabricate message identifiers." },
     ];
     if (team) result.push(
@@ -118,7 +150,7 @@ export class CollaborationTool {
             ? { projectId: conversation.projectId } : { conversationId: conversation.id };
           const page = store.listTasks({ ...listSchema.parse(args), ...scope });
           result = { ...page, items: page.items.map(task => ({ id: task.id, revision: task.revision, title: task.title,
-            status: task.status, ownerConversationId: task.ownerConversationId, completionRequested: task.completionRequested,
+            status: task.status, keywords: task.keywords, ownerConversationId: task.ownerConversationId, completionRequested: task.completionRequested,
             goal: task.goal.slice(0, 500), summary: task.summary.slice(0, 240), nextStep: task.nextStep.slice(0, 150),
             excerpted: task.goal.length > 500 || task.summary.length > 240 || task.decisions.length > 0 || task.nextStep.length > 150 })) }; break;
         }
@@ -131,7 +163,8 @@ export class CollaborationTool {
         }
         case "update_task_context": {
           const batch = "updates" in args;
-          const updates = batch ? updateBatchSchema.parse(args).updates : [updateSchema.parse(args)];
+          const updates = batch ? updateBatchSchema.parse(Array.isArray(args.updates)
+            ? { ...args, updates: args.updates.map(taskUpdateArguments) } : args).updates : [updateSchema.parse(taskUpdateArguments(args))];
           const boundTasks = store.runTasks(input.runId);
           const groupMessages = store.runMessages(input.runId);
           const managed = this.database.getRunningTeamWorkItemByExecutionTreeConversation(conversation.id);
@@ -139,7 +172,13 @@ export class CollaborationTool {
             code: "managed_task_batch", path: ["updates"], message: "Use the existing WorkItem lifecycle; do not create parallel persistent records for its steps.",
           }]);
           const prepared = updates.map((update, index) => {
-            const parsed = updateTaskContextInputSchema.parse({ ...update, conversationId: conversation.id,
+            const current = update.id && update.expectedRevision ? store.assertTaskAccess(update.id, conversation.id) : null;
+            const parsed = updateTaskContextInputSchema.parse({
+              ...(current && {
+                title: current.title, goal: current.goal, summary: current.summary, decisions: current.decisions,
+                nextStep: current.nextStep, status: current.completionRequested ? "completed" : current.status,
+              }),
+              ...update, conversationId: conversation.id,
               requestId: batch ? `${requestId}:${index}` : requestId });
             const prefix = batch ? ["updates", index] : [];
             if (parsed.source?.kind === "conversation" && !this.database.hasConversation(parsed.source.containerId)) {

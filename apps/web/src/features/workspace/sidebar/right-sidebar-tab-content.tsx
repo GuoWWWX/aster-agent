@@ -59,6 +59,7 @@ const FILE_TREE_WIDTH_RANGE = { max: 360, min: 220 } as const;
 
 /** Renders the retained tool tabs, retained side chats, active file previews, and empty state. */
 export function RightSidebarTabContent({
+  fileActionsHost,
   activeActivity,
   activeAgentPromptTab,
   activeConfigurationPreview,
@@ -126,6 +127,7 @@ export function RightSidebarTabContent({
   activeAgentPromptTab: AgentPromptTab | null;
   activeConfigurationPreview: ConfigurationFilePreviewState | undefined;
   activeConfigurationTab: ConfigurationFileTab | null;
+  fileActionsHost?: HTMLDivElement | null;
   activeFilePreview: FilePreviewState | undefined;
   activeFileRevealRequest?: SidebarFileRevealRequest | null | undefined;
   activeFileTab: ProjectFileTab | null;
@@ -338,7 +340,6 @@ export function RightSidebarTabContent({
 
       {activeTab?.kind === "chat" ? null : activeFileTab !== null && activeFilePreview?.directory ? (
         <DirectoryPreview
-          key={activeFileTab.id}
           listing={activeFilePreview.directory}
           name={activeFileTab.name}
           projectRootPath={resolveProjectRootPath(activeFileTab.projectId, tree.projects, activeProject)}
@@ -353,6 +354,8 @@ export function RightSidebarTabContent({
         />
       ) : activeFileTab !== null ? (
         <FilePreview
+          fileActionsHost={fileActionsHost}
+          conversationId={(activeSession?.projectId ?? activeSession?.id) === activeFileTab.projectId ? activeSession?.id : undefined}
           agentClient={agentClient}
           isDark={isDark}
           imageNavigation={activeImageNavigation}

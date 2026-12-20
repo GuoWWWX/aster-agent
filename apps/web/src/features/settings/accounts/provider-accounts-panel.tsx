@@ -1,3 +1,4 @@
+import { isImageGenerationModel } from "@agent/protocol";
 import { ExternalLink, KeyRound, LogIn, Plus, RefreshCw, Trash2, Unlink } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import type {
@@ -18,7 +19,7 @@ import {
   DialogTitle,
   Spinner,
 } from "@agent/ui";
-import { loadModelStatus, type AgentClient } from "@agent/client";
+import { getCachedModelStatus, loadModelStatus, subscribeModelStatus, type AgentClient } from "@agent/client";
 import { useErrorMessageToast } from "../../../shared/ui/use-error-message-toast.js";
 import {
   SettingsCategoryHeading,
@@ -78,7 +79,8 @@ function welcomeShown(): boolean {
   try { return window.localStorage.getItem(WELCOME_KEY) === "true"; } catch { return false; }
 }
 
-function ProviderAccountCard({ agentClient, onModelsChanged, provider }: {
+function ProviderAccountCard({ agentClient, onModelsChanged, provider, status }: {
+  status: ModelRuntimeStatus | null;
   provider: AccountProvider;
   agentClient: AgentClient;
   onModelsChanged: (status: ModelRuntimeStatus, providerId: string) => void;
@@ -337,6 +339,9 @@ function ProviderAccountCard({ agentClient, onModelsChanged, provider }: {
                     </button>
                   )}
                 </div>
+                {connection.connected && status && (
+                  <AccountModels models={status.models} providerId={connection.providerId} chatGpt={provider.kind === "chatgpt"} />
+                )}
               </div>
             ))}
             {busy ? (
@@ -387,11 +392,42 @@ function ProviderAccountCard({ agentClient, onModelsChanged, provider }: {
   );
 }
 
+function AccountModels({ models, providerId, chatGpt }: {
+  models: ModelRuntimeStatus["models"]; providerId: string; chatGpt: boolean;
+}) {
+  const rows = models.filter(model => model.providerId === providerId);
+  return (
+    <details className="min-w-0 basis-full text-[length:var(--app-font-size-auxiliary)]">
+      <summary className="cursor-pointer text-[var(--app-muted-foreground)] hover:text-[var(--app-foreground)]">
+        已同步 {rows.length} 个模型{chatGpt ? " · 当前登录通道不支持生图" : ""}
+      </summary>
+      <ul className="mt-2 grid max-h-60 gap-1 overflow-auto">
+        {rows.map(model => (
+          <li key={model.modelId} className="flex min-w-0 items-center justify-between gap-2">
+            <code className="break-all">{model.modelId}</code>
+            <span className="shrink-0 text-[var(--app-muted-foreground)]">
+              {isImageGenerationModel(model) ? (chatGpt ? "生图不可用" : "生图") : model.displayName === model.modelId ? "" : model.displayName}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {!rows.length && <p>点击“同步模型”获取此账号的列表。</p>}
+    </details>
+  );
+}
+
 export function ProviderAccountsPanel(props: {
   agentClient: AgentClient;
   onModelsChanged: (status: ModelRuntimeStatus, providerId: string) => void;
 }): ReactElement | null {
   const available = props.agentClient.providerAccounts !== undefined;
+  const [status, setStatus] = useState(() => getCachedModelStatus(props.agentClient));
+  useEffect(() => {
+    if (!available) return;
+    const unsubscribe = subscribeModelStatus(props.agentClient, setStatus);
+    void loadModelStatus(props.agentClient, 15_000).catch(() => undefined);
+    return unsubscribe;
+  }, [available, props.agentClient]);
   const cachedProviders = getSettingsSnapshot(props.agentClient).accountProviders;
   const [providers, setProviders] = useState<AccountProvider[]>(() => cachedProviders ?? []);
   const [loading, setLoading] = useState(available && cachedProviders === undefined);
@@ -440,7 +476,8 @@ export function ProviderAccountsPanel(props: {
       </SettingsCategoryHeading>
       <div className="grid min-w-0 gap-4">
         {providers.map((provider) => (
-          <ProviderAccountCard key={provider.kind} {...props} provider={provider} />
+          <ProviderAccountCard key={provider.kind} {...props} provider={provider} status={status}
+            onModelsChanged={(next, id) => { setStatus(next); props.onModelsChanged(next, id); }} />
         ))}
       </div>
     </section>

@@ -604,21 +604,28 @@ export class ModelCredentialStore {
   ): void {
     const existing = this.readStoredConfiguration();
     const provider = this.getProvider(existing, providerId);
-    if (!provider.models.some((model) => model.modelId === modelId)) {
-      throw new Error("The selected model is not configured.");
-    }
+    const modelIndex = provider.models.findIndex(model => model.modelId === modelId);
+    if (modelIndex < 0) throw new Error("The selected model is not configured.");
     const updatedAt = new Date().toISOString();
+    const changes = {
+      connectionStatus,
+      connectionStatusUpdatedAt: updatedAt,
+      ...(connectionStatus === "healthy" ? { lastSuccessfulAt: updatedAt } : {}),
+    };
+    if (this.settings !== null) {
+      // Reformatting the entire provider list on each turn blocks the desktop.
+      const prefix = ["providers", existing.providers.indexOf(provider), "models", modelIndex];
+      this.settings.writeValues(Object.entries(changes).map(([field, value]) => ({
+        key: [...prefix, field], value,
+      })));
+      return;
+    }
     this.writeStoredConfiguration(storedConfigurationV6Schema.parse({
       ...existing,
       providers: existing.providers.map((current) => current.id !== provider.id ? current : {
         ...current,
         models: current.models.map((model) => model.modelId === modelId
-          ? {
-              ...model,
-              connectionStatus,
-              connectionStatusUpdatedAt: updatedAt,
-              ...(connectionStatus === "healthy" ? { lastSuccessfulAt: updatedAt } : {}),
-            }
+          ? { ...model, ...changes }
           : model)
       })
     }));

@@ -632,10 +632,12 @@ describe("ModelCredentialStore", () => {
     });
   });
 
-  it("keeps the last successful timestamp when a later health check fails", async () => {
+  it.each(["legacy", "jsonc"])("keeps the last success on a later failure (%s)", async format => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "agent-model-credentials-"));
     temporaryDirectories.push(directory);
-    const store = new ModelCredentialStore(path.join(directory, "model-credentials.json"));
+    const file = path.join(directory, "settings.jsonc");
+    const store = new ModelCredentialStore(format === "jsonc"
+      ? new SettingsJsoncFile(file) : path.join(directory, "model-credentials.json"));
     const status = store.saveConfiguration({
       apiKey: "test-key",
       apiFormat: "openai-responses",
@@ -650,6 +652,10 @@ describe("ModelCredentialStore", () => {
     });
     if (status.providerId === null) throw new Error("Expected a saved provider.");
 
+    if (format === "jsonc") {
+      const source = await readFile(file, "utf8");
+      await writeFile(file, source.replace('"models":', '/* keep provider notes */ "models":'));
+    }
     store.setModelConnectionStatus(status.providerId, "test-model", "healthy");
     const lastSuccessfulAt = store.getStatus().models[0]?.lastSuccessfulAt;
     store.setModelConnectionStatus(status.providerId, "test-model", "error");
@@ -661,6 +667,7 @@ describe("ModelCredentialStore", () => {
       lastSuccessfulAt,
     });
     expect(typeof failedModel?.connectionStatusUpdatedAt).toBe("string");
+    if (format === "jsonc") expect(await readFile(file, "utf8")).toContain("/* keep provider notes */");
   });
 
   it("persists a model-specific context compression threshold", async () => {

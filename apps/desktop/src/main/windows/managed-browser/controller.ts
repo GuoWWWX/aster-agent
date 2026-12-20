@@ -87,7 +87,7 @@ export class ManagedBrowserController {
       if (window.isDestroyed()) return;
       const [contentWidth = 1, contentHeight = 1] = window.getContentSize();
       for (const session of this.sessions.values()) {
-        if (session.background || !session.visible || session.layoutAnchor === null) continue;
+        if (!session.visible || session.layoutAnchor === null) continue;
         if (contentWidth <= RIGHT_SIDEBAR_HIDE_BREAKPOINT_WIDTH) {
           session.page.setVisible(false);
           continue;

@@ -1,3 +1,5 @@
+import { changedRuntimeContexts } from "./runtime-context-snapshots.js";
+import { buildWebSocketCreatePayload, type ChatGptWsContinuationState } from "../model/chatgpt-plan-websocket-continuation.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -233,4 +235,57 @@ it("keeps reusable Subagent history and cache scope isolated from changes in its
     expect(second.messages.some(message => message.content === "parent-only request")).toBe(false);
     expect(second.tools.some(tool => tool.name === "send_agent_message")).toBe(false);
   } finally { await f.dispose(); }
+});
+
+it("reuses only forward status changes after the checklist tool, never stale task details", () => {
+  const initial = [{ role: "user", content: "request" }];
+  const permission = "permission: ask";
+  const assistant = (content: string) => ({ role: "assistant", content });
+  const build = (history: unknown[], tail: string[], previous: ChatGptWsContinuationState | null = null) =>
+    buildWebSocketCreatePayload(previous, { store: false, model: "fixture", input: [...history, ...tail.map(assistant)] }, tail);
+  const header = "[Current task list | live state]\nRules\n";
+  const empty = { queue: null, directory: null, skills: null, checklist: null };
+  const snapshot = (rows: string) => changedRuntimeContexts([], { ...empty, checklist: {
+    role: "user", content: header + rows, attachments: [], toolCalls: [], toolCallId: null,
+  } })[0]!;
+  const list = snapshot("1. [running] build\n2. [pending] test").content;
+  const latest = snapshot("1. [completed] build\n2. [running] test");
+  const next = latest.content;
+  const closed = changedRuntimeContexts([latest], empty)[0]!.content;
+  const call = { type: "function_call", name: "update_task_list", arguments: "{}", call_id: "step" };
+  const output = { type: "function_call_output", call_id: "step", output: "ok" };
+  const first = build(initial, [permission, list]);
+  const previous = { ...first.input, nonInputKey: first.nonInputKey, responseId: "a", outputItems: [call] };
+  const history = [...initial, call, output];
+  const continuation = build(history, [permission, next], previous);
+  expect(continuation.usedPreviousResponseId).toBe(true);
+  expect(continuation.input.progressUpdates).toBe(1);
+  const reminder = { type: "message", role: "user", content: [{ type: "input_text", text: "[Progress reminder] Report the next step." }] };
+  const milestone = build([...history, reminder], [permission, next], previous);
+  expect(milestone.usedPreviousResponseId).toBe(true);
+  expect(milestone.body.input).toEqual([output, reminder, assistant(
+    "[Current task list | latest progress replaces all prior rows; same rules]\n1. [completed] build\n2. [running] test",
+  )]);
+  const closing = build(history, [permission, closed], previous);
+  expect(closing.body.input).toEqual([output, assistant(closed)]);
+  const finished = { ...closing.input, nonInputKey: closing.nonInputKey, responseId: "done",
+    outputItems: [{ type: "message", role: "assistant", content: "verified" }] };
+  const question = { role: "user", content: "What was the result?" };
+  const follow = [...history, assistant("verified"), question];
+  expect(build(follow, [permission], finished).body).toMatchObject({ previous_response_id: "done", input: [question] });
+  expect(build(follow, ["permission: full"], finished).usedPreviousResponseId).toBe(false);
+  expect(build(follow, [permission], { ...finished, runtimeTail: [assistant(permission), assistant(next)] })
+    .usedPreviousResponseId).toBe(false);
+  expect(build(follow, [permission], { ...finished, runtimeTail: [assistant(permission), assistant(closed + " extra")] })
+    .usedPreviousResponseId).toBe(false);
+  expect(build([...history, assistant("verified"), output], [permission], finished).usedPreviousResponseId).toBe(false);
+  expect(build(history, [permission], previous).usedPreviousResponseId).toBe(false);
+  expect(JSON.stringify(continuation.body.input)).toContain("[running] test");
+  expect(JSON.stringify(continuation.body.input)).not.toContain("[pending] test");
+  for (const changed of [next.replace("test", "other"), next + "\n   Notes: keep", next.replace("Rules", "other"),
+    next.replace("completed", "pending"), next.replace("running", "blocked")]) {
+    expect(build(history, [permission, changed], previous).usedPreviousResponseId).toBe(false);
+  }
+  expect(build(history, [permission, next], { ...previous, progressUpdates: 4 }).usedPreviousResponseId).toBe(false);
+  expect(build([...history, { role: "user", content: "stop" }], [permission, next], previous).usedPreviousResponseId).toBe(false);
 });

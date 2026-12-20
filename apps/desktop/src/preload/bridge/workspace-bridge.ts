@@ -125,6 +125,7 @@ export type WorkspaceBridge = Pick<
   | "openTerminalSession"
   | "pauseAppUpdate"
   | "readConfigurationWorkspaceFile"
+  | "readProjectDocumentBytes"
   | "readProjectFile"
   | "readProjectOfficePreview"
   | "readProjectPreviewImage"
@@ -186,6 +187,9 @@ export function createWorkspaceBridge(): WorkspaceBridge {
     },
     listProjects() {
       return invoke<BridgeResult<"listProjects">>(IPC_CHANNELS.projectList);
+    },
+    readProjectDocumentBytes(input: ReadProjectFileInput) {
+      return invoke<BridgeResult<"readProjectDocumentBytes">>(IPC_CHANNELS.projectReadDocumentBytes, input);
     },
     readProjectFile(input: ReadProjectFileInput) {
       return invoke<BridgeResult<"readProjectFile">>(IPC_CHANNELS.projectReadFile, input);

@@ -16,9 +16,38 @@ export function createLiveReplyStore() {
 
 export type LiveReplyStore = ReturnType<typeof createLiveReplyStore>;
 
+/** Keep collecting text in the store, but skip rendering tokens outside the
+ * reading viewport. Notify once on return, or immediately on reset/finish. */
+export function subscribeLiveReply(
+  store: LiveReplyStore, root: HTMLElement | null, update: () => void,
+): () => void {
+  const tail = root?.querySelector("[data-conversation-composer-clearance]");
+  if (!root || !tail || typeof IntersectionObserver === "undefined") return store.subscribe(update);
+  let visible = true;
+  let pending = false;
+  const observer = new IntersectionObserver(entries => {
+    visible = entries.at(-1)?.isIntersecting ?? true;
+    if (visible && pending) {
+      pending = false;
+      update();
+    }
+  }, { root, rootMargin: "160px 0px" });
+  observer.observe(tail);
+  const unsubscribe = store.subscribe(next => {
+    pending = !visible && next !== null;
+    if (!pending) update();
+  });
+  return () => {
+    pending = false;
+    unsubscribe();
+    observer.disconnect();
+  };
+}
+
 export function createReplyBuffer(
   store: LiveReplyStore,
   commit: (event: TextDelta) => void,
+  isScrolling?: () => boolean,
 ) {
   let pending: TextDelta | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -30,6 +59,13 @@ export function createReplyBuffer(
     const event = pending;
     pending = undefined;
     if (event) commit(event);
+  }
+
+  function projectWhenIdle() {
+    // The stream can pause longer than the projection debounce during a wheel
+    // gesture. Keep rendering the live row, without rebuilding the full history.
+    if (isScrolling?.()) timer = setTimeout(projectWhenIdle, PROJECTION_IDLE_MS);
+    else startTransition(flush);
   }
 
   function boundary() {
@@ -68,7 +104,7 @@ export function createReplyBuffer(
     pending = pending ? { ...event, delta: pending.delta + event.delta } : event;
     store.setState({ messageId: event.messageId, runId: event.runId, content }, true);
     if (timer !== undefined) clearTimeout(timer);
-    timer = setTimeout(() => startTransition(flush), PROJECTION_IDLE_MS);
+    timer = setTimeout(projectWhenIdle, PROJECTION_IDLE_MS);
     return true;
   }
   return { append, boundary };

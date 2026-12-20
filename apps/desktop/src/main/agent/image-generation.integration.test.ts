@@ -113,3 +113,37 @@ it.each([
     expect(fetcher).toHaveBeenCalledTimes(responseMode === "batch" ? 1 : 2);
   }
 });
+
+it("does not route a ChatGPT request to the first paid API model", () => {
+  const api = "00000000-0000-4000-8000-000000000001";
+  const chat = "00000000-0000-4000-8000-000000000002";
+  const base = { displayName: "Model", contextWindow: 0, reasoningOptions: [], providerApiFormat: "openai-responses",
+    providerBaseUrl: "https://fixture.invalid/v1", providerName: "Fixture" };
+  const status = modelRuntimeStatusSchema.parse({ configured: true, modelId: "chat", providerId: chat, baseUrl: base.providerBaseUrl,
+    supportsStreaming: true, supportsTools: true, models: [
+      { ...base, providerId: api, modelId: "first", modelType: "image" },
+      { ...base, providerId: api, modelId: "second", modelType: "image" },
+      { ...base, providerId: chat, modelId: "chat", providerAuthentication: "chatgpt" },
+      { ...base, providerId: chat, modelId: "incompatible", modelType: "image", providerAuthentication: "chatgpt" },
+    ] });
+  const getConfiguration = vi.fn();
+  const tool = new ImageGenerationTool({ getStatus: () => status, getConfiguration }, {} as ConversationAttachmentStore);
+  const prepare = (extra: Record<string, string>, current: string | null = chat) =>
+    tool.prepare(JSON.stringify({ prompt: "rabbit", ...extra }), "id", current, new AbortController().signal, vi.fn());
+  expect(JSON.stringify(tool.getDefinitions())).not.toContain("incompatible");
+  expect(JSON.stringify(tool.getDefinitions(chat))).not.toContain(api);
+  expect(JSON.stringify(tool.getDefinitions(chat))).toContain("ChatGPT plan");
+  expect(JSON.stringify(tool.getDefinitions(api))).toContain("second");
+  expect(() => prepare({})).toThrow("ChatGPT");
+  expect(() => prepare({}, null)).toThrow("ChatGPT");
+  expect(() => prepare({ modelId: "first" })).toThrow("ChatGPT");
+  expect(() => prepare({ providerId: api })).toThrow("ChatGPT");
+  expect(() => prepare({ providerId: api, modelId: "second" })).toThrow("ChatGPT");
+  expect(() => prepare({ providerId: chat, modelId: "incompatible" }, api)).toThrow("跨账号");
+  expect(() => prepare({}, api)).toThrow("多个生图模型");
+  expect(() => prepare({ providerId: api, modelId: "missing" }, api)).toThrow("没有匹配");
+  expect(prepare({ providerId: api, modelId: "second" }, api)).toMatchObject({
+    kind: "approved_action", action: { pattern: "Fixture · second: 1 image(s)" },
+  });
+  expect(getConfiguration).not.toHaveBeenCalled();
+});

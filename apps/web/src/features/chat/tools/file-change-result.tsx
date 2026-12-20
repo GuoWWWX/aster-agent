@@ -2,10 +2,10 @@ import { Copy } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import { createDiffPresentation, DiffView, type DiffPresentation } from "../../../components/diff/diff-view.js";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
-import { IconButton, TooltipAnchor } from "@agent/ui";
+import { IconButton } from "@agent/ui";
 import { ToolErrorNotice, ToolResultNotice, copyTextWithFeedback } from "./tool-result-content.js";
 import { parseToolError } from "./tool-result-payload.js";
-import { fileNameFromPath } from "./workspace-tool-result-model.js";
+import { WorkspaceFileName } from "../../../components/markdown/workspace-file-name.js";
 
 export function FileChangeResult({
   diff,
@@ -31,30 +31,8 @@ export function FileChangeResult({
         data-change-type={changeType}
       >
         <header className="tool-file-change__header">
-          {onOpenProjectFile === undefined ? (
-            <TooltipAnchor content={presentation.path} delay={300} interactive>
-              <span className="tool-file-change__path inline-flex items-center gap-1">
-                <FileTypeIcon className="shrink-0" path={presentation.path} size={14} />
-                <span className="min-w-0 truncate">
-                  {fileNameFromPath(presentation.path)}
-                </span>
-              </span>
-            </TooltipAnchor>
-          ) : (
-            <TooltipAnchor content={presentation.path} delay={300} interactive>
-              <button
-                aria-label={`在侧边工作区打开文件 ${presentation.path}`}
-                className="tool-file-change__path inline-flex items-center gap-1"
-                type="button"
-                onClick={() => onOpenProjectFile(presentation.path)}
-              >
-                <FileTypeIcon className="shrink-0" path={presentation.path} size={14} />
-                <span className="min-w-0 truncate">
-                  {fileNameFromPath(presentation.path)}
-                </span>
-              </button>
-            </TooltipAnchor>
-          )}
+          <FileTypeIcon className="shrink-0" path={presentation.path} size={14} />
+          <WorkspaceFileName path={presentation.path} onOpen={onOpenProjectFile} className="tool-file-change__path" />
           <span className="tool-file-change__summary">
             <span data-kind="addition">+{presentation.additions}</span>
             <span data-kind="deletion">-{presentation.deletions}</span>

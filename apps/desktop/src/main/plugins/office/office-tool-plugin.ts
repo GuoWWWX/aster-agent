@@ -21,33 +21,43 @@ const OFFICE_EDIT_TOOL_NAME = "office_edit_document";
 const OFFICE_RUN_SCRIPT_TOOL_NAME = "office_run_script";
 const OFFICE_PREVIEW_PAGES_TOOL_NAME = "office_preview_pages";
 
-const OFFICE_DEFINITIONS: readonly ModelToolDefinition[] = [
+const OFFICE_ENTRIES = [
   {
-    description: "Read structured text, headings, tables, worksheets, formulas, styles summary, or slides from workspace .docx, .xlsx, and .pptx files without launching desktop UI.",
+    description: "Read structured text, headings, tables, worksheets, formulas, styles summary, or slides from workspace .docx, .xlsx, .pptx, .csv rows or .pdf text (startPage, up to five pages).",
     name: OFFICE_READ_TOOL_NAME,
+    permission: "workspace-read",
     parameters: modelToolParameters(officeReadArgumentsSchema),
   },
   {
     description: "Create or update workspace Word (.docx), Excel (.xlsx), or PowerPoint (.pptx) files cleanly in rich styled OOXML format (supports fonts/colors/alignments/callouts/merges/number formats/formulas/themes/layouts/images). Load the office-documents Skill for full guidance. Use mode='merge' to non-destructively update specific .xlsx sheets or append Word/PPT content.",
     name: OFFICE_WRITE_TOOL_NAME,
+    permission: "patch-write",
     parameters: modelToolParameters(officeWriteArgumentsSchema),
   },
   {
     description: "Perform targeted, non-destructive surgical edits on existing .docx (replace_text, append_blocks, insert_after_text, delete_paragraph, update_table_cell, style_paragraphs, style_table_cells, update_page_setup), .xlsx (set_cells, set_range_style, append_rows, add/delete/rename_sheet, merge/unmerge_cells, set_column_widths, replace_text), or .pptx (replace_text, update_notes, append_slides, delete_slide, reorder_slides, style_slide, style_text, update_shape_style) files while preserving original styles and untouched content.",
     name: OFFICE_EDIT_TOOL_NAME,
+    permission: "patch-write",
     parameters: modelToolParameters(officeEditArgumentsSchema),
   },
   {
     description: "Execute custom Node.js (async/CJS) scripts in the project workspace with pre-bundled ExcelJS, docx, PptxGenJS, JSZip, fs, fsp, path, workspaceDir, and resolveWorkspacePath(relPath). Ideal for complex workbooks (conditional formatting, data validations, rich multi-sheet transforms), native PPTX charts/shapes, or complex Word layouts without requiring external Python/npm setup.",
     name: OFFICE_RUN_SCRIPT_TOOL_NAME,
+    permission: "command-run",
     parameters: modelToolParameters(officeRunScriptArgumentsSchema),
   },
   {
     description: "Render preview images (up to 4 pages/slides/sheet slices per call; inspect remaining pages in a subsequent call) for a workspace .docx, .pptx, or .xlsx document so the model can visually inspect layout, typography, colors, spacing, and formatting after creating or editing.",
     name: OFFICE_PREVIEW_PAGES_TOOL_NAME,
+    permission: "workspace-read",
     parameters: modelToolParameters(officePreviewPagesArgumentsSchema),
   },
-];
+] as const;
+
+const OFFICE_DEFINITIONS: readonly ModelToolDefinition[] = OFFICE_ENTRIES.map(
+  ({ name, description, parameters }) => ({ name, description, parameters }),
+);
+const findEntry = (name: string) => OFFICE_ENTRIES.find(entry => entry.name === name);
 
 /** Built-in Office tool plugin exposing Word/Excel/PowerPoint structured read, styled write, surgical edit, multi-page preview rendering, and bundled script execution. */
 export function createOfficeToolPlugin(
@@ -59,28 +69,16 @@ export function createOfficeToolPlugin(
     disclosure: {
       linkedSkillIds: ["office-documents"],
       mode: "deferred",
-      summary: "结构化读取、创建、局部编辑、脚本生成与页面预览 .docx/.xlsx/.pptx",
+      summary: "结构化读取、创建、局部编辑、脚本生成与页面预览 .docx/.xlsx/.pptx，读取 CSV 表格和 PDF 文字",
       title: "Office 文档",
       toolkitId: "office-documents",
     },
-    permissionCategory: (toolName) => (
-      toolName === OFFICE_READ_TOOL_NAME || toolName === OFFICE_PREVIEW_PAGES_TOOL_NAME
-        ? "workspace-read"
-        : toolName === OFFICE_RUN_SCRIPT_TOOL_NAME
-          ? "command-run"
-          : "patch-write"
-    ),
-    matchesToolName: (toolName) => (
-      toolName === OFFICE_READ_TOOL_NAME
-      || toolName === OFFICE_WRITE_TOOL_NAME
-      || toolName === OFFICE_EDIT_TOOL_NAME
-      || toolName === OFFICE_RUN_SCRIPT_TOOL_NAME
-      || toolName === OFFICE_PREVIEW_PAGES_TOOL_NAME
-    ),
+    permissionCategory: name => findEntry(name)?.permission ?? "patch-write",
+    matchesToolName: name => !!findEntry(name),
     isAvailable: ({ projectId }) => projectId !== undefined,
     getDefinitions: () => OFFICE_DEFINITIONS,
     getExecutionPolicy: ({ toolName }) => (
-      toolName === OFFICE_READ_TOOL_NAME || toolName === OFFICE_PREVIEW_PAGES_TOOL_NAME
+      findEntry(toolName)?.permission === "workspace-read"
         ? { group: "read", kind: "parallel" }
         : { kind: "serial" }
     ),
@@ -98,12 +96,11 @@ export function createOfficeToolPlugin(
         if (toolName === OFFICE_READ_TOOL_NAME) {
           const args = parseValidatedToolArguments(officeReadArgumentsSchema, rawArguments, getToolValidationOptions(OFFICE_READ_TOOL_NAME));
           const result = await officeService.readDocument({
-            ...(args.endSlide === undefined ? {} : { endSlide: args.endSlide }),
-            maxRows: args.maxRows,
-            path: args.path,
-            projectId,
-            ...(args.sheetName === undefined ? {} : { sheetName: args.sheetName }),
+            path: args.path, projectId, maxRows: args.maxRows,
+            ...(args.startPage === undefined ? {} : { startPage: args.startPage }),
             ...(args.startSlide === undefined ? {} : { startSlide: args.startSlide }),
+            ...(args.endSlide === undefined ? {} : { endSlide: args.endSlide }),
+            ...(args.sheetName === undefined ? {} : { sheetName: args.sheetName }),
           });
           return { content: JSON.stringify({ ok: true, value: result }), isError: false, kind: "completed" };
         }
@@ -152,6 +149,9 @@ export function createOfficeToolPlugin(
           };
         }
 
+        if (toolName !== OFFICE_EDIT_TOOL_NAME && toolName !== OFFICE_RUN_SCRIPT_TOOL_NAME && toolName !== OFFICE_WRITE_TOOL_NAME) {
+          throw new Error("未知的文档工具。");
+        }
         const performMutation = toolName === OFFICE_RUN_SCRIPT_TOOL_NAME
           ? (() => {
               const args = parseValidatedToolArguments(officeRunScriptArgumentsSchema, rawArguments, getToolValidationOptions(OFFICE_RUN_SCRIPT_TOOL_NAME));

@@ -7,6 +7,7 @@ import type { ToolExecutionPolicy } from "./tool-execution-policy.js";
 export type { ToolExecutionPolicy } from "./tool-execution-policy.js";
 
 export type ToolAvailabilityContext = {
+  providerId?: string | undefined;
   conversationId?: string;
   projectId: string | undefined;
   toolName?: string;

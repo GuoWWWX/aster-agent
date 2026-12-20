@@ -487,7 +487,10 @@ export function listConversationTimelinePage(
   host: MockClientHost,
   input: ConversationTimelinePageInput,
 ): Promise<ConversationTimelinePage> {
-  return host.listConversationTimeline(input).then((timeline) => {
+  return host.listConversationTimeline({ conversationId: input.conversationId }).then((all) => {
+    const timeline = input.reviewRunId === undefined ? all : all.filter(item =>
+      item.kind === "tool" && item.status === "completed" && item.diff != null
+      && (input.reviewRunId === null || item.runId === input.reviewRunId));
     let end = input.beforeSequence === undefined
       ? timeline.length
       : Math.max(0, input.beforeSequence - 1);

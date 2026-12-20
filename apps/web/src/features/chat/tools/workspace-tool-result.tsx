@@ -1,4 +1,5 @@
 import type { ConversationToolItem } from "@agent/protocol";
+import { FileText } from "lucide-react";
 import type { ReactElement } from "react";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { FolderIcon } from "@/shared/ui/folder-icon.js";
@@ -8,12 +9,12 @@ import { MediaPreviewScope, type MediaPreviewImage } from "../../../components/m
 import { useUiLanguage } from "@/shared/i18n/ui-language.js";
 import { AttachmentChip, AttachmentStrip } from "../composer/conversation-attachments.js";
 import { ImagePreviewStrip } from "../composer/image-preview-strip.js";
-import { BrowserScreenshotResult } from "./browser-screenshot-result.js";
-import { ProjectImageResult, loadProjectPreviewImageUrl } from "./project-image-result.js";
+import { ToolImageThumbnail } from "./tool-image-thumbnail.js";
+import { attachmentPreviewImage, BrowserScreenshotResult } from "./browser-screenshot-result.js";
+import { projectPreviewImage } from "./project-image-result.js";
 import { StructuredToolResult, ToolResultNotice } from "./tool-result-content.js";
 import { parseToolPayload } from "./tool-result-payload.js";
 import {
-  fileNameFromPath,
   parseProjectOperationResult,
   projectOperationStatusLabel,
   parseProjectInfoResult,
@@ -156,7 +157,7 @@ export function FileReadResult({
   return (
     <section className="tool-timeline-item__payload">
       <p className="tool-timeline-item__payload-label flex min-w-0 items-center gap-1.5">
-        {path.length > 0 ? <FileTypeIcon className="shrink-0" path={path} size={14} /> : null}
+        {path.length > 0 ? <FileText aria-hidden="true" className="shrink-0" size={14} /> : null}
         <span className="min-w-0 break-all">
           {path} · 第 {startLine}-{endLine} 行
         </span>
@@ -200,69 +201,20 @@ export function AttachmentViewResult({
   const viewedItems = payload === null ? null : parseViewedImageItems(payload);
   if (viewedItems !== null) {
     const galleryImages: MediaPreviewImage[] = [];
-    for (const item of viewedItems) {
-      if (item.kind === "project_image") {
-        galleryImages.push({
-          key: `project:${item.projectId}:${item.path}`,
-          label: fileNameFromPath(item.path),
-          load: () => loadProjectPreviewImageUrl(agentClient, item),
-        });
-      } else if (item.attachment.kind === "image") {
-        const attachment = item.attachment;
-        galleryImages.push({
-          key: attachment.id,
-          label: attachment.name,
-          load: async () => {
-            const result = await agentClient.readConversationAttachmentPreview({
-              conversationId: attachment.conversationId,
-              attachmentId: attachment.id,
-            });
-            return `data:${result.mimeType};base64,${result.data}`;
-          },
-        });
+    const thumbnails = viewedItems.map((item, index) => {
+      if (item.kind === "attachment" && item.attachment.kind !== "image") {
+        return <AttachmentChip agentClient={agentClient} attachment={item.attachment} key={item.attachment.id} />;
       }
-    }
+      const preview = item.kind === "project_image"
+        ? projectPreviewImage(agentClient, item)
+        : attachmentPreviewImage(agentClient, item.attachment);
+      galleryImages.push(preview);
+      return <ToolImageThumbnail key={`${preview.key}:${index}`} agentClient={agentClient} source={item} preview={preview} />;
+    });
     return (
       <MediaPreviewScope gallery={{ images: galleryImages }}>
         <ImagePreviewStrip label={locale === "en-US" ? "Viewed images" : "查看的图片"}>
-          {viewedItems.map((item, index) => {
-            if (item.kind === "project_image") {
-              return (
-                <div className="shrink-0" key={`project:${item.projectId}:${item.path}:${index}`}>
-                  <ProjectImageResult
-                    agentClient={agentClient}
-                    payload={JSON.stringify({
-                      ok: true,
-                      value: {
-                        image: {
-                          mimeType: item.mimeType,
-                          path: item.path,
-                          projectId: item.projectId,
-                        },
-                      },
-                    })}
-                    variant="strip"
-                  />
-                </div>
-              );
-            }
-            if (item.attachment.kind === "image") {
-              return (
-                <BrowserScreenshotResult
-                  key={item.attachment.id}
-                  agentClient={agentClient}
-                  image={item.attachment}
-                />
-              );
-            }
-            return (
-              <AttachmentChip
-                agentClient={agentClient}
-                attachment={item.attachment}
-                key={item.attachment.id}
-              />
-            );
-          })}
+          {thumbnails}
         </ImagePreviewStrip>
       </MediaPreviewScope>
     );
@@ -273,13 +225,9 @@ export function AttachmentViewResult({
   return (
     <StructuredToolResult summary={`查看 ${attachments.length} 个附件`}>
       <AttachmentStrip variant="message">
-        {attachments.map((attachment) => (
-          <AttachmentChip
-            agentClient={agentClient}
-            attachment={attachment}
-            key={attachment.id}
-          />
-        ))}
+        {attachments.map(attachment => attachment.kind === "image"
+          ? <BrowserScreenshotResult agentClient={agentClient} image={attachment} key={attachment.id} />
+          : <AttachmentChip agentClient={agentClient} attachment={attachment} key={attachment.id} />)}
       </AttachmentStrip>
     </StructuredToolResult>
   );

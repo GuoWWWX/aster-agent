@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "@agent/protocol";
+import { CLOSED_CHECKLIST_CONTEXT } from "./model-runtime-context.js";
 import type { AdaptedChatGptPlanRequest } from "./chatgpt-plan-fetch.js";
 
 type JsonRecord = Record<string, unknown>;
@@ -6,6 +8,8 @@ type JsonRecord = Record<string, unknown>;
 export type ChatGptWsInput = {
   history: readonly unknown[];
   runtimeTail: readonly unknown[];
+  progressUpdates?: number;
+  progressIndexes?: ReadonlySet<number>;
 };
 
 export type ChatGptWsContinuationState = ChatGptWsInput & {
@@ -104,26 +108,103 @@ function splitInput(input: readonly unknown[], runtimeContextTail: readonly stri
   return matches ? { history: input.slice(0, start), runtimeTail: tail } : { history: input, runtimeTail: [] };
 }
 
+// Preserve only forward progress in a plain checklist. Changed instructions, notes,
+// ownership, title or ordering need a full replay with the previous state removed.
+function checklistProgress(previous: unknown, next: unknown): JsonRecord | null {
+  const before = extractAssistantText(previous);
+  const marker = "\n[Latest checklist state; supersedes earlier checklist snapshots.]";
+  if (!before.startsWith("[Current task list | live state]\n") || !before.endsWith(marker)) return null;
+  const after = extractAssistantText(next);
+  if (after === CLOSED_CHECKLIST_CONTEXT) {
+    return { role: "assistant", content: after };
+  }
+  if (!after.endsWith(marker)) return null;
+  const offset = before.indexOf("\n1. [");
+  if (offset < 0 || !after.startsWith(before.slice(0, offset + 1))) return null;
+  const oldRows = before.slice(offset + 1, -marker.length).split("\n");
+  const rows = after.slice(offset + 1, -marker.length).split("\n");
+  if (rows.length !== oldRows.length || rows.length > 20 || after.length - offset > 1024) return null;
+  const order = ["pending", "running", "completed"];
+  const pattern = /^(\d+)\. \[(pending|running|completed)\] (.+)$/u;
+  let advanced = false;
+  for (const [index, text] of rows.entries()) {
+    const a = pattern.exec(oldRows[index]!);
+    const b = pattern.exec(text);
+    if (!a || !b || a[1] !== String(index + 1) || a[1] !== b[1] || a[3] !== b[3]) return null;
+    const diff = order.indexOf(b[2]!) - order.indexOf(a[2]!);
+    if (diff < 0) return null;
+    if (diff > 0) advanced = true;
+  }
+  return advanced ? { role: "assistant", content: "[Current task list | latest progress replaces all prior rows; same rules]\n" + rows.join("\n") } : null;
+}
+
 function computeIncrementalInput(
   continuation: ChatGptWsContinuationState | null,
   input: ChatGptWsInput,
   nonInputKey: string,
 ): unknown[] | null {
   if (continuation === null || continuation.nonInputKey !== nonInputKey) return null;
-  if (input.history.length <= continuation.history.length) return null;
-  if (canonicalJson(continuation.runtimeTail) !== canonicalJson(input.runtimeTail)) return null;
+  // A newly loaded skill or task can follow the new input. A removed, replaced
+  // or reordered reference requires a clean replay so no stale state survives.
+  const addedReferences: unknown[] = [];
+  const priorUpdates = continuation.progressUpdates ?? 0;
+  const updatedList = priorUpdates < 4 && continuation.outputItems.some(item =>
+    item.type === "function_call" && item.name === "update_task_list");
+  let advanced = false;
+  // A closed checklist has already superseded all older rows. After a final
+  // reply a new user turn omits this empty marker. No active state may vanish.
+  const afterClose = continuation.outputItems.at(-1)?.role === "assistant"
+    && continuation.runtimeTail.length === input.runtimeTail.length + 1
+    && continuation.runtimeTail.some(item => extractAssistantText(item) === CLOSED_CHECKLIST_CONTEXT);
+  const previousTail = afterClose ? continuation.runtimeTail.filter(item =>
+    extractAssistantText(item) !== CLOSED_CHECKLIST_CONTEXT) : continuation.runtimeTail;
+  let retained = 0;
+  for (const item of input.runtimeTail) {
+    if (retained < previousTail.length && isDeepStrictEqual(item, previousTail[retained])) {
+      retained++;
+    } else {
+      const progress = updatedList && !advanced ? checklistProgress(previousTail[retained], item) : null;
+      if (progress) {
+        retained++;
+        advanced = true;
+      }
+      addedReferences.push(progress ?? item);
+    }
+  }
+  if (retained !== previousTail.length || (afterClose && addedReferences.length > 0)) return null;
 
-  for (let index = 0; index < continuation.history.length; index += 1) {
-    if (canonicalJson(continuation.history[index]) !== canonicalJson(input.history[index])) return null;
+  // The next run reconstructs history without the previous run's transient
+  // reminders. Only a confirmed closure followed by one user turn permits this.
+  const history = afterClose && continuation.progressIndexes
+    ? continuation.history.filter((_, index) => !continuation.progressIndexes?.has(index))
+    : continuation.history;
+  if (input.history.length <= history.length) return null;
+  for (let index = 0; index < history.length; index++) {
+    if (!isDeepStrictEqual(history[index], input.history[index])) return null;
   }
 
-  let cursor = continuation.history.length;
-  for (const expected of continuation.outputItems) {
+  let cursor = history.length;
+  const output = continuation.outputItems;
+  for (let index = 0; index < output.length; index++) {
+    const expected = output[index]!;
     if (expected.type === "reasoning") {
       const current = input.history[cursor];
       if (isRecord(current) && current.type === "reasoning" && canonicalJson(current) === canonicalJson(expected)) {
         cursor += 1;
         continue;
+      }
+      // Responses replay carries only the last encrypted reasoning item in
+      // additional_kwargs. The socket still owns the full consecutive group.
+      // Never cross another message/call or accept a different terminal item.
+      if (current && isRecord(current) && current.type === "reasoning" && typeof current.id === "string" && current.id
+        && typeof current.encrypted_content === "string" && current.encrypted_content) {
+        let last = index;
+        while (output[last + 1]?.type === "reasoning") last++;
+        if (last > index && isDeepStrictEqual(output[last], current)) {
+          index = last;
+          cursor++;
+          continue;
+        }
       }
       if (typeof expected.encrypted_content !== "string" || expected.encrypted_content.length === 0) {
         continue;
@@ -174,17 +255,38 @@ function computeIncrementalInput(
   }
 
   const delta = input.history.slice(cursor);
-  return delta.length > 0 ? delta : null;
+  if (delta.length === 0) return null;
+  if (afterClose && (delta.length !== 1 || !isRecord(delta[0]) || delta[0].role !== "user")) return null;
+  // A milestone may append the agent's progress reminder after the tool receipt.
+  // Forward it unchanged. New instructions, including steering, force current state replay.
+  if (advanced && !delta.every((item, index) => isRecord(item) && (item.type === "function_call_output"
+    || (index > 0 && index === delta.length - 1 && item.role === "user"
+      && extractAssistantText(item).startsWith("[Progress reminder] "))))) return null;
+  if (advanced || priorUpdates) input.progressUpdates = priorUpdates + Number(advanced);
+  delta.push(...addedReferences);
+  return delta;
 }
 
 export function buildWebSocketCreatePayload(
   continuation: ChatGptWsContinuationState | null,
   payload: AdaptedChatGptPlanRequest,
   runtimeContextTail: readonly string[] = [],
+  runtimeProgress?: ReadonlyMap<number, string>,
 ): { body: JsonRecord; input: ChatGptWsInput; nonInputKey: string; usedPreviousResponseId: boolean } {
   const fields = nonInputRequestFields(payload);
   const nonInputKey = canonicalJson(fields);
   const input = splitInput(payload.input, runtimeContextTail);
+  if (runtimeProgress?.size) {
+    let user = 0;
+    const indexes = new Set<number>();
+    input.history.forEach((item, index) => {
+      if (!isRecord(item) || item.role !== "user") return;
+      const expected = runtimeProgress.get(user++);
+      if (expected && (typeof item.content === "string" || (Array.isArray(item.content) && item.content.length === 1))
+        && extractAssistantText(item) === expected) indexes.add(index);
+    });
+    if (indexes.size === runtimeProgress.size) input.progressIndexes = indexes;
+  }
   const delta = computeIncrementalInput(continuation, input, nonInputKey);
   if (delta !== null && continuation !== null) {
     return {

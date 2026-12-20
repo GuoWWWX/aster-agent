@@ -18,6 +18,7 @@ type Entry = {
   slot: number;
   patch: Record<string, unknown>;
   kind: ConversationTimelineItem["kind"];
+  hasDiff?: boolean;
   role?: string | undefined;
   status: string | undefined;
 };
@@ -87,7 +88,9 @@ export class ThreadLogTimeline {
 
   public selectPage(input: ConversationTimelinePageInput, maxBytes = Infinity): ThreadLogTimelinePageSelection {
     const index = this.index(input.conversationId);
-    const entries = index.entries;
+    // Select offsets before reading a single message body or tool result.
+    const entries = input.reviewRunId === undefined ? index.entries : index.entries.filter(entry =>
+      entry.hasDiff && entry.status === "completed" && (input.reviewRunId === null || entry.runId === input.reviewRunId));
     let end = input.beforeSequence === undefined ? entries.length : lowerBound(entries, input.beforeSequence);
     let start = Math.max(0, end - input.limit);
     if (input.afterSequence !== undefined) {
@@ -173,6 +176,7 @@ export class ThreadLogTimeline {
         items.set(item.id, {
           id: item.id, runId: item.runId, sequence: previous?.sequence ?? ++sequence,
           location, slot, patch: {}, kind: item.kind,
+          ...(item.kind === "tool" && item.diff != null ? { hasDiff: true } : {}),
           role: item.kind === "message" ? item.role : undefined,
           status: "status" in item ? item.status : undefined,
         });

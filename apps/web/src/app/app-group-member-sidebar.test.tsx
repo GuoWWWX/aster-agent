@@ -6,6 +6,7 @@ import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationMessageItem, ty
 import { TooltipProvider } from "@agent/ui";
 import { MockAgentClient } from "@agent/client";
 import * as hostClient from "@agent/client";
+import { useApplicationSettingsStore } from "../stores/application-settings-store.js";
 import { useAgentDirectoryStore } from "../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../stores/workbench-ui-store.js";
 import { teamChatTabId } from "../features/chat/workbench-split/workbench-tabs.js";
@@ -21,7 +22,7 @@ beforeEach(() => {
   useAgentDirectoryStore.getState().hydrate(structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION));
 });
 
-it("opens a routing result in the ordinary coordination sidebar while keeping the group and its draft", async () => {
+it("opens a routing result in the ordinary coordination sidebar while keeping the group and its draft", async ({ onTestFinished }) => {
   const client = new MockAgentClient();
   vi.spyOn(hostClient, "createAgentClientForCurrentHost").mockReturnValue(client);
   const instance = await client.createTeamInstance({ teamId: "default-team", scope: "global" });
@@ -59,7 +60,12 @@ it("opens a routing result in the ordinary coordination sidebar while keeping th
   expect(container.querySelectorAll(`.right-sidebar-workspace [role="tab"][aria-label="${coordinator.title}"]`)).toHaveLength(1);
   await act(async () => { container.querySelector<HTMLButtonElement>('.right-sidebar-workspace .conversation-run-activity > button')!.click(); await flush(); });
   expect(container.querySelector('.right-sidebar-workspace .tool-activity-row')?.textContent).toContain("已指派团队响应成员");
-  expect(container.querySelector('.right-sidebar-workspace .tool-activity-row button[aria-label="查看调用情况"]')).not.toBeNull();
+  const original = useApplicationSettingsStore.getState().showRawToolCalls;
+  onTestFinished(() => { useApplicationSettingsStore.setState({ showRawToolCalls: original }); });
+  const inspection = () => container.querySelector('.right-sidebar-workspace .tool-activity-row button[aria-label="查看调用情况"]');
+  expect(inspection()).toBeNull();
+  act(() => useApplicationSettingsStore.setState({ showRawToolCalls: true }));
+  expect(inspection()).not.toBeNull();
   expect(container.querySelectorAll('[aria-label="输入任务"]')).toHaveLength(2);
 });
 afterEach(() => {

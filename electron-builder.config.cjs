@@ -10,7 +10,8 @@ module.exports = {
   electronVersion: desktopPackage.devDependencies.electron,
   electronDist: path.dirname(requireFromDesktop("electron")),
   directories: { app: "apps/desktop", output: "release" },
-  files: ["dist/**/*.cjs", "package.json", { from: "../web/dist", to: "renderer", filter: ["**/*"] }],
+  // Incremental TypeScript caches may change during packaging and invalidate ASAR offsets.
+  files: ["dist/**/*.cjs", "package.json", "!**/*.tsbuildinfo", { from: "../web/dist", to: "renderer", filter: ["**/*"] }],
   extraResources: [
     { from: "LICENSE", to: "licenses/Aster-LICENSE.txt" },
     { from: "THIRD_PARTY_NOTICES.md", to: "licenses/THIRD_PARTY_NOTICES.md" },

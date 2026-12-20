@@ -17,6 +17,8 @@ export type ComputerResponse =
 
 /** Core runtime port implemented by each OS desktop-control backend. */
 export interface ComputerControlPort {
+  /** Platform capability only. Reading it must not enumerate devices or drivers. */
+  readonly supported: boolean;
   getStatus(): ComputerUseStatus;
   start(): Promise<ComputerUseStatus>;
   stop(): void;

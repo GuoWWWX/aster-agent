@@ -460,6 +460,10 @@
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
+.agent-markdown a.agent-markdown__file-link[data-file-line] {
+  margin: 8px 0 0;
+}
+
 .agent-markdown a.agent-markdown__file-link:hover {
   border-color: var(--agent-md-file-border-hover);
   background: var(--agent-md-file-bg-hover);
@@ -1032,7 +1036,7 @@
 }
 
 .agent-markdown[data-streaming="true"] .agent-markdown__stream-chunk {
-  animation: agent-markdown-chunk-fade 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: agent-markdown-chunk-fade 120ms cubic-bezier(.22, .61, .36, 1) both;
 }
 
 .agent-markdown[data-streaming="true"] [data-stream-inline-enter="true"] {

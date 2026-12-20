@@ -268,6 +268,9 @@ export interface DesktopBridge {
   importConversationAttachmentBytes(
     input: ImportConversationAttachmentBytesInput
   ): Promise<ConversationAttachment[]>;
+  conversationImageFileAction(input: ReadConversationAttachmentPreviewInput & {
+    action: "reveal" | "open" | "copyPath";
+  }): Promise<void>;
   readConversationAttachmentPreview(
     input: ReadConversationAttachmentPreviewInput
   ): Promise<ConversationAttachmentPreview>;
@@ -447,6 +450,7 @@ export interface DesktopBridge {
   markConversationResultViewed(
     input: ConversationReferenceInput
   ): Promise<ConversationSummary>;
+  readProjectDocumentBytes(input: ReadProjectFileInput): Promise<Uint8Array>;
   readProjectFile(input: ReadProjectFileInput): Promise<ProjectFile>;
   writeProjectFile(input: WriteProjectFileInput): Promise<ProjectFile>;
   readProjectPreviewImage(input: ReadProjectPreviewImageInput): Promise<ProjectPreviewImage>;

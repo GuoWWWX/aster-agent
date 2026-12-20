@@ -1,5 +1,5 @@
 import type { AgentClient } from "@agent/client";
-import type { SystemEditor } from "@agent/protocol";
+import { previewFileLanguage, type SystemEditor } from "@agent/protocol";
 import { MenuItem, MenuSeparator, PointMenu } from "@agent/ui";
 import {
   ClipboardCopy,
@@ -10,8 +10,9 @@ import {
   FileText,
   FolderOpen,
   PanelRightOpen,
+  Play,
 } from "lucide-react";
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 
 import {
   copyPathWithToast,
@@ -29,6 +30,7 @@ export interface WorkspaceFileContextMenuTarget {
   y: number;
   path: string;
   rawPath?: string;
+  fileName?: string;
   inWorkspace?: boolean;
   reveal?: WorkspaceFileRevealTarget;
 }
@@ -107,9 +109,11 @@ function formatCitedPath(path: string, reveal: WorkspaceFileRevealTarget | undef
 export function WorkspaceFileContextMenu({
   agentClient,
   ariaLabel = "文件操作菜单",
+  children,
   onDismiss,
   onOpenFile,
   onOpenReview,
+  onPreview,
   openFileLabel = "在右侧打开",
   openReviewLabel = "查看变更（审阅）",
   projectId,
@@ -118,9 +122,11 @@ export function WorkspaceFileContextMenu({
 }: {
   agentClient?: AgentClient | undefined;
   ariaLabel?: string;
+  children?: ReactNode;
   onDismiss: () => void;
   onOpenFile?: ((path: string, reveal?: WorkspaceFileRevealTarget) => void) | undefined;
   onOpenReview?: ((path: string) => void) | undefined;
+  onPreview?: ((path: string) => void) | undefined;
   openFileLabel?: string;
   openReviewLabel?: string;
   projectId?: string | null | undefined;
@@ -143,13 +149,14 @@ export function WorkspaceFileContextMenu({
         const displayPath = menu.path.length > 0 ? menu.path : ".";
         const rawOrDisplayPath = menu.rawPath ?? displayPath;
         const citedPath = formatCitedPath(isWorkspaceFile ? displayPath : rawOrDisplayPath, menu.reveal);
-        const fileName = fileNameFromRelativePath(isWorkspaceFile ? displayPath : rawOrDisplayPath);
+        const fileName = menu.fileName ?? fileNameFromRelativePath(isWorkspaceFile ? displayPath : rawOrDisplayPath);
         const absolutePath = isWorkspaceFile ? joinProjectAbsolutePath(projectRootPath, menu.path) : null;
         const hasOpenSection = isWorkspaceFile && (onOpenFile !== undefined || onOpenReview !== undefined);
         const canRunProjectActions = isWorkspaceFile && agentClient !== undefined && projectId !== null && projectId !== undefined;
 
         return (
           <>
+            {children && <>{children}<MenuSeparator /></>}
             {isWorkspaceFile && onOpenFile !== undefined ? (
               <MenuItem
                 onClick={() => {
@@ -164,6 +171,12 @@ export function WorkspaceFileContextMenu({
               >
                 <PanelRightOpen aria-hidden="true" className="shrink-0" size={15} />
                 <span>{openFileLabel}</span>
+              </MenuItem>
+            ) : null}
+            {isWorkspaceFile && onPreview && previewFileLanguage(menu.path) ? (
+              <MenuItem onClick={() => { onDismiss(); onPreview(menu.path); }}>
+                <Play aria-hidden="true" className="shrink-0" size={15} />
+                <span>在右侧预览</span>
               </MenuItem>
             ) : null}
             {isWorkspaceFile && onOpenReview !== undefined ? (
