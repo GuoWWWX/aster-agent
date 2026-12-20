@@ -3,19 +3,20 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMPUTER_USE_CONFIGURATION } from "@agent/protocol";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
-import { MockAgentClient } from "../../runtime/index.js";
+import { LazyMotion, domMax } from "motion/react";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
+import { MockAgentClient } from "@agent/client";
 import { ComputerUseSettings } from "./computer-use-settings.js";
 let root: Root | undefined;
 beforeEach(() => Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }));
-afterEach(() => { act(() => root?.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); });
+afterEach(() => { clearMessages(); act(() => root?.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); });
 async function fixture() {
   const client = new MockAgentClient();
   vi.spyOn(client, "getComputerUseStatus").mockResolvedValue({ supported: true, running: false, elevated: false });
   const save = vi.spyOn(client, "saveComputerUseConfiguration");
   const start = vi.spyOn(client, "startComputerUse").mockResolvedValue({ supported: true, running: true, elevated: false });
   const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  await act(async () => { root?.render(<TooltipProvider><ComputerUseSettings agentClient={client} /></TooltipProvider>); await Promise.resolve(); });
+  await act(async () => { root?.render(<LazyMotion features={domMax}><TooltipProvider><MessageViewport /><ComputerUseSettings agentClient={client} /></TooltipProvider></LazyMotion>); await Promise.resolve(); });
   const checkbox = (label: string) => { const input = container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`); if (!input) throw new Error(label); return input; };
   const button = (label: string) => { const result = [...container.querySelectorAll("button")].find((value) => value.textContent === label || value.getAttribute("aria-label") === label); if (!result) throw new Error(label); return result; };
   return { client, container, save, start, checkbox, button };
@@ -44,7 +45,7 @@ describe("ComputerUseSettings", () => {
     expect(f.start).not.toHaveBeenCalled();
     await act(async () => { f.button("启动控制").click(); await Promise.resolve(); });
     expect(f.save).toHaveBeenCalledWith({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true, administrator: true }, expect.any(Array));
-    expect(f.container.textContent).toContain("管理员启动被取消"); expect(f.container.textContent).toContain("未启动");
+    expect(document.querySelector('[data-slot="app-message"]')?.textContent).toContain("管理员启动被取消"); expect(f.container.textContent).toContain("未启动");
   });
   it("manages a blacklist independently of administrator mode and displays the executable icon", async () => {
     const f = await fixture();
@@ -80,5 +81,81 @@ describe("ComputerUseSettings", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
     expect((await f.client.getComputerUseConfiguration()).applications).toEqual([application]);
     expect(f.container.textContent).toContain("刚批准的软件");
+  });
+  it("supports virtual display settings, AI cursor toggle, driver install prompt, and PiP preview controls", async () => {
+    const f = await fixture();
+    expect(f.checkbox("显示虚拟 AI 光标").checked).toBe(true);
+    await act(async () => { f.checkbox("显示虚拟 AI 光标").click(); await new Promise((resolve) => setTimeout(resolve, 500)); });
+    expect((await f.client.getComputerUseConfiguration()).showAiCursor).toBe(false);
+
+    const activeStatus = {
+      supported: true,
+      running: true,
+      elevated: false,
+      platform: "win32" as const,
+      virtualDisplay: {
+        active: true,
+        driverInstalled: true,
+        secondaryMonitorAvailable: false,
+        source: "virtual_driver" as const,
+        displayIndex: 1,
+        displayId: "2",
+        width: 1920,
+        height: 1080,
+        relocatedWindowCount: 2,
+        previewOpen: false,
+        backendId: "parsec_vdd",
+        backendLabel: "Parsec 虚拟副屏",
+        installActionLabel: "安装虚拟屏驱动",
+        setupSummary: "Parsec 虚拟副屏驱动已就绪。",
+        canInstallDriver: true,
+      },
+    };
+    vi.spyOn(f.client, "getComputerUseStatus").mockResolvedValue(activeStatus);
+    const openPreview = vi.spyOn(f.client, "openComputerUsePreview").mockResolvedValue({
+      ...activeStatus,
+      virtualDisplay: { ...activeStatus.virtualDisplay, previewOpen: true },
+    });
+    const returnWindows = vi.spyOn(f.client, "returnComputerUseWindows").mockResolvedValue({
+      ...activeStatus,
+      virtualDisplay: { ...activeStatus.virtualDisplay, relocatedWindowCount: 0 },
+    });
+    await act(async () => { f.button("重新检测").click(); await Promise.resolve(); });
+    expect(f.container.textContent).toContain("1920×1080 · Parsec 虚拟副屏 · 2 个窗口运行中");
+    await act(async () => { f.button("打开实时预览").click(); await Promise.resolve(); });
+    expect(openPreview).toHaveBeenCalledOnce();
+    await act(async () => { f.button("拉回主屏").click(); await Promise.resolve(); });
+    expect(returnWindows).toHaveBeenCalledOnce();
+
+    const macClient = new MockAgentClient();
+    vi.spyOn(macClient, "getComputerUseStatus").mockResolvedValue({
+      supported: false,
+      running: false,
+      elevated: false,
+      platform: "darwin",
+      virtualDisplay: {
+        active: false,
+        driverInstalled: false,
+        secondaryMonitorAvailable: false,
+        source: null,
+        displayIndex: null,
+        displayId: null,
+        width: null,
+        height: null,
+        relocatedWindowCount: 0,
+        previewOpen: false,
+        backendId: "cg_virtual_display",
+        backendLabel: "macOS 虚拟显示器",
+        installActionLabel: null,
+        setupSummary: "macOS 将调用系统 CGVirtualDisplay。",
+        canInstallDriver: false,
+      },
+    });
+    await act(async () => {
+      root?.render(<LazyMotion features={domMax}><TooltipProvider><MessageViewport /><ComputerUseSettings agentClient={macClient} /></TooltipProvider></LazyMotion>);
+      await Promise.resolve();
+    });
+    expect(f.container.textContent).toContain("macOS 将调用系统 CGVirtualDisplay。");
+    expect(f.container.textContent).not.toContain("安装虚拟屏驱动");
   });
 });

@@ -1,8 +1,14 @@
 import { z } from "zod";
 
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
-import { toolErrorContent } from "../errors/tool-error.js";
+import {
+  createAbortError,
+  modelToolParameters,
+  parseToolArguments,
+  parseValidatedToolArguments,
+  toolErrorContent,
+  type ModelToolDefinition,
+} from "@agent/core";
+import { getToolValidationOptions } from "./tool-manual-catalog.js";
 import type {
   ProjectOperationOwner,
   ProjectToolRegistry,
@@ -126,7 +132,7 @@ export class WorkspaceTerminalTool {
   public getDefinitions(): readonly ModelToolDefinition[] {
     return [
       {
-        description: "Use a visible persistent PTY only when requested or genuinely interactive; use run_command for ordinary commands/builds/tests. Load terminal-use for PTY/SSH procedures. Reuse live terminalId and nextCursor; list only to recover unknown IDs/context. write samples immediate output, not completion. Pass expectedContext=ssh for every remote-shell command; disconnection must never fall back to local execution. IDs belong to this conversation/app session, not manually opened user tabs.",
+        description: "Use a visible persistent PTY only when requested or genuinely interactive. For ordinary local commands including ping, use run_command directly. For PTY/SSH use load_skill with skillId terminal-use when available. Reuse live terminalId and nextCursor; list only to recover unknown IDs/context. write samples immediate output, not completion. Pass expectedContext=ssh for every remote-shell command; disconnection must never fall back to local execution. IDs belong to this conversation/app session, not manually opened user tabs.",
         name: TERMINAL_CONTROL_TOOL_NAME,
         parameters: modelToolParameters(terminalControlArgumentsSchema.omit({ columns: true, rows: true, yieldTimeMs: true })),
       },
@@ -176,7 +182,11 @@ export class WorkspaceTerminalTool {
     rawArguments: string;
     signal: AbortSignal;
   }): ToolExecution {
-    const control = terminalControlArgumentsSchema.parse(parseToolArguments(input.rawArguments));
+    const control = parseValidatedToolArguments(
+      terminalControlArgumentsSchema,
+      input.rawArguments,
+      getToolValidationOptions(TERMINAL_CONTROL_TOOL_NAME),
+    );
     const { action, ...fields } = control;
     // Strict-output providers may require every advertised property. Null is
     // absence, not a placeholder command/ID; action-specific validation remains strict.
@@ -245,11 +255,11 @@ export class WorkspaceTerminalTool {
     signal: AbortSignal;
     operationOwner: ProjectOperationOwner;
   }, arguments_: z.infer<typeof createTerminalArgumentsSchema>): Promise<ToolExecutionResult> {
-    const session = this.terminalSessions.open({
+    const session = await this.terminalSessions.open({
       columns: arguments_.columns,
       projectId: input.projectId,
       rows: arguments_.rows,
-    });
+    }, input.signal);
     try {
       const opened = await this.terminalTabs.open({
         conversationId: input.conversationId,
@@ -685,7 +695,7 @@ function stripTerminalControlSequences(value: string): string {
 
 function waitForTerminalOutput(timeoutMs: number, signal: AbortSignal): Promise<void> {
   if (timeoutMs === 0) return Promise.resolve();
-  if (signal.aborted) return Promise.reject(abortError(signal));
+  if (signal.aborted) return Promise.reject(createAbortError(signal));
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       signal.removeEventListener("abort", onAbort);
@@ -693,14 +703,8 @@ function waitForTerminalOutput(timeoutMs: number, signal: AbortSignal): Promise<
     }, timeoutMs);
     const onAbort = (): void => {
       clearTimeout(timeout);
-      reject(abortError(signal));
+      reject(createAbortError(signal));
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
-}
-
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The operation was aborted.", "AbortError");
 }

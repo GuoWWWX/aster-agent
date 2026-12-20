@@ -1,6 +1,6 @@
 import type { ComponentPropsWithoutRef, ReactElement } from "react";
 
-import { cn } from "../../lib/cn.js";
+import { cn } from "@agent/ui";
 
 type WorkbenchPanelProps = ComponentPropsWithoutRef<"section">;
 

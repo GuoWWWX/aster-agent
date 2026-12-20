@@ -3,26 +3,40 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationRunEvent, type ConversationTaskList } from "@agent/protocol";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
-import { MockAgentClient } from "../../runtime/index.js";
+import { TooltipProvider } from "@agent/ui";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
-import type { ProjectSession } from "../projects/project-session-model.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
+import { ConversationPendingMessageQueue } from "./composer/conversation-pending-queue.js";
+import { ConversationTaskListPanel } from "./session/conversation-task-list-panel.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
-const popover = vi.hoisted(() => ({ change: undefined as ((open: boolean) => void) | undefined,
-  outside: undefined as ComponentProps<typeof import("../../components/ui/popover.js").PopoverContent>["onInteractOutside"],
-  escape: undefined as ComponentProps<typeof import("../../components/ui/popover.js").PopoverContent>["onEscapeKeyDown"] }));
-vi.mock("../../components/ui/popover.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../components/ui/popover.js")>();
+type OpenChange = NonNullable<ComponentProps<typeof import("@agent/ui").Popover>["onOpenChange"]>;
+const popover = vi.hoisted(() => ({ change: undefined as OpenChange | undefined }));
+vi.mock("@agent/ui", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@agent/ui")>();
   return { ...actual, Popover: (props: ComponentProps<typeof actual.Popover>) => {
     popover.change = props.onOpenChange;
     return <actual.Popover {...props} />;
-  }, PopoverContent: (props: ComponentProps<typeof actual.PopoverContent>) => {
-    popover.outside = props.onInteractOutside;
-    popover.escape = props.onEscapeKeyDown;
-    return <actual.PopoverContent {...props} />;
   } };
 });
+
+function dismiss(reason: "outside-press" | "focus-out" | "escape-key" | "imperative-action"): boolean {
+  let canceled = false;
+  const interaction = reason === "outside-press" ? { reason, event: new PointerEvent("pointerdown") } as const
+    : reason === "focus-out" ? { reason, event: new FocusEvent("focusout") } as const
+    : reason === "escape-key" ? { reason, event: new KeyboardEvent("keydown", { key: "Escape" }) } as const
+    : { reason, event: new Event(reason) } as const;
+  popover.change?.(false, {
+    ...interaction, cancel: () => { canceled = true; },
+    get isCanceled() { return canceled; },
+    allowPropagation: () => undefined,
+    isPropagationAllowed: false,
+    preventUnmountOnClose: () => undefined,
+    trigger: undefined,
+  });
+  return canceled;
+}
 
 const conversationId = "00000000-0000-4000-8000-000000000001";
 const session: ProjectSession = { id: conversationId, title: "任务列表", activeRunId: null, agentId: null,
@@ -30,7 +44,7 @@ const session: ProjectSession = { id: conversationId, title: "任务列表", act
   parentConversationId: null, projectId: null, teamId: null, threadKind: "agent", workspaceRootPath: null };
 const taskList: ConversationTaskList = { conversationId, status: "active", closedAt: null,
   createdAt: "2026-10-16T00:00:00Z", updatedAt: "2026-10-16T00:00:00Z",
-  tasks: [{ id: "task-1", title: "检查页面与交互", status: "running", reason: null }] };
+  tasks: [{ id: "task-1", title: "检查页面与交互", status: "running", description: null, reason: null }] };
 let root: Root;
 let container: HTMLDivElement;
 let emit: (event: ConversationRunEvent) => void;
@@ -58,6 +72,34 @@ beforeEach(async () => {
 afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const summary = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".conversation-task-list__summary")!;
 
+it("offers handoff only for available tasks and includes the observed list revision", () => {
+  const handoff = vi.fn();
+  const list = { ...taskList, tasks: [...taskList.tasks, { ...taskList.tasks[0]!, status: "pending" as const, id: "available" }] };
+  act(() => root.render(<TooltipProvider>
+    <ConversationTaskListPanel active fileChanges={undefined} isActioning={false} isRunActive
+      lastRunStatus="running" taskList={list} onClose={() => {}} onOpenReview={() => {}} onHandoff={handoff} />
+  </TooltipProvider>));
+  act(() => summary().click());
+  const actions = document.querySelectorAll<HTMLButtonElement>('button[aria-label="交给子对话"]');
+  expect(actions).toHaveLength(1);
+  act(() => actions[0]?.click());
+  expect(handoff).toHaveBeenCalledWith("available", list.updatedAt);
+});
+
+it("offers queue handoff by message ID without sending or deleting from the renderer", () => {
+  const handoff = vi.fn();
+  const other = vi.fn();
+  act(() => root.render(<TooltipProvider>
+    <ConversationPendingMessageQueue agentClient={client} actioningMessageId={null} editingMessageId={null}
+      paused={false} onTogglePaused={other} onDelete={other} onEdit={other} onPromote={other} onReorder={other} onHandoff={handoff}
+      messages={[{ id: "queued", conversationId, deliveryMode: "queue", content: "report", attachmentIds: [],
+        referencedConversationIds: [], referencedProjectPaths: [], createdAt: taskList.updatedAt }]} />
+  </TooltipProvider>));
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="交给子对话"]')?.click());
+  expect(handoff).toHaveBeenCalledWith("queued");
+  expect(other).not.toHaveBeenCalled();
+});
+
 it("switches directly between complete up and down chevrons with the disclosure state", () => {
   expect(summary().querySelector(".lucide-chevron-down")).not.toBeNull();
   act(() => summary().click());
@@ -67,23 +109,10 @@ it("switches directly between complete up and down chevrons with the disclosure 
   expect(summary().querySelector(".lucide-chevron-down")).not.toBeNull();
 });
 
-it.each(["pointer", "focus", "escape"] as const)("keeps details open after an outside %s interaction", (kind) => {
+it.each(["outside-press", "focus-out", "escape-key"] as const)("keeps details open after %s", (reason) => {
   act(() => summary().click());
   let prevented = false;
-  act(() => {
-    if (kind === "escape") {
-      const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-      popover.escape?.(event);
-      prevented = event.defaultPrevented;
-    } else {
-      const event = kind === "pointer"
-        ? new CustomEvent("dismissableLayer.pointerDownOutside", { cancelable: true, detail: { originalEvent: new PointerEvent("pointerdown") } })
-        : new CustomEvent("dismissableLayer.focusOutside", { cancelable: true, detail: { originalEvent: new FocusEvent("focusin") } });
-      popover.outside?.(event);
-      prevented = event.defaultPrevented;
-    }
-    if (!prevented) popover.change?.(false);
-  });
+  act(() => { prevented = dismiss(reason); });
   expect(prevented).toBe(true);
   expect(summary().getAttribute("aria-expanded")).toBe("true");
   expect(document.querySelector(".conversation-task-list__details")).not.toBeNull();
@@ -112,7 +141,7 @@ it("opens and closes task details without reprocessing the conversation history"
 
 it("treats repeated dismiss notifications as closing rather than toggling back open", () => {
   act(() => summary().click());
-  act(() => { popover.change?.(false); popover.change?.(false); });
+  act(() => { dismiss("imperative-action"); dismiss("imperative-action"); });
   expect(summary().getAttribute("aria-expanded")).toBe("false");
   expect(document.querySelector(".conversation-task-list__details")).toBeNull();
   act(() => summary().click());
@@ -129,4 +158,112 @@ it("preserves expansion across task updates and resets after the task list is re
   expect(container.querySelector(".conversation-task-list")).toBeNull();
   act(() => emit({ type: "task_list.updated", conversationId, runId: "00000000-0000-4000-8000-000000000003", taskList }));
   expect(summary().getAttribute("aria-expanded")).toBe("false");
+});
+
+it("keeps fixed list width, renders distinct pending icons, and shows task notes in a side detail popover", () => {
+  act(() => emit({
+    type: "task_list.updated",
+    conversationId,
+    runId: "00000000-0000-4000-8000-000000000004",
+    taskList: {
+      ...taskList,
+      tasks: [
+        { id: "simple-1", title: "轻量一步到位", status: "pending", description: null, reason: null },
+        {
+          id: "detail-1",
+          title: "按方案实现详情面板",
+          status: "failed",
+          description: "包含稳定宽度布局\n支持侧边弹框查看完整验收标准",
+          reason: "脚本退出码非零",
+        },
+        {
+          id: "detail-2",
+          title: "核对阻塞原因",
+          status: "blocked",
+          description: "需要确认端口权限",
+          reason: null,
+        },
+      ],
+    },
+  }));
+
+  act(() => summary().click());
+  const details = document.querySelector(".conversation-task-list__details")!;
+  expect(details.className).not.toContain("w-max");
+  const items = [...details.querySelectorAll<HTMLElement>(".conversation-task-list__task")];
+  expect(items).toHaveLength(3);
+
+  expect(items[0]?.dataset.hasDetail).toBeUndefined();
+  expect(items[0]?.querySelector("button.conversation-task-list__task-toggle")).toBeNull();
+  expect(items[0]?.querySelector(".conversation-task-list__task-detail-trigger")).toBeNull();
+  expect(items[0]?.querySelector('[aria-label="待开始"] .lucide-circle')).not.toBeNull();
+  expect(items[0]?.querySelector(".lucide-x")).toBeNull();
+
+  expect(items[1]?.dataset.hasDetail).toBe("true");
+  expect(items[1]?.dataset.detailOpen).toBe("false");
+  expect(items[1]?.querySelector(".conversation-task-list__task-detail-trigger")?.textContent).toBe("原因");
+  expect(items[1]?.querySelector(".conversation-task-list__task-preview")).toBeNull();
+  expect(document.querySelector(".conversation-task-list__detail-popover")).toBeNull();
+
+  expect(items[2]?.querySelector(".conversation-task-list__task-detail-trigger")?.textContent).toBe("备注");
+
+  const firstToggle = items[1]!.querySelector<HTMLButtonElement>(".conversation-task-list__task-toggle")!;
+  const secondToggle = items[2]!.querySelector<HTMLButtonElement>(".conversation-task-list__task-toggle")!;
+
+  act(() => firstToggle.click());
+  expect(summary().getAttribute("aria-expanded")).toBe("true");
+  expect(items[1]?.dataset.detailOpen).toBe("true");
+  expect(details.className).not.toContain("w-max");
+  const detailPopover = document.querySelector(".conversation-task-list__detail-popover")!;
+  expect(detailPopover).not.toBeNull();
+  expect(detailPopover.textContent).toContain("按方案实现详情面板");
+  expect(detailPopover.textContent).toContain("支持侧边弹框查看完整验收标准");
+  expect(detailPopover.textContent).toContain("失败原因：脚本退出码非零");
+
+  act(() => secondToggle.click());
+  expect(items[1]?.dataset.detailOpen).toBe("false");
+  expect(items[2]?.dataset.detailOpen).toBe("true");
+  expect(document.querySelector(".conversation-task-list__detail-popover")?.textContent).toContain("需要确认端口权限");
+
+  act(() => secondToggle.click());
+  expect(items[2]?.dataset.detailOpen).toBe("false");
+  expect(document.querySelector(".conversation-task-list__detail-popover")).toBeNull();
+
+  act(() => firstToggle.click());
+  expect(document.querySelector(".conversation-task-list__detail-popover")).not.toBeNull();
+  act(() => document.querySelector<HTMLButtonElement>(".conversation-task-list__detail-close-slot button")!.click());
+  expect(document.querySelector(".conversation-task-list__detail-popover")).toBeNull();
+  expect(summary().getAttribute("aria-expanded")).toBe("true");
+
+  act(() => firstToggle.click());
+  expect(document.querySelector(".conversation-task-list__detail-popover")).not.toBeNull();
+  act(() => summary().click());
+  expect(summary().getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector(".conversation-task-list__detail-popover")).toBeNull();
+});
+
+it("uses 待办清单 naming across summary, close button, and detail popover", () => {
+  act(() => emit({
+    type: "task_list.updated",
+    conversationId,
+    runId: "00000000-0000-4000-8000-000000000005",
+    taskList: {
+      ...taskList,
+      tasks: [
+        { id: "todo-1", title: "准备材料", status: "pending", description: null, reason: null },
+        { id: "todo-2", title: "核对详情", status: "pending", description: "逐项确认限制条件", reason: null },
+      ],
+    },
+  }));
+
+  expect(summary().textContent).toContain("待办清单");
+  expect(container.querySelector('[aria-label="关闭待办清单"]')).not.toBeNull();
+
+  act(() => summary().click());
+  const toggle = document.querySelector<HTMLButtonElement>(".conversation-task-list__task-toggle")!;
+  act(() => toggle.click());
+
+  const detailPopover = document.querySelector(".conversation-task-list__detail-popover");
+  expect(detailPopover?.getAttribute("aria-label")).toBe("待办详情：核对详情");
+  expect(document.querySelector('[aria-label="关闭待办详情"]')).not.toBeNull();
 });

@@ -1,5 +1,10 @@
+import type { TaskRevisionJournal } from "./task-revision-journal.js";
 import type { DatabaseSync } from "node:sqlite";
 import { DatabaseMigrationRunner } from "./database-migration-runner.js";
+import { indexCurrentTaskRevisions } from "./current-task-revisions.js";
+import { consolidateStorage } from "./consolidate-storage.js";
+import { compactTeamStorage } from "./compact-team-storage.js";
+import { retireGraphCheckpoints } from "./retire-graph-checkpoints.js";
 import { type DatabaseRow, asString } from "./database-row.js";
 import { migrateSchemaV1 } from "./legacy-agent-schema.js";
 import { quoteSqliteIdentifier } from "./sqlite-schema-identifiers.js";
@@ -9,7 +14,9 @@ import { LANGGRAPH_CHECKPOINT_BLOBS_SCHEMA } from "./langgraph-checkpoint-schema
 export function migrateAgentDatabaseSchema(
   database: DatabaseSync,
   isJsonlConversationStorageFinalized: () => boolean,
+  tasks?: TaskRevisionJournal,
 ): void {
+  let compact = false;
   new DatabaseMigrationRunner(database).run([
     {
       name: "agent-database-initial",
@@ -959,5 +966,20 @@ export function migrateAgentDatabaseSchema(
     { name: "task-completion-policies", version: 35, up: database => {
       database.exec("CREATE TABLE IF NOT EXISTS task_completion_policies (scope_key TEXT PRIMARY KEY, allow_agent_completion INTEGER NOT NULL CHECK(allow_agent_completion IN (0,1)))");
     } },
+    { name: "retire-langgraph-checkpoints", version: 36, up: db => {
+      compact = retireGraphCheckpoints(db);
+    } },
+    { name: "compact-team-storage", version: 37, up: compactTeamStorage },
+    { name: "consolidate-storage", version: 38, up: consolidateStorage },
+    { name: "current-task-revisions", version: 39, up: indexCurrentTaskRevisions },
+    ...(tasks ? [{ name: "task-revision-journals", version: 40, up: () => tasks.migrate() }] : []),
   ]);
+  if (compact) {
+    // VACUUM cannot run inside the migration transaction. The archive is already durable.
+    try {
+      database.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+    } catch (error) {
+      console.warn("Checkpoint retirement committed, but database compaction was deferred.", error);
+    }
+  }
 }

@@ -1,6 +1,7 @@
-import type { CompleteTurnInput, ModelProviderAdapter } from "./model-contracts.js";
+import type { CompleteTurnInput, ModelProviderAdapter } from "@agent/core";
+import { inMainStage } from "../diagnostics/main-thread-monitor.js";
 import { lowestConfiguredReasoning, resolveConfiguredReasoning } from "./model-reasoning.js";
-import { ModelResponseError } from "./model-request-error.js";
+import { ModelResponseError } from "@agent/core";
 
 export type ModelGatewayRequest = Parameters<ModelProviderAdapter["completeTurn"]>[0];
 export type ModelGatewayResponse = ReturnType<ModelProviderAdapter["completeTurn"]>;
@@ -15,7 +16,7 @@ export class ModelGateway {
   public async completeTurn(input: ModelGatewayRequest): ModelGatewayResponse {
     input.signal.throwIfAborted();
     const reasoning = resolveConfiguredReasoning(input.reasoning, input.configuration);
-    return this.adapter.completeTurn({ ...input, reasoning });
+    return inMainStage("model-start", () => this.adapter.completeTurn({ ...input, reasoning }));
   }
 
   public async completeBackgroundTurn({ purpose, ...input }: BackgroundRequest): ModelGatewayResponse {

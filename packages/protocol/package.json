@@ -9,8 +9,16 @@
       "import": "./dist/index.js"
     },
     "./browser": {
-      "types": "./dist/browser.d.ts",
-      "import": "./dist/browser.js"
+      "types": "./dist/workspace/browser.d.ts",
+      "import": "./dist/workspace/browser.js"
+    },
+    "./native-overlay": {
+      "types": "./dist/workspace/native-overlay.d.ts",
+      "import": "./dist/workspace/native-overlay.js"
+    },
+    "./preload": {
+      "types": "./dist/preload.d.ts",
+      "import": "./dist/preload.js"
     }
   },
   "files": [

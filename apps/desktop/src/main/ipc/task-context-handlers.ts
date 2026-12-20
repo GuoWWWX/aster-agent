@@ -40,11 +40,11 @@ export function registerTaskContextHandlers(
     const [input] = z.tuple([resolveChatReferencesInputSchema]).parse(args);
     return chatReferencesSchema.parse(database.collaboration.resolveReferences(input));
   });
-  ipcMain.handle(IPC_CHANNELS.taskContextList, (event, ...args: unknown[]) => {
+  ipcMain.handle(IPC_CHANNELS.taskContextList, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     database.collaboration.syncWorkItems(database.listTeamWorkItems({}));
     const [input] = z.tuple([listTaskContextsInputSchema]).parse(args);
-    const result = taskContextPageSchema.parse(database.collaboration.listTasks(input));
+    const result = taskContextPageSchema.parse(await database.collaboration.listTasksAsync(input));
     return result;
   });
   ipcMain.handle(IPC_CHANNELS.taskContextGet, (event, ...args: unknown[]) => {

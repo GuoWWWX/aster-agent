@@ -27,7 +27,7 @@ import {
   type RunAccepted,
   type SendConversationMessageInput,
 } from "@agent/protocol";
-import type { ModelProviderState, ModelToolCall } from "../model/model-contracts.js";
+import type { ModelProviderState, ModelToolCall } from "@agent/core";
 
 export type StoredModelMessage = {
   attachmentIds: string[];
@@ -105,18 +105,30 @@ export type ThreadLogProjectionEvent = {
   type: string;
 };
 
+export type ThreadLogProjectionDigestEvent = Omit<ThreadLogProjectionEvent, "payload"> & {
+  payloadDigest: string;
+};
+export type ThreadLogIndexedEvent = ThreadLogProjectionEvent | ThreadLogProjectionDigestEvent;
+
 export type ThreadLogProjectionCursor = {
   conversationId: string;
   lastEventId: string;
   lastSequence: number;
   sourceModifiedAtMs: number | null;
+  sourceRevision?: string;
   sourceSizeBytes: number | null;
   updatedAt: string;
 };
 
+// A fork owns a new attachment ID, while its immutable bytes can belong to an ancestor.
+export const threadLogAttachmentReferenceSchema = conversationAttachmentSchema.extend({
+  sharedFile: z.object({ conversationId: z.string().uuid(), id: z.string().uuid() }).strict().optional(),
+});
+export type ThreadLogAttachmentReference = z.infer<typeof threadLogAttachmentReferenceSchema>;
+
 /** Resolves a managed AttachmentStore location without serializing paths into JSONL. */
 export type ThreadLogAttachmentPathResolver = (
-  attachment: ConversationAttachment,
+  attachment: ThreadLogAttachmentReference,
 ) => {
   extractedTextPath: string | null;
   storedPath: string;
@@ -160,7 +172,7 @@ export type PreparedConversationCreation = {
 export type ThreadLogLegacySnapshot = {
   agent: ConversationAgentBinding | null;
   agentMessages: ThreadLogLegacyAgentMessage[];
-  attachmentRefs: ConversationAttachment[];
+  attachmentRefs: ThreadLogAttachmentReference[];
   checkpoint: ConversationContextCheckpoint | null;
   conversation: ConversationSummary;
   modelMessages: StoredContextMessage[];
@@ -342,7 +354,7 @@ export const threadLogStartupStateSchema = z.object({
   agent: conversationAgentBindingSchema.nullable(),
   conversation: conversationSummarySchema,
   sortOrder: z.number().int().nonnegative(),
-  attachmentRefs: z.array(conversationAttachmentSchema),
+  attachmentRefs: z.array(threadLogAttachmentReferenceSchema),
   agentMessages: z.array(z.object({ message: conversationAgentMessageItemSchema, workItemId: z.string().uuid().nullable() }).strict()),
   pendingMessages: threadLogPendingMessagesSchema.shape.pendingMessages,
   subagentTasks: z.array(threadLogSubagentTaskSchema),
@@ -365,6 +377,7 @@ export type CompletedRun = {
 };
 
 export const runExecutionSnapshotSchema = z.object({
+  inputSource: z.literal("voice").optional(),
   apiFormat: modelApiFormatSchema,
   baseUrl: z.string().url(),
   contextCompressionConfiguration: contextCompressionThresholdSchema,

@@ -4,8 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentMarkdown } from "./agent-markdown.js";
 import { HtmlPreviewCard, HtmlPreviewScope } from "../html-preview/html-preview-card.js";
-import { TooltipProvider } from "../ui/tooltip.js";
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
+import { TooltipProvider } from "@agent/ui";
+import { MockAgentClient } from "@agent/client";
 import * as highlighter from "./code-highlighter.js";
 import { MarkdownLayoutScope } from "./markdown-layout-scope.js";
 
@@ -51,6 +51,7 @@ it("does not parse or highlight offscreen Markdown, activates near the viewport 
   expect(host.querySelector(".agent-markdown")).toBeNull();
   const target = [...targets.keys()][0]!;
   await intersect(target, true);
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
   const content = host.querySelector(".agent-markdown");
   expect(content?.textContent).toContain("const x");
   expect(resized).not.toHaveBeenCalled();

@@ -1,30 +1,8 @@
-import {
-  Bug,
-  CircleCheck,
-  CircleHelp,
-  CircleX,
-  ClipboardList,
-  Info,
-  Lightbulb,
-  ListTree,
-  MessageSquareQuote,
-  TriangleAlert,
-  type LucideIcon,
-} from "lucide-react";
 import { createElement, type ReactElement } from "react";
+import type { MarkdownCalloutTone } from "@agent/markdown";
+import { markdownCalloutIcon } from "./markdown-callout-icons.js";
 
-import type { MarkdownCalloutTone } from "../../lib/markdown-callout.js";
-
-export function markdownCalloutIcon(type: string, tone: MarkdownCalloutTone): LucideIcon {
-  if (type === "abstract" || type === "summary" || type === "tldr") return ClipboardList;
-  if (type === "bug") return Bug;
-  if (type === "example") return ListTree;
-  if (tone === "green") return type === "success" || type === "check" ? CircleCheck : Lightbulb;
-  if (tone === "amber") return type === "question" || type === "help" ? CircleHelp : TriangleAlert;
-  if (tone === "red") return CircleX;
-  if (tone === "slate") return MessageSquareQuote;
-  return Info;
-}
+export { markdownCalloutIcon };
 
 /**
  * 图标按 type/tone 动态选择，因此用 createElement 而非 `<Icon />`：

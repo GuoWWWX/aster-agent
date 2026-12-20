@@ -1,8 +1,13 @@
 import {
   integrationConfigurationSchema,
+  isRecord,
   type IntegrationConfiguration,
 } from "@agent/protocol";
-import { readJsonConfiguration, writeJsonConfiguration } from "./json-configuration-file.js";
+import {
+  readJsonConfiguration,
+  writeJsonConfiguration,
+} from "@agent/core";
+import { existsSync } from "node:fs";
 import { SettingsJsoncFile } from "./settings-jsonc-file.js";
 
 const EMPTY_CONFIGURATION: IntegrationConfiguration = {
@@ -12,11 +17,40 @@ const EMPTY_CONFIGURATION: IntegrationConfiguration = {
   version: 1,
 };
 
+function normalizeIntegrationConfigurationInput(value: unknown): Record<string, unknown> {
+  const base: Record<string, unknown> = isRecord(value) ? { ...value } : {};
+  if (Array.isArray(base.mcpServers)) {
+    base.mcpServers = base.mcpServers.map((entry: unknown) => {
+      if (!isRecord(entry)) return entry;
+      return {
+        args: [],
+        command: null,
+        enabled: true,
+        env: {},
+        headers: {},
+        scope: "user",
+        url: null,
+        ...entry,
+      };
+    });
+  }
+  return { ...base, version: 1 };
+}
+
 export class IntegrationConfigurationStore {
+  private readonly listeners = new Set<() => void>();
+
   public constructor(
     private readonly configuration: string | SettingsJsoncFile,
     private readonly legacyConfigurationPath?: string,
   ) {}
+
+  public onChanged(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
 
   public getConfiguration(): IntegrationConfiguration {
     if (this.configuration instanceof SettingsJsoncFile) {
@@ -34,7 +68,7 @@ export class IntegrationConfigurationStore {
       const value = this.configuration.readValue("integrations");
       return value === undefined
         ? structuredClone(EMPTY_CONFIGURATION)
-        : integrationConfigurationSchema.parse({ ...(value as object), version: 1 });
+        : integrationConfigurationSchema.parse(normalizeIntegrationConfigurationInput(value));
     }
     return readJsonConfiguration(
       this.configuration,
@@ -58,9 +92,11 @@ export class IntegrationConfigurationStore {
         Object.entries(parsed).filter(([key]) => key !== "version"),
       );
       this.configuration.writeValues([{ key: "integrations", value: stored }]);
+      for (const listener of this.listeners) listener();
       return structuredClone(parsed);
     }
-    return writeJsonConfiguration(this.configuration, integrationConfigurationSchema, parsed);
+    const saved = writeJsonConfiguration(this.configuration, integrationConfigurationSchema, parsed);
+    for (const listener of this.listeners) listener();
+    return saved;
   }
 }
-import { existsSync } from "node:fs";

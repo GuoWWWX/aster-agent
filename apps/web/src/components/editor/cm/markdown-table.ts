@@ -1,5 +1,5 @@
-import { findObsidianWikilinks } from "../../../lib/document-links.js";
-import { findInlineMarkdownMath } from "../../../lib/markdown-math.js";
+import { findObsidianWikilinks } from "@agent/markdown";
+import { findInlineMarkdownMath } from "@agent/markdown";
 
 export type TableAlignment = "none" | "left" | "center" | "right";
 
@@ -8,6 +8,114 @@ export interface MarkdownTable {
   rows: string[][];
   alignments: TableAlignment[];
   columnWeights?: number[];
+}
+
+/** 剥离引用块前缀以便解析引用表格，回写时再保留原引用前缀。 */
+export function splitQuotedTableSource(source: string): { tableSource: string; quotePrefix: string } {
+  const lines = source.split("\n");
+  const firstLine = lines[0] ?? "";
+  const quoteMarker = firstLine.match(/^((?:[ \t]{0,3}>[ ]?)+)/)?.[1] ?? "";
+  const indentation = quoteMarker.length > 0 ? firstLine.slice(quoteMarker.length).match(/^[ \t]*/)?.[0] ?? "" : "";
+  const quotePrefix = quoteMarker + indentation;
+  if (!quotePrefix) return { tableSource: source, quotePrefix: "" };
+  return {
+    tableSource: lines.map((line) => line.replace(/^((?:[ \t]{0,3}>[ \t]?)+)/, "")).join("\n"),
+    quotePrefix,
+  };
+}
+
+export function serializeQuotedTable(table: MarkdownTable, quotePrefix: string): string {
+  const source = serializeMarkdownTable(table);
+  return quotePrefix ? source.split("\n").map((line) => `${quotePrefix}${line}`).join("\n") : source;
+}
+
+/** 按编辑器 4 空格 / 32px 缩进标尺计算引用内表格宽度，保留字面 Tab 对齐。 */
+export function quotedTableIndentWidth(quotePrefix: string): number {
+  let whitespace = quotePrefix.slice(quotePrefix.lastIndexOf(">") + 1);
+  if (whitespace.startsWith(" ")) whitespace = whitespace.slice(1);
+  let columns = 0;
+  for (const char of whitespace) {
+    columns = char === "\t" ? columns + 4 - (columns % 4) : columns + 1;
+  }
+  return Math.min(columns, 24) * 8;
+}
+
+/** 仅调整每行引用符号后的缩进空白，不重写表格单元格内容。 */
+export function indentQuotedTableSource(source: string, decrease: boolean): string {
+  return source.split("\n").map((line) => {
+    const { quotePrefix } = splitQuotedTableSource(line);
+    if (!quotePrefix) return line;
+    const marker = quotePrefix.match(/^([\s\S]*>)( ?)([ \t]*)$/);
+    if (marker === null) return line;
+    const markerHead = marker[1] ?? "";
+    const markerSpace = marker[2] ?? "";
+    const rawIndent = marker[3] ?? "";
+    const indentation = decrease ? rawIndent.replace(/(?: {1,4}|\t)$/, "") : `${rawIndent}    `;
+    return `${markerHead}${markerSpace}${indentation}${line.slice(quotePrefix.length)}`;
+  }).join("\n");
+}
+
+/** 仅在预览前归一化引用表格的缩进对齐，避免干扰常规围栏代码块。 */
+export function normalizeQuotedTablesForPreview(markdown: string): string {
+  const lines = markdown.split("\n");
+  const output: string[] = [];
+  let fence: { marker: string; length: number } | undefined;
+  const quotedLine = (line: string): { prefix: string; content: string } | undefined => {
+    const { tableSource, quotePrefix } = splitQuotedTableSource(line);
+    return quotePrefix ? { prefix: quotePrefix.trimEnd(), content: tableSource.trimStart() } : undefined;
+  };
+  const sameDepth = (a: string, b: string): boolean => (a.match(/>/g)?.length ?? 0) === (b.match(/>/g)?.length ?? 0);
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    const quote = quotedLine(line);
+    const content = (quote?.content ?? line).trimStart();
+    const fenceMatch = content.match(/^(`{3,}|~{3,})/);
+    if (fence !== undefined) {
+      const matchMarker = fenceMatch?.[1] ?? "";
+      if (
+        matchMarker.length > 0
+        && matchMarker[0] === fence.marker
+        && matchMarker.length >= fence.length
+        && !content.slice(matchMarker.length).trim()
+      ) {
+        fence = undefined;
+      }
+      output.push(line);
+      continue;
+    }
+    if (fenceMatch !== null) {
+      const fenceMark = fenceMatch[1] ?? "";
+      fence = { marker: fenceMark[0] ?? "`", length: fenceMark.length };
+      output.push(line);
+      continue;
+    }
+    const separator = index + 1 < lines.length ? quotedLine(lines[index + 1] ?? "") : undefined;
+    if (
+      quote !== undefined
+      && separator !== undefined
+      && sameDepth(quote.prefix, separator.prefix)
+      && quote.content.includes("|")
+      && separator.content.includes("|")
+      && parseMarkdownTable(`${quote.content}\n${separator.content}`) !== null
+    ) {
+      const previous = output.length > 0 ? quotedLine(output[output.length - 1] ?? "") : undefined;
+      if (previous !== undefined && sameDepth(previous.prefix, quote.prefix) && previous.content.trim()) {
+        output.push(quote.prefix);
+      }
+      output.push(`${quote.prefix} ${quote.content}`, `${quote.prefix} ${separator.content}`);
+      index += 1;
+      while (index + 1 < lines.length) {
+        const row = quotedLine(lines[index + 1] ?? "");
+        if (row === undefined || !sameDepth(row.prefix, quote.prefix) || !row.content.includes("|")) break;
+        output.push(`${quote.prefix} ${row.content}`);
+        index += 1;
+      }
+      continue;
+    }
+    output.push(line);
+  }
+  return output.join("\n");
 }
 
 export type TableOperation =

@@ -3,7 +3,7 @@ import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
 
 import { rgPath } from "./bundled-ripgrep.js";
-import { ToolArgumentsError } from "../model/tool-arguments.js";
+import { ToolArgumentsError, throwIfAborted } from "@agent/core";
 
 const MAX_SEARCH_MATCH_TEXT_LENGTH = 800;
 const MAX_ERROR_OUTPUT_LENGTH = 4_000;
@@ -48,13 +48,6 @@ export type RipgrepFileSearchResult = {
   scannedEntries: number;
   truncated: boolean;
 };
-
-function throwIfAborted(signal: AbortSignal): void {
-  if (!signal.aborted) return;
-  throw signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The search was aborted.", "AbortError");
-}
 
 function normalizeRelativePath(value: string): string {
   return value

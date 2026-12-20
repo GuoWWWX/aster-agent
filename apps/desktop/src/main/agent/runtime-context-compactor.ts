@@ -1,4 +1,4 @@
-import type { ModelConfiguration } from "../model/model-contracts.js";
+import type { ModelConfiguration } from "@agent/core";
 import type { ModelGateway } from "../model/model-gateway.js";
 import {
   createContextCompactionMessages,
@@ -123,7 +123,11 @@ export class RuntimeContextCompactor {
     ): Promise<string> => {
       const rawSummary = await this.compact({ ...input, messages });
       input.signal.throwIfAborted();
-      return parseContextSummary(rawSummary);
+      const through = messages.at(-1)!.sequence;
+      return parseContextSummary(rawSummary, {
+        previousSummary: input.previousSummary,
+        covered: input.messages.filter(message => message.sequence <= through),
+      });
     };
     let currentMessages = summarizedMessages;
     let lastError: unknown = null;

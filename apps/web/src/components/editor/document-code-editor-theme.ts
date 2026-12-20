@@ -138,8 +138,12 @@ const darkHighlight = HighlightStyle.define([
   { tag: [tags.link, tags.url], color: "#93c5fd", textDecoration: "underline" },
 ], { themeType: "dark" });
 
+export function documentCodeHighlightStyle(isDark: boolean): HighlightStyle {
+  return isDark ? darkHighlight : lightHighlight;
+}
+
 export function documentCodeHighlighting(isDark: boolean): Extension {
-  return syntaxHighlighting(isDark ? darkHighlight : lightHighlight);
+  return syntaxHighlighting(documentCodeHighlightStyle(isDark));
 }
 
 export function documentCodeEditorTheme(isDark: boolean): Extension {

@@ -50,10 +50,10 @@ export function registerTerminalSessionHandlers(
   { ipcMain, getMainWindow }: IpcHandlerRegistrationContext,
   { terminalSessions, workspaceTerminalTabs }: Pick<MainIpcDependencies, "terminalSessions" | "workspaceTerminalTabs">,
 ): void {
-  ipcMain.handle(IPC_CHANNELS.terminalSessionOpen, (event, ...args: unknown[]) => {
+  ipcMain.handle(IPC_CHANNELS.terminalSessionOpen, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     const [input] = terminalSessionOpenIpcArgumentsSchema.parse(args);
-    return terminalSessionSchema.parse(terminalSessions.open(input));
+    return terminalSessionSchema.parse(await terminalSessions.open(input));
   });
 
   ipcMain.handle(IPC_CHANNELS.terminalSessionReadOutput, (event, ...args: unknown[]) => {

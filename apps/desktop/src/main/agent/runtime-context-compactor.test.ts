@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ModelConfiguration, ModelProviderAdapter } from "../model/model-contracts.js";
+import type { ModelConfiguration, ModelProviderAdapter } from "@agent/core";
 import { ModelGateway } from "../model/model-gateway.js";
-import { ModelRequestError } from "../model/model-request-error.js";
+import { ModelRequestError } from "@agent/core";
 import type { ContextSummary, ManagedContextSourceMessage } from "./context-manager.js";
 import { RuntimeContextCompactor, type ContextCompactor } from "./runtime-context-compactor.js";
 
@@ -43,6 +43,20 @@ function fixture(override: ContextCompactor | null = null, maxRetries = 2) {
 }
 
 describe("Runtime context compaction", () => {
+  it("retains verified keywords across checkpoints and rejects invented or uncovered anchors", async () => {
+    const raw = JSON.stringify({ ...summary, historyKeywords: ["扉页题词", "虚构主题", "扉页题词", "未覆盖关键词"] });
+    const compact = vi.fn<ContextCompactor["compact"]>().mockRejectedValueOnce(new Error("retry")).mockResolvedValue(raw);
+    const { compactor, input } = fixture({ compact });
+    input.messages[0]!.content = "记住扉页题词的原文";
+    input.messages[6]!.content = "未覆盖关键词";
+    const result = await compactor.resolve({
+      ...input, conversationId: "conversation", forceCompaction: false,
+      previousSummary: JSON.stringify({ ...summary, historyKeywords: ["回归编号"] }),
+    });
+    expect(result.coveredThroughSequence).toBe(4);
+    expect(JSON.parse(result.summary)).toMatchObject({ historyKeywords: ["扉页题词", "回归编号"] });
+  });
+
   it("reuses each completed turn summary without changing the original coverage or missing turns", async () => {
     const compact = vi.fn<ContextCompactor["compact"]>().mockResolvedValue(rawSummary);
     const { compactor, getConversationTurnSummary, input, completeTurn } = fixture({ compact });

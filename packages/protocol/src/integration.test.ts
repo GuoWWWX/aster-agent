@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   mcpServerConfigurationListSchema,
   skillConfigurationListSchema,
-} from "./integration.js";
+} from "./settings/integration.js";
 
 describe("integration configuration", () => {
   it("requires the transport-specific MCP entry point", () => {

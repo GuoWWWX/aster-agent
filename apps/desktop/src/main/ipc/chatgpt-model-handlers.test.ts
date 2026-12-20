@@ -18,10 +18,13 @@ describe("ChatGPT model IPC", () => {
       listChatGptConnections: vi.fn(() => []),
       connectChatGpt: vi.fn().mockResolvedValue({ providerId: "00000000-0000-4000-8000-000000000001", email: "user@example.test", planEnabled: true }),
       disconnectChatGpt: vi.fn().mockResolvedValue(true),
+      removeChatGpt: vi.fn().mockResolvedValue(true),
       syncChatGptModels: vi.fn(),
     };
+    const onModelConfigurationChanged = vi.fn();
     registerModelHandlers({ ipcMain: { handle: (channel, handler) => { handlers.set(channel, handler); } }, getMainWindow: () => window },
-      { credentials, modelCatalog: {} } as unknown as Pick<MainIpcDependencies, "credentials" | "modelCatalog">);
+      { credentials, modelCatalog: {} } as unknown as Pick<MainIpcDependencies, "credentials" | "modelCatalog">,
+      onModelConfigurationChanged);
     const event = { sender: {}, senderFrame: mainFrame } as IpcMainInvokeEvent;
     const call = (channel: string, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!(event, ...args));
 
@@ -40,5 +43,10 @@ describe("ChatGPT model IPC", () => {
     });
     credentials.connectChatGpt.mockResolvedValueOnce({ providerId: "00000000-0000-4000-8000-000000000001", email: null, planEnabled: true, accessToken: "secret" });
     await expect(call(IPC_CHANNELS.modelChatGptConnect, {})).rejects.toThrow();
+    expect(await call(IPC_CHANNELS.modelProviderAccounts, { action: "remove", kind: "chatgpt", providerId: "00000000-0000-4000-8000-000000000001" })).toEqual({
+      action: "remove", removed: true,
+    });
+    expect(credentials.removeChatGpt).toHaveBeenCalledWith("00000000-0000-4000-8000-000000000001");
+    expect(onModelConfigurationChanged).toHaveBeenCalledOnce();
   });
 });

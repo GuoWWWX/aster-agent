@@ -1,5 +1,5 @@
 import { isReasoningOptionEnabled, isReasoningOptionSupportedByApiFormat, modelReasoningOptionKey, type ModelReasoningOption } from "@agent/protocol";
-import type { ModelConfiguration } from "./model-contracts.js";
+import type { ModelConfiguration } from "@agent/core";
 
 export function resolveConfiguredReasoning(reasoning: ModelReasoningOption | undefined, configuration: ModelConfiguration): ModelReasoningOption | undefined {
   if (reasoning === undefined) return undefined;

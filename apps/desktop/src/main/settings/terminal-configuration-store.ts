@@ -3,7 +3,7 @@ import {
   terminalConfigurationSchema,
   type TerminalConfiguration,
 } from "@agent/protocol";
-import { readJsonConfiguration, writeJsonConfiguration } from "./json-configuration-file.js";
+import { readJsonConfiguration, writeJsonConfiguration } from "@agent/core";
 import { SettingsJsoncFile } from "./settings-jsonc-file.js";
 
 const PREVIOUS_DEFAULT_FONT_FAMILIES = new Set([

@@ -2,8 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MockAgentClient } from "../../runtime/index.js";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { MockAgentClient } from "@agent/client";
+import { TooltipProvider } from "@agent/ui";
 import { ScheduledTasksWorkspace } from "./scheduled-tasks-workspace.js";
 let root: Root;
 let container: HTMLDivElement;

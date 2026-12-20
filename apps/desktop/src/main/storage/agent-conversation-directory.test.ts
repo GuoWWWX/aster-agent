@@ -42,6 +42,18 @@ function expectOriginalDirectoryProjection(database: AgentDatabase, sql: Databas
 }
 
 describe("Agent conversation directory projection", () => {
+  it("limits command owners to the selected subtree and skips pending deletion", async () => {
+    const { database, sql } = await fixture();
+    const root = database.createConversation(null);
+    const child = database.forkConversation(root.id, "side");
+    const nested = database.forkConversation(child.id, "subagent");
+    database.forkConversation(root.id, "side");
+    sql.prepare("UPDATE conversations SET is_archived = 1 WHERE id = ?").run(nested.id);
+    expect(new Set(database.listConversationTreeIds(child.id))).toEqual(new Set([child.id, nested.id]));
+    sql.prepare("UPDATE conversations SET deletion_pending = 1 WHERE id = ?").run(nested.id);
+    expect(database.listConversationTreeIds(child.id)).toEqual([child.id]);
+  });
+
   it("keeps updated-time and insertion ordering independently of navigator pin/sort order, excluding archived and deleting rows", async () => {
     const { database, sql } = await fixture();
     const first = database.createConversation(null, {

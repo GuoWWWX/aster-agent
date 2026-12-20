@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { htmlPreviewRequestSchema, htmlPreviewSchema, type CodePreviewLanguage, type HtmlPreview, type HtmlPreviewRequest } from "@agent/protocol";
 import { htmlPreviewDocument } from "./html-preview-document.js";
+import type { PreviewLibraries } from "./preview-libraries.js";
 import { compilePreviewSource } from "./code-preview-compiler.js";
 
 import { containedPreviewPath, readHtmlPreviewFile, HTML_PREVIEW_MAX_BYTES as MAX_BYTES } from "./html-preview-file.js";
@@ -19,8 +20,28 @@ export class HtmlPreviewServer {
   private disposed = false;
   private generation = 0;
   private pending = 0;
+  // Share compiled output only. A fresh URL, origin and document ID are still created for every preview.
+  private readonly compiled = new Map<string, Promise<string>>();
   public constructor(private readonly workspaceRoot: (conversationId: string) => Promise<string>,
-    private readonly readCodeBlock?: (conversationId: string, reference: string) => { code: string; language: CodePreviewLanguage } | null) {}
+    private readonly readCodeBlock?: (conversationId: string, reference: string) => { code: string; language: CodePreviewLanguage } | null,
+    private readonly libraries?: PreviewLibraries) {}
+
+  private compile(source: string, language: CodePreviewLanguage): Promise<string> {
+    if (language === "html") return Promise.resolve(source);
+    const key = language + ":" + String(this.libraries?.enabled() ?? false) + ":" + createHash("sha256").update(source).digest("hex");
+    const existing = this.compiled.get(key);
+    if (existing) {
+      this.compiled.delete(key);
+      this.compiled.set(key, existing);
+      return existing;
+    }
+    const result = compilePreviewSource(source, language, this.libraries);
+    if (this.compiled.size >= 4) this.compiled.delete(this.compiled.keys().next().value!);
+    this.compiled.set(key, result);
+    const evict = (): void => { if (this.compiled.get(key) === result) this.compiled.delete(key); };
+    void result.then(html => { if (html.length > 3_000_000) evict(); }, evict);
+    return result;
+  }
 
   public async create(request: HtmlPreviewRequest): Promise<HtmlPreview> {
     let input = htmlPreviewRequestSchema.parse(request);
@@ -44,7 +65,11 @@ export class HtmlPreviewServer {
       const relativeEntry = root === null || entryPath === null ? "index.html" : path.relative(root, entryPath).split(path.sep).join("/");
       const id = randomUUID();
       const token = randomUUID();
-      const rendered = input.kind === "code" ? await compilePreviewSource(source, input.language ?? "html") : source;
+      const language = input.kind === "code" ? input.language ?? "html" : file!.language;
+      // Load SVG as an image so embedded script never executes.
+      const rendered = language === "svg"
+        ? `<!doctype html><style>body{margin:0}img{max-width:100%;display:block;margin:auto}</style><img alt="SVG" src="data:image/svg+xml;base64,${Buffer.from(source).toString("base64")}">`
+        : await this.compile(source, language);
       const document = htmlPreviewDocument(rendered, id);
       let port = 0;
       const server = createServer((req, res) => { void this.serve(req, res, { root, relativeEntry, source: document, token, port }).catch(() => { if (!res.headersSent) res.writeHead(404); res.end("Preview resource unavailable."); }); });
@@ -76,6 +101,7 @@ export class HtmlPreviewServer {
   }
   public closeAll(): void {
     this.generation += 1;
+    this.compiled.clear();
     for (const entry of this.entries.values()) { entry.server.closeAllConnections(); entry.server.close(); }
     this.entries.clear();
   }

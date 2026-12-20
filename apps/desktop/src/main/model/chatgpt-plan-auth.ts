@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { z } from "zod";
 import { type ChatGptConnection, ChatGptPlanStore } from "./chatgpt-plan-store.js";
+import { ModelRequestError } from "@agent/core";
 
 const ISSUER = "https://auth.openai.com";
 const RESOURCE = "https://api.openai.com/v1";
@@ -51,6 +52,27 @@ export async function verifyChatGptIdentity(token: string, clientId: string, non
     throw new Error("ChatGPT 身份验证失败，请重新登录。");
   }
   return { subject: payload.sub, email: typeof payload.email === "string" ? payload.email : null };
+}
+
+function abortReasonError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException("The operation was aborted.", "AbortError");
+}
+
+async function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return promise;
+  signal.throwIfAborted();
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(abortReasonError(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+  }
 }
 
 function randomValue(): string { return randomBytes(32).toString("base64url"); }
@@ -108,6 +130,14 @@ async function listenForCallback(state: string, registeredClientId: string | nul
   };
 }
 
+function nextAccountLabel(prefix: string, connections: readonly { label: string }[]): string {
+  const existing = new Set(connections.map((item) => item.label));
+  for (let index = 1; ; index += 1) {
+    const candidate = `${prefix} ${index}`;
+    if (!existing.has(candidate)) return candidate;
+  }
+}
+
 export class ChatGptPlanAuth {
   private readonly request: typeof fetch;
   private readonly now: () => number;
@@ -141,8 +171,10 @@ export class ChatGptPlanAuth {
 
   private async signInOnce(providerId?: string): Promise<{ providerId: string; email: string | null; planEnabled: boolean }> {
     if (providerId === undefined) this.store.prepareSignIn();
+    const existingConnections = this.store.list();
+    const hasIdentifiedAccount = existingConnections.some((item) => item.subject !== null);
     const saved = providerId === undefined
-      ? this.store.list().find((item) => item.subject === null)
+      ? (hasIdentifiedAccount ? undefined : existingConnections.find((item) => item.subject === null))
       : this.store.find(providerId);
     if (providerId !== undefined && saved === undefined) throw new Error("ChatGPT 账号不存在，请重新添加。");
     const state = randomValue();
@@ -159,6 +191,7 @@ export class ChatGptPlanAuth {
         code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       });
       if (saved === undefined) params.set("agent_name_hint", "Aster");
+      if (providerId === undefined && hasIdentifiedAccount) params.set("prompt", "login");
       if (saved?.idToken !== null && saved?.idToken !== undefined) params.set("id_token_hint", saved.idToken);
       if (saved?.email !== null && saved?.email !== undefined) params.set("login_hint", saved.email);
       if (saved?.accessToken !== null && saved?.accessToken !== undefined && !hasPlanPermission(saved.scopes)) {
@@ -168,49 +201,76 @@ export class ChatGptPlanAuth {
       await this.dependencies.openExternal(url.toString());
       const returned = await callback.result;
       const registration: ChatGptConnection = saved ?? {
-        providerId: randomUUID(), clientId: returned.clientId, label: `ChatGPT ${this.store.list().length + 1}`, subject: null, email: null,
+        providerId: randomUUID(), clientId: returned.clientId, label: nextAccountLabel("ChatGPT", existingConnections), subject: null, email: null,
         idToken: null, accessToken: null, refreshToken: null, expiresAt: 0, scopes: [],
       };
       this.store.save(registration);
-      const token = await this.exchange(new URLSearchParams({
-        grant_type: "authorization_code", client_id: returned.clientId, code: returned.code,
-        code_verifier: verifier, redirect_uri: callback.redirectUri, resource: RESOURCE,
-      }));
-      if (token.id_token === undefined || token.refresh_token === undefined) throw new Error("ChatGPT 未返回完整授权，请重新登录。");
-      const identity = await this.verify(token.id_token, returned.clientId, nonce);
+      const createdTemporarySlot = saved === undefined && hasIdentifiedAccount;
+      let token: z.infer<typeof tokenSchema>;
+      let identity: Identity;
+      try {
+        token = await this.exchange(new URLSearchParams({
+          grant_type: "authorization_code", client_id: returned.clientId, code: returned.code,
+          code_verifier: verifier, redirect_uri: callback.redirectUri, resource: RESOURCE,
+        }));
+        if (token.id_token === undefined || token.refresh_token === undefined) throw new Error("ChatGPT 未返回完整授权，请重新登录。");
+        identity = await this.verify(token.id_token, returned.clientId, nonce);
+      } catch (error) {
+        if (createdTemporarySlot) this.store.remove(registration.providerId);
+        throw error;
+      }
       if (registration.subject !== null && registration.subject !== identity.subject) throw new Error("登录账号与已保存账号不一致。");
       const scopes = (token.scope ?? "").split(/\s+/u).filter(Boolean);
-      this.store.save({ ...registration, ...identity, idToken: token.id_token, accessToken: token.access_token,
-        refreshToken: token.refresh_token, expiresAt: this.now() + token.expires_in * 1_000, scopes });
+      const nextCredentials = {
+        idToken: token.id_token,
+        accessToken: token.access_token,
+        refreshToken: token.refresh_token,
+        expiresAt: this.now() + token.expires_in * 1_000,
+        scopes,
+      };
+      if (providerId === undefined) {
+        const duplicate = this.store.list().find((item) => item.providerId !== registration.providerId && item.subject === identity.subject);
+        if (duplicate !== undefined) {
+          this.store.save({ ...duplicate, clientId: returned.clientId, email: identity.email, ...nextCredentials });
+          this.store.remove(registration.providerId);
+          return { providerId: duplicate.providerId, email: identity.email, planEnabled: hasPlanPermission(scopes) };
+        }
+      }
+      this.store.save({ ...registration, ...identity, ...nextCredentials });
       return { providerId: registration.providerId, email: identity.email, planEnabled: hasPlanPermission(scopes) };
     } finally {
       callback.close();
     }
   }
 
-  public async getAccessToken(providerId: string): Promise<string> {
-    if (this.signingOut.has(providerId)) throw new Error("ChatGPT 账号正在断开。");
+  public async getAccessToken(providerId: string, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    if (this.signingOut.has(providerId)) throw new ModelRequestError(401, "ChatGPT 账号正在断开。", false);
     const connection = this.store.find(providerId);
     if (connection?.accessToken === null || connection?.accessToken === undefined || connection.refreshToken === null) {
-      throw new Error("ChatGPT 账号未连接，请重新授权。");
+      throw new ModelRequestError(401, "ChatGPT 账号未连接，请重新授权。", false);
     }
-    if (!hasPlanPermission(connection.scopes)) throw new Error("尚未授权使用 ChatGPT 套餐，请在设置中启用。");
+    if (!hasPlanPermission(connection.scopes)) throw new ModelRequestError(401, "尚未授权使用 ChatGPT 套餐，请在设置中启用。", false);
     if (connection.expiresAt > this.now() + 60_000) return connection.accessToken;
     const existing = this.refreshes.get(providerId);
     if (existing !== undefined) {
-      const token = await existing;
-      if (this.signingOut.has(providerId)) throw new Error("ChatGPT 账号正在断开。");
+      const token = await raceWithAbort(existing, signal);
+      signal?.throwIfAborted();
+      if (this.signingOut.has(providerId)) throw new ModelRequestError(401, "ChatGPT 账号正在断开。", false);
       return token;
     }
     const refresh = this.refresh(connection).finally(() => this.refreshes.delete(providerId));
+    // Callers may abort awaiting an in-flight refresh without failing shared refresh observation.
+    void refresh.catch(() => undefined);
     this.refreshes.set(providerId, refresh);
-    const token = await refresh;
-    if (this.signingOut.has(providerId)) throw new Error("ChatGPT 账号正在断开。");
+    const token = await raceWithAbort(refresh, signal);
+    signal?.throwIfAborted();
+    if (this.signingOut.has(providerId)) throw new ModelRequestError(401, "ChatGPT 账号正在断开。", false);
     return token;
   }
 
   private async refresh(connection: ChatGptConnection): Promise<string> {
-    if (connection.refreshToken === null) throw new Error("ChatGPT 授权已失效，请重新登录。");
+    if (connection.refreshToken === null) throw new ModelRequestError(401, "ChatGPT 授权已失效，请重新登录。", false);
     let token: z.infer<typeof tokenSchema>;
     try {
       token = await this.exchange(new URLSearchParams({
@@ -219,12 +279,12 @@ export class ChatGptPlanAuth {
     } catch (error) {
       if (error instanceof ChatGptOAuthError && error.oauthCode !== null && INVALID_REFRESH_CODES.has(error.oauthCode)) {
         this.store.save({ ...connection, idToken: null, accessToken: null, refreshToken: null, expiresAt: 0, scopes: [] });
-        throw new Error("ChatGPT 授权已失效，请重新登录。", { cause: error });
+        throw new ModelRequestError(401, "ChatGPT 授权已失效，请重新登录。", false);
       }
       throw error;
     }
     const scopes = token.scope === undefined ? connection.scopes : token.scope.split(/\s+/u).filter(Boolean);
-    if (!hasPlanPermission(scopes)) throw new Error("ChatGPT 套餐授权已失效，请重新登录。");
+    if (!hasPlanPermission(scopes)) throw new ModelRequestError(401, "ChatGPT 套餐授权已失效，请重新登录。", false);
     this.store.save({ ...connection, accessToken: token.access_token,
       refreshToken: token.refresh_token ?? connection.refreshToken, expiresAt: this.now() + token.expires_in * 1_000, scopes });
     return token.access_token;
@@ -267,6 +327,17 @@ export class ChatGptPlanAuth {
       this.store.save({ ...connection, idToken: null, accessToken: null, refreshToken: null, expiresAt: 0, scopes: [] });
       return revoked;
     } finally { this.signingOut.delete(providerId); }
+  }
+
+  public async remove(providerId: string): Promise<boolean> {
+    if (this.signingIn) throw new Error("ChatGPT 登录正在进行，请稍后移除。");
+    if (this.signingOut.has(providerId)) throw new Error("ChatGPT 账号正在断开。");
+    const connection = this.store.find(providerId);
+    if (connection === undefined) return false;
+    if (connection.accessToken !== null || connection.refreshToken !== null) {
+      await this.signOut(providerId);
+    }
+    return this.store.remove(providerId);
   }
 
   private async exchange(form: URLSearchParams): Promise<z.infer<typeof tokenSchema>> {

@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION, type ModelRuntimeStatus, type SaveModelConfigurationInput } from "@agent/protocol";
-import { MockAgentClient } from "../../../runtime/mock-agent-client.js";
+import { MockAgentClient } from "@agent/client";
 import { useModelSettingsController } from "./use-model-settings-controller.js";
 
 let root: Root | null = null;

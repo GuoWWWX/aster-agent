@@ -1,0 +1,244 @@
+/* Global icon-theme refinements; semantic colors apply only to Settings navigation and theme previews. */
+:root {
+  --idea-icon-blue: #2d6ce0;
+  --idea-icon-violet: #7c4dff;
+  --idea-icon-emerald: #2e8540;
+  --idea-icon-amber: #c77c02;
+  --idea-icon-cyan: #0284c7;
+  --idea-icon-rose: #d94862;
+  --idea-icon-indigo: #4f46e5;
+  --idea-icon-slate: #64748b;
+}
+
+:root[data-theme="dark"] {
+  --idea-icon-blue: #548af7;
+  --idea-icon-violet: #b38cff;
+  --idea-icon-emerald: #57965c;
+  --idea-icon-amber: #e5a93c;
+  --idea-icon-cyan: #38bdf8;
+  --idea-icon-rose: #f06e84;
+  --idea-icon-indigo: #818cf8;
+  --idea-icon-slate: #8c96a8;
+}
+
+/* IDEA 2026 (default): crisp ExpUI stroke + semantic colors for Settings icons only */
+:root[data-icon-theme="default"] .activity-bar button svg,
+:root:not([data-icon-theme]) .activity-bar button svg,
+:root[data-icon-theme="default"] .settings-navigation__item > svg,
+:root:not([data-icon-theme]) .settings-navigation__item > svg,
+:root[data-icon-theme="default"] .project-navigator__group-button > svg,
+:root:not([data-icon-theme]) .project-navigator__group-button > svg,
+:root[data-icon-theme="default"] .app-titlebar__conversation-tab-select > span > svg:not([data-icon-styled="true"]),
+:root:not([data-icon-theme]) .app-titlebar__conversation-tab-select > span > svg:not([data-icon-styled="true"]),
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome svg {
+  stroke-width: 1.65px;
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-icon-tone="blue"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-icon-tone="blue"] > svg,
+:root[data-icon-theme="default"] .settings-section__title-icon[data-icon-tone="blue"],
+:root:not([data-icon-theme]) .settings-section__title-icon[data-icon-tone="blue"],
+:root[data-icon-theme="default"] .settings-navigation__search-result [data-icon-tone="blue"],
+:root:not([data-icon-theme]) .settings-navigation__search-result [data-icon-tone="blue"],
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome[data-icon-tone="blue"] svg {
+  color: var(--idea-icon-blue);
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-icon-tone="violet"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-icon-tone="violet"] > svg,
+:root[data-icon-theme="default"] .settings-section__title-icon[data-icon-tone="violet"],
+:root:not([data-icon-theme]) .settings-section__title-icon[data-icon-tone="violet"],
+:root[data-icon-theme="default"] .settings-navigation__search-result [data-icon-tone="violet"],
+:root:not([data-icon-theme]) .settings-navigation__search-result [data-icon-tone="violet"],
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome[data-icon-tone="violet"] svg {
+  color: var(--idea-icon-violet);
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-icon-tone="emerald"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-icon-tone="emerald"] > svg,
+:root[data-icon-theme="default"] .settings-section__title-icon[data-icon-tone="emerald"],
+:root:not([data-icon-theme]) .settings-section__title-icon[data-icon-tone="emerald"],
+:root[data-icon-theme="default"] .settings-navigation__search-result [data-icon-tone="emerald"],
+:root:not([data-icon-theme]) .settings-navigation__search-result [data-icon-tone="emerald"],
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome[data-icon-tone="emerald"] svg {
+  color: var(--idea-icon-emerald);
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-icon-tone="amber"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-icon-tone="amber"] > svg,
+:root[data-icon-theme="default"] .settings-section__title-icon[data-icon-tone="amber"],
+:root:not([data-icon-theme]) .settings-section__title-icon[data-icon-tone="amber"],
+:root[data-icon-theme="default"] .settings-navigation__search-result [data-icon-tone="amber"],
+:root:not([data-icon-theme]) .settings-navigation__search-result [data-icon-tone="amber"],
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome[data-icon-tone="amber"] svg {
+  color: var(--idea-icon-amber);
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-icon-tone="cyan"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-icon-tone="cyan"] > svg,
+:root[data-icon-theme="default"] .settings-section__title-icon[data-icon-tone="cyan"],
+:root:not([data-icon-theme]) .settings-section__title-icon[data-icon-tone="cyan"],
+:root[data-icon-theme="default"] .settings-navigation__search-result [data-icon-tone="cyan"],
+:root:not([data-icon-theme]) .settings-navigation__search-result [data-icon-tone="cyan"],
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome[data-icon-tone="cyan"] svg {
+  color: var(--idea-icon-cyan);
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-icon-tone="rose"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-icon-tone="rose"] > svg,
+:root[data-icon-theme="default"] .settings-section__title-icon[data-icon-tone="rose"],
+:root:not([data-icon-theme]) .settings-section__title-icon[data-icon-tone="rose"],
+:root[data-icon-theme="default"] .settings-navigation__search-result [data-icon-tone="rose"],
+:root:not([data-icon-theme]) .settings-navigation__search-result [data-icon-tone="rose"],
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome[data-icon-tone="rose"] svg {
+  color: var(--idea-icon-rose);
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-icon-tone="indigo"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-icon-tone="indigo"] > svg,
+:root[data-icon-theme="default"] .settings-section__title-icon[data-icon-tone="indigo"],
+:root:not([data-icon-theme]) .settings-section__title-icon[data-icon-tone="indigo"],
+:root[data-icon-theme="default"] .settings-navigation__search-result [data-icon-tone="indigo"],
+:root:not([data-icon-theme]) .settings-navigation__search-result [data-icon-tone="indigo"],
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome[data-icon-tone="indigo"] svg {
+  color: var(--idea-icon-indigo);
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-icon-tone="slate"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-icon-tone="slate"] > svg,
+:root[data-icon-theme="default"] .settings-section__title-icon[data-icon-tone="slate"],
+:root:not([data-icon-theme]) .settings-section__title-icon[data-icon-tone="slate"],
+:root[data-icon-theme="default"] .settings-navigation__search-result [data-icon-tone="slate"],
+:root:not([data-icon-theme]) .settings-navigation__search-result [data-icon-tone="slate"],
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome[data-icon-tone="slate"] svg {
+  color: var(--idea-icon-slate);
+}
+
+:root[data-icon-theme="default"] .settings-navigation__item[data-active="true"] > svg,
+:root:not([data-icon-theme]) .settings-navigation__item[data-active="true"] > svg,
+[data-icon-theme-preview="default"] .icon-theme-preview__chrome svg {
+  fill: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+/* Vivid: high-saturation semantic Settings colors & soft glow on active items */
+:root[data-icon-theme="vivid"] .settings-navigation__item > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon,
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome svg {
+  stroke-width: 1.85px;
+  fill: color-mix(in srgb, currentColor 20%, transparent);
+}
+
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-icon-tone="blue"] > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon[data-icon-tone="blue"],
+:root[data-icon-theme="vivid"] .settings-navigation__search-result [data-icon-tone="blue"],
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome[data-icon-tone="blue"] svg {
+  color: #2563eb;
+}
+
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-icon-tone="violet"] > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon[data-icon-tone="violet"],
+:root[data-icon-theme="vivid"] .settings-navigation__search-result [data-icon-tone="violet"],
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome[data-icon-tone="violet"] svg {
+  color: #8b5cf6;
+}
+
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-icon-tone="emerald"] > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon[data-icon-tone="emerald"],
+:root[data-icon-theme="vivid"] .settings-navigation__search-result [data-icon-tone="emerald"],
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome[data-icon-tone="emerald"] svg {
+  color: #16a34a;
+}
+
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-icon-tone="amber"] > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon[data-icon-tone="amber"],
+:root[data-icon-theme="vivid"] .settings-navigation__search-result [data-icon-tone="amber"],
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome[data-icon-tone="amber"] svg {
+  color: #f59e0b;
+}
+
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-icon-tone="cyan"] > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon[data-icon-tone="cyan"],
+:root[data-icon-theme="vivid"] .settings-navigation__search-result [data-icon-tone="cyan"],
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome[data-icon-tone="cyan"] svg {
+  color: #0ea5e9;
+}
+
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-icon-tone="rose"] > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon[data-icon-tone="rose"],
+:root[data-icon-theme="vivid"] .settings-navigation__search-result [data-icon-tone="rose"],
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome[data-icon-tone="rose"] svg {
+  color: #f43f5e;
+}
+
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-icon-tone="indigo"] > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon[data-icon-tone="indigo"],
+:root[data-icon-theme="vivid"] .settings-navigation__search-result [data-icon-tone="indigo"],
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome[data-icon-tone="indigo"] svg {
+  color: #6366f1;
+}
+
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-icon-tone="slate"] > svg,
+:root[data-icon-theme="vivid"] .settings-section__title-icon[data-icon-tone="slate"],
+:root[data-icon-theme="vivid"] .settings-navigation__search-result [data-icon-tone="slate"],
+[data-icon-theme-preview="vivid"] .icon-theme-preview__chrome[data-icon-tone="slate"] svg {
+  color: #64748b;
+}
+
+:root[data-icon-theme="vivid"] .activity-bar button[aria-pressed="true"] svg {
+  color: var(--app-accent);
+}
+
+:root[data-icon-theme="vivid"] .activity-bar button[aria-pressed="true"] svg,
+:root[data-icon-theme="vivid"] .settings-navigation__item[data-active="true"] > svg {
+  filter: drop-shadow(0 1px 4px color-mix(in srgb, currentColor 42%, transparent));
+}
+
+/* Air: soft harmonized accent & light duotone fill on Settings navigation */
+:root[data-icon-theme="air"] .settings-navigation__item > svg,
+[data-icon-theme-preview="air"] .icon-theme-preview__chrome svg {
+  stroke-width: 1.6px;
+  color: color-mix(in srgb, var(--app-accent) 62%, var(--app-muted-foreground));
+  fill: color-mix(in srgb, var(--app-accent) 12%, transparent);
+}
+
+:root[data-icon-theme="air"] .activity-bar button[aria-pressed="true"] svg,
+:root[data-icon-theme="air"] .settings-navigation__item[data-active="true"] > svg {
+  color: var(--app-accent);
+  fill: color-mix(in srgb, var(--app-accent) 22%, transparent);
+}
+
+/* Minimal: thin monochrome outline across workbench chrome */
+:root[data-icon-theme="minimal"] .activity-bar button svg,
+:root[data-icon-theme="minimal"] .settings-navigation__item > svg,
+:root[data-icon-theme="minimal"] .project-navigator__group-button > svg,
+:root[data-icon-theme="minimal"] .project-navigator__session > svg:not(.project-navigator__session-status),
+:root[data-icon-theme="minimal"] .app-titlebar__conversation-tab-select > span > svg:not([data-icon-styled="true"]),
+[data-icon-theme-preview="minimal"] .icon-theme-preview__chrome svg {
+  stroke-width: 1.35px;
+  fill: none !important;
+}
+
+:root[data-icon-theme="minimal"] .settings-navigation__item[data-active="true"] > svg,
+:root[data-icon-theme="minimal"] .settings-section__title-icon,
+:root[data-icon-theme="minimal"] .activity-bar button[aria-pressed="true"] svg,
+:root[data-icon-theme="minimal"] .app-titlebar__conversation-tab[data-active="true"] .app-titlebar__conversation-tab-select > span > svg {
+  color: var(--app-foreground);
+  fill: none !important;
+}
+
+/* Monochrome: unified accent-neutral duotone across Settings navigation & neutral project folders */
+:root[data-icon-theme="monochrome"] .settings-navigation__item > svg,
+[data-icon-theme-preview="monochrome"] .icon-theme-preview__chrome svg {
+  stroke-width: 1.65px;
+  color: color-mix(in srgb, var(--app-accent) 55%, var(--app-muted-foreground));
+  fill: color-mix(in srgb, var(--app-accent) 12%, transparent);
+}
+
+:root[data-icon-theme="monochrome"] .settings-navigation__item[data-active="true"] > svg {
+  color: var(--app-accent);
+  fill: color-mix(in srgb, var(--app-accent) 20%, transparent);
+}
+
+:root[data-icon-theme="monochrome"] .project-navigator__folder-icon {
+  color: var(--app-muted-foreground);
+}

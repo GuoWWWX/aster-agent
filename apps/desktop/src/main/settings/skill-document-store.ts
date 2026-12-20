@@ -29,19 +29,14 @@ import {
 } from "@agent/protocol";
 
 import { IntegrationConfigurationStore } from "./integration-configuration-store.js";
-import { isPathInsideRoot } from "../security/workspace-path.js";
+import { isPathInsideRoot, normalizePathKey } from "@agent/core";
 
 const DISCOVERY_IGNORED_DIRECTORIES = new Set([".git", "node_modules"]);
 const MAX_DISCOVERED_SKILLS = 500;
 const MAX_SCANNED_DIRECTORIES = 10_000;
 
-function pathKey(value: string): string {
-  const resolved = path.resolve(value);
-  return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-}
-
 function samePath(left: string, right: string): boolean {
-  return pathKey(left) === pathKey(right);
+  return normalizePathKey(left) === normalizePathKey(right);
 }
 
 function nextSkillId(name: string, usedIds: Set<string>): string {
@@ -194,7 +189,7 @@ export class SkillDocumentStore {
         continue;
       }
       for (const document of this.scanDirectory(rootPath)) {
-        documents.set(pathKey(document.entryPath), document);
+        documents.set(normalizePathKey(document.entryPath), document);
       }
     }
 
@@ -352,7 +347,7 @@ export class SkillDocumentStore {
     const configuration = this.integrationConfiguration.getConfiguration();
     const ids = new Set(configuration.skills.map((skill) => skill.id));
     const existingByPath = new Map(
-      configuration.skills.map((skill) => [pathKey(skill.entryPath), skill]),
+      configuration.skills.map((skill) => [normalizePathKey(skill.entryPath), skill]),
     );
     let changed = false;
     const updatedSkills = configuration.skills.map((skill) => {
@@ -375,7 +370,7 @@ export class SkillDocumentStore {
     });
 
     for (const document of documents) {
-      if (existingByPath.has(pathKey(document.entryPath))) continue;
+      if (existingByPath.has(normalizePathKey(document.entryPath))) continue;
       updatedSkills.push({
         origin: "personal",
         description: document.metadata.description,

@@ -41,10 +41,11 @@ const result = spawnSync(electron, ["--eval", `
       reader.once("error", error => { clearTimeout(timer); reject(error); });
       reader.once("message", response => {
         clearTimeout(timer);
-        if (response.ok && response.snapshot?.timeline.entries.length === 0) resolve();
+        if (response.requestId === 1 && response.ok && response.result?.kind === "index"
+          && response.result.value?.timeline.entries.length === 0) resolve();
         else reject(new Error("Conversation reader returned an invalid snapshot"));
       });
-      reader.postMessage({ requestId: 1, root: readerDirectory, conversationId: require("node:crypto").randomUUID() });
+      reader.postMessage({ kind: "index", requestId: 1, root: readerDirectory, conversationId: require("node:crypto").randomUUID() });
     });
   } finally {
     await reader.terminate();

@@ -25,8 +25,10 @@ import { extractText } from "unpdf";
 import {
   modelImageAttachmentCaption,
   type ModelMessageAttachment
-} from "../model/model-contracts.js";
-import type { ProjectRegistry } from "../projects/project-registry.js";
+} from "@agent/core";
+import type { ProjectRegistry } from "@agent/core";
+import type { ThreadLogAttachmentReference } from "./conversation-storage-contracts.js";
+import { ConversationDirectories } from "./conversation-directories.js";
 import {
   AgentDatabase,
   type StoredConversationAttachment
@@ -129,16 +131,26 @@ export type ConversationAttachmentBytesInput = {
   mimeType?: string;
 };
 
+// Forks share immutable bytes but have their own conversation-scoped attachment IDs.
+function imageReadPath(attachment: StoredConversationAttachment): string {
+  const extension = attachment.source === "browser" ? ".jpg" : path.extname(attachment.storedPath);
+  return `attachments/${attachment.id}${extension}`;
+}
+
 export class ConversationAttachmentStore {
+  private readonly directories: ConversationDirectories;
+
   public constructor(
     private readonly database: AgentDatabase,
     private readonly projects: ProjectRegistry,
-    private readonly rootPath: string
-  ) {}
+    directories: string | ConversationDirectories,
+  ) {
+    this.directories = typeof directories === "string" ? new ConversationDirectories(directories) : directories;
+  }
 
   public async migrateLegacyManagedRoots(legacyRoots: readonly string[]): Promise<void> {
     const roots = [...new Set(legacyRoots.map((root) => path.resolve(root)))]
-      .filter((root) => root !== path.resolve(this.rootPath));
+      .filter((root) => root !== path.resolve(this.directories.root));
 
     for (const attachment of this.database.listConversationAttachmentStoragePaths()) {
       const storedPath = await this.migrateLegacyManagedFile(attachment.storedPath, roots);
@@ -269,6 +281,22 @@ export class ConversationAttachmentStore {
     } catch (error) { await this.removeFile(storedPath); throw error; }
   }
 
+  /** Resolve only the owned image snapshot, including a fork's shared original. */
+  public async resolveImageFile(conversationId: string, attachmentId: string): Promise<string> {
+    const image = this.database.getConversationAttachment(conversationId, attachmentId);
+    const managed = this.resolveCurrentManagedPath(image.storedPath);
+    const extension = path.extname(image.storedPath).toLowerCase();
+    if (image.kind !== "image" || !MODEL_IMAGE_MIME_TYPES.has(image.mimeType)
+      || EXTENSION_MIME_TYPES[extension] !== image.mimeType || managed !== image.storedPath) {
+      throw new Error("无法打开此图片附件。");
+    }
+    const [root, file] = await Promise.all([realpath(this.directories.root), realpath(managed)]);
+    const relative = path.relative(this.directories.root, managed);
+    if (relative.startsWith("..") || path.isAbsolute(relative) || path.relative(root, file) !== relative
+      || !(await stat(file)).isFile()) throw new Error("图片附件路径无效。");
+    return file;
+  }
+
   public readImagePreview(
     conversationId: string,
     attachmentId: string,
@@ -288,7 +316,7 @@ export class ConversationAttachmentStore {
    * ThreadLog recovery. Paths stay out of JSONL; the store layout is the
    * only location that knows how to resolve them.
    */
-  public resolveThreadLogPaths(attachment: ConversationAttachment): {
+  public resolveThreadLogPaths(attachment: ThreadLogAttachmentReference): {
     extractedTextPath: string | null;
     storedPath: string;
   } {
@@ -299,10 +327,11 @@ export class ConversationAttachmentStore {
       if (reference === null) throw new Error(`Invalid ${attachment.source} image storage reference.`);
       return { extractedTextPath: null, storedPath: path.join(this.getAttachmentDirectory(reference[1]!), `${reference[2]}${extension}`) };
     }
-    const directory = this.getAttachmentDirectory(attachment.conversationId);
+    const file = attachment.sharedFile ?? attachment;
+    const directory = this.getAttachmentDirectory(file.conversationId);
     const extension = path.extname(attachment.name).toLowerCase();
-    const storedPath = path.join(directory, `${attachment.id}${extension}`);
-    const extractedTextPath = path.join(directory, `${attachment.id}.extracted.txt`);
+    const storedPath = path.join(directory, `${file.id}${extension}`);
+    const extractedTextPath = path.join(directory, `${file.id}.extracted.txt`);
     return {
       extractedTextPath: attachment.kind === "file" && existsSync(extractedTextPath)
         ? extractedTextPath
@@ -400,14 +429,14 @@ export class ConversationAttachmentStore {
   }
 
   private isManagedPath(filePath: string): boolean {
-    const relativePath = path.relative(this.rootPath, path.resolve(filePath));
-    const segments = relativePath.split(path.sep);
-    return relativePath.length > 0
-      && relativePath !== ".."
-      && !relativePath.startsWith(`..${path.sep}`)
-      && !path.isAbsolute(relativePath)
-      && segments.length >= 3
-      && segments[1] === "attachments";
+    const managed = this.resolveCurrentManagedPath(filePath);
+    return managed !== null && path.relative(managed, filePath) === "";
+  }
+
+  public imageSummaryReferences(conversationId: string, attachmentIds: readonly string[]): ModelMessageAttachment[] {
+    return this.database.listConversationAttachmentsByIds(conversationId, attachmentIds)
+      .filter(item => item.kind === "image")
+      .map(item => this.toModelAttachment(item, false, true));
   }
 
   public toModelAttachments(
@@ -452,7 +481,7 @@ export class ConversationAttachmentStore {
     const match = /^attachments\/([0-9a-f-]{36})\.[a-z0-9]+$/iu.exec(imagePath);
     if (match?.[1] === undefined) throw new Error("Invalid conversation attachment path.");
     const attachment = this.database.getConversationAttachment(conversationId, match[1]);
-    const expectedPath = attachment.source === "browser" ? `attachments/${attachment.id}.jpg` : `attachments/${path.basename(attachment.storedPath)}`;
+    const expectedPath = imageReadPath(attachment);
     if (imagePath !== expectedPath || attachment.kind !== "image") {
       throw new Error("Path is not an image belonging to this conversation.");
     }
@@ -648,14 +677,16 @@ export class ConversationAttachmentStore {
     describeImage: boolean,
   ): ModelMessageAttachment {
     if (attachment.kind === "image") {
+      const readPath = imageReadPath(attachment);
       if (describeImage) {
         const content = [
           "[历史图片未自动重复发送]",
-          modelImageAttachmentCaption({ ...attachment, readPath: `attachments/${attachment.source === "browser" ? `${attachment.id}.jpg` : path.basename(attachment.storedPath)}` }),
+          modelImageAttachmentCaption({ ...attachment, readPath }),
           "需要重新查看图片内容时调用 view_attachments，paths 使用上面的 path。",
         ].join("\n");
         return {
           content,
+          readPath,
           contextTokens: estimateContextTokens(content),
           id: attachment.id,
           kind: "text",
@@ -669,7 +700,7 @@ export class ConversationAttachmentStore {
       }
       return {
         contextTokens: attachment.contextTokens,
-        readPath: `attachments/${attachment.source === "browser" ? `${attachment.id}.jpg` : path.basename(attachment.storedPath)}`,
+        readPath,
         data: includeImageData
           ? readFileSync(attachment.storedPath).toString("base64")
           : null,
@@ -805,6 +836,6 @@ export class ConversationAttachmentStore {
   }
 
   private getAttachmentDirectory(conversationId: string): string {
-    return path.join(this.rootPath, conversationId, "attachments");
+    return path.join(this.directories.resolve(conversationId), "attachments");
   }
 }

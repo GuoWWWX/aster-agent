@@ -78,7 +78,7 @@ describe("conversation deletion and conversation-scoped Team lifecycle", () => {
       const task = f.database.createConversationDeletionTask(f.source.id);
       f.sql(connection => {
         connection.prepare("UPDATE team_work_items SET status = 'queued' WHERE id = ?").run(f.workItem.id);
-        connection.prepare("UPDATE conversation_deletion_tasks SET status = ?, retry_count = 1 WHERE id = ?").run(status, task.id);
+        connection.prepare("UPDATE storage_operations SET status = ?, retry_count = 1 WHERE kind = 'delete' AND id = ?").run(status, task.id);
       });
       f.database.close();
       databases.delete(f.database);

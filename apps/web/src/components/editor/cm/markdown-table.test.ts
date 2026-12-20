@@ -8,13 +8,18 @@ import { GFM } from "@lezer/markdown";
 import {
   applyTableOperation,
   clearTableSelection,
+  indentQuotedTableSource,
+  normalizeQuotedTablesForPreview,
   parseMarkdownTable,
   parseMarkdownTableRow,
   parseTableTsv,
   pasteTableTsv,
+  quotedTableIndentWidth,
   reorderTableColumn,
   reorderTableRow,
   serializeMarkdownTable,
+  serializeQuotedTable,
+  splitQuotedTableSource,
   tableCellPointerSelection,
   tableSelectionBounds,
   tableSelectionCoversWholeTable,
@@ -217,4 +222,17 @@ it("粘贴 TSV 从当前单元格展开并自动扩行扩列", () => {
     anchor: { row: 1, column: 0 },
     focus: { row: 2, column: 1 },
   });
+});
+
+it("支持引用块内表格的前缀剥离、缩进与预览归一化", () => {
+  const quoted = "> A | B\n> --- | ---\n> 1 | 2";
+  const { tableSource, quotePrefix } = splitQuotedTableSource(quoted);
+  assert.equal(quotePrefix, "> ");
+  const table = parseMarkdownTable(tableSource);
+  assert.ok(table);
+  assert.equal(serializeQuotedTable(table, quotePrefix), "> | A | B |\n> | --- | --- |\n> | 1 | 2 |");
+  assert.equal(quotedTableIndentWidth(">     "), 32);
+  assert.equal(indentQuotedTableSource(quoted, false), ">     A | B\n>     --- | ---\n>     1 | 2");
+  const withText = "> 说明文本\n> A | B\n> --- | ---\n> 1 | 2";
+  assert.equal(normalizeQuotedTablesForPreview(withText), "> 说明文本\n>\n> A | B\n> --- | ---\n> 1 | 2");
 });

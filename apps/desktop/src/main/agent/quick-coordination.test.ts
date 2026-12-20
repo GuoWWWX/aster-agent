@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "../model/model-contracts.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "@agent/core";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { EventProjector } from "../storage/event-projector.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
@@ -123,7 +123,7 @@ describe("quick coordination request queue", () => {
         expect(detail.sources.filter(item => item.containerId === parent.id && item.purpose === "request").map(item => item.messageId)).toEqual([messageId]);
       }
     } finally {
-      start.resolve(); releaseWorker.resolve(); releaseDelivery.resolve(); runtime.cancelConversation(parent.id);
+      start.resolve(); releaseWorker.resolve(); releaseDelivery.resolve(); void runtime.cancelConversation(parent.id);
       await runtime.stopAllRuns(); db.close(); await rm(directory, { recursive: true, force: true });
     }
   });
@@ -164,7 +164,7 @@ describe("quick coordination request queue", () => {
       await vi.waitFor(() => expect(turns).toBe(3));
       expect(db.listPendingMessages(parent.id).map(message => message.id)).toEqual(ids);
       expect(db.listTimeline(parent.id).filter(item => item.kind === "message" && item.role === "user")).toHaveLength(1);
-      runtime.cancelConversation(parent.id);
+      void runtime.cancelConversation(parent.id);
       await runtime.stopAllRuns();
       expect(db.listPendingMessages(parent.id).map(message => message.id)).toEqual(ids);
       if (log !== undefined) {
@@ -183,7 +183,7 @@ describe("quick coordination request queue", () => {
         } finally { restored.close(); }
       }
     } finally {
-      start.resolve(); runtime.cancelConversation(parent.id); await runtime.stopAllRuns();
+      start.resolve(); void runtime.cancelConversation(parent.id); await runtime.stopAllRuns();
       db.close(); await rm(directory, { recursive: true, force: true });
     }
   });
@@ -267,7 +267,7 @@ describe("quick coordination request queue", () => {
       expect(db.listPendingMessages(parent.id)).toEqual([]);
       expect(db.getConversation(parent.id).activeRunId).toBe(originalRunId);
       expect(db.listSubagentTasks(parent.id)).toHaveLength(2);
-      expect(workerRequests).toHaveLength(2);
+      await vi.waitFor(() => expect(workerRequests).toHaveLength(2));
       expect(db.listUnreadAgentMessages(childId())).toHaveLength(2);
       expect(db.listContextMessages(childId()).some(message => message.content.includes("worker-2-4"))).toBe(false);
       releaseWorkers.resolve();
@@ -299,10 +299,98 @@ describe("quick coordination request queue", () => {
       }
     } finally {
       start.resolve(); releaseWorkers.resolve(); releaseDelivery.resolve();
-      runtime.cancelConversation(parent.id);
+      void runtime.cancelConversation(parent.id);
       await vi.waitFor(() => expect(db.listConversationHierarchy().every(conversation => conversation.activeRunId === null)).toBe(true));
       await new Promise<void>(resolve => setImmediate(resolve));
       db.close(); await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["before", "during"])("delivers consecutive promotions %s an Agent wait in order while keeping the rest paused", async timing => {
+    const db = new AgentDatabase(":memory:");
+    const parent = db.createConversation(null);
+    const first = deferred();
+    const requests: CompleteTurnInput[] = [];
+    let waiting = false;
+    const runtime = runtimeFor(db, new ProjectRegistry(db), { completeTurn: async input => {
+      requests.push({ ...input, messages: [...input.messages] });
+      if (requests.length === 1) {
+        await first.promise;
+        return tool("wait_for_agent_message", { timeoutMs: 30_000 });
+      }
+      return { content: "已收到", finishReason: "stop", toolCalls: [] };
+    } });
+    const send = (content: string) => runtime.sendMessage({
+      conversationId: parent.id, content, deliveryMode: "queue",
+    }, event => { if (event.type === "tool.started" && event.tool.name === "wait_for_agent_message") waiting = true; });
+    try {
+      send("检查 A 页面");
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      runtime.setPendingQueuePaused(parent.id, true, () => undefined);
+      send("稍后再处理 B 页面");
+      const priority = send("不要继续修改 A 页面");
+      const next = send("同时检查 C 页面");
+      if (priority.kind !== "pending" || next.kind !== "pending") throw new Error("Expected queued messages");
+      if (timing === "during") {
+        first.resolve();
+        await vi.waitFor(() => expect(waiting).toBe(true));
+      }
+      runtime.promotePendingMessage(priority.pendingMessage.id, () => undefined);
+      runtime.promotePendingMessage(next.pendingMessage.id, () => undefined);
+      first.resolve();
+      await vi.waitFor(() => expect(requests).toHaveLength(2), { timeout: 2_000 });
+      const followup = requests[1]!.messages;
+      expect(followup.some(item => item.role === "tool" && item.content.includes("interrupted"))).toBe(true);
+      const instructions = followup.filter(item => item.role === "user" && item.content.includes("[Runtime steer note]"));
+      expect(followup.some(item => item.role === "user" && item.content.includes("检查 A 页面"))).toBe(true);
+      expect(instructions.map(item => item.content)).toEqual([
+        expect.stringContaining("不要继续修改 A 页面"), expect.stringContaining("同时检查 C 页面"),
+      ]);
+      expect(followup.some(item => item.content.includes("稍后再处理 B 页面"))).toBe(false);
+      expect(runtime.isPendingQueuePaused(parent.id)).toBe(true);
+      expect(db.listPendingMessages(parent.id).map(message => message.content)).toEqual(["稍后再处理 B 页面"]);
+    } finally {
+      first.resolve();
+      await runtime.cancelConversation(parent.id);
+      db.close();
+    }
+  });
+
+  it.each([false, true])("keeps unconsumed direct input out of the next task after stop (JSONL: %s)", async jsonl => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "agent-stop-steer-"));
+    const db = new AgentDatabase(":memory:");
+    const parent = db.createConversation(null);
+    const requests: CompleteTurnInput[] = [];
+    const runtime = runtimeFor(db, new ProjectRegistry(db), { completeTurn: async input => {
+      requests.push({ ...input, messages: [...input.messages] });
+      if (requests.length === 1) return hold(input);
+      return { content: "已收到", finishReason: "stop", toolCalls: [] };
+    } }, jsonl ? new ThreadLog(path.join(dir, "conversations")) : undefined);
+    const send = (content: string) => runtime.sendMessage({
+      conversationId: parent.id, content, deliveryMode: "queue",
+    }, () => undefined);
+    try {
+      send("检查 A 页面");
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      send("保留在队列中");
+      const promoted = send("也改 A 页标题");
+      if (promoted.kind !== "pending") throw new Error("Expected a queued message");
+      runtime.promotePendingMessage(promoted.pendingMessage.id, () => undefined);
+      await runtime.cancelConversation(parent.id);
+      expect(db.getPendingMessageRecord(promoted.pendingMessage.id)).toMatchObject({
+        input: { deliveryMode: "queue" }, message: { deliveryMode: "queue" },
+      });
+      send("只检查 B 页面");
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      const next = requests[1]!.messages.filter(item => item.role === "user");
+      expect(next.some(item => item.content.includes("也改 A 页标题"))).toBe(false);
+      expect(next.some(item => item.content.includes("只检查 B 页面"))).toBe(true);
+      expect(runtime.isPendingQueuePaused(parent.id)).toBe(true);
+      expect(db.listPendingMessages(parent.id).map(message => message.content)).toEqual(["保留在队列中", "也改 A 页标题"]);
+    } finally {
+      await runtime.cancelConversation(parent.id);
+      db.close();
+      await rm(dir, { recursive: true, force: true });
     }
   });
 
@@ -330,7 +418,7 @@ describe("quick coordination request queue", () => {
       expect(db.listPendingMessages(parent.id)).toHaveLength(5);
       expect(JSON.stringify(requests[1]?.messages)).not.toContain("后续独立任务");
     } finally {
-      first.resolve(); runtime.cancelConversation(parent.id);
+      first.resolve(); void runtime.cancelConversation(parent.id);
       await vi.waitFor(() => expect(db.getConversation(parent.id).activeRunId).toBeNull());
       db.close(); await rm(directory, { recursive: true, force: true });
     }
@@ -365,7 +453,7 @@ describe("quick coordination request queue", () => {
       expect(JSON.stringify(childRequests[1]?.messages)).not.toContain("child-next-independent");
       expect(db.listUnreadAgentMessages(child.id)).toMatchObject([{ deliveryMode: "queue" }]);
     } finally {
-      first.resolve(); runtime.cancelConversation(parent.id);
+      first.resolve(); void runtime.cancelConversation(parent.id);
       await vi.waitFor(() => expect(db.getConversation(child.id).activeRunId).toBeNull());
       db.close(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

@@ -6,6 +6,18 @@ import { agentMessageModelContent } from "../storage/agent-database.js";
 import { AgentCommunicationTool } from "./agent-communication-tool.js";
 
 describe("AgentCommunicationTool", () => {
+  it("releases only the recipient's message wait when new work arrives", async () => {
+    const database = new AgentDatabase(":memory:");
+    try {
+      const parent = database.createConversation(null);
+      const tool = new AgentCommunicationTool(database);
+      const waiting = tool.execute({ conversationId: parent.id, runId: crypto.randomUUID(),
+        arguments: "{}", signal: new AbortController().signal, toolName: "wait_for_agent_message" });
+      tool.interruptWait(parent.id);
+      expect((await waiting).content).toContain("interrupted");
+      expect(database.listUnreadAgentMessages(parent.id)).toHaveLength(0);
+    } finally { database.close(); }
+  });
   it.each(["default", "steer", "notification"])("preserves independent child queue and explicit immediate delivery (%s)", async mode => {
     const database = new AgentDatabase(":memory:");
     try {

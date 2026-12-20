@@ -80,6 +80,9 @@ describe("protocol bootstrap contract", () => {
   it("accepts one timeline cursor and rejects mixed navigation modes", () => {
     const conversationId = "00000000-0000-4000-8000-000000000001";
     expect(conversationTimelinePageInputSchema.parse({ conversationId, afterSequence: 120 }).limit).toBe(120);
+    expect(conversationTimelinePageInputSchema.safeParse({ conversationId, reviewRunId: conversationId, beforeSequence: 120 }).success).toBe(true);
+    expect(conversationTimelinePageInputSchema.safeParse({ conversationId, reviewRunId: null, view: "active_tools" }).success).toBe(false);
+    expect(conversationTimelinePageInputSchema.safeParse({ conversationId, reviewRunId: null, aroundItemId: conversationId }).success).toBe(false);
     expect(conversationTimelinePageInputSchema.safeParse({ conversationId, aroundItemId: conversationId }).success).toBe(true);
     expect(conversationTimelinePageInputSchema.safeParse({ conversationId, beforeSequence: 121, afterSequence: 1 }).success).toBe(false);
     expect(conversationTimelinePageInputSchema.safeParse({ conversationId, aroundItemId: conversationId, beforeSequence: 121 }).success).toBe(false);
@@ -528,6 +531,26 @@ describe("protocol bootstrap contract", () => {
       sessionId,
       type: "workspaceAddMenu",
     })).toEqual({ action: "openFiles", sessionId, type: "workspaceAddMenu" });
+    expect(managedBrowserEventSchema.parse({
+      pageTitle: "Docs",
+      pageUrl: "https://example.com/docs",
+      sessionId,
+      text: "Selected paragraph",
+      type: "quoteSelection",
+    })).toEqual({
+      pageTitle: "Docs",
+      pageUrl: "https://example.com/docs",
+      sessionId,
+      text: "Selected paragraph",
+      type: "quoteSelection",
+    });
+    expect(() => managedBrowserEventSchema.parse({
+      pageTitle: "Docs",
+      pageUrl: "https://example.com/docs",
+      sessionId,
+      text: "",
+      type: "quoteSelection",
+    })).toThrow();
     expect(managedBrowserSnapshotSchema.parse({
       data: "c25hcHNob3Q=",
       height: 600,

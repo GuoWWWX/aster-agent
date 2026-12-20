@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { HtmlPresentationTool, resolveHtmlPresentationSource } from "./html-presentation-tool.js";
-import { ToolArgumentsError } from "../model/tool-arguments.js";
+import { ToolArgumentsError } from "@agent/core";
 import { htmlPresentationResultSchema } from "@agent/protocol";
 
 function deliveryValue(content: string) {
@@ -15,6 +15,19 @@ function deliveryValue(content: string) {
 }
 
 describe("HTML presentation tool", () => {
+  it("uses a readable fallback for a minimized host while honoring explicit small captures", async () => {
+    const cid = "00000000-0000-4000-8000-000000000001";
+    const inspect = vi.fn().mockResolvedValue({ kind: "completed", isError: false, content: '{"ok":true,"value":{"captured":true}}' });
+    const tool = new HtmlPresentationTool(() => Promise.reject(new Error("No workspace")), { inspect },
+      () => ({ sourceRef: `codeblock:${cid}:1`, code: "<div/>", language: "react" }), () => ({ width: 0, height: 0 }));
+    const capture = (size: { width?: number; height?: number }) => tool.execute(cid,
+      JSON.stringify({ action: "capture", sourceRef: "latest", ...size }), new AbortController().signal);
+    await capture({});
+    await capture({ width: 320, height: 240 });
+    expect(inspect.mock.calls[0]?.[0]).toMatchObject({ width: 1280, height: 800 });
+    expect(inspect.mock.calls[1]?.[0]).toMatchObject({ width: 320, height: 240 });
+  });
+
   it("reuses inspected source for another viewport and final delivery without resending code", async () => {
     const cid = "00000000-0000-4000-8000-000000000001";
     const code = "export default () => <button>Count</button>";
@@ -53,14 +66,14 @@ describe("HTML presentation tool", () => {
     const tool = new HtmlPresentationTool(() => Promise.resolve("unused"));
     expect(tool.getDefinitions(false)[0]?.parameters).toMatchObject({ properties: { action: { const: "present" } } });
     expect(tool.getDefinitions(false)[0]?.description).toContain("execution member verify");
-    expect(tool.getDefinitions(true)[0]?.parameters).toMatchObject({ properties: { action: { enum: ["present", "inspect"] } } });
+    expect(tool.getDefinitions(true)[0]?.parameters).toMatchObject({ properties: { action: { enum: ["present", "capture"] } } });
   });
   it("inspects through the existing preview port, restricts coordinator execution and delivers component source separately", async () => {
     const inspect = vi.fn().mockResolvedValue({ kind: "completed", isError: false, content: '{"ok":true,"value":{"inspected":true}}', modelAttachments: [] });
     const code = "export default ()=> <button>React</button>";
     const sourceRef = "codeblock:00000000-0000-4000-8000-000000000001:1";
     const presenter = new HtmlPresentationTool(() => Promise.reject(new Error("No workspace required")), { inspect }, () => ({ code, language: "react", sourceRef }));
-    const args = { action: "inspect", sourceRef, frames: 2 };
+    const args = { action: "capture", sourceRef, frames: 2 };
     expect((await presenter.execute("00000000-0000-4000-8000-000000000001", JSON.stringify(args), new AbortController().signal)).content).not.toContain('"presentation"');
     expect(inspect).toHaveBeenCalledOnce(); expect(inspect.mock.calls[0]?.[0]).toMatchObject({ frames: 2, source: { kind: "code", language: "react" } });
     expect((await presenter.execute("00000000-0000-4000-8000-000000000001", JSON.stringify(args), new AbortController().signal, false)).isError).toBe(true);
@@ -70,6 +83,48 @@ describe("HTML presentation tool", () => {
     expect(result.content).not.toContain(code);
   });
   let root: string;
+  it("normalizes click and key types without weakening strict capture validation", async () => {
+    const inspect = vi.fn().mockResolvedValue({ kind: "completed", isError: false, content: '{"ok":true,"value":{"captured":true}}' });
+    const presenter = new HtmlPresentationTool(() => Promise.resolve(root), { inspect });
+    const run = (actions: unknown[]) => presenter.execute(conversationId,
+      JSON.stringify({ action: "capture", path: "pages/demo.html", actions, width: 900, height: 700 }), signal());
+    expect((await run([{ type: "click", x: 710, y: 610 }, { type: "key", key: "Enter" }])).isError).toBe(false);
+    expect(inspect.mock.calls[0]?.[0]).toMatchObject({ actions: [{ action: "click", x: 710, y: 610 }, { action: "key", key: "Enter" }] });
+    for (const action of [{ type: "eval" }, { type: "key", key: "F12" }, { type: "click", x: 900, y: 1 },
+      { type: "click", action: "click", x: 1, y: 1 }, { type: "click", x: 1, y: 1, extra: true }]) {
+      expect((await run([action])).isError).toBe(true);
+    }
+    expect(inspect).toHaveBeenCalledTimes(1);
+    const sample = (intervalMs: number) => presenter.execute(conversationId,
+      JSON.stringify({ action: "capture", path: "pages/demo.html", frames: 3, intervalMs }), signal());
+    expect(JSON.parse((await sample(90)).content)).toMatchObject({ ok: true, value: { intervalMs: 100 } });
+    expect(inspect.mock.calls[1]?.[0]).toMatchObject({ frames: 3, intervalMs: 100 });
+    for (const invalid of [-1, 0, 1.5, 2001]) expect((await sample(invalid)).isError).toBe(true);
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps saved files on the path-based edit and preview flow after capture", async () => {
+    await writeFile(path.join(root, "ride.jsx"), "private-preview-body");
+    const inspect = vi.fn().mockResolvedValue({ kind: "completed", isError: false,
+      content: JSON.stringify({ ok: true, value: { captured: true, note: "Screenshots only." } }) });
+    const presenter = new HtmlPresentationTool(() => Promise.resolve(root), { inspect });
+    const result = await presenter.execute(conversationId, '{"action":"capture","path":"ride.jsx"}', signal());
+    expect(JSON.parse(result.content)).toMatchObject({ value: { path: "ride.jsx", language: "react", captured: true } });
+    expect(result.content).toContain("replace_in_file");
+    expect(result.content).toContain("![Preview](ride.jsx)");
+    expect(result.content).not.toContain("action=present");
+    expect(result.content).not.toContain("private-preview-body");
+    expect(result.content).not.toContain('"displayRef":');
+  });
+
+  it.each(["demo.jsx", "demo.tsx", "demo.vue", "demo.svg"])("delivers %s by path without copying source into the model result", async file => {
+    await writeFile(path.join(root, file), "private-preview-body");
+    const tool = new HtmlPresentationTool(() => Promise.resolve(root));
+    const result = await tool.execute(conversationId, JSON.stringify({ path: file }), new AbortController().signal);
+    expect(result.isError).toBe(false);
+    expect(result.content).not.toContain("private-preview-body");
+    expect(deliveryValue(result.content).presentation).toEqual({ kind: "html", path: file });
+  });
   let tool: HtmlPresentationTool;
   const conversationId = "00000000-0000-4000-8000-000000000001";
   beforeEach(async () => {

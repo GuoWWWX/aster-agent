@@ -1,6 +1,6 @@
 import type { AgentProfile } from "@agent/protocol";
 
-import { parseYamlFrontmatter } from "./markdown-frontmatter.js";
+import { parseYamlFrontmatter } from "@agent/markdown";
 
 type AgentPromptDocumentFields = Pick<AgentProfile, "description" | "instructions" | "name" | "role">;
 

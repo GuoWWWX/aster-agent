@@ -8,20 +8,15 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ChangeEvent, type ReactElement } from "react";
 
-import { IconButton } from "../../components/ui/icon-button.js";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../components/ui/popover.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger } from "@agent/ui";
 import type {
   AgentAvatar as AgentAvatarValue,
   AgentAvatarIcon,
   AgentAvatarPreset,
   AgentStatus,
 } from "../../stores/agent-directory-store.js";
-import { AgentAvatar, AGENT_AVATAR_ICON_OPTIONS } from "../team/agent-avatar.js";
-import { AGENT_AVATAR_PRESET_OPTIONS } from "../team/agent-character-avatar.js";
+import { AgentAvatar, AGENT_AVATAR_ICON_OPTIONS } from "../team/avatar/agent-avatar.js";
+import { AGENT_AVATAR_PRESET_OPTIONS } from "../team/avatar/agent-character-avatar.js";
 
 export const AGENT_AVATAR_PICKER_PAGE_SIZE = 24;
 
@@ -91,8 +86,7 @@ export function AgentAvatarPicker({
 
   return (
     <Popover open={isOpen} onOpenChange={updateOpen}>
-      <PopoverTrigger asChild>
-        <button
+      <PopoverTrigger render={<button
           aria-expanded={isOpen}
           aria-haspopup="listbox"
           aria-label={`Agent 头像：${selectedLabel}，点击选择`}
@@ -107,12 +101,11 @@ export function AgentAvatarPicker({
           <span className="min-w-0 flex-1">
             <strong className="block truncate font-semibold">{selectedLabel}</strong>
             <small className="block truncate text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">
-              内置角色、图标或上传图片
+              3D 毛绒灵动角色、图标或上传图片
             </small>
           </span>
           <ChevronDown aria-hidden="true" className="shrink-0 text-[var(--app-muted-foreground)]" size={14} />
-        </button>
-      </PopoverTrigger>
+        </button>} />
       <PopoverContent
         align="start"
         aria-label="选择 Agent 头像"
@@ -194,7 +187,7 @@ export function AgentAvatarPicker({
                   key={option.id}
                   aria-label={option.label}
                   aria-selected={selected}
-                  className={`group relative flex ${collection === "presets" ? "h-20" : "h-14"} min-w-0 flex-col items-center justify-center gap-1 rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] px-1 text-[length:var(--app-font-size-caption)] text-[var(--app-muted-foreground)] outline-none transition-colors hover:border-[#93c5fd] hover:bg-[var(--app-hover)] focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)] data-[selected=true]:border-[var(--app-selection-border)] data-[selected=true]:bg-[var(--app-selection)] data-[selected=true]:text-[var(--app-selection-foreground)]`}
+                  className={`group relative flex ${collection === "presets" ? "h-[86px] bg-[var(--app-panel-subtle)] border-[var(--app-border)] text-[var(--app-foreground)] hover:bg-[var(--app-hover)]" : "h-14 bg-[var(--app-panel)] border-[var(--app-border)] text-[var(--app-muted-foreground)] hover:bg-[var(--app-hover)]"} min-w-0 flex-col items-center justify-center gap-1 rounded-[var(--app-radius-large)] border px-1 text-[length:var(--app-font-size-caption)] outline-none transition-colors hover:border-[#93c5fd] focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)] data-[selected=true]:border-[var(--app-selection-border)] data-[selected=true]:bg-[var(--app-selection)] data-[selected=true]:text-[var(--app-selection-foreground)]`}
                   data-selected={selected}
                   role="option"
                   title={`${option.label} (${option.id})`}
@@ -205,7 +198,7 @@ export function AgentAvatarPicker({
                     updateOpen(false);
                   }}
                 >
-                  <AgentAvatar avatar={option.avatar} size={collection === "presets" ? "large" : "compact"} />
+                  <AgentAvatar avatar={option.avatar} frameless={collection === "presets"} size={collection === "presets" ? "large" : "compact"} />
                   <span className="w-full truncate">{option.label}</span>
                   {selected ? (
                     <Check aria-hidden="true" className="absolute right-1 top-1" size={11} />

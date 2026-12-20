@@ -1,0 +1,47 @@
+export { BUILTIN_WORKBENCH_EXTENSIONS } from "./builtin-extensions.js";
+export { BUILTIN_THEMES_EXTENSION } from "./builtin-themes-extension.js";
+export {
+  ConversationWidgetSlotRenderer,
+  ExtensionRegistryProvider,
+  useActiveThemeExtension,
+  useActivityPageExtensions,
+  useArePluginsSynced,
+  useCommandExtensions,
+  useConversationWidgetExtensions,
+  useExtensionRegistry,
+  useExtensionSnapshot,
+  useFileViewerExtension,
+  useHasConversationWidgetExtensions,
+  useIsActivityPageEnabled,
+  usePluginConfig,
+  useThemeExtensions,
+  useToolRendererExtension,
+  useWorkspaceTabExtensions,
+} from "./extension-context.js";
+export {
+  WorkbenchExtensionRegistry,
+  createDefaultExtensionRegistry,
+  hasActivityPageForSnapshot,
+  listCommandsForSnapshot,
+  listConversationWidgetsForSnapshot,
+  resolveFileViewerForSnapshot,
+  resolveThemeForSnapshot,
+  resolveToolRendererForSnapshot,
+} from "./extension-registry.js";
+export type {
+  ActivityPageExtension,
+  CommandExtension,
+  ConversationWidgetContext,
+  ConversationWidgetExtension,
+  ConversationWidgetSlot,
+  ExtensionDisposable,
+  ExtensionSnapshot,
+  FileViewerExtension,
+  FileViewerExtensionProps,
+  ThemeExtension,
+  ToolRendererExtension,
+  ToolRendererExtensionProps,
+  WorkbenchExtension,
+  WorkspaceTabExtension,
+  WorkspaceTabExtensionProps,
+} from "./types.js";

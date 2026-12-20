@@ -150,3 +150,120 @@ it("reads a page by stable file locations without hydrating full history", async
   });
   expect(scan.mock.calls.at(-1)?.[2]).toBeUndefined();
 });
+
+it("computes completedAt and durationMs for completed runs across full and incremental scans", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "timeline-run-duration-"));
+  directories.push(directory);
+  const log = new ThreadLog(directory);
+  const conversationId = randomUUID();
+  const runId = randomUUID();
+  const startedAt = "2026-12-06T02:22:20.000Z";
+  const finishedAt = "2026-12-06T02:24:07.000Z";
+
+  log.append(conversationId, {
+    type: "run_queued",
+    payload: {
+      createdAt: startedAt,
+      messageId: randomUUID(),
+      runId,
+      content: "创建文件",
+    },
+  });
+  // Backdate the JSONL record timestamps to simulate a 107s real run.
+  const assistantProgressId = randomUUID();
+  const terminalMessageId = randomUUID();
+  const retryId = randomUUID();
+  log.append(conversationId, {
+    type: "assistant_message",
+    payload: { messageId: assistantProgressId, runId, content: "正在处理", modelId: "demo" },
+  });
+  log.append(conversationId, {
+    type: "model_retry_updated",
+    payload: {
+      retry: {
+        attempt: 1,
+        conversationId,
+        createdAt: startedAt,
+        durationMs: null,
+        id: retryId,
+        kind: "model_retry",
+        maxAttempts: 2,
+        reason: "rate_limit",
+        retryInMs: null,
+        runId,
+        status: "completed",
+        updatedAt: startedAt,
+      },
+    },
+  });
+
+  const timeline = new ThreadLogTimeline(log);
+  const initialPage = timeline.page({ conversationId, limit: 20 });
+  const initialAssistant = initialPage.items.find((item) => item.id === assistantProgressId);
+  expect(initialAssistant).toBeDefined();
+  expect(initialAssistant).not.toHaveProperty("durationMs");
+
+  // Append terminal completion later with explicit timestamps to exercise incremental scan + runStarts persistence.
+  const filePath = log.getPath(conversationId);
+  const terminalRecord = {
+    conversationId,
+    createdAt: finishedAt,
+    eventId: randomUUID(),
+    payload: {
+      assistantKind: "turn",
+      content: "已完成生成",
+      messageId: terminalMessageId,
+      modelId: "demo",
+      runId,
+      status: "completed",
+    },
+    sequence: 4,
+    type: "run_terminal",
+    version: 1,
+  };
+  await writeFile(filePath, `${await readFile(filePath, "utf8")}${JSON.stringify(terminalRecord)}\n`, "utf8");
+
+  const finalPage = timeline.page({ conversationId, limit: 20 });
+  const assistantProgress = finalPage.items.find((item) => item.id === assistantProgressId);
+  const terminalAssistant = finalPage.items.find((item) => item.id === terminalMessageId);
+  const retryItem = finalPage.items.find((item) => item.id === retryId);
+
+  expect(assistantProgress).toMatchObject({ completedAt: finishedAt, durationMs: 107_000 });
+  expect(terminalAssistant).toMatchObject({ completedAt: finishedAt, durationMs: 107_000 });
+  expect(retryItem).toMatchObject({ completedAt: finishedAt, durationMs: 107_000 });
+
+  const coldTimeline = new ThreadLogTimeline(log);
+  const coldPage = coldTimeline.page({ conversationId, limit: 20 });
+  expect(coldPage.items.find((item) => item.id === terminalMessageId)).toMatchObject({
+    completedAt: finishedAt,
+    durationMs: 107_000,
+  });
+});
+
+it("selects only completed diff offsets for review before reading bodies, preserving pagination", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "timeline-review-"));
+  directories.push(directory);
+  const log = new ThreadLog(directory);
+  const conversationId = randomUUID(), runId = randomUUID();
+  const diff = "--- a/demo.html\n+++ b/demo.html\n+new";
+  const ids: string[] = [];
+  for (let i = 0; i < 104; i++) {
+    const selected = i % 4 === 0;
+    const tool = conversationToolItemSchema.parse({
+      id: randomUUID(), conversationId, runId: i % 4 === 1 ? randomUUID() : runId,
+      kind: "tool", name: "write_file", arguments: "{}", createdAt: new Date().toISOString(),
+      status: i % 4 === 2 ? "failed" : "completed", result: "ok", diff: i % 4 === 3 ? null : diff,
+    });
+    if (selected) ids.push(tool.id);
+    log.append(conversationId, { type: "tool_result", payload: { tool } });
+  }
+  const timeline = new ThreadLogTimeline(log);
+  const query = { conversationId, reviewRunId: runId, limit: 20 };
+  const latest = timeline.selectPage(query);
+  expect(latest.entries.map(entry => entry.id)).toEqual(ids.slice(-20));
+  const older = timeline.page({ ...query, beforeSequence: latest.nextBeforeSequence! });
+  expect(older.items.map(item => item.id)).toEqual(ids.slice(0, 6));
+  expect(older.hasMore).toBe(false);
+  expect(timeline.page({ ...query, reviewRunId: null, limit: 200 }).items).toHaveLength(52);
+  expect(timeline.page({ conversationId, limit: 200 }).items).toHaveLength(104);
+});

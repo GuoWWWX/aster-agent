@@ -22,6 +22,18 @@ describe("Desktop preload bridge", () => {
     expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseSaveConfiguration, { configuration: DEFAULT_COMPUTER_USE_CONFIGURATION, baselineApplications: [] });
     await bridge.getComputerUseApplicationIcons();
     expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseGetApplicationIcons);
+    const listInput = { conversationId: "00000000-0000-4000-8000-000000000001" };
+    await bridge.listComputerUseAccessRequests(listInput);
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseListAccessRequests, listInput);
+    const respondInput = { requestId: "00000000-0000-4000-8000-000000000002", decision: "session" as const };
+    await bridge.respondComputerUseAccessRequest(respondInput);
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseRespondAccessRequest, respondInput);
+    await bridge.openComputerUsePreview();
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseOpenPreview);
+    await bridge.returnComputerUseWindows();
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseReturnWindows);
+    await bridge.installComputerUseVirtualDisplayDriver();
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseInstallVirtualDisplayDriver);
   });
   it("opens the actual group coordination conversation through the scoped bridge", async () => {
     const input = { teamInstanceId: "00000000-0000-4000-8000-000000000001", agentId: "default-agent" };
@@ -86,5 +98,50 @@ describe("Desktop preload bridge", () => {
     const input = { projectId: "00000000-0000-4000-8000-000000000001" };
     await createDesktopBridge().openProjectDirectory(input);
     expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.projectOpenDirectory, input);
+  });
+  it("routes Office preview and plugin marketplace/template IPC channels cleanly", async () => {
+    const bridge = createDesktopBridge();
+    const officeInput = { path: "docs/spec.docx", projectId: "00000000-0000-4000-8000-000000000001" };
+    const templateInput = { id: "custom.theme", name: "My Theme", template: "theme" as const };
+    const marketplaceInput = { catalogId: "aster.theme.nord-frost" };
+    const githubInput = { repository: "owner/repo" };
+    const uninstallInput = { pluginId: "custom.theme" };
+
+    await bridge.readProjectOfficePreview(officeInput);
+    await bridge.revealProjectFileInFolder(officeInput);
+    await bridge.openProjectFileExternal(officeInput);
+    await bridge.listSystemEditors();
+    const editorInput = { editorId: "vscode", line: 12, path: "docs/spec.docx", projectId: officeInput.projectId };
+    await bridge.openProjectFileWithEditor(editorInput);
+    await bridge.listMarketplacePlugins();
+    await bridge.installMarketplacePlugin(marketplaceInput);
+    await bridge.openPluginDirectory();
+    await bridge.createPluginTemplate(templateInput);
+    await bridge.installPluginFromGithub(githubInput);
+    await bridge.uninstallPlugin(uninstallInput);
+
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.projectReadOfficePreview, officeInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.projectRevealFileInFolder, officeInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.projectOpenFileExternal, officeInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.projectListSystemEditors);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.projectOpenFileWithEditor, editorInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginListMarketplace);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginInstallMarketplace, marketplaceInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginOpenDirectory);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginCreateTemplate, templateInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginInstallFromGithub, githubInput);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.pluginUninstall, uninstallInput);
+  });
+
+  it("forwards immediate window theme appearance sync via invoke", async () => {
+    const input = {
+      backgroundColor: "#161618",
+      hasWallpaper: false,
+      isDark: true,
+      symbolColor: "#a1a1aa",
+      titlebarColor: "#121214",
+    };
+    await createDesktopBridge().syncWindowThemeAppearance(input);
+    expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.windowSyncThemeAppearance, input);
   });
 });

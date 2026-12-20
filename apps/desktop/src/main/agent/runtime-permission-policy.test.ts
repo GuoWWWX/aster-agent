@@ -13,7 +13,7 @@ const cases: CategoryCase[] = [
   { toolName: "computer_use", category: "computer-control", unavailableReason: genericReason },
   ...["run_command", "terminal_control", "create_terminal", "open_terminal", "execute_terminal_command"]
     .map(toolName => ({ toolName, category: "command-run" as const, unavailableReason: "终端命令执行已在应用权限设置中禁用。" })),
-  ...["browser_control", "browser_open", "browser_navigate", "browser_click", "browser_fill", "browser_select_option", "browser_key", "browser_scroll", "browser_close"]
+  ...["browser_control", "local_browser_control", "browser_open", "browser_navigate", "browser_click", "browser_fill", "browser_select_option", "browser_key", "browser_scroll", "browser_close"]
     .map(toolName => ({ toolName, category: "browser-control" as const, unavailableReason: "浏览器模型操作已在应用权限设置中禁用。" })),
   ...["write_file", "delete_file", "replace_in_file", "apply_patch"]
     .map(toolName => ({ toolName, category: "patch-write" as const, unavailableReason: "文件变更已在应用权限设置中禁用。" })),

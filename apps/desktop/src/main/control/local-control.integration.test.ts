@@ -6,8 +6,8 @@ import { z } from "zod";
 import { DEFAULT_APPLICATION_SETTINGS, conversationMessageSubmissionSchema, conversationSummarySchema,
   conversationTimelinePageSchema, type ConversationRunEvent } from "@agent/protocol";
 import { AgentRuntime } from "../agent/agent-runtime.js";
-import type { CompleteTurnInput, ModelTurnResult } from "../model/model-contracts.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import type { CompleteTurnInput, ModelTurnResult } from "@agent/core";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import { EventProjector } from "../storage/event-projector.js";

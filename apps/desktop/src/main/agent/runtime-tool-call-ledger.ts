@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationToolItem } from "@agent/protocol";
 import type { ToolExecution } from "../tools/project-tool-registry.js";
-import type { CachedGraphToolResult, LangChainToolResultEnvelope } from "./runtime-tool-results.js";
+import type { CachedToolResult, ToolCallResult } from "./runtime-tool-results.js";
 
 type ToolCallIdentity = { runId: string; callId: string };
 type CallReplayState = {
   started?: ConversationToolItem;
-  completed?: CachedGraphToolResult;
+  completed?: CachedToolResult;
   prepared?: ToolExecution;
   intentRecorded?: boolean;
-  inFlight?: Promise<LangChainToolResultEnvelope>;
+  inFlight?: Promise<ToolCallResult>;
 };
 type RunReplayState = {
   calls: Map<string, CallReplayState>;
@@ -43,11 +43,11 @@ export class RuntimeToolCallLedger {
     delete state.prepared;
   }
 
-  public getCompleted(call: ToolCallIdentity): CachedGraphToolResult | undefined {
+  public getCompleted(call: ToolCallIdentity): CachedToolResult | undefined {
     return this.findCall(call)?.completed;
   }
 
-  public rememberCompleted(call: ToolCallIdentity, result: CachedGraphToolResult): void {
+  public rememberCompleted(call: ToolCallIdentity, result: CachedToolResult): void {
     this.callState(call).completed = result;
   }
 
@@ -73,11 +73,11 @@ export class RuntimeToolCallLedger {
     this.runs.get(runId)?.batchIds.delete(callIds.join(","));
   }
 
-  /** Completed calls and sibling ToolNode replays must never execute the same side effect twice. */
+  /** Completed calls and concurrent retries must never execute the same side effect twice. */
   public executeOnce(
     call: ToolCallIdentity,
-    execute: () => Promise<LangChainToolResultEnvelope>,
-  ): Promise<LangChainToolResultEnvelope> {
+    execute: () => Promise<ToolCallResult>,
+  ): Promise<ToolCallResult> {
     const current = this.findCall(call);
     if (current?.completed !== undefined) return Promise.resolve(current.completed.envelope);
     if (current?.inFlight !== undefined) return current.inFlight;

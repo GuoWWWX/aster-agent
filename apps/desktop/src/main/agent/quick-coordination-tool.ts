@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { ConversationPendingMessage } from "@agent/protocol";
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "../model/tool-arguments.js";
+import { toolErrorContent } from "@agent/core";
+import type { ModelToolDefinition } from "@agent/core";
+import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "@agent/core";
 import type { AgentDatabase } from "../storage/agent-database.js";
 
 const listSchema = z.object({

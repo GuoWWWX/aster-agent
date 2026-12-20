@@ -14,10 +14,10 @@ import { ConversationLifecycleService } from "../storage/conversation-lifecycle-
 import { EventProjector } from "../storage/event-projector.js";
 import { ThreadLog } from "../storage/thread-log.js";
 import { NodeSqliteCheckpointSaver } from "../storage/node-sqlite-checkpoint-saver.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
-import type { CompleteTurnInput, ModelConfiguration, ModelProviderAdapter, ModelTurnResult } from "../model/model-contracts.js";
-import { ModelRequestError } from "../model/model-request-error.js";
+import type { CompleteTurnInput, ModelConfiguration, ModelProviderAdapter, ModelTurnResult } from "@agent/core";
+import { ModelRequestError } from "@agent/core";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true }); });
@@ -513,7 +513,7 @@ describe("group execution integration", () => {
       let second = runtime.postTeamChat({ teamInstanceId: instance.id, content: "第二条", recipientConversationIds: [member.id], requestId: randomUUID() }, () => undefined);
       await vi.waitFor(() => expect(cleanupEntered).toBe(true));
       if (resumePaused) {
-        runtime.cancelConversation(member.id);
+        void runtime.cancelConversation(member.id);
         expect(db.collaboration.message(second.id).deliveries[0]?.status).toBe("cancelled");
         second = runtime.postTeamChat({ teamInstanceId: instance.id, content: "第二条", recipientConversationIds: [member.id], requestId: randomUUID() }, () => undefined);
         expect(db.isConversationExecutionPaused(member.id)).toBe(false);
@@ -881,7 +881,7 @@ describe("group execution integration", () => {
     const { db, instance, lead, member, runtime, tools } = await fixture();
     try {
       const message = db.collaboration.postMessage({ teamInstanceId: instance.id, content: "待处理请求", recipientConversationIds: [member.id], requestId: randomUUID() }, lead.id);
-      runtime.cancelConversation(member.id);
+      await runtime.cancelConversation(member.id);
       expect(db.collaboration.message(message.id).deliveries[0]?.status).toBe("cancelled");
       expect(db.isConversationExecutionPaused(member.id)).toBe(true);
     } finally { await tools.dispose(); db.close(); }
@@ -924,7 +924,7 @@ describe("group execution integration", () => {
     try {
       const source = runtime.postTeamChat({ teamInstanceId: instance.id, content: "请核实后回复", recipientConversationIds: [member.id], requestId: randomUUID() }, () => undefined, lead.id);
       await vi.waitFor(() => expect(entered).toBe(true));
-      runtime.cancelConversation(member.id);
+      void runtime.cancelConversation(member.id);
       await vi.waitFor(() => expect(db.listUnreadAgentMessages(lead.id)).toHaveLength(1));
       expect(db.listUnreadAgentMessages(lead.id)[0]).toMatchObject({ taskId: source.deliveries[0]?.id, executionStatus: "cancelled", autoWake: false });
       expect(db.getConversation(lead.id).activeRunId).toBeNull();

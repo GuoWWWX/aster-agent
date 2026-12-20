@@ -19,6 +19,127 @@ function fixture() {
   return { database, instance, lead, tool: new CollaborationTool(database) };
 }
 
+it("rejects model overrides on notify group posts and forwards them on request delegations", async () => {
+  const { database, instance, lead, tool } = fixture();
+  const member = database.createConversation(null, {
+    agent: {
+      avatarIcon: "bot",
+      id: "implementer",
+      instructions: "Implement assigned work.",
+      isDefault: false,
+      name: "Implementer",
+      role: "Implementation",
+    },
+    parentConversationId: lead.id,
+    teamId: instance.teamId,
+    threadKind: "agent",
+  });
+  database.bindTeamMemberConversation({
+    agentId: "implementer",
+    conversationId: member.id,
+    teamExecutionConversationId: lead.id,
+  });
+  const onModelOverride = vi.fn();
+  const post = vi.fn().mockReturnValue({ id: randomUUID() });
+
+  const notifyResult = await tool.execute({
+    arguments: JSON.stringify({
+      content: "只是通知",
+      intent: "notify",
+      reasoning: { kind: "effort", value: "high" },
+    }),
+    changed: vi.fn(),
+    conversationId: lead.id,
+    name: "post_team_message",
+    onModelOverride,
+    post,
+    runId: randomUUID(),
+    toolCallId: randomUUID(),
+  });
+  expect(notifyResult).toMatchObject({ isError: true });
+  expect(onModelOverride).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+
+  const requestResult = await tool.execute({
+    arguments: JSON.stringify({
+      content: "请高推理处理",
+      intent: "request",
+      reasoning: { kind: "effort", value: "high" },
+      recipientConversationIds: [member.id],
+    }),
+    changed: vi.fn(),
+    conversationId: lead.id,
+    name: "post_team_message",
+    onModelOverride,
+    post,
+    runId: randomUUID(),
+    toolCallId: randomUUID(),
+  });
+  expect(requestResult).toMatchObject({ isError: false });
+  expect(onModelOverride).toHaveBeenCalledWith([member.id], {
+    hasReasoningOverride: true,
+    reasoning: { kind: "effort", value: "high" },
+  });
+  expect(post).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("handles completion requests through the existing policy (nested=%s)", async nested => {
+  const { database, lead, tool } = fixture();
+  const run = database.createRunWithUserMessage(lead.id, "检查", "fixture");
+  const task = database.collaboration.updateTask({ conversationId: lead.id, requestId: randomUUID(), title: "检查", goal: "验收" });
+  const key = { id: task.id, expectedRevision: task.revision };
+  const execute = (args: unknown) => tool.execute({ name: "update_task_context", arguments: JSON.stringify(args),
+    conversationId: lead.id, runId: run.runId, toolCallId: randomUUID(), changed: vi.fn(), post: vi.fn() });
+  expect(await execute({ ...key, changes: { id: randomUUID(), summary: "conflict" } })).toMatchObject({ isError: true });
+  expect(await execute({ ...key, changes: { allowAgentCompletion: true } })).toMatchObject({ isError: true });
+  const changes = { summary: "已验证", completionRequested: true };
+  expect(await execute(nested ? { ...key, changes } : { updates: [{ ...key, status: "running", ...changes }] })).toMatchObject({ isError: false });
+  expect(database.collaboration.getTask(task.id).task).toMatchObject({ revision: 2, summary: "已验证", status: "running", completionRequested: true });
+});
+
+it("normalizes an in_progress tool status without changing the stored task vocabulary", async () => {
+  const { database, lead, tool } = fixture();
+  const run = database.createRunWithUserMessage(lead.id, "验证页面", "fixture");
+  const result = await tool.execute({ name: "update_task_context",
+    arguments: JSON.stringify({ title: "预览", goal: "实现页面", changes: { status: "in_progress", summary: "已开始", nextStep: "渲染" } }),
+    conversationId: lead.id, runId: run.runId, toolCallId: randomUUID(), changed: vi.fn(), post: vi.fn() });
+  expect(result.isError).toBe(false);
+  expect(database.collaboration.runTasks(run.runId)[0]).toMatchObject({ status: "running", summary: "已开始", nextStep: "渲染" });
+});
+
+it("updates status by id and revision without repeating or erasing existing details", async () => {
+  const { database, lead, tool } = fixture();
+  const run = database.createRunWithUserMessage(lead.id, "检查文件预览", "fixture");
+  const execute = (updates: unknown[]) => tool.execute({ name: "update_task_context", arguments: JSON.stringify({ updates }),
+    conversationId: lead.id, runId: run.runId, toolCallId: randomUUID(), changed: vi.fn(), post: vi.fn() });
+  const detail = { title: "预览", goal: "展示 JSX", decisions: "本地编译", summary: "已保存", nextStep: "验证" };
+  expect(await execute([detail])).toMatchObject({ isError: false });
+  const [task] = database.collaboration.runTasks(run.runId);
+  const key = { id: task!.id, expectedRevision: task!.revision };
+  expect(await execute([{ ...key, status: "completed", summary: "已验证" }])).toMatchObject({ isError: false });
+  expect(database.collaboration.getTask(key.id).task).toMatchObject({ ...detail, revision: 2, summary: "已验证", completionRequested: true });
+  expect(await execute([{ ...key, summary: "过期" }])).toMatchObject({ isError: true });
+  expect(database.collaboration.getTask(key.id).task.summary).toBe("已验证");
+});
+
+it("requires title and goal for new tasks and keeps explicit clears distinct from omitted fields", async () => {
+  const { database, lead, tool } = fixture();
+  const run = database.createRunWithUserMessage(lead.id, "更新预览", "fixture");
+  const execute = (update: unknown) => tool.execute({ name: "update_task_context", arguments: JSON.stringify({ updates: [update] }),
+    conversationId: lead.id, runId: run.runId, toolCallId: randomUUID(), changed: vi.fn(), post: vi.fn() });
+  const invalid = await execute({ status: "completed" });
+  if (invalid.kind !== "completed") throw new Error("Expected validation failure");
+  expect(invalid.isError).toBe(true);
+  expect(JSON.parse(invalid.content)).toMatchObject({ recovery: { issues: [
+    { path: ["updates", 0, "title"] }, { path: ["updates", 0, "goal"] },
+  ] } });
+  expect(database.collaboration.runTasks(run.runId)).toHaveLength(0);
+  await execute({ title: "测试", goal: "交付", status: "pending", nextStep: "展示" });
+  const [task] = database.collaboration.runTasks(run.runId);
+  expect(await execute({ id: task!.id, expectedRevision: task!.revision, nextStep: "" })).toMatchObject({ isError: false });
+  expect(database.collaboration.getTask(task!.id).task).toMatchObject({ status: "pending", nextStep: "", goal: "交付" });
+});
+
 it("updates several persistent tasks in one call with one change notification", async () => {
   const { database, lead, tool } = fixture();
   const run = database.createRunWithUserMessage(lead.id, "完成两项独立验收", "fixture");

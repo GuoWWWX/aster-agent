@@ -34,6 +34,37 @@ it("resolves the actual member identity for a quote and keeps other rooms out of
   expect(db.collaboration.resolveReferences({ teamInstanceId: other.id, ids: [message.id] })).toEqual([]);
 });
 
+it("keeps group detail in JSONL and restores a compact searchable index without losing delivery state", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "aster-group-index-"));
+  roots.push(root);
+  const file = path.join(root, "db.sqlite");
+  const { db, instance, member } = fixture(file);
+  const room = instance.id;
+  const shared = db.collaboration.postMessage({ teamInstanceId: room, requestId: randomUUID(), intent: "notify",
+    content: "交付文件", fileReferences: [{ path: "out/review.html" }] }, member.id);
+  const messages = ["first", "second"].map(content => db.collaboration.postMessage({
+    teamInstanceId: room, content, requestId: randomUUID(), recipientConversationIds: [member.id],
+  }, null));
+  db.collaboration.cancelDelivery(messages[0]!.deliveries[0]!.id);
+  db.close();
+  const sql = new DatabaseSync(file);
+  try {
+    const metadata = sql.prepare("SELECT payload_json FROM team_chat_messages WHERE id = ?").get(shared.id);
+    expect(JSON.parse(String(metadata?.payload_json))).toEqual({
+      senderConversationId: member.id, createdAt: shared.createdAt, sourceRunId: null, coordinator: null,
+    });
+    sql.prepare("DELETE FROM team_chat WHERE kind = 'message' AND message_key = ?").run(shared.id);
+  } finally { sql.close(); }
+
+  const reopened = new AgentDatabase(file);
+  opened.push(reopened);
+  const result = reopened.collaboration.readMessages({ teamInstanceId: room, query: "交付", senderConversationId: member.id });
+  expect(result.messages).toEqual([shared]);
+  const page = reopened.collaboration.readMessages({ teamInstanceId: room, limit: 2 });
+  expect(page.messages.map(message => message.id)).toEqual(messages.map(message => message.id));
+  expect(page.messages.map(message => message.deliveries[0]?.status)).toEqual(["cancelled", "pending"]);
+});
+
 function namedFixture() {
   const state = fixture();
   state.db.bindConversationAgent(state.member.id, { ...state.db.getConversationAgentBinding(state.member.id)!, name: "需求分析师" });
@@ -157,14 +188,14 @@ describe("durable collaboration", () => {
     const sql = new DatabaseSync(file);
     try {
       const input = { teamInstanceId: instance.id, content: "持久原文", requestId: randomUUID(), coordinator: { agentId: "default-agent", modelSelection: null } };
-      sql.exec("CREATE TRIGGER fail_group_post BEFORE INSERT ON team_chat_messages BEGIN SELECT RAISE(ABORT, 'injected post failure'); END");
+      sql.exec("CREATE TRIGGER fail_group_post BEFORE INSERT ON team_chat WHEN NEW.kind = 'message' BEGIN SELECT RAISE(ABORT, 'injected post failure'); END");
       expect(() => db.collaboration.postMessage(input, null)).toThrow("injected post failure");
       sql.exec("DROP TRIGGER fail_group_post");
       const intervening = db.collaboration.postMessage({ teamInstanceId: instance.id, content: "在恢复前收到的新消息", intent: "notify", requestId: randomUUID() }, null);
       const message = db.collaboration.postMessage(input, null);
       expect(intervening.sequence).toBe(message.sequence + 1);
       expect(db.collaboration.postMessage(input, null).id).toBe(message.id);
-      sql.exec("CREATE TRIGGER fail_group_delivery BEFORE INSERT ON team_chat_deliveries BEGIN SELECT RAISE(ABORT, 'injected delivery failure'); END");
+      sql.exec("CREATE TRIGGER fail_group_delivery BEFORE INSERT ON team_chat WHEN NEW.kind = 'delivery' BEGIN SELECT RAISE(ABORT, 'injected delivery failure'); END");
       expect(() => db.collaboration.finishCoordination(message.id, [member.id], null, "需要开发确认")).toThrow("injected delivery failure");
       sql.exec("DROP TRIGGER fail_group_delivery");
       const page = db.collaboration.readMessages({ teamInstanceId: instance.id });
@@ -172,7 +203,7 @@ describe("durable collaboration", () => {
       expect(page.messages[0]?.coordinator?.contextSummary).toBe("需要开发确认");
       const metadata = String(sql.prepare("SELECT payload_json FROM team_chat_messages WHERE id = ?").get(message.id)?.payload_json);
       expect(metadata).not.toContain("持久原文"); expect(metadata).not.toContain("需要开发确认");
-      expect(String(sql.prepare("SELECT fingerprint FROM collaboration_requests WHERE result_id = ?").get(message.id)?.fingerprint)).toMatch(/^[a-f0-9]{64}$/u);
+      expect(String(sql.prepare("SELECT fingerprint FROM storage_operations WHERE kind = 'request' AND target_id = ?").get(message.id)?.fingerprint)).toMatch(/^[a-f0-9]{64}$/u);
     } finally { sql.close(); }
   });
   it("retains old evidence when the user edits the latest completed message and does not reuse its deliveries", () => {
@@ -254,6 +285,23 @@ describe("durable collaboration", () => {
       expect(message.taskContextId).toBe(task.id); expect(message.deliveries[0]?.status).toBe(depth <= 12 ? "pending" : "failed");
     }
   });
+  it("searches persistent task fields and preserves keywords on unrelated revisions", () => {
+    const { db, lead } = fixture();
+    const base = { conversationId: lead.id, title: "界面调整", goal: "减少卡顿", summary: "分组挂载",
+      decisions: "优先渲染尾部", nextStep: "窄屏复核" };
+    const task = db.collaboration.updateTask({ ...base, requestId: randomUUID(), keywords: ["QT-731-K", "滚动"] });
+    const update = { ...base, id: task.id, expectedRevision: task.revision };
+    const unchanged = db.collaboration.updateTask({ ...update, requestId: randomUUID() });
+    expect(unchanged.revision).toBe(task.revision);
+    expect(unchanged.keywords).toEqual(["QT-731-K", "滚动"]);
+    for (const query of ["qt-731-k", "滚动", "分组挂载", "优先渲染", "窄屏复核"]) {
+      expect(db.collaboration.listTasks({ conversationId: lead.id, query }).items.map(item => item.id)).toEqual([task.id]);
+    }
+    const cleared = db.collaboration.updateTask({ ...update, keywords: [], requestId: randomUUID() });
+    expect(cleared.revision).toBe(task.revision + 1);
+    expect(db.collaboration.listTasks({ conversationId: lead.id, query: "滚动" }).items).toEqual([]);
+  });
+
   it("reuses a task across conversations, rejects stale summaries, and keeps source references after the checklist closes", () => {
     const { db, lead, member } = fixture();
     const run = db.createRunWithUserMessage(lead.id, "Fix overlap", "test-model");

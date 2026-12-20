@@ -12,10 +12,11 @@ import {
   type GitWorkingTreeChange,
 } from "@agent/protocol";
 
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 
 const GIT_OUTPUT_LIMIT_BYTES = 2_000_000;
 const GIT_TIMEOUT_MS = 30_000;
+const MAX_UNTRACKED_STATS = 8;
 
 type GitCommandResult = {
   exitCode: number | null;
@@ -78,20 +79,33 @@ export class GitReviewReader {
     const divergence = upstream === null
       ? { ahead: 0, behind: 0 }
       : await this.readDivergence(repositoryRoot);
+    if (statusResult.truncated) throw new Error("Git 状态超过 2 MB，请先排除生成目录再打开审阅。");
     const changes = parsePorcelainStatus(statusResult.stdout);
-    const trackedStats = statsResult.exitCode === 0
+    if (changes.length > 20_000) throw new Error("Git 变更超过 20,000 个文件，请先排除生成目录再打开审阅。");
+    const canCountTracked = statsResult.exitCode === 0 && !statsResult.truncated;
+    const trackedStats = canCountTracked
       ? parseNumstat(statsResult.stdout)
       : new Map<string, LineStats>();
-    const changesWithStats = await Promise.all(changes.map(async (change) => {
-      const tracked = combineStats(
+    // Git --numstat excludes untracked files. Never fan out one process per
+    // path in a large worktree. The selected file still has a full diff.
+    const untracked = changes.filter(change => change.status === "??");
+    if (untracked.length <= MAX_UNTRACKED_STATS) {
+      for (let i = 0; i < untracked.length; i += 2) {
+        await Promise.all(untracked.slice(i, i + 2).map(async change => {
+          trackedStats.set(change.path, await this.readUntrackedStats(repositoryRoot, change.path));
+        }));
+      }
+    }
+    const changesWithStats = changes.map(change => {
+      if (change.status === "??" ? untracked.length > MAX_UNTRACKED_STATS : !canCountTracked) {
+        return { ...change, additions: null, deletions: null, statsDeferred: true };
+      }
+      const stats = combineStats(
         trackedStats.get(change.path),
         change.originalPath === null ? undefined : trackedStats.get(change.originalPath),
       );
-      const stats = change.status === "??"
-        ? await this.readUntrackedStats(repositoryRoot, change.path)
-        : tracked;
       return { ...change, ...stats };
-    }));
+    });
 
     return gitReviewSnapshotSchema.parse({
       ...divergence,
@@ -387,7 +401,9 @@ function runGitCommand(
   args: readonly string[],
 ): Promise<GitCommandResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["-C", workingDirectory, ...args], {
+    // Read-only status checks should not compete with the user's index writes.
+    const flags = args[0] === "status" ? ["--no-optional-locks"] : [];
+    const child = spawn("git", [...flags, "-C", workingDirectory, ...args], {
       cwd: workingDirectory,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,

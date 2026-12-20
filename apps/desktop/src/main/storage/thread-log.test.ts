@@ -25,6 +25,22 @@ async function createThreadLog(): Promise<ThreadLog> {
 }
 
 describe("ThreadLog", () => {
+  it("checks a subscription watermark without reading message bodies and drops it after external appends", async () => {
+    const log = await createThreadLog();
+    const scan = vi.spyOn(log, "scan");
+    expect(log.knownWatermark(conversationId)).toBeUndefined();
+    log.append(conversationId, { type: "user_message", payload: { content: "first" } });
+    const first = log.knownWatermark(conversationId)!;
+    expect(first.sequence).toBe(1);
+    log.append(conversationId, { type: "user_message", payload: { content: "second" } });
+    scan.mockClear();
+    expect(log.knownWatermark(conversationId)).toEqual({ generation: first.generation, sequence: 2 });
+    const external = new ThreadLog(path.dirname(path.dirname(log.getPath(conversationId))));
+    external.append(conversationId, { type: "user_message", payload: { content: "third" } });
+    expect(log.knownWatermark(conversationId)).toBeUndefined();
+    expect(scan).not.toHaveBeenCalled();
+  });
+
   it("restores successful Skill activation metadata across compaction and restart without retaining bodies", async () => {
     const log = await createThreadLog();
     const snapshot = { id: "browser-use", version: "1", contentHash: "a".repeat(64) };
@@ -40,6 +56,24 @@ describe("ThreadLog", () => {
     const restored = new ThreadLog(path.dirname(path.dirname(log.getPath(conversationId))));
     expect(restored.readSkillSnapshots(conversationId)).toEqual([snapshot]);
     restored.append(conversationId, { type: "run_superseded", payload: { runId: "run-1" } });
+    expect(restored.readSkillSnapshots(conversationId)).toEqual([]);
+  });
+
+  it("restores linked skills after compaction and restart without trusting model-facing tool text", async () => {
+    const log = await createThreadLog();
+    const refs = ["office-documents", "browser-use"].map(id => ({ id, version: "1", contentHash: "a".repeat(64) }));
+    const payload = { toolName: "activate_toolkit", status: "completed", runId: "linked",
+      content: JSON.stringify({ ok: true, value: { activatedSkills: ["ignored"] } }) };
+    log.append(conversationId, { type: "tool_result", payload });
+    log.append(conversationId, { type: "tool_result", payload: { ...payload, activatedSkillRefs: refs, status: "failed" } });
+    log.append(conversationId, { type: "tool_result", payload: { ...payload, activatedSkillRefs: refs, toolName: "read_file" } });
+    log.append(conversationId, { type: "tool_result", payload: { ...payload, activatedSkillRefs: [{ id: "invalid" }] } });
+    expect(log.readSkillSnapshots(conversationId)).toEqual([]);
+    log.append(conversationId, { type: "tool_result", payload: { ...payload, activatedSkillRefs: refs } });
+    log.append(conversationId, { type: "context_checkpoint", payload: { summary: "done", coveredThroughContextSequence: 3 } });
+    const restored = new ThreadLog(path.dirname(path.dirname(log.getPath(conversationId))));
+    expect(restored.readSkillSnapshots(conversationId)).toEqual(refs);
+    restored.append(conversationId, { type: "run_superseded", payload: { runId: "linked" } });
     expect(restored.readSkillSnapshots(conversationId)).toEqual([]);
   });
 
@@ -516,4 +550,39 @@ describe("ThreadLog", () => {
       }),
     ]);
   });
+});
+
+it("limits a versioned read to its captured bytes and events even when the file grows mid-read", async () => {
+  const log = await createThreadLog();
+  for (let index = 0; index < 3; index += 1) {
+    log.append(conversationId, { type: "user_message", payload: { content: "fixture " + index } });
+  }
+  const captured = log.getSourceSignature(conversationId)!;
+  expect(log.readBoundedVersion(conversationId, captured, 2)).toBeNull();
+  expect(log.readBoundedVersion(conversationId, captured, 3)?.events).toHaveLength(3);
+  vi.spyOn(log, "getSourceSignature").mockImplementationOnce(() => {
+    // A malformed line after the captured extent would throw if parsed.
+    fs.appendFileSync(log.getPath(conversationId), "unexpected growth\n");
+    return captured;
+  });
+  const read = vi.spyOn(fs, "readSync");
+  expect(log.readBoundedVersion(conversationId, captured, 10)).toBeNull();
+  const rawCalls: readonly (readonly unknown[])[] = read.mock.calls;
+  expect(rawCalls.map(([, , , length, position]) => [length, position])).toEqual([[captured.sizeBytes, 0]]);
+});
+
+it("preserves byte offsets across UTF-8 chunk boundaries and detects an intervening writer", async () => {
+  const log = await createThreadLog();
+  const first = log.append(conversationId, { type: "user_message", payload: { content: "日志🌊".repeat(70_000) } });
+  const id = conversationId;
+  const second = log.append(id, { type: "assistant_message", payload: { content: "答复" } });
+  const events = [first, second];
+  const cursor = log.scan(id, (event, location) => {
+    expect(log.readRecord(id, location)).toEqual(events[event.sequence - 1]);
+  });
+  expect(cursor?.offset).toBe(fs.statSync(log.getPath(id)).size);
+  const other = new ThreadLog(log.directories.root);
+  expect(other.append(id, { type: "user_message", payload: { content: "third" } }).sequence).toBe(3);
+  expect(log.append(id, { type: "assistant_message", payload: { content: "fourth" } }).sequence).toBe(4);
+  expect(log.read(id)?.events.map(event => event.sequence)).toEqual([1, 2, 3, 4]);
 });

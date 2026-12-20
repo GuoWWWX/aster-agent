@@ -20,10 +20,10 @@ import type {
   CompleteTurnInput,
   ModelProviderAdapter,
   ModelTurnResult
-} from "../model/model-contracts.js";
-import { ModelRequestError, ModelResponseError } from "../model/model-request-error.js";
+} from "@agent/core";
+import { ModelRequestError, ModelResponseError } from "@agent/core";
 import { BrowserToolPlugin } from "../plugins/browser-tool-plugin.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { IntegrationConfigurationStore } from "../settings/integration-configuration-store.js";
 import { SkillDocumentStore } from "../settings/skill-document-store.js";
 import {
@@ -1819,7 +1819,7 @@ describe("AgentRuntime", () => {
     const terminalSessions = {
       close: vi.fn(),
       isActive: vi.fn(() => true),
-      open: vi.fn(() => ({
+      open: vi.fn(() => Promise.resolve({
         projectId: project.id,
         sessionId: "00000000-0000-4000-8000-000000000003",
         shellLabel: "PWSH（PowerShell 7）",
@@ -2150,7 +2150,7 @@ describe("AgentRuntime", () => {
         .toThrow("execution is stopping");
       runtime.resumeAfterWindowOpen();
     } finally {
-      runtime.cancelConversation(conversation.id);
+      await runtime.cancelConversation(conversation.id);
       await new Promise<void>((resolve) => setImmediate(resolve));
       database.close();
     }
@@ -2218,7 +2218,7 @@ describe("AgentRuntime", () => {
       expect(database.listTimeline(conversation.id)).toContainEqual(expect.objectContaining({ kind: "tool", name: "run_command", status: "cancelled" }));
       await expect(readFile(path.join(root, "shutdown.txt"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
-      runtime.cancelConversation(conversation.id);
+      await runtime.cancelConversation(conversation.id);
       await new Promise<void>((resolve) => setImmediate(resolve));
       await tools.dispose();
       database.close();
@@ -2514,7 +2514,8 @@ describe("AgentRuntime", () => {
       ["00000000-0000-4000-8000-000000000010", "selected-model"]
     ]);
     expect(model.requests[0]?.reasoning).toEqual({ kind: "effort", value: "high" });
-    expect(model.requests[0]?.messages[0]?.content).toContain("Permission mode selected for this task: read_only.");
+    expect(model.requests[0]?.messages[0]?.content).toContain("Follow the active permission mode reported in the latest runtime permission context.");
+    expect(model.requests[0]?.permissionMode).toBe("read_only");
     expect(model.requests[0]?.messages[0]?.content).toContain("You are an independent Agent.");
     expect(model.requests[0]?.messages[0]?.content).toContain(`Current project: ${project.name}`);
     expect(model.requests[0]?.messages[0]?.content).toContain(`Authorized root: ${project.rootPath}`);
@@ -2632,7 +2633,8 @@ describe("AgentRuntime", () => {
 
     expect(model.requests).toHaveLength(2);
     expect(model.requests[0]?.tools.map((tool) => tool.name)).toContain("load_skill");
-    expect(model.requests[0]?.messages[0]?.content).toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).toContain("- review | Review changed code.");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
     expect(model.requests[1]?.messages.some((message) =>
       message.role === "user" && message.content.includes("只在当前任务中使用证据。"),
     )).toBe(true);
@@ -2695,7 +2697,7 @@ describe("AgentRuntime", () => {
     await finished;
 
     expect(model.requests).toHaveLength(2);
-    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("- review | ");
     const toolMessage = model.requests[1]?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toContain("不适用于当前对话范围");
     expect(model.requests[1]?.messages.some((message) =>
@@ -2753,7 +2755,7 @@ describe("AgentRuntime", () => {
     await finished;
 
     expect(model.requests).toHaveLength(2);
-    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("- review | ");
     const toolMessage = model.requests[1]?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toContain("未被当前 Agent 授权");
     expect(model.requests[1]?.messages.some((message) =>
@@ -2811,7 +2813,7 @@ describe("AgentRuntime", () => {
     await finished;
 
     expect(model.requests).toHaveLength(2);
-    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("- review | ");
     const toolMessage = model.requests[1]?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toContain("未被当前 Agent 授权");
     expect(model.requests[1]?.messages.some((message) =>
@@ -2874,7 +2876,7 @@ describe("AgentRuntime", () => {
     await finished;
 
     expect(model.requests).toHaveLength(2);
-    expect(model.requests[0]?.messages[0]?.content).not.toContain("review | review");
+    expect(model.requests[0]?.messages[0]?.content).not.toContain("- review | ");
     const toolMessage = model.requests[1]?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toContain("未被当前 Agent 授权");
     expect(model.requests[1]?.messages.some((message) =>
@@ -3856,7 +3858,7 @@ describe("AgentRuntime", () => {
       latest: { inputTokens: 500, cachedInputTokens: 500, hitRate: 1 },
       cumulative: { inputTokens: 500, cachedInputTokens: 500, requestCount: 1 },
     });
-    appendUsage(50, undefined, undefined);
+    appendUsage(50, undefined, 12);
 
     expect(runtime.getContextUsage({
       conversationId: conversation.id,
@@ -3866,7 +3868,7 @@ describe("AgentRuntime", () => {
       outputTokensPerSecond: null,
       lastReportedHitRate: 0.8,
       cumulative: {
-        cacheCreationInputTokens: 20,
+        cacheCreationInputTokens: 32,
         cachedInputTokens: 130,
         hitRate: 0.65,
         inputTokens: 200,
@@ -3874,7 +3876,7 @@ describe("AgentRuntime", () => {
         requestCount: 3,
       },
       latest: {
-        cacheCreationInputTokens: null,
+        cacheCreationInputTokens: 12,
         cachedInputTokens: null,
         hitRate: null,
         inputTokens: 50,
@@ -4117,7 +4119,7 @@ describe("AgentRuntime", () => {
       role: "assistant",
     }));
     database.close();
-  });
+  }, 15_000);
 
   it("holds a late child receipt after the model limit until the user explicitly continues", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-runtime-limit-late-receipt-"));
@@ -4195,7 +4197,7 @@ describe("AgentRuntime", () => {
       await tools.dispose();
       database.close();
     }
-  });
+  }, 15_000);
 
   it("uses the current request to retrieve older matching turns from a referenced conversation", async () => {
     const database = new AgentDatabase(":memory:");
@@ -8161,7 +8163,7 @@ describe("AgentRuntime", () => {
     } finally { database.close(); }
   });
 
-  it("keeps image data at the request tail across tools without changing next-run history", async () => {
+  it("sends upload pixels once, retaining a re-readable path across tools and next-run history", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-runtime-image-prefix-"));
     temporaryDirectories.push(root);
     writeFileSync(path.join(root, "large.txt"), "image evidence", "utf8");
@@ -8192,9 +8194,13 @@ describe("AgentRuntime", () => {
       });
       await send("查看图片并读取证据", [attachment.id]);
       expect(model.requests).toHaveLength(2);
-      const afterTools = model.requests[1]?.messages ?? [];
-      expect(afterTools.at(-1)?.attachments[0]?.kind).toBe("image");
-      const stablePrefix = afterTools.slice(0, -1);
+      const readPath = `attachments/${attachment.id}.png`;
+      const upload = model.requests[0]?.messages.at(-1)?.attachments[0];
+      expect(upload).toMatchObject({ kind: "image", readPath });
+      expect(upload?.kind === "image" && upload.data).toEqual(expect.any(String));
+      const stablePrefix = model.requests[1]?.messages ?? [];
+      const ref = stablePrefix.flatMap(m => m.attachments).find(item => item.readPath === readPath);
+      expect(ref?.kind === "text" && ref.content).toContain(readPath);
       expect(stablePrefix.some((message) => message.role === "tool")).toBe(true);
       expect(stablePrefix.flatMap((message) => message.attachments).every((item) => item.kind !== "image")).toBe(true);
       await send("接着解释结果", []);
@@ -8666,7 +8672,7 @@ describe("AgentRuntime", () => {
     database.close();
   });
 
-  it("keeps a larger approval batch below the LangGraph recursion guard", async () => {
+  it("approves each call once in a larger batch without replaying earlier writes", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-runtime-many-approval-"));
     temporaryDirectories.push(root);
     const database = new AgentDatabase(":memory:");

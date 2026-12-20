@@ -16,6 +16,12 @@ describe("Codex single-file updates", () => {
     expect(() => update?.apply("a\na\n")).toThrow("不唯一");
     expect(() => update?.apply("c\n")).toThrow("不匹配");
   });
+  it("directs partial-line edits to exact replacement without applying them as whole lines", () => {
+    const update = parseCodexUpdatePatch(patch("@@\n-.wheel{color:red}\n+.wheel{color:blue}"));
+    expect(() => update?.apply(".bike{}.wheel{color:red}\r\n")).toThrow("replace_in_file");
+    expect(update?.apply(".wheel{color:red}\r\n")).toBe(".wheel{color:blue}\r\n");
+    expect(() => update?.apply(".wheel{color:green}")).toThrow("重新读取");
+  });
   it("uses an explicit end-of-file constraint", () => {
     expect(parseCodexUpdatePatch(patch("@@\n-a\n+b\n*** End of File"))?.apply("a\na\n"))
       .toBe("a\nb\n");

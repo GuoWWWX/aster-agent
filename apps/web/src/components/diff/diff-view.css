@@ -21,9 +21,24 @@
   white-space: pre;
 }
 
+.tool-diff-view[data-full-height="true"] {
+  max-height: none;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .tool-diff-view code {
   display: block;
   min-width: max-content;
+}
+
+.tool-diff-view__chunk,
+.tool-diff-view__plain {
+  display: block;
+}
+
+.tool-diff-view__plain {
+  padding: 0 10px 0 50px;
 }
 
 .tool-diff-view__line {

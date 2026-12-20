@@ -1,13 +1,7 @@
 import { Boxes, Eye, EyeOff } from "lucide-react";
 import { type ReactElement } from "react";
 import { type ModelApiFormat, isReasoningOptionSupportedByApiFormat } from "@agent/protocol";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../../../components/ui/select.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@agent/ui";
 import { ProviderIconPicker } from "../provider-logo.js";
 import { SettingsConfigurationGroup } from "../components/settings-configuration-card.js";
 import { MODEL_API_FORMAT_OPTIONS, modelApiBaseUrlPlaceholder } from "./model-provider-state.js";

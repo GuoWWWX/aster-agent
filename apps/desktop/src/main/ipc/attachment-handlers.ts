@@ -1,6 +1,7 @@
-import { dialog } from "electron";
+import { clipboard, dialog, shell } from "electron";
 import {
   conversationAttachmentListSchema,
+  conversationImageFileActionIpcArgumentsSchema,
   conversationAttachmentPreviewSchema,
   importConversationAttachmentBytesIpcArgumentsSchema,
   conversationReferenceIpcArgumentsSchema,
@@ -50,6 +51,22 @@ export function registerAttachmentHandlers(
       return conversationAttachmentListSchema.parse(
         attachments.listDrafts(input.conversationId),
       );
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.conversationImageFileAction,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      const [input] = conversationImageFileActionIpcArgumentsSchema.parse(args);
+      const file = await attachments.resolveImageFile(input.conversationId, input.attachmentId);
+      if (input.action === "reveal") shell.showItemInFolder(file);
+      else if (input.action === "copyPath") clipboard.writeText(file);
+      else {
+        const error = await shell.openPath(file);
+        if (error) throw new Error(error);
+      }
+      return voidIpcResponseSchema.parse(undefined);
     },
   );
 

@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { EditorView, type DOMEventHandlers } from "@codemirror/view";
-import { findObsidianWikilinks } from "../../../lib/document-links.js";
+import { findObsidianWikilinks } from "@agent/markdown";
+import { markdownLinkTarget } from "./markdown-link-target.js";
 
 const ADJACENT_LINK_SOURCE_HITBOX_PX = 8;
 const LINK_EDGE_SOURCE_HITBOX_PX = 2;
@@ -51,10 +52,24 @@ function clickedLink(event: MouseEvent): ClickedLink | undefined {
 function linkAtPosition(view: EditorView, position: number): MarkdownLinkRange | undefined {
   for (const bias of [-1, 1] as const) {
     let node = syntaxTree(view.state).resolveInner(position, bias);
-    while (node.parent && node.name !== "Link" && node.name !== "Autolink") node = node.parent;
-    if (node.name !== "Link" && node.name !== "Autolink") continue;
-    const url = node.getChild("URL");
-    const target = url ? view.state.doc.sliceString(url.from, url.to).trim() : "";
+    while (
+      node.parent
+      && node.name !== "Link"
+      && node.name !== "LinkReference"
+      && node.name !== "Autolink"
+    ) {
+      if (node.name === "URL" && node.parent.name !== "Autolink" && node.parent.name !== "Link") break;
+      node = node.parent;
+    }
+    if (
+      node.name !== "Link"
+      && node.name !== "LinkReference"
+      && node.name !== "Autolink"
+      && node.name !== "URL"
+    ) {
+      continue;
+    }
+    const target = markdownLinkTarget(view.state, node);
     if (target) return { from: node.from, to: node.to, target };
   }
   const line = view.state.doc.lineAt(position);
@@ -74,10 +89,16 @@ function linksOnLineWithTarget(view: EditorView, position: number, target: strin
     from: line.from,
     to: line.to,
     enter: (node) => {
-      if (node.name !== "Link" && node.name !== "Autolink") return undefined;
-      const url = node.node.getChild("URL");
-      const nodeTarget = url ? view.state.doc.sliceString(url.from, url.to).trim() : "";
-      if (nodeTarget !== target) return false;
+      if (
+        node.name !== "Link"
+        && node.name !== "LinkReference"
+        && node.name !== "Autolink"
+        && node.name !== "URL"
+      ) {
+        return undefined;
+      }
+      const nodeTarget = markdownLinkTarget(view.state, node.node);
+      if (nodeTarget !== target) return node.name === "URL" ? false : undefined;
       matches.push({ from: node.from, to: node.to, target });
       return false;
     },

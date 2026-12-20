@@ -6,8 +6,8 @@ import {
   Globe2,
 } from "lucide-react";
 import { markdownCalloutIcon } from "../../markdown/markdown-callout-icon.js";
-import type { MarkdownCalloutTone } from "../../../lib/markdown-callout.js";
-import type { MarkdownFrontmatterEntry } from "../../../lib/markdown-frontmatter.js";
+import type { MarkdownCalloutTone } from "@agent/markdown";
+import type { MarkdownFrontmatterEntry } from "@agent/markdown";
 import { measuredBlockWidget, iconMarkup } from "./widget-dom.js";
 
 export class MarkdownLinkIconWidget extends WidgetType {

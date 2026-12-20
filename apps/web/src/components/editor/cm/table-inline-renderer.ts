@@ -8,12 +8,12 @@ import {
   isExternalDocumentLink,
   isMarkdownWikilinkTarget,
   normalizeBareExternalLink,
-} from "../../../lib/document-links.js";
-import { obsidianWikilinkPlugin } from "../../../lib/obsidian-wikilinks.js";
-import { findInlineMarkdownMath, normalizeMathSource } from "../../../lib/markdown-math.js";
-import { relaxedStrongPlugin } from "../../../lib/relaxed-strong.js";
-import { relaxedEmphasisPlugin } from "../../../lib/relaxed-emphasis.js";
-import { markdownInlineHtmlPlugin, splitMarkdownInlineHtml, type MarkdownInlineHtmlTag } from "../../../lib/markdown-inline-html.js";
+} from "@agent/markdown";
+import { obsidianWikilinkPlugin } from "@agent/markdown";
+import { findInlineMarkdownMath, normalizeMathSource } from "@agent/markdown";
+import { relaxedStrongPlugin } from "@agent/markdown";
+import { relaxedEmphasisPlugin } from "@agent/markdown";
+import { markdownImageSizePlugin, markdownInlineHtmlPlugin, splitMarkdownInlineHtml, type MarkdownInlineHtmlTag } from "@agent/markdown";
 
 type TableInlineElementTag =
   | "strong" | "em" | "s" | "u" | "mark" | "sub" | "sup" | "small" | "kbd" | "code"
@@ -26,7 +26,7 @@ export type TableInlineNode =
   | { type: "code"; value: string }
   | { type: "math"; value: string; source: string }
   | { type: "break" }
-  | { type: "image"; src: string; alt: string; title?: string }
+  | { type: "image"; src: string; alt: string; title?: string; width?: string; height?: string }
   | { type: "void"; tag: "hr" | "wbr" }
   | {
     type: "element";
@@ -60,6 +60,7 @@ function tableInlineMathPlugin(md: MarkdownItInstance) {
 }
 
 const parser = new MarkdownIt({ html: false, linkify: true, typographer: false })
+  .use(markdownImageSizePlugin)
   .use(markdownInlineHtmlPlugin)
   .use(tableInlineMathPlugin)
   .use(obsidianWikilinkPlugin)
@@ -185,8 +186,19 @@ export function parseTableInlineMarkdown(source: string): TableInlineNode[] {
       const src = String(token.attrGet("src") ?? "");
       const titleValue = token.attrGet("title");
       const title = titleValue == null ? undefined : String(titleValue);
+      const widthValue = token.attrGet("width");
+      const heightValue = token.attrGet("height");
+      const width = widthValue == null ? undefined : String(widthValue);
+      const height = heightValue == null ? undefined : String(heightValue);
       if (src && parser.validateLink(src)) {
-        target().push({ type: "image", src, alt: token.content, ...(title ? { title } : {}) });
+        target().push({
+          type: "image",
+          src,
+          alt: token.content,
+          ...(title ? { title } : {}),
+          ...(width ? { width } : {}),
+          ...(height ? { height } : {}),
+        });
       }
       else appendText(target(), token.content);
       continue;
@@ -311,6 +323,8 @@ function appendNodes(parent: HTMLElement, nodes: readonly TableInlineNode[]) {
       image.alt = node.alt;
       image.loading = "lazy";
       if (node.title) image.title = node.title;
+      if (node.width) image.style.width = node.width;
+      if (node.height) image.style.height = node.height;
       parent.append(image);
     } else if (node.type === "void") {
       parent.append(document.createElement(node.tag));

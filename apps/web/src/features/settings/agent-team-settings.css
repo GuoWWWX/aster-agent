@@ -20,7 +20,7 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-  padding-left: var(--settings-page-inset);
+  padding: 18px 0 16px var(--settings-page-inset);
 }
 
 .team-management-toolbar {
@@ -42,32 +42,38 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  border: 1px solid var(--settings-card-border, var(--app-border));
+  border-radius: var(--app-radius-large);
+  background: var(--app-panel-subtle);
+  padding: 2px;
 }
 
 .team-management-tabs button {
   display: inline-flex;
-  height: 31px;
+  height: 27px;
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: var(--app-radius);
+  border-radius: calc(var(--app-radius-large) - 2px);
   outline: none;
   background: transparent;
   color: var(--app-muted-foreground);
   padding: 0 9px;
   font-size: var(--app-font-size-control);
-  font-weight: 600;
+  font-weight: 550;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
-.team-management-tabs button:hover {
+.team-management-tabs button:hover:not([aria-selected="true"]) {
   background: var(--app-hover);
   color: var(--app-foreground);
 }
 
 .team-management-tabs button[aria-selected="true"] {
-  background: var(--app-selection);
+  background: var(--settings-nav-active-bg, var(--app-selection-surface));
   color: var(--app-selection-foreground);
-  box-shadow: inset 0 0 0 1px var(--app-selection-border), var(--app-selection-shadow);
+  box-shadow: inset 0 0 0 1px var(--app-selection-surface-border), var(--app-selection-shadow);
+  font-weight: 600;
 }
 
 .team-management-tabs button:focus-visible,
@@ -124,9 +130,10 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 7px;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
-  background: var(--app-panel);
+  border: 1px solid var(--settings-card-border, var(--app-border));
+  border-radius: var(--app-radius-xl);
+  background: var(--settings-card-bg, var(--app-card, var(--app-panel)));
+  box-shadow: var(--settings-card-shadow, var(--app-shadow-card));
   padding: 7px 14px;
 }
 
@@ -157,11 +164,11 @@
   height: auto;
   min-height: 0;
   flex: 1;
-  grid-template-columns: var(--settings-list-card-width, 270px) minmax(0, 1fr);
+  grid-template-columns: var(--settings-list-card-width, 280px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 5px;
   order: 3;
-  overflow: hidden;
+  overflow: visible;
   align-items: stretch;
 }
 
@@ -170,11 +177,11 @@
   height: auto;
   min-height: 0;
   flex: 1;
-  grid-template-columns: var(--settings-list-card-width, 270px) minmax(0, 1fr);
+  grid-template-columns: var(--settings-list-card-width, 280px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 5px;
   order: 3;
-  overflow: hidden;
+  overflow: visible;
   align-items: stretch;
 }
 
@@ -186,9 +193,10 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
-  background: var(--app-panel);
+  border: 1px solid var(--settings-card-border, var(--app-border));
+  border-radius: var(--app-radius-xl);
+  background: var(--settings-card-bg, var(--app-card, var(--app-panel)));
+  box-shadow: var(--settings-card-shadow, var(--app-shadow-card));
 }
 
 .agent-team-section-heading {
@@ -196,8 +204,8 @@
   height: 39px;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--app-border);
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--settings-row-divider, var(--app-border));
 }
 
 .team-directory-pane > .agent-team-section-heading,
@@ -216,7 +224,7 @@
   margin: 0;
   color: var(--app-foreground);
   font-size: var(--app-font-size-control);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .agent-team-section-heading span {
@@ -237,7 +245,8 @@
 .team-member-list {
   display: grid;
   align-content: start;
-  padding: 5px;
+  gap: 3px;
+  padding: 8px;
 }
 
 .team-directory-list,
@@ -277,7 +286,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-top: 1px solid var(--app-border);
+  border-top: 1px solid var(--settings-row-divider, var(--app-border));
   color: var(--app-muted-foreground);
   padding: 8px 12px;
   font-size: var(--app-font-size-auxiliary);
@@ -299,8 +308,10 @@
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
   outline: none;
-  background: var(--app-panel);
+  background: var(--settings-control-bg, var(--app-panel-subtle));
+  box-shadow: var(--app-shadow-control);
   color: var(--app-foreground);
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .team-directory-pagination-controls button:not(:disabled):hover {
@@ -335,24 +346,27 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  border: 0;
-  border-radius: var(--app-radius);
+  border: 1px solid transparent;
+  border-radius: var(--app-radius-large);
   outline: none;
   background: transparent;
   color: var(--app-foreground);
   padding: 7px 8px;
   text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
-.team-directory-row:hover,
-.agent-directory-row:hover {
+.team-directory-row:hover:not([data-selected="true"]),
+.agent-directory-row:hover:not([data-selected="true"]) {
   background: var(--app-hover);
 }
 
 .team-directory-row[data-selected="true"],
 .agent-directory-row[data-selected="true"] {
-  background: var(--app-selection);
+  border-color: var(--app-selection-surface-border);
+  background: var(--app-selection-surface);
   color: var(--app-selection-foreground);
+  box-shadow: var(--app-selection-shadow);
 }
 
 .team-directory-row > span:nth-child(2),
@@ -395,7 +409,7 @@
   place-items: center;
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
-  background: var(--app-panel);
+  background: var(--settings-control-bg, var(--app-panel-subtle));
   color: var(--app-muted-foreground);
 }
 
@@ -440,8 +454,10 @@
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
   outline: none;
-  background: var(--app-panel);
+  background: var(--settings-control-bg, var(--app-panel-subtle));
+  box-shadow: var(--app-shadow-control);
   color: var(--app-muted-foreground);
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .team-member-add__button:hover {
@@ -512,13 +528,14 @@
   border-radius: var(--app-radius);
 }
 
-.team-member-row:hover {
+.team-member-row:hover:not([data-selected="true"]) {
   background: var(--app-hover);
 }
 
 .team-member-row[data-selected="true"] {
-  background: var(--app-selection);
+  background: var(--app-selection-surface);
   color: var(--app-selection-foreground);
+  box-shadow: inset 0 0 0 1px var(--app-selection-surface-border), var(--app-selection-shadow);
 }
 
 .team-member-row__main {
@@ -596,8 +613,10 @@
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
   outline: none;
-  background: var(--app-panel);
+  background: var(--settings-control-bg, var(--app-panel-subtle));
+  box-shadow: var(--app-shadow-control);
   color: var(--app-muted-foreground);
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .team-member-configuration__heading > button:hover {
@@ -636,8 +655,8 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
-  padding: 9px 10px 9px 12px;
-  border-bottom: 1px solid var(--app-border);
+  padding: 9px 12px 9px 14px;
+  border-bottom: 1px solid var(--settings-row-divider, var(--app-border));
 }
 
 .management-detail-heading p,
@@ -665,11 +684,13 @@
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
   outline: none;
-  background: var(--app-panel);
+  background: var(--settings-control-bg, var(--app-panel-subtle));
+  box-shadow: var(--app-shadow-control);
   color: var(--app-muted-foreground);
-  padding: 0 7px;
+  padding: 0 8px;
   font-size: var(--app-font-size-auxiliary);
   font-weight: 700;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .management-toggle[data-enabled="true"] {
@@ -686,7 +707,7 @@
   display: grid;
   gap: 11px;
   padding: 14px;
-  border-bottom: 1px solid var(--app-border);
+  border-bottom: 1px solid var(--settings-row-divider, var(--app-border));
 }
 
 .management-form label {
@@ -767,7 +788,7 @@
 
 .management-policy-section {
   padding: 12px 14px;
-  border-bottom: 1px solid var(--app-border);
+  border-bottom: 1px solid var(--settings-row-divider, var(--app-border));
 }
 
 .management-policy-section h3 {
@@ -805,34 +826,37 @@
 .management-choice-row button {
   display: flex;
   min-width: 0;
-  min-height: 31px;
+  min-height: 32px;
   align-items: center;
   justify-content: center;
   gap: 5px;
   border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
+  border-radius: var(--app-radius-large);
   outline: none;
-  background: var(--app-panel);
+  background: var(--settings-control-bg, var(--app-panel-subtle));
+  box-shadow: var(--app-shadow-control);
   color: var(--app-muted-foreground);
-  padding: 5px 7px;
+  padding: 5px 8px;
   font-size: var(--app-font-size-auxiliary);
   font-weight: 600;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
 .management-choice-row button svg {
   visibility: hidden;
 }
 
-.management-choice-row button:hover {
+.management-choice-row button:hover:not([aria-pressed="true"]) {
   border-color: var(--app-border);
   background: var(--app-hover);
   color: var(--app-foreground);
 }
 
 .management-choice-row button[aria-pressed="true"] {
-  border-color: #60a5fa;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-color: var(--app-selection-surface-border);
+  background: var(--app-selection-surface);
+  color: var(--app-selection-foreground);
+  box-shadow: var(--app-selection-shadow);
 }
 
 .management-choice-row button[aria-pressed="true"] svg {
@@ -872,13 +896,15 @@
   align-items: center;
   gap: 5px;
   border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
+  border-radius: var(--app-radius-large);
   outline: none;
-  background: var(--app-panel);
+  background: var(--settings-control-bg, var(--app-panel-subtle));
+  box-shadow: var(--app-shadow-control);
   color: var(--app-muted-foreground);
-  padding: 0 7px;
+  padding: 0 8px;
   font-size: var(--app-font-size-auxiliary);
   font-weight: 600;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .agent-avatar-reset:hover {
@@ -983,9 +1009,12 @@
   flex: 1;
   place-content: center;
   order: 3;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius);
-  background: var(--app-panel);
+  margin-left: 20px;
+  margin-right: var(--settings-page-inset);
+  border: 1px solid var(--settings-card-border, var(--app-border));
+  border-radius: var(--app-radius-xl);
+  background: var(--settings-card-bg, var(--app-card, var(--app-panel)));
+  box-shadow: var(--settings-card-shadow, var(--app-shadow-card));
   justify-items: center;
   gap: 8px;
   color: var(--app-muted-foreground);
@@ -995,12 +1024,6 @@
 [data-theme="dark"] .team-primary-button:hover {
   background: #93c5fd;
   color: #17202c;
-}
-
-[data-theme="dark"] .management-choice-row button[aria-pressed="true"] {
-  border-color: var(--app-selection-border);
-  background: var(--app-selection);
-  color: var(--app-selection-foreground);
 }
 
 [data-theme="dark"] .management-toggle[data-enabled="true"] {
@@ -1061,8 +1084,12 @@
   .team-directory-pane,
   .agent-directory-pane {
     height: calc(var(--settings-list-card-header-height, 50px) + var(--settings-list-card-footer-height, 44px) + 3 * var(--settings-directory-row-height) + 12px);
-    border: 1px solid var(--app-border);
+    border: 1px solid var(--settings-card-border, var(--app-border));
     margin-right: var(--settings-page-inset);
+  }
+
+  .team-management-empty {
+    margin-left: 0;
   }
 
 }
@@ -1090,12 +1117,13 @@
 .agent-permission-rule select,
 .agent-permission-rule input {
   min-width: 0;
-  min-height: 34px;
+  min-height: 32px;
   border: 1px solid var(--app-border);
-  border-radius: 4px;
-  background: var(--app-surface);
-  color: var(--app-text);
+  border-radius: var(--app-radius);
+  background: var(--settings-control-bg, var(--app-panel-subtle));
+  color: var(--app-foreground);
   padding: 0 9px;
+  font-size: var(--app-font-size-control);
 }
 
 @container (max-width: 640px) {
@@ -1109,9 +1137,9 @@
   }
 }
 
-.team-configuration-pane, .agent-configuration-pane { min-width: 0; min-height: 0; display: block; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; padding-left: 20px; padding-right: calc(var(--settings-page-inset) - var(--settings-scrollbar-width)); border: 0; background: transparent; }
+.team-configuration-pane, .agent-configuration-pane { min-width: 0; min-height: 0; display: block; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; padding: 4px calc(var(--settings-page-inset) - var(--settings-scrollbar-width)) 24px 20px; border: 0; background: transparent; }
 .team-configuration-pane > header, .agent-configuration-pane > header { border: 0; padding-left: 0; padding-right: 0; background: transparent; }
 .team-configuration-pane .management-detail-body, .agent-configuration-pane .management-detail-body { padding-left: 0; padding-right: 0; }
 @container agent-team-settings (max-width: 780px) {
-  .team-configuration-pane, .agent-configuration-pane { overflow: visible; scrollbar-gutter: auto; padding-left: 0; }
+  .team-configuration-pane, .agent-configuration-pane { overflow: visible; scrollbar-gutter: auto; padding: 0 var(--settings-page-inset) 20px 0; }
 }

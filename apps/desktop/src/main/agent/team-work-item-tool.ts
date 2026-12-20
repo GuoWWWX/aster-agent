@@ -10,11 +10,17 @@ import type {
   ConversationSummary,
 } from "@agent/protocol";
 
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import { toolErrorContent } from "@agent/core";
+import type { ModelToolDefinition } from "@agent/core";
+import { modelToolParameters, parseToolArguments } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import type { ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
+import {
+  delegationModelSelectionFields,
+  extractDelegationModelOverride,
+  validateDelegationModelSelection,
+  type DelegationModelOverride,
+} from "./delegation-model-selection.js";
 
 const SUBMIT_TEAM_WORK_ITEM_TOOL_NAME = "submit_team_work_item";
 const GET_TEAM_WORK_ITEM_STATUS_TOOL_NAME = "get_team_work_item_status";
@@ -26,12 +32,13 @@ export const TEAM_HANDOFF_POLICY = [
   "Team handoff is available in this main conversation. Only call submit_team_work_item when the user explicitly mentions a Team with @ or explicitly asks to send work to a Team; do not silently hand off ordinary requests.",
   "Choose by the exact visible instance name and teamInstanceId in the latest runtime directory. Global instances are visible in every project; project instances are visible only in this project; conversation instances are visible only in this conversation.",
   "The selected instance already determines scope. Never derive or create a different Team instance during handoff.",
-  "After a successful handoff, tell the user that the request was queued and that they can inspect the Team board or the member side tabs while the main conversation remains available.",
+  "After a successful handoff, tell the user that the request was queued and that results will be returned to this main conversation for review once the Team completes, while they can inspect the Team board or the member side tabs.",
 ].join("\n");
 
 const submitArgumentsSchema = z.object({
   acceptanceCriteria: z.array(z.string().trim().min(1).max(1_000)).max(20).default([])
     .describe("Optional concrete acceptance criteria for this work item."),
+  ...delegationModelSelectionFields,
   priority: z.enum(["high", "normal", "low"]).default("normal")
     .describe("Queue priority. Use normal unless the user explicitly marks this work urgent or low priority."),
   requirement: z.string().trim().min(1).max(50_000)
@@ -40,7 +47,7 @@ const submitArgumentsSchema = z.object({
     .describe("Exact Team instance ID from the current visible Team instance catalog."),
   title: z.string().trim().min(1).max(300)
     .describe("Short, specific WorkItem title shown in the Team board."),
-}).strict();
+}).strict().superRefine(validateDelegationModelSelection);
 
 const getStatusArgumentsSchema = z.object({
   workItemId: z.string().uuid().optional()
@@ -71,7 +78,7 @@ export class TeamWorkItemTool {
   public getDefinitions(): readonly ModelToolDefinition[] {
     return [
       {
-        description: "Create a durable Team WorkItem from the current main conversation. Use this only when the user explicitly @mentions a visible Team instance or clearly asks to hand this task to that Team. Choose the exact teamInstanceId from the scoped catalog. The selected instance scope is fixed: global and project instances are reused, while a conversation instance is isolated to its owning conversation. Never create or derive another Team implicitly. The WorkItem is queued durably and an enabled Team automatically dispatches it when capacity is available.",
+        description: "Create a durable Team WorkItem from the current main conversation. Use this only when the user explicitly @mentions a visible Team instance or clearly asks to hand this task to that Team. By default the WorkItem inherits the main conversation's model and reasoning; optionally pass reasoning alone (or providerId, modelId, and optional reasoning from list_models) to override them. Choose the exact teamInstanceId from the scoped catalog. The selected instance scope is fixed: global and project instances are reused, while a conversation instance is isolated to its owning conversation. Never create or derive another Team implicitly. The WorkItem is queued durably and an enabled Team automatically dispatches it when capacity is available.",
         name: SUBMIT_TEAM_WORK_ITEM_TOOL_NAME,
         parameters: modelToolParameters(submitArgumentsSchema),
       },
@@ -122,6 +129,7 @@ export class TeamWorkItemTool {
     emit: RunEventEmitter;
     modelSelection: ConversationModelSelection | undefined;
     permissionMode: ConversationPermissionMode;
+    resolveModelSelection?: (override: DelegationModelOverride) => ConversationModelSelection;
     signal: AbortSignal;
     toolName: string;
   }): Promise<TeamWorkItemToolExecution> {
@@ -146,10 +154,30 @@ export class TeamWorkItemTool {
       const team = this.getDirectory()?.teams.find((candidate) => candidate.id === instance.teamId);
       if (team === undefined) throw new Error("The selected Team template is not available.");
       const executionScope = instance.scope === "conversation" ? "conversation" : "project";
+      const modelOverride = extractDelegationModelOverride(argumentsValue);
+      let effectiveModelSelection = input.modelSelection;
+      if (modelOverride !== undefined) {
+        if (input.resolveModelSelection !== undefined) {
+          effectiveModelSelection = input.resolveModelSelection(modelOverride);
+        } else if (modelOverride.providerId !== undefined && modelOverride.modelId !== undefined) {
+          effectiveModelSelection = {
+            modelId: modelOverride.modelId,
+            providerId: modelOverride.providerId,
+            reasoning: modelOverride.reasoning ?? null,
+          };
+        } else if (input.modelSelection !== undefined) {
+          effectiveModelSelection = {
+            ...input.modelSelection,
+            reasoning: modelOverride.reasoning ?? null,
+          };
+        } else {
+          throw new Error("Cannot override reasoning without an active conversation model.");
+        }
+      }
       const workItem = dispatcher.submit({
         acceptanceCriteria: argumentsValue.acceptanceCriteria,
         executionScope,
-        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(effectiveModelSelection === undefined ? {} : { modelSelection: effectiveModelSelection }),
         permissionMode: input.permissionMode === "ask_before_changes" ? "full_access" : input.permissionMode,
         priority: argumentsValue.priority,
         projectId: conversation.projectId,

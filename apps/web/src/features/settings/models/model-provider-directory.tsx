@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, CirclePlus, Search } from "lucide-react";
 import { type ReactElement } from "react";
-import { IconButton } from "../../../components/ui/icon-button.js";
+import { IconButton } from "@agent/ui";
 import { SettingsDirectoryDeleteButton } from "../components/settings-directory-delete-button.js";
 import { ProviderLogo } from "../provider-logo.js";
 import { connectionStatusLabel } from "./model-provider-state.js";

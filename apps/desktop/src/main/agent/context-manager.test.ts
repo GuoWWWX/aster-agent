@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { createLocalTurnSummary } from "./runtime-turn-summary.js";
 import type { StoredContextMessage } from "../storage/agent-database.js";
 import {
   buildManagedContext,
@@ -81,6 +82,19 @@ describe("context manager", () => {
     expect(JSON.stringify(recalled.messages)).not.toContain("DUPLICATE_WAIT_LOG");
     expect(source[1]?.toolCalls).toHaveLength(2);
   });
+  it("keeps re-readable image paths in local and model summaries without pixel data", () => {
+    const readPath = "attachments/snapshot.png";
+    const source = [{ ...message(1, "user", "查看图"), attachments: [{
+      contextTokens: 20, data: "NO_PIXEL_DATA_IN_SUMMARY", id: "image", kind: "image" as const,
+      mimeType: "image/png", name: "display.png", projectPath: null, readPath,
+      readState: "full" as const, source: "upload" as const, truncated: false,
+    }] }];
+    expect(JSON.parse(createLocalTurnSummary(source))).toMatchObject({ artifactRefs: [readPath] });
+    const history = createContextCompactionMessages(null, source)[1]!.content;
+    expect(history).toContain(readPath);
+    expect(history).not.toContain("NO_PIXEL_DATA_IN_SUMMARY");
+  });
+
   it("counts attachment tokens separately and lets them trigger old-turn compaction", () => {
     const source = [1, 2, 3, 4].map((turn) => ({
       ...message(turn, "user", `第 ${turn} 轮`),
@@ -239,6 +253,23 @@ describe("context manager", () => {
     expect(plan.compactionCandidates.map((item) => item.runId)).toEqual(["run-1", "run-1"]);
     expect(plan.compactionCandidates.some((item) => item.runId === "run-2")).toBe(false);
     expect(plan.compactionCandidates.some((item) => item.runId === "run-3")).toBe(false);
+  });
+
+  it("deduplicates only identical old tool text within each compaction batch", () => {
+    const text = "ABC".repeat(450);
+    const history = [
+      message(1, "user", text),
+      message(2, "tool", text, { toolCallId: "first" }),
+      message(3, "tool", text, { toolCallId: "repeat" }),
+      message(4, "tool", text + "changed", { toolCallId: "different" }),
+    ];
+    const result = createContextCompactionMessages(null, history)[1]!.content;
+    expect(result).toContain("Same tool text as sequence 2");
+    expect(result).toContain('"toolCallId":"repeat"');
+    expect(result).toContain(text + "changed");
+    expect(result.split(text)).toHaveLength(4);
+    expect(history[2]?.content).toBe(text);
+    expect(createContextCompactionMessages(null, history.slice(2))[1]!.content).not.toContain("Same tool text");
   });
 
   it("keeps final answers while bounding tool output sent to the compaction model", () => {
@@ -426,4 +457,14 @@ describe("context manager", () => {
       .toBe(JSON.stringify(complete));
     expect(() => parseContextSummary(JSON.stringify({ goals: [] }))).toThrow();
   });
+});
+
+it("retains the most recent corrections when too many historical messages match", () => {
+  const plan = buildManagedContext({
+    checkpoint: null, compressionMode: "tokens", compressionThresholdTokens: 10000,
+    estimatedSystemTokens: 50, estimatedToolDefinitionTokens: 50, outputReserveTokens: 100,
+    relevantMessages: Array.from({ length: 24 }, (_, i) => message(i+1, "user", "版本-" + (100 + i))),
+    sourceMessages: [message(25, "user", "哪个版本？")],
+  });
+  expect(plan.messages.at(-2)?.content).toContain("版本-123");
 });

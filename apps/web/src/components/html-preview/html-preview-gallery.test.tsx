@@ -2,8 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
-import { MockAgentClient } from "../../runtime/mock-agent-client.js";
-import { TooltipProvider } from "../ui/tooltip.js";
+import { MockAgentClient } from "@agent/client";
+import { TooltipProvider } from "@agent/ui";
 import { HtmlPreviewScope } from "./html-preview-card.js";
 import { HtmlPreviewGallery } from "./html-preview-gallery.js";
 

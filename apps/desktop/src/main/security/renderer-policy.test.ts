@@ -84,7 +84,12 @@ describe("renderer web links", () => {
     vi.stubEnv("ASTER_START_MODE", undefined);
     try {
       type Owner = { getURL(): string; isDestroyed(): boolean };
-      type Details = { isMainFrame: boolean; requestingUrl: string };
+      type Details = {
+        isMainFrame: boolean;
+        mediaType?: "audio" | "video" | "unknown";
+        mediaTypes?: Array<"audio" | "video">;
+        requestingUrl: string;
+      };
       const setPermissionCheckHandler = vi.fn<(handler: (owner: Owner | null, permission: string, origin: string, details: Details) => boolean) => void>();
       const setPermissionRequestHandler = vi.fn<(handler: (owner: Owner, permission: string, callback: (granted: boolean) => void, details: Details) => void) => void>();
       const contents = (url: string) => ({ getURL: () => url, isDestroyed: () => false });
@@ -111,6 +116,35 @@ describe("renderer web links", () => {
       }
       for (const owner of [null, contents("http://127.0.0.1:5178/native-overlay.html"), contents("https://example.com")]) {
         expect(check(owner, "clipboard-sanitized-write", "http://127.0.0.1:5178", { isMainFrame: true, requestingUrl: overlay.getURL() })).toBe(false);
+      }
+
+      // Audio-only media permissions are permitted solely for the main window's main frame.
+      expect(
+        check(main, "media", "http://127.0.0.1:5178", {
+          isMainFrame: true,
+          mediaType: "audio",
+          requestingUrl: main.getURL(),
+        }),
+      ).toBe(true);
+      const audioCallback = vi.fn();
+      request(main, "media", audioCallback, {
+        isMainFrame: true,
+        mediaTypes: ["audio"],
+        requestingUrl: main.getURL(),
+      });
+      expect(audioCallback).toHaveBeenCalledWith(true);
+
+      for (const denied of [
+        { owner: main, details: { isMainFrame: true, mediaType: "video" as const, requestingUrl: main.getURL() } },
+        { owner: main, details: { isMainFrame: true, mediaTypes: ["audio", "video"] as Array<"audio" | "video">, requestingUrl: main.getURL() } },
+        { owner: main, details: { isMainFrame: false, mediaType: "audio" as const, requestingUrl: main.getURL() } },
+        { owner: main, details: { isMainFrame: true, requestingUrl: main.getURL() } },
+        { owner: overlay, details: { isMainFrame: true, mediaType: "audio" as const, requestingUrl: overlay.getURL() } },
+      ]) {
+        expect(check(denied.owner, "media", "http://127.0.0.1:5178", denied.details)).toBe(false);
+        const deniedCallback = vi.fn();
+        request(denied.owner, "media", deniedCallback, denied.details);
+        expect(deniedCallback).toHaveBeenCalledWith(false);
       }
     } finally { vi.unstubAllEnvs(); }
   });

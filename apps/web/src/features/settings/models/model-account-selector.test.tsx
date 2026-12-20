@@ -2,8 +2,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { AgentClient } from "../../../runtime/agent-client.js";
-import { MockAgentClient } from "../../../runtime/mock-agent-client.js";
+import type { AgentClient } from "@agent/client";
+import { MockAgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { ModelAccountSelector } from "./model-account-selector.js";
 

@@ -131,9 +131,29 @@
   color: #1f63ec;
 }
 
+.provider-logo--stepfun {
+  background: #ffffff;
+  color: #01a9ff;
+}
+
+.provider-logo--xiaomi {
+  background: #ff6900;
+  color: #ffffff;
+}
+
+.provider-logo--longcat {
+  background: #ffffff;
+  color: #29e154;
+}
+
+.provider-logo--cohere {
+  background: #ffffff;
+  color: #39594d;
+}
+
 .provider-logo--siliconflow {
-  background: #dcfce7;
-  color: #15803d;
+  background: #ffffff;
+  color: #6e29f6;
 }
 
 .provider-logo--openrouter {
@@ -152,11 +172,15 @@
 }
 
 .provider-logo--aihubmix {
-  background: #fce7f3;
-  color: #be185d;
+  background: #ffffff;
+  color: #006ffb;
 }
 
-.provider-logo--new-api,
+.provider-logo--new-api {
+  background: #ffffff;
+  color: #006ffb;
+}
+
 .provider-logo--one-api {
   background: #e0e7ff;
   color: #4338ca;
@@ -220,7 +244,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
-  max-height: min(312px, var(--radix-popover-content-available-height));
+  max-height: min(312px, var(--available-height));
   overflow-y: auto;
   scrollbar-gutter: stable;
   padding: 1px;
@@ -241,13 +265,15 @@
   text-align: left;
 }
 
-.provider-icon-picker__option:hover,
-.provider-icon-picker__option[data-selected="true"] {
+.provider-icon-picker__option:hover:not([data-selected="true"]) {
   background: var(--app-hover);
 }
 
 .provider-icon-picker__option[data-selected="true"] {
-  border-color: color-mix(in srgb, var(--app-accent) 38%, var(--app-border));
+  border-color: var(--app-selection-surface-border);
+  background: var(--app-selection-surface);
+  color: var(--app-selection-foreground);
+  box-shadow: var(--app-selection-shadow);
 }
 
 .provider-icon-picker__option > span:not(.provider-logo) {
@@ -263,7 +289,7 @@
 .provider-icon-picker__option > svg {
   flex: 0 0 auto;
   visibility: hidden;
-  color: var(--app-accent);
+  color: var(--app-selection-foreground);
 }
 
 .provider-icon-picker__option[data-selected="true"] > svg {

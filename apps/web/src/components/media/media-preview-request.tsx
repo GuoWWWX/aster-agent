@@ -11,12 +11,16 @@ export function requestMediaPreview(request: MediaPreviewRequest) {
   window.dispatchEvent(new CustomEvent<MediaPreviewRequest>(mediaPreviewRequestEvent, { detail: request }));
 }
 
-const GalleryContext = createContext<Pick<MediaPreviewRequest, "images" | "loadImages">>({});
+type Gallery = Pick<MediaPreviewRequest, "images" | "loadImages">;
+type GallerySource = Gallery | (() => Gallery);
+const GalleryContext = createContext<GallerySource>({});
 export function MediaPreviewScope({ gallery, children }: {
-  gallery: Pick<MediaPreviewRequest, "images" | "loadImages">; children: ReactNode;
+  gallery: GallerySource; children: ReactNode;
 }) { return <GalleryContext.Provider value={gallery}>{children}</GalleryContext.Provider>; }
 
 export function useMediaPreview() {
   const gallery = useContext(GalleryContext);
-  return useCallback((request: MediaPreviewRequest) => requestMediaPreview({ ...gallery, ...request }), [gallery]);
+  return useCallback((request: MediaPreviewRequest) => requestMediaPreview({
+    ...(typeof gallery === "function" ? gallery() : gallery), ...request,
+  }), [gallery]);
 }

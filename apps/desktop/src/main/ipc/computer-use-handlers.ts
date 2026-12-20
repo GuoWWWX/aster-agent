@@ -1,14 +1,19 @@
 import { app, dialog } from "electron";
-import { reportMainError, toMainAgentError } from "../errors/agent-error.js";
+import { reportMainError, toMainAgentError } from "@agent/core";
 import { IPC_CHANNELS } from "@agent/protocol";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { realpathSync } from "node:fs";
+import { z } from "zod";
 import {
+  computerAccessRequestSchema,
   computerApplicationIconsSchema,
   computerApplicationSchema,
   computerUseConfigurationSchema,
+  computerUseDriverInstallResultSchema,
   computerUseStatusSchema,
+  listComputerAccessRequestsIpcArgumentsSchema,
+  respondComputerAccessRequestIpcArgumentsSchema,
   saveComputerUseConfigurationArgumentsSchema,
 } from "@agent/protocol";
 import {
@@ -20,7 +25,11 @@ import type { MainIpcDependencies } from "./main-ipc-dependencies.js";
 
 export function registerComputerUseHandlers(
   { ipcMain, getMainWindow }: IpcHandlerRegistrationContext,
-  { computerUseConfiguration, computerUse }: Pick<MainIpcDependencies, "computerUseConfiguration" | "computerUse">,
+  {
+    computerUseConfiguration,
+    computerAccess,
+    computerUse,
+  }: Pick<MainIpcDependencies, "computerUseConfiguration" | "computerAccess" | "computerUse">,
 ): void {
   ipcMain.handle(IPC_CHANNELS.computerUseGetConfiguration, (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow); parseNoArguments(args);
@@ -65,5 +74,30 @@ export function registerComputerUseHandlers(
       }
     }));
     return computerApplicationIconsSchema.parse(Object.fromEntries(icons));
+  });
+  ipcMain.handle(IPC_CHANNELS.computerUseListAccessRequests, (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = listComputerAccessRequestsIpcArgumentsSchema.parse(args);
+    return z.array(computerAccessRequestSchema).parse(computerAccess?.list(input.conversationId) ?? []);
+  });
+  ipcMain.handle(IPC_CHANNELS.computerUseRespondAccessRequest, (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = respondComputerAccessRequestIpcArgumentsSchema.parse(args);
+    if (computerAccess === undefined) {
+      throw new Error("电脑软件授权服务未初始化。");
+    }
+    return computerAccessRequestSchema.parse(computerAccess.respond(input));
+  });
+  ipcMain.handle(IPC_CHANNELS.computerUseOpenPreview, async (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow); parseNoArguments(args);
+    return computerUseStatusSchema.parse(await computerUse.openPreview());
+  });
+  ipcMain.handle(IPC_CHANNELS.computerUseReturnWindows, async (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow); parseNoArguments(args);
+    return computerUseStatusSchema.parse(await computerUse.returnWindows());
+  });
+  ipcMain.handle(IPC_CHANNELS.computerUseInstallVirtualDisplayDriver, async (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow); parseNoArguments(args);
+    return computerUseDriverInstallResultSchema.parse(await computerUse.installVirtualDisplayDriver());
   });
 }

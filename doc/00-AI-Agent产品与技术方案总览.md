@@ -178,7 +178,7 @@ SQLite + MCP + 受控本地工具
 | --- | --- | --- |
 | 桌面运行时 | Electron | 窗口、系统集成、进程生命周期、浏览器容器 |
 | 前端 | React + TypeScript + Vite | 独立 Web UI，同时作为 Electron Renderer；承载 Agent 工作台、Markdown、Diff、终端和审批界面 |
-| UI 设计系统 | shadcn/ui `radix-nova` + Radix + Tailwind CSS 4 + CVA + Lucide | 沿用 md-king 的视觉语言，以项目自有组件源码和语义 Token 维护 |
+| UI 设计系统 | shadcn/ui `base-nova` + Base UI + Tailwind CSS 4 + CVA + Lucide | 沿用 md-king 的视觉语言，以项目自有组件源码和语义 Token 维护 |
 | 包管理 | pnpm workspace | 管理桌面端、Agent Core、工具和公共协议包 |
 | 状态管理 | 继续使用 md-king 现有 Zustand Store 模式 | 管理 UI 级会话、面板和交互状态；持久数据不只存在 Store 中 |
 | Agent Runtime | Node.js + TypeScript + LangGraph | `AgentRuntime` 保留为应用 façade；LangGraph 接管内部执行图、循环、条件路由、中断恢复和图状态 Checkpoint |

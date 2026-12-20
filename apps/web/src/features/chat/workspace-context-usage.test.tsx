@@ -3,11 +3,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationContextUsage, type ConversationRunEvent, type ConversationToolItem } from "@agent/protocol";
-import { TooltipProvider } from "../../components/ui/tooltip.js";
-import { MockAgentClient } from "../../runtime/index.js";
+import { TooltipProvider } from "@agent/ui";
+import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
-import type { ProjectSession } from "../projects/project-session-model.js";
+import type { ProjectSession } from "../projects/sessions/project-session-model.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
 let root: Root | null;
@@ -19,7 +19,7 @@ beforeEach(() => {
   useApplicationSettingsStore.setState({ showContextUsage: true });
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => { root?.unmount(); await settle(); }); root = null; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => { root?.unmount(); await settle(); }); root = null; vi.useRealTimers(); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function settle(): Promise<void> { for (let index = 0; index < 20; index++) await Promise.resolve(); }
 const meterLabel = (): string | null => container.querySelector(".context-usage-indicator__trigger")?.getAttribute("aria-label") ?? null;
 it("does not compile context while the first history page is still loading", async () => {
@@ -51,15 +51,19 @@ async function setup() {
     root?.render(<TooltipProvider><ConversationWorkspace active={active} agentClient={client} project={null} session={session} /></TooltipProvider>);
     await settle();
   });
-  const emit = (conversationId = current.id, count = 1, completedOnly = false): void => {
+  // Stream events are delivered by the next frame or the 64 ms fallback,
+  // then the context meter coalesces completed events for 250 ms.
+  const emit = (conversationId = current.id, count = 1, completedOnly = false, elapsed = 64 + 250): void => {
     for (let index = 0; index < count; index++) {
       const tool: ConversationToolItem = { id: crypto.randomUUID(), kind: "tool", conversationId, runId: "run", createdAt: "2026-10-19T00:00:00Z",
         name: "read_file", arguments: "{}", batchId: null, diff: null, result: null, status: "running" };
       if (!completedOnly) for (const listener of [...listeners]) listener({ type: "tool.started", conversationId, runId: "run", tool });
       for (const listener of [...listeners]) listener({ type: "tool.completed", conversationId, runId: "run", tool: { ...tool, status: "completed" } });
     }
+    vi.advanceTimersByTime(elapsed);
   };
   await show(); read.mockClear();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   return { client, current, usage, read, show, emit };
 }
 
@@ -68,7 +72,8 @@ it("merges a 64-event tool burst into one in-flight read and one trailing refres
   const pending: ((value: ConversationContextUsage) => void)[] = [];
   let inFlight = 0; let peak = 0;
   read.mockImplementation(() => { inFlight++; peak = Math.max(peak, inFlight); return new Promise(resolve => pending.push(value => { inFlight--; resolve(value); })); });
-  await act(async () => { emit(undefined, 32); await settle(); });
+  await act(async () => { emit(undefined, 16); await settle(); });
+  await act(async () => { emit(undefined, 16); await settle(); });
   expect(read).toHaveBeenCalledTimes(1); expect(peak).toBe(1);
   await act(async () => { pending.shift()!(usage(222)); await settle(); });
   expect(read).toHaveBeenCalledTimes(2); expect(peak).toBe(1);
@@ -194,4 +199,20 @@ it("disposes the prior client owner without blocking the new client's measuremen
   await act(async () => { finish(usage(444)); await settle(); });
   expect(meterLabel()).toContain("333 tokens");
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("batches fast completed reads across event turns and drops the timer on hide", async () => {
+  const { emit, read, show } = await setup();
+  for (let i = 0; i < 10; i++) {
+    await act(async () => { emit(undefined, 1, false, 20); await settle(); });
+  }
+  expect(read).not.toHaveBeenCalled();
+  await act(async () => { vi.advanceTimersByTime(64 + 50); await settle(); });
+  expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => { emit(undefined, 1, false, 10); await settle(); });
+  await show(false);
+  await act(async () => { vi.advanceTimersByTime(1000); await settle(); });
+  expect(read).toHaveBeenCalledTimes(1);
+  await show(true);
+  expect(read).toHaveBeenCalledTimes(2);
 });

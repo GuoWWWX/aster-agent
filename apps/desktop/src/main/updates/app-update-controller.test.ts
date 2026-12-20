@@ -36,6 +36,35 @@ describe("AppUpdateController", () => {
     expect(engine.downloadUpdate.mock.calls[0]?.[0].cancelled).toBe(true);
   });
 
+  it("retries offline checks, coalesces focus events and preserves a downloaded installer", async () => {
+    vi.useFakeTimers();
+    const engine = { checkForUpdates: vi.fn().mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(available("1.0.0")), downloadUpdate: vi.fn().mockResolvedValue(["setup.exe"]), quitAndInstall: vi.fn() };
+    const controller = new AppUpdateController(engine, "unused", "0.1.0-beta.3", true);
+    try {
+      controller.start();
+      controller.checkWhenDue();
+      expect(engine.checkForUpdates).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(controller.getState().status).toBe("error");
+      await vi.advanceTimersByTimeAsync(300_000);
+      controller.checkWhenDue();
+      controller.checkWhenDue();
+      await controller.check();
+      expect(engine.checkForUpdates).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(35 * 60_000);
+      await vi.waitFor(() => expect(controller.getState().status).toBe("available"));
+      expect(engine.checkForUpdates).toHaveBeenCalledTimes(3);
+      controller.download();
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(engine.checkForUpdates).toHaveBeenCalledTimes(3);
+      expect(controller.getState().status).toBe("downloaded");
+      engine.checkForUpdates.mockRejectedValueOnce(new Error("offline"));
+      expect((await controller.check()).status).toBe("downloaded");
+      expect(engine.quitAndInstall).not.toHaveBeenCalled();
+    } finally { await controller.dispose(); vi.useRealTimers(); }
+  });
+
   it("does not contact the update service in unsupported or development environments", async () => {
     const engine = { checkForUpdates: vi.fn(), downloadUpdate: vi.fn(), quitAndInstall: vi.fn() };
     const controller = new AppUpdateController(engine, "unused", "0.1.0", false);

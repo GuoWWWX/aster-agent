@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,6 +10,7 @@ import type { RunnableConfig } from "@langchain/core/runnables";
 
 import { NodeSqliteCheckpointSaver } from "./node-sqlite-checkpoint-saver.js";
 import { AgentDatabase } from "./agent-database.js";
+import { createPreviousDatabase } from "./previous-agent-database.fixture.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -57,6 +58,86 @@ describe("NodeSqliteCheckpointSaver", () => {
     }
   });
 
+
+  it("yields between bounded durable batches and recovers each successful write after reopening", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-checkpoint-batched-recovery-"));
+    temporaryDirectories.push(directory);
+    const databasePath = path.join(directory, "checkpoints.sqlite");
+    const saver = new NodeSqliteCheckpointSaver(databasePath);
+    const raw = new DatabaseSync(databasePath);
+    const writes = Array.from({ length: 21 }, (_, index) => `batch-thread-${index}`);
+    const rejected = "batch-thread-11";
+    const countQuery = raw.prepare("SELECT count(*) AS count FROM langgraph_checkpoints");
+
+    try {
+      raw.exec("CREATE TRIGGER reject_batch_member BEFORE INSERT ON langgraph_checkpoints WHEN NEW.thread_id = 'batch-thread-11' BEGIN SELECT RAISE(ABORT, 'batch member rejected'); END;");
+      const pending = writes.map(thread_id => saver.put(
+        { configurable: { thread_id } }, checkpoint("00000000000000000000000001", thread_id), metadata, {},
+      ));
+      const settled = Promise.allSettled(pending);
+      await pending[0];
+      const firstCommitCount = Number(countQuery.get()?.count);
+      expect(firstCommitCount).toBeGreaterThan(0);
+      expect(firstCommitCount).toBeLessThanOrEqual(8);
+
+      const results = await settled;
+      expect(results.map(outcome => outcome.status)).toEqual(
+        writes.map(thread => thread === rejected ? "rejected" : "fulfilled"),
+      );
+      expect(Number(countQuery.get()?.count)).toBe(20);
+      expect(raw.prepare("SELECT count(*) AS count FROM langgraph_checkpoint_blobs WHERE thread_id = ?").get(rejected)?.count).toBe(0);
+    } finally {
+      raw.close();
+      saver.close();
+    }
+    const reopened = new NodeSqliteCheckpointSaver(databasePath);
+    try {
+      for (const thread_id of writes) {
+        const state = await reopened.getTuple({ configurable: { thread_id } });
+        if (thread_id === rejected) expect(state).toBeUndefined();
+        else expect(state?.checkpoint.channel_values).toEqual({ value: thread_id });
+      }
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it("rejects queued later batches on close without discarding already committed checkpoints", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-checkpoint-batched-close-"));
+    temporaryDirectories.push(directory);
+    const databasePath = path.join(directory, "checkpoints.sqlite");
+    const saver = new NodeSqliteCheckpointSaver(databasePath);
+    const writes = Array.from({ length: 21 }, (_, index) => `closing-thread-${index}`);
+    let results: PromiseSettledResult<RunnableConfig>[];
+    try {
+      const pending = writes.map(thread_id => saver.put(
+        { configurable: { thread_id } }, checkpoint("00000000000000000000000001", thread_id), metadata, {},
+      ));
+      const settled = Promise.allSettled(pending);
+      await pending[0];
+      saver.close();
+      results = await settled;
+      const committed = results.filter(outcome => outcome.status === "fulfilled");
+      expect(committed.length).toBeGreaterThan(0);
+      expect(committed.length).toBeLessThanOrEqual(8);
+      for (const outcome of results) {
+        if (outcome.status === "rejected") expect(outcome.reason).toHaveProperty("message", "Checkpoint saver is closed.");
+      }
+    } finally {
+      saver.close();
+    }
+    const reopened = new NodeSqliteCheckpointSaver(databasePath);
+    try {
+      for (const [index, thread_id] of writes.entries()) {
+        const state = await reopened.getTuple({ configurable: { thread_id } });
+        if (results[index]?.status === "fulfilled") expect(state?.checkpoint.channel_values).toEqual({ value: thread_id });
+        else expect(state).toBeUndefined();
+      }
+    } finally {
+      reopened.close();
+    }
+  });
+
   it("rolls back a rejected member independently of other writes in the same commit", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "aster-parallel-checkpoints-"));
     temporaryDirectories.push(directory);
@@ -87,25 +168,15 @@ describe("NodeSqliteCheckpointSaver", () => {
     await outcome;
   });
 
-  it("uses checkpoint tables created by the unified Aster database migration", async () => {
+  it("does not allow a graph saver to use the current application database", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "aster-unified-database-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "db.sqlite");
     const database = new AgentDatabase(databasePath);
-    const saver = new NodeSqliteCheckpointSaver(databasePath, { initializeSchema: false });
-
-    await saver.put(
-      { configurable: { checkpoint_ns: "", thread_id: "unified-thread" } },
-      checkpoint("00000000000000000000000001", "unified"),
-      {} as CheckpointMetadata,
-      {},
-    );
-
-    expect((await saver.getTuple({
-      configurable: { checkpoint_ns: "", thread_id: "unified-thread" },
-    }))?.checkpoint.channel_values).toEqual({ value: "unified" });
-    saver.close();
     database.close();
+    expect(() => new NodeSqliteCheckpointSaver(databasePath, { initializeSchema: false }))
+      .toThrow("missing LangGraph checkpoint tables");
+    expect((await readdir(directory)).some(name => name.endsWith(".bak"))).toBe(false);
   });
 
   it("persists checkpoints and pending writes across a reopen", async () => {
@@ -279,31 +350,29 @@ describe("NodeSqliteCheckpointSaver", () => {
     saver.close();
   });
 
-  it("upgrades unified v33 storage without rewriting legacy checkpoint payloads", async () => {
+  it("archives unified v33 graph history in a readable pre-retirement backup", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "aster-checkpoint-upgrade-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "db.sqlite");
-    const current = new AgentDatabase(databasePath);
-    current.close();
-    const old = new DatabaseSync(databasePath);
-    old.exec("DROP TABLE langgraph_checkpoint_blobs; DROP TABLE task_completion_policies; DELETE FROM schema_migrations WHERE version>=34;");
+    const old = createPreviousDatabase(databasePath, 33);
     old.prepare("INSERT INTO langgraph_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
       "legacy-run", "", "00000000000000000000000001", null,
       "json", Buffer.from(JSON.stringify(checkpoint("00000000000000000000000001", "preserved history"))),
       "json", Buffer.from(JSON.stringify(metadata)), new Date().toISOString(),
     );
     old.close();
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const database = new AgentDatabase(databasePath);
-      const saver = new NodeSqliteCheckpointSaver(databasePath, { initializeSchema: false });
+    const database = new AgentDatabase(databasePath);
+    database.close();
+    const backups = (await readdir(directory)).filter(name => name.endsWith(".bak"));
+    expect(backups).toHaveLength(1);
+    const saver = new NodeSqliteCheckpointSaver(path.join(directory, backups[0]!), { initializeSchema: false });
+    try {
       expect((await saver.getTuple({ configurable: { thread_id: "legacy-run" } }))?.checkpoint.channel_values)
         .toEqual({ value: "preserved history" });
-      saver.close();
-      database.close();
-    }
+    } finally { saver.close(); }
   });
 
-  it("imports versioned standalone checkpoints with their channel blobs", async () => {
+  it("keeps standalone checkpoints independently readable without importing them", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "aster-versioned-import-"));
     temporaryDirectories.push(directory);
     const legacyPath = path.join(directory, "checkpoints.sqlite");
@@ -313,12 +382,13 @@ describe("NodeSqliteCheckpointSaver", () => {
     legacy.close();
     const databasePath = path.join(directory, "db.sqlite");
     const database = new AgentDatabase(databasePath);
-    database.importLegacyCheckpointDatabases([legacyPath]);
-    database.importLegacyCheckpointDatabases([legacyPath]);
-    const saver = new NodeSqliteCheckpointSaver(databasePath, { initializeSchema: false });
+    database.close();
+    const active = new DatabaseSync(databasePath, { readOnly: true });
+    expect(active.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'langgraph_%'").all()).toEqual([]);
+    active.close();
+    const saver = new NodeSqliteCheckpointSaver(legacyPath);
     expect((await saver.getTuple(config))?.checkpoint.channel_values).toEqual({ value: "original context" });
     saver.close();
-    database.close();
   });
 
   it("replaces LangGraph special writes when the same task resumes again", async () => {

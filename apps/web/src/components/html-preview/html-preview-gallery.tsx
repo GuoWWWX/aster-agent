@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { HtmlPresentationPage } from "@agent/protocol";
-import { IconButton } from "../ui/icon-button.js";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "../ui/select.js";
+import { IconButton, Select, SelectContent, SelectItem, SelectTrigger } from "@agent/ui";
+import { isWorkbenchPanelResizing, subscribeWorkbenchPanelResizeEnd } from "../layout/live-panel-resize.js";
 import { HtmlPreviewCard } from "./html-preview-card.js";
 
 export function HtmlPreviewGallery({ pages, cacheTtlMs, onResize }: { pages: readonly HtmlPresentationPage[]; cacheTtlMs: number; onResize?: () => void }): ReactElement {
@@ -14,9 +14,25 @@ export function HtmlPreviewGallery({ pages, cacheTtlMs, onResize }: { pages: rea
   const select = (next: number): void => { setVisited(current => new Set([...current, next])); setIndex(next); };
   useLayoutEffect(() => {
     if (host.current === null || onResize === undefined) return;
-    const observer = new ResizeObserver(onResize);
+    let pendingResize = false;
+    const observer = new ResizeObserver(() => {
+      if (isWorkbenchPanelResizing()) {
+        pendingResize = true;
+        return;
+      }
+      pendingResize = false;
+      onResize();
+    });
     observer.observe(host.current);
-    return () => observer.disconnect();
+    const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(() => {
+      if (!pendingResize) return;
+      pendingResize = false;
+      onResize();
+    });
+    return () => {
+      observer.disconnect();
+      unsubscribeResizeEnd();
+    };
   }, [onResize]);
   const page = pages[index]!;
   return <section ref={host} aria-label="HTML 方案对比" className="my-[5px] min-w-0 overflow-hidden rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] text-[var(--app-foreground)]">

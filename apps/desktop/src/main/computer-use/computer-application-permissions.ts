@@ -1,9 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import { computerApplicationSchema, type ComputerApplication, type ComputerUseConfiguration } from "@agent/protocol";
+import {
+  computerApplicationSchema,
+  type ComputerAccessDecision,
+  type ComputerApplication,
+  type ComputerUseConfiguration,
+} from "@agent/protocol";
 
-export type ComputerAccessDecision = "deny" | "session" | "permanent";
+export type { ComputerAccessDecision } from "@agent/protocol";
+export type ComputerUseExecutionContext = {
+  conversationId: string;
+  runId?: string | undefined;
+};
 export interface ComputerPermissionStore {
   getConfiguration(): ComputerUseConfiguration;
   saveConfiguration(input: ComputerUseConfiguration): ComputerUseConfiguration;
@@ -12,7 +21,7 @@ export class ComputerApplicationPermissions {
   private readonly temporary = new Map<string, ComputerApplication>();
   private readonly denied = new Set<string>();
   public constructor(private readonly store: ComputerPermissionStore,
-    private readonly prompt: (application: ComputerApplication, signal: AbortSignal) => Promise<ComputerAccessDecision>) {}
+    private readonly prompt: (application: ComputerApplication, signal: AbortSignal, context?: ComputerUseExecutionContext) => Promise<ComputerAccessDecision>) {}
   public clearSession(): void { this.temporary.clear(); this.denied.clear(); }
   public describe(executablePath: string): ComputerApplication {
     const canonical = realpathSync(executablePath);
@@ -28,13 +37,13 @@ export class ComputerApplicationPermissions {
     return "ask";
   }
   public grants(): ComputerApplication[] { return [...this.store.getConfiguration().applications, ...this.temporary.values()]; }
-  public async authorize(application: ComputerApplication, signal: AbortSignal): Promise<boolean> {
+  public async authorize(application: ComputerApplication, signal: AbortSignal, context?: ComputerUseExecutionContext): Promise<boolean> {
     signal.throwIfAborted();
     const state = this.state(application);
     if (state !== "ask") return state === "allowed";
     const key = application.executablePath.toLowerCase();
     if (this.denied.has(key)) return false;
-    const decision = await this.prompt(application, signal);
+    const decision = await this.prompt(application, signal, context);
     signal.throwIfAborted();
     if (this.state(application) === "blocked") return false;
     if (decision === "deny") { this.denied.add(key); return false; }

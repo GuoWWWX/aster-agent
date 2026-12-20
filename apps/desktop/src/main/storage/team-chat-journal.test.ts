@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { teamChatMessageSchema } from "@agent/protocol";
 import { backupLegacyTeamChatDatabase, TeamChatJournal } from "./team-chat-journal.js";
+import { createPreviousDatabase } from "./previous-agent-database.fixture.js";
 import { AgentDatabase } from "./agent-database.js";
 
 const roots: string[] = [];
@@ -78,7 +79,7 @@ it("rejects traversal and corrupt or incomplete canonical records without replac
 });
 it("imports an old SQL group body before clearing it and recovers the JSONL source on repeated startup", () => {
   const { root, room, message } = fixture(); const file = path.join(root, "db.sqlite");
-  new AgentDatabase(file).close();
+  createPreviousDatabase(file, 37).close();
   const old = new DatabaseSync(file);
   old.prepare("INSERT INTO team_chat_messages VALUES (?, ?, ?, ?)").run(message.id, room, 1, JSON.stringify(message)); old.close();
   new AgentDatabase(file).close();
@@ -88,7 +89,7 @@ it("imports an old SQL group body before clearing it and recovers the JSONL sour
   expect(new TeamChatJournal(path.join(root, "team-chats")).message(room, message.id)?.content).toBe(message.content);
 });
 it("leaves old SQL text untouched when the journal cannot be written", () => {
-  const { root, room, message } = fixture(); const file = path.join(root, "db.sqlite"); new AgentDatabase(file).close();
+  const { root, room, message } = fixture(); const file = path.join(root, "db.sqlite"); createPreviousDatabase(file, 37).close();
   const old = new DatabaseSync(file); old.prepare("INSERT INTO team_chat_messages VALUES (?, ?, ?, ?)").run(message.id, room, 1, JSON.stringify(message)); old.close();
   mkdirSync(path.join(root, "team-chats")); writeFileSync(path.join(root, "team-chats", room), "blocked");
   expect(() => new AgentDatabase(file)).toThrow();
@@ -96,7 +97,7 @@ it("leaves old SQL text untouched when the journal cannot be written", () => {
   expect(String(unchanged.prepare("SELECT payload_json FROM team_chat_messages").get()?.payload_json)).toContain(message.content); unchanged.close();
 });
 it("backs up a legacy database before migration and does not overwrite that backup or back up new metadata-only stores", async () => {
-  const { root, room, message } = fixture(); const file = path.join(root, "db.sqlite"); new AgentDatabase(file).close();
+  const { root, room, message } = fixture(); const file = path.join(root, "db.sqlite"); createPreviousDatabase(file, 37).close();
   await backupLegacyTeamChatDatabase(file); expect(existsSync(`${file}.before-team-chat-jsonl.bak`)).toBe(false);
   const old = new DatabaseSync(file); old.prepare("INSERT INTO team_chat_messages VALUES (?, ?, ?, ?)").run(message.id, room, 1, JSON.stringify(message)); old.close();
   await backupLegacyTeamChatDatabase(file); const original = readFileSync(`${file}.before-team-chat-jsonl.bak`);

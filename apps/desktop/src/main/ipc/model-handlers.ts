@@ -29,13 +29,18 @@ import type { MainIpcDependencies } from "./main-ipc-dependencies.js";
 export function registerModelHandlers(
   { ipcMain, getMainWindow }: IpcHandlerRegistrationContext,
   { credentials, modelCatalog }: Pick<MainIpcDependencies, "credentials" | "modelCatalog">,
+  onModelConfigurationChanged?: () => void,
 ): void {
   const accounts = createProviderAccountService(credentials, () => modelCatalog.getCatalog());
   ipcMain.handle(IPC_CHANNELS.modelProviderAccounts, async (event, ...args: unknown[]) => {
     const window = getTrustedWindow(event, getMainWindow);
     if (event.senderFrame !== window.webContents.mainFrame) throw new Error("Rejected account request from an untrusted frame.");
     const [request] = z.tuple([providerAccountRequestSchema]).parse(args);
-    return accounts.execute(request);
+    const result = await accounts.execute(request);
+    if (request.action === "sync" || request.action === "disconnect" || request.action === "remove") {
+      onModelConfigurationChanged?.();
+    }
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.modelChatGptList, (event, ...args: unknown[]) => {
@@ -113,7 +118,9 @@ export function registerModelHandlers(
     (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = saveModelConfigurationIpcArgumentsSchema.parse(args);
-      return modelRuntimeStatusSchema.parse(credentials.saveConfiguration(input));
+      const result = modelRuntimeStatusSchema.parse(credentials.saveConfiguration(input));
+      onModelConfigurationChanged?.();
+      return result;
     }
   );
 
@@ -122,7 +129,9 @@ export function registerModelHandlers(
     (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = setDefaultModelIpcArgumentsSchema.parse(args);
-      return modelRuntimeStatusSchema.parse(credentials.setDefaultModel(input));
+      const result = modelRuntimeStatusSchema.parse(credentials.setDefaultModel(input));
+      onModelConfigurationChanged?.();
+      return result;
     }
   );
 }

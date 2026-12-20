@@ -1,35 +1,45 @@
-import { dialog } from "electron";
+import { readViewerDocument } from "../plugins/office/viewer-document.js";
+import { access } from "node:fs/promises";
+import { dialog, shell } from "electron";
 import {
   addProjectResponseSchema,
   createProjectEntryIpcArgumentsSchema,
   IPC_CHANNELS,
   listProjectEntriesIpcArgumentsSchema,
+  openProjectFileExternalIpcArgumentsSchema,
+  openProjectFileWithEditorIpcArgumentsSchema,
   projectDirectoryListingSchema,
   projectEntrySchema,
   projectFileSchema,
   projectListResponseSchema,
+  officeDocumentPreviewSchema,
   projectPreviewImageSchema,
   projectReferenceIpcArgumentsSchema,
   projectSummarySchema,
   readProjectFileIpcArgumentsSchema,
+  readProjectOfficePreviewIpcArgumentsSchema,
   readProjectPreviewImageIpcArgumentsSchema,
   reorderProjectsIpcArgumentsSchema,
   renameProjectIpcArgumentsSchema,
+  revealProjectFileInFolderIpcArgumentsSchema,
   setProjectPinnedIpcArgumentsSchema,
   setProjectTeamsInNavigatorIpcArgumentsSchema,
+  systemEditorListResponseSchema,
   writeProjectFileIpcArgumentsSchema,
   voidIpcResponseSchema,
 } from "@agent/protocol";
+import { OfficeDocumentService } from "../plugins/office/office-document-service.js";
 import {
   getTrustedWindow,
   parseNoArguments,
   type IpcHandlerRegistrationContext,
 } from "./ipc-handler-context.js";
 import type { MainIpcDependencies } from "./main-ipc-dependencies.js";
+import { detectSystemEditors, launchSystemEditor } from "./system-editors.js";
 
 export function registerProjectHandlers(
   { ipcMain, getMainWindow }: IpcHandlerRegistrationContext,
-  { projectRegistry, tools }: Pick<MainIpcDependencies, "projectRegistry" | "tools">,
+  { officeDocuments, projectRegistry, tools }: Pick<MainIpcDependencies, "officeDocuments" | "projectRegistry" | "tools">,
 ): void {
   ipcMain.handle(IPC_CHANNELS.projectList, (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
@@ -114,6 +124,15 @@ export function registerProjectHandlers(
   );
 
   ipcMain.handle(
+    IPC_CHANNELS.projectReadDocumentBytes,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      const [input] = readProjectFileIpcArgumentsSchema.parse(args);
+      return readViewerDocument(projectRegistry, input);
+    }
+  );
+
+  ipcMain.handle(
     IPC_CHANNELS.projectReadFile,
     async (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
@@ -140,6 +159,64 @@ export function registerProjectHandlers(
       const [input] = readProjectPreviewImageIpcArgumentsSchema.parse(args);
       return projectPreviewImageSchema.parse(await projectRegistry.readPreviewImage(input));
     }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.projectReadOfficePreview,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      const [input] = readProjectOfficePreviewIpcArgumentsSchema.parse(args);
+      const service = officeDocuments ?? new OfficeDocumentService(projectRegistry);
+      return officeDocumentPreviewSchema.parse(await service.readPreview(input));
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.projectRevealFileInFolder,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      const [input] = revealProjectFileInFolderIpcArgumentsSchema.parse(args);
+      const resolvedPath = await projectRegistry.resolveProjectPath(input.projectId, input.path);
+      await access(resolvedPath);
+      shell.showItemInFolder(resolvedPath);
+      return voidIpcResponseSchema.parse(undefined);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.projectOpenFileExternal,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      const [input] = openProjectFileExternalIpcArgumentsSchema.parse(args);
+      const resolvedPath = await projectRegistry.resolveProjectPath(input.projectId, input.path);
+      await access(resolvedPath);
+      const openError = await shell.openPath(resolvedPath);
+      if (openError.length > 0) {
+        throw new Error(`无法用系统默认应用打开文件：${openError}`);
+      }
+      return voidIpcResponseSchema.parse(undefined);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.projectListSystemEditors,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      parseNoArguments(args);
+      return systemEditorListResponseSchema.parse(await detectSystemEditors());
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.projectOpenFileWithEditor,
+    async (event, ...args: unknown[]) => {
+      getTrustedWindow(event, getMainWindow);
+      const [input] = openProjectFileWithEditorIpcArgumentsSchema.parse(args);
+      const resolvedPath = await projectRegistry.resolveProjectPath(input.projectId, input.path);
+      await access(resolvedPath);
+      await launchSystemEditor(input.editorId, resolvedPath, input.line);
+      return voidIpcResponseSchema.parse(undefined);
+    },
   );
 
   ipcMain.handle(

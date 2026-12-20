@@ -1,0 +1,192 @@
+/* CSS triggers #2/#3: workbench wallpaper opacity & glass-blur overrides across chrome, controls, and overlays. */
+.app-shell[data-has-wallpaper="true"],
+.app-shell[data-has-wallpaper="true"] .workbench-column,
+.app-shell[data-has-wallpaper="true"] .workbench-grid[data-active-activity="settings"] > .workbench-main,
+.app-shell[data-has-wallpaper="true"] .workbench-grid[data-active-activity="schedules"] > .workbench-main {
+  background: transparent;
+}
+
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--left > .workbench-sidebar__surface {
+  border-color: color-mix(in srgb, var(--app-border) 68%, transparent);
+  background-color: color-mix(in srgb, var(--app-canvas) var(--app-wallpaper-chrome-mix, 39%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"][data-project-accent] .workbench-sidebar--left > .workbench-sidebar__surface {
+  background-image: none;
+}
+
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--left[data-peek-surface="true"] > .workbench-sidebar__surface {
+  background-color: color-mix(in srgb, var(--app-canvas) max(var(--app-wallpaper-chrome-mix, 39%), 76%), transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: blur(16px) saturate(135%);
+}
+
+.app-shell[data-has-wallpaper="true"] .app-titlebar {
+  border-color: color-mix(in srgb, var(--app-border) 68%, transparent);
+  background: color-mix(in srgb, var(--app-titlebar) var(--app-wallpaper-chrome-mix, 39%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right > .workbench-panel {
+  border-color: color-mix(in srgb, var(--app-border) 68%, transparent);
+  background: color-mix(in srgb, var(--app-right-panel, var(--app-panel)) var(--app-wallpaper-chrome-mix, 39%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .settings-navigation {
+  border-color: color-mix(in srgb, var(--app-border) 68%, transparent);
+  background: color-mix(in srgb, var(--app-canvas) var(--app-wallpaper-chrome-mix, 39%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .app-search-field {
+  border-color: color-mix(in srgb, var(--app-border) 72%, transparent);
+  background: color-mix(in srgb, var(--app-card, var(--app-panel)) var(--app-wallpaper-card-mix, 50%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .app-titlebar__conversation-tab:not([data-active="true"]):hover,
+.app-shell[data-has-wallpaper="true"] .workbench-split-pane__tab:not([data-active="true"]):hover,
+.app-shell[data-has-wallpaper="true"] .right-sidebar-workspace__tab-shell:hover:not([data-active="true"]),
+.app-shell[data-has-wallpaper="true"] .project-navigator__project-row:hover,
+.app-shell[data-has-wallpaper="true"] .project-navigator__project-row:focus-within,
+.app-shell[data-has-wallpaper="true"] .project-navigator__session:not([data-active="true"]):hover,
+.app-shell[data-has-wallpaper="true"] button.project-navigator__team-member:not([data-active="true"]):hover,
+.app-shell[data-has-wallpaper="true"] .settings-navigation__item:not([data-active="true"]):hover {
+  background: color-mix(in srgb, var(--app-foreground) 8%, transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .workbench-main,
+.app-shell[data-has-wallpaper="true"] .settings-content {
+  background: color-mix(in srgb, var(--app-panel) var(--app-wallpaper-surface-mix, 42%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .conversation-workspace,
+.app-shell[data-has-wallpaper="true"] .conversation-workspace__surface,
+.app-shell[data-has-wallpaper="true"] .conversation-empty,
+.app-shell[data-has-wallpaper="true"] .conversation-empty__content,
+.app-shell[data-has-wallpaper="true"] .settings-workspace,
+.app-shell[data-has-wallpaper="true"] .settings-section__header,
+.app-shell[data-has-wallpaper="true"] .right-sidebar-workspace__tabs-row,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .git-review-workspace,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right section[aria-label="后台命令执行详情"],
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right section[aria-label="对话文件审阅"],
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right section[aria-label="任务列表工作区"],
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right section[aria-label$="图片查看器"],
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right section[aria-label$="图片查看器"] [data-image-navigation-zone] > [role="group"],
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .office-viewer,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .office-viewer__topbar,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .right-sidebar-file__editor .cm-gutters,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right [data-managed-browser-workspace],
+.app-shell[data-has-wallpaper="true"] [data-feature="scheduled-tasks"] {
+  background: transparent;
+}
+
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .git-review-content::before,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .git-review-diff-pane,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .git-review-commit-panel,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .right-sidebar-workspace__empty-action,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .project-tree-panel__tool-button {
+  background: color-mix(in srgb, var(--app-card, var(--app-panel)) var(--app-wallpaper-card-mix, 50%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right .right-sidebar-workspace__empty-action kbd {
+  background: color-mix(in srgb, var(--app-panel) var(--app-wallpaper-card-mix, 50%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar--right div[aria-label="项目终端"] {
+  background: color-mix(in srgb, #161618 max(var(--app-wallpaper-card-mix, 50%), 72%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] [data-feature="scheduled-tasks"] > aside {
+  background: color-mix(in srgb, var(--app-canvas) var(--app-wallpaper-chrome-mix, 39%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] [data-feature="scheduled-tasks"] > section {
+  background: color-mix(in srgb, var(--app-panel) var(--app-wallpaper-surface-mix, 42%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .settings-workspace {
+  --settings-nav-bg: transparent;
+  --settings-canvas-bg: transparent;
+  --settings-card-bg: color-mix(in srgb, var(--app-card, var(--app-panel)) var(--app-wallpaper-card-mix, 50%), transparent);
+  --settings-card-border: color-mix(in srgb, var(--app-border) 74%, transparent);
+  --settings-search-bg: color-mix(in srgb, var(--app-card, var(--app-panel)) var(--app-wallpaper-card-mix, 50%), transparent);
+  --settings-control-bg: color-mix(in srgb, var(--app-panel-subtle) var(--app-wallpaper-card-mix, 50%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .settings-configuration-card,
+.app-shell[data-has-wallpaper="true"] .settings-general-card,
+.app-shell[data-has-wallpaper="true"] .settings-provider-list,
+.app-shell[data-has-wallpaper="true"] .settings-integration-list,
+.app-shell[data-has-wallpaper="true"] .team-directory-pane,
+.app-shell[data-has-wallpaper="true"] .agent-directory-pane,
+.app-shell[data-has-wallpaper="true"] .settings-integration-empty,
+.app-shell[data-has-wallpaper="true"] .team-management-empty,
+.app-shell[data-has-wallpaper="true"] .settings-json-editor,
+.app-shell[data-has-wallpaper="true"] .settings-terminal-grid,
+.app-shell[data-has-wallpaper="true"] .settings-terminal-preview,
+.app-shell[data-has-wallpaper="true"] .settings-archived-list,
+.app-shell[data-has-wallpaper="true"] .settings-archived-empty,
+.app-shell[data-has-wallpaper="true"] .plugin-installed-row,
+.app-shell[data-has-wallpaper="true"] .plugin-market-card,
+.app-shell[data-has-wallpaper="true"] .plugin-detail-hero,
+.app-shell[data-has-wallpaper="true"] .settings-theme-mode-card:not([aria-pressed="true"]),
+.app-shell[data-has-wallpaper="true"] .settings-skeleton-card,
+.app-shell[data-has-wallpaper="true"] .settings-skeleton-split__sidebar,
+.app-shell[data-has-wallpaper="true"] .settings-skeleton-grid__card,
+.app-shell[data-has-wallpaper="true"] .settings-skeleton-list__row,
+.app-shell[data-has-wallpaper="true"] .conversation-workspace__composer-surface,
+.app-shell[data-has-wallpaper="true"] .team-command-header,
+.app-shell[data-has-wallpaper="true"] .voice-session-bar,
+.app-shell[data-has-wallpaper="true"] .conversation-task-list__summary-control,
+.app-shell[data-has-wallpaper="true"] [data-conversation-change-summary]:not([data-joined="true"]),
+.app-shell[data-has-wallpaper="true"] .conversation-pending-queue,
+.app-shell[data-has-wallpaper="true"] [data-composer-tray],
+.app-shell[data-has-wallpaper="true"] [data-user-question-panel],
+.app-shell[data-has-wallpaper="true"] [data-conversation-find-bar="true"],
+.app-shell[data-has-wallpaper="true"] [data-run-file-changes],
+.app-shell[data-has-wallpaper="true"] [data-voice-titlebar-pill="true"],
+:root[data-has-wallpaper="true"] .conversation-task-list__details,
+:root[data-has-wallpaper="true"] .conversation-task-list__detail-popover,
+:root[data-has-wallpaper="true"] [data-conversation-change-popover="true"],
+:root[data-has-wallpaper="true"] [data-voice-floating-card="true"] {
+  background: color-mix(in srgb, var(--app-card, var(--app-panel)) var(--app-wallpaper-card-mix, 50%), transparent);
+  -webkit-backdrop-filter: blur(var(--app-wallpaper-glass-blur, 10px)) saturate(125%);
+  backdrop-filter: blur(var(--app-wallpaper-glass-blur, 10px)) saturate(125%);
+}
+
+.app-shell[data-has-wallpaper="true"] .voice-session-bar:not([data-phase="speaking"]):not([data-user-speaking="true"]):not([data-phase="starting"]),
+.app-shell[data-has-wallpaper="true"] .conversation-task-list__summary-control,
+.app-shell[data-has-wallpaper="true"] [data-conversation-change-summary]:not([data-joined="true"]),
+.app-shell[data-has-wallpaper="true"] .conversation-pending-queue,
+.app-shell[data-has-wallpaper="true"] [data-composer-tray],
+.app-shell[data-has-wallpaper="true"] [data-user-question-panel],
+.app-shell[data-has-wallpaper="true"] [data-conversation-find-bar="true"],
+.app-shell[data-has-wallpaper="true"] [data-run-file-changes],
+.app-shell[data-has-wallpaper="true"] [data-voice-titlebar-pill="true"],
+:root[data-has-wallpaper="true"] .conversation-task-list__details,
+:root[data-has-wallpaper="true"] .conversation-task-list__detail-popover,
+:root[data-has-wallpaper="true"] [data-conversation-change-popover="true"],
+:root[data-has-wallpaper="true"] [data-voice-floating-card="true"] {
+  border-color: color-mix(in srgb, var(--app-border) 74%, transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] [data-conversation-change-summary][data-joined="true"] {
+  background: transparent;
+}
+
+.app-shell[data-has-wallpaper="true"] [data-composer-tray] > header,
+.app-shell[data-has-wallpaper="true"] .conversation-pending-queue > header > span,
+.app-shell[data-has-wallpaper="true"] .conversation-mention-menu,
+.app-shell[data-has-wallpaper="true"] .conversation-workspace__editing,
+.app-shell[data-has-wallpaper="true"] .conversation-workspace__readonly {
+  background: color-mix(in srgb, var(--app-panel-subtle) var(--app-wallpaper-surface-mix, 42%), transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .composer-inline-quote-tag {
+  --quote-tag-bg: color-mix(in srgb, var(--app-panel-subtle) var(--app-wallpaper-surface-mix, 46%), transparent);
+  --quote-tag-border: color-mix(in srgb, var(--app-border) 76%, transparent);
+}
+
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar[data-transition-phase="opening"] > *,
+.app-shell[data-has-wallpaper="true"] .workbench-sidebar[data-transition-phase="closing"] > * {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}

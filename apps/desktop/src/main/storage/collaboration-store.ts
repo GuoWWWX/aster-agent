@@ -1,4 +1,6 @@
-import { CollaborationError } from "../errors/collaboration-error.js";
+import { setImmediate } from "node:timers/promises";
+import { TaskRevisionJournal } from "./task-revision-journal.js";
+import { CollaborationError } from "@agent/core";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { TeamChatJournal } from "./team-chat-journal.js";
@@ -91,24 +93,26 @@ export class CollaborationStore {
   private sourceExists: StoreContext["sourceExists"];
   private readonly coordinatorRooms = new Map<string, { teamInstanceId: string; agentId: string }>();
   public constructor(private readonly db: DatabaseSync, private readonly context: StoreContext,
-    private readonly journal = new TeamChatJournal(null)) {
+    private readonly journal = new TeamChatJournal(null),
+    private readonly revisions = new TaskRevisionJournal(db, null)) {
     this.sourceExists = context.sourceExists;
     this.restoreJournal();
   }
 
-  private groupFingerprint(value: string): string { return createHash("sha256").update(value).digest("hex"); }
+  private requestFingerprint(value: string): string { return createHash("sha256").update(value).digest("hex"); }
 
   /** Export and verify original text before replacing SQL payloads with metadata. */
   private restoreJournal(): void {
-    const rows = this.db.prepare("SELECT payload_json FROM team_chat_messages ORDER BY team_instance_id, sequence").all();
+    // The partial index contains only bodies that still need exporting, even after an interrupted upgrade.
+    const rows = this.db.prepare(`SELECT payload_json FROM team_chat_messages
+      WHERE json_extract(payload_json, '$.content') <> '' ORDER BY team_instance_id, sequence`).all();
     for (const row of rows) {
       const message = teamChatMessageSchema.parse(JSON.parse(String(row.payload_json)));
-      if (message.content.length === 0) continue;
-      const requestRow = this.db.prepare("SELECT request_id, fingerprint FROM collaboration_requests WHERE result_id = ? AND request_id LIKE 'group:%'").get(message.id);
+      const requestRow = this.db.prepare("SELECT id AS request_id, fingerprint FROM storage_operations WHERE kind = 'request' AND target_id = ? AND id LIKE 'group:%'").get(message.id);
       let request: { id: string; fingerprint: string } | null = null;
       if (requestRow !== undefined) {
         const { senderId, ...raw } = z.object({ senderId: z.string().nullable() }).passthrough().parse(JSON.parse(String(requestRow.fingerprint)));
-        request = { id: String(requestRow.request_id).slice(6), fingerprint: this.groupFingerprint(JSON.stringify({ ...postTeamChatInputSchema.parse(raw), senderId })) };
+        request = { id: String(requestRow.request_id).slice(6), fingerprint: this.requestFingerprint(JSON.stringify({ ...postTeamChatInputSchema.parse(raw), senderId })) };
       }
       this.journal.appendMessage({ ...message, deliveries: this.messageDeliveries(message.id) }, request);
       if (this.journal.message(message.teamInstanceId, message.id)?.content !== message.content) throw new Error("Group history export verification failed.");
@@ -119,38 +123,62 @@ export class CollaborationStore {
       const messages = this.journal.messages(room, this.journal.ids(room));
       this.write(() => {
         for (const message of messages) this.projectMessage(message);
-        for (const [id, request] of this.journal.requests(room)) this.db.prepare(
-          "INSERT INTO collaboration_requests VALUES (?, ?, ?) ON CONFLICT(request_id) DO UPDATE SET fingerprint = excluded.fingerprint, result_id = excluded.result_id",
-        ).run(`group:${id}`, request.fingerprint, request.messageId);
+        const saveRequest = this.db.prepare(`INSERT INTO storage_operations(kind, id, fingerprint, target_id)
+          VALUES ('request', ?, ?, ?) ON CONFLICT(id) WHERE kind = 'request'
+          DO UPDATE SET fingerprint = excluded.fingerprint, target_id = excluded.target_id
+          WHERE fingerprint <> excluded.fingerprint OR target_id <> excluded.target_id`);
+        for (const [id, request] of this.journal.requests(room)) {
+          saveRequest.run(`group:${id}`, request.fingerprint, request.messageId);
+        }
       });
     }
   }
 
+  private deliveriesByMessage(ids: readonly string[]): Map<string, TeamChatMessage["deliveries"]> {
+    const result = new Map<string, TeamChatMessage["deliveries"]>();
+    if (ids.length === 0) return result;
+    const rows = this.db.prepare(`SELECT message_id, id, conversation_id, status, run_id, error
+      FROM team_chat_deliveries WHERE message_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`)
+      .all(JSON.stringify(ids));
+    for (const row of rows) {
+      const id = String(row.message_id);
+      const deliveries = result.get(id) ?? [];
+      deliveries.push(teamChatDeliverySchema.parse({
+        id: row.id, conversationId: row.conversation_id, status: row.status, runId: row.run_id, error: row.error,
+      }));
+      result.set(id, deliveries);
+    }
+    return result;
+  }
+
   private messageDeliveries(id: string) {
-    return this.db.prepare("SELECT * FROM team_chat_deliveries WHERE message_id = ? ORDER BY rowid").all(id).map(row => teamChatDeliverySchema.parse({
-      id: row.id, conversationId: row.conversation_id, status: row.status, runId: row.run_id, error: row.error,
-    }));
+    return this.deliveriesByMessage([id]).get(id) ?? [];
   }
-  private messageMetadata(message: TeamChatMessage): string {
-    return JSON.stringify({ ...message, content: "", deliveries: [], coordinator: message.coordinator == null ? null : {
-      agentId: message.coordinator.agentId, modelSelection: message.coordinator.modelSelection,
-      status: message.coordinator.status, error: message.coordinator.error,
-      conversationId: message.coordinator.conversationId, runId: message.coordinator.runId, userMessageId: message.coordinator.userMessageId,
-      pendingMessageId: message.coordinator.pendingMessageId } });
+
+  /** Only fields used by SQL predicates belong here. Read display data from the journal. */
+  private messageMetadata({ senderConversationId, createdAt, sourceRunId, coordinator }: TeamChatMessage): string {
+    return JSON.stringify({
+      senderConversationId, createdAt, sourceRunId,
+      coordinator: coordinator == null ? null : {
+        status: coordinator.status, runId: coordinator.runId, pendingMessageId: coordinator.pendingMessageId,
+      },
+    });
   }
+
   private projectMessage(message: TeamChatMessage): void {
-    this.db.prepare(`INSERT INTO team_chat_messages VALUES (?, ?, ?, ?) ON CONFLICT(id)
-      DO UPDATE SET payload_json = excluded.payload_json WHERE team_chat_messages.payload_json <> excluded.payload_json`).run(message.id, message.teamInstanceId, message.sequence,
+    this.db.prepare(`INSERT INTO team_chat(kind, message_key, team_instance_id, sequence, payload_json)
+      VALUES ('message', ?, ?, ?, ?) ON CONFLICT(message_key)
+      DO UPDATE SET payload_json = excluded.payload_json WHERE team_chat.payload_json <> excluded.payload_json`).run(message.id, message.teamInstanceId, message.sequence,
       this.messageMetadata(message));
     for (const delivery of message.deliveries) this.db.prepare(
-      "INSERT OR IGNORE INTO team_chat_deliveries(id, message_id, conversation_id, status, run_id, error) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO team_chat(kind, id, message_id, conversation_id, status, run_id, error) VALUES ('delivery', ?, ?, ?, ?, ?, ?)",
     ).run(delivery.id, message.id, delivery.conversationId, delivery.status, delivery.runId, delivery.error);
-    if (message.supersedesId) this.db.prepare("UPDATE team_chat_deliveries SET status = 'cancelled', error = '消息已修订' WHERE message_id = ? AND status = 'pending'").run(message.supersedesId);
-    if (message.taskContextId !== null && this.db.prepare("SELECT 1 FROM task_contexts WHERE id = ?").get(message.taskContextId) !== undefined) {
+    if (message.supersedesId) this.db.prepare("UPDATE team_chat SET status = 'cancelled', error = '消息已修订' WHERE kind = 'delivery' AND message_id = ? AND status = 'pending'").run(message.supersedesId);
+    if (message.taskContextId !== null && this.db.prepare("SELECT 1 FROM current_tasks WHERE id = ?").get(message.taskContextId) !== undefined) {
       if (this.task(message.taskContextId).teamInstanceId !== message.teamInstanceId) throw new CollaborationError("TASK_SCOPE", "Group source belongs to another room.");
       const source = taskSourceSchema.parse({ kind: "group", containerId: message.teamInstanceId, messageId: message.id,
         runId: message.sourceRunId, purpose: message.intent === "request" ? "request" : "result" });
-      this.db.prepare("INSERT OR IGNORE INTO task_context_sources(task_id, kind, container_id, message_id, payload_json) VALUES (?, ?, ?, ?, ?)")
+      this.db.prepare("INSERT OR IGNORE INTO task_activity(task_id, kind, container_id, message_id, payload_json) VALUES (?, ?, ?, ?, ?)")
         .run(message.taskContextId, source.kind, source.containerId, source.messageId, JSON.stringify(source));
     }
   }
@@ -162,10 +190,10 @@ export class CollaborationStore {
     this.context.conversation(scope.conversationId); return `conversation:${scope.conversationId}`;
   }
   public getCompletionPolicy(scope: TaskContextScope): TaskCompletionPolicy {
-    return { allowAgentCompletion: this.db.prepare("SELECT allow_agent_completion FROM task_completion_policies WHERE scope_key = ?").get(this.policyKey(scope))?.allow_agent_completion === 1 };
+    return { allowAgentCompletion: this.db.prepare("SELECT allow_agent_completion FROM task_activity WHERE kind = 'policy' AND scope_key = ?").get(this.policyKey(scope))?.allow_agent_completion === 1 };
   }
   public setCompletionPolicy(input: SetTaskCompletionPolicyInput): TaskCompletionPolicy {
-    this.db.prepare("INSERT INTO task_completion_policies VALUES (?, ?) ON CONFLICT(scope_key) DO UPDATE SET allow_agent_completion = excluded.allow_agent_completion")
+    this.db.prepare("INSERT INTO task_activity(kind, scope_key, allow_agent_completion) VALUES ('policy', ?, ?) ON CONFLICT(scope_key) WHERE kind = 'policy' DO UPDATE SET allow_agent_completion = excluded.allow_agent_completion")
       .run(this.policyKey(input), input.allowAgentCompletion ? 1 : 0);
     return { allowAgentCompletion: input.allowAgentCompletion };
   }
@@ -174,7 +202,7 @@ export class CollaborationStore {
     this.policyKey(input);
     const result: ChatReference[] = [];
     for (const id of new Set(input.ids.map(id => id.toLowerCase()))) {
-      if (this.db.prepare("SELECT 1 FROM task_contexts WHERE id = ?").get(id) !== undefined) {
+      if (this.db.prepare("SELECT 1 FROM current_tasks WHERE id = ?").get(id) !== undefined) {
         let task: TaskContext;
         try {
           task = input.conversationId === undefined ? this.task(id) : this.assertTaskAccess(id, input.conversationId);
@@ -215,9 +243,9 @@ export class CollaborationStore {
   }
 
   private task(id: string): TaskContext {
-    const row = this.db.prepare("SELECT payload_json FROM task_contexts WHERE id = ?").get(id);
+    const row = this.db.prepare("SELECT payload_json FROM current_tasks WHERE id = ?").get(id);
     if (typeof row?.payload_json !== "string") throw new CollaborationError("TASK_NOT_FOUND", "Task context is unavailable.");
-    return taskContextSchema.parse(JSON.parse(row.payload_json));
+    return this.revisions.read(row.payload_json);
   }
 
   private conversationRoot(id: string): string {
@@ -260,9 +288,28 @@ export class CollaborationStore {
   }
 
   public listTasks(raw: ListTaskContextsInput): TaskContextPage {
+    const page = this.taskPage(raw);
+    let step = page.next();
+    while (!step.done) step = page.next();
+    return step.value;
+  }
+
+  public async listTasksAsync(raw: ListTaskContextsInput): Promise<TaskContextPage> {
+    const page = this.taskPage(raw);
+    for (;;) {
+      const step = page.next();
+      if (step.done) return step.value;
+      await setImmediate();
+    }
+  }
+
+  // Only the desktop list yields. Never suspend a SQLite transaction or
+  // leave a statement open between slices; synchronous agent callers drain it.
+  private *taskPage(raw: ListTaskContextsInput): Generator<void, TaskContextPage> {
+    let start = performance.now();
     const input = listTaskContextsInputSchema.parse(raw); const clauses = ["1 = 1"]; const params: SQLInputValue[] = [];
     if (input.conversationId !== undefined) {
-      clauses.push("(owner_id = ? OR EXISTS (SELECT 1 FROM task_context_sources s WHERE s.task_id = task_contexts.id AND s.container_id = ?))");
+      clauses.push("(owner_id = ? OR EXISTS (SELECT 1 FROM task_context_sources s WHERE s.task_id = current_tasks.id AND s.container_id = ?))");
       params.push(input.conversationId, input.conversationId);
     }
     if (input.projectId !== undefined) { clauses.push("project_id = ?"); params.push(input.projectId); }
@@ -271,8 +318,9 @@ export class CollaborationStore {
     clauses.push("json_extract(payload_json, '$.mergedIntoId') IS NULL");
     if (input.query) {
       const linked = this.db.prepare(`SELECT s.task_id, s.container_id, s.message_id FROM task_context_sources s
-        WHERE s.kind = 'group' AND s.task_id IN (SELECT id FROM task_contexts WHERE ${clauses.join(" AND ")})`).all(...params);
+        WHERE s.kind = 'group' AND s.task_id IN (SELECT id FROM current_tasks WHERE ${clauses.join(" AND ")})`).all(...params);
       const matched = new Set<string>();
+      const matchedRevisions: string[] = [];
       const needle = input.query.toLowerCase();
       for (const roomId of new Set(linked.map(row => String(row.container_id)))) {
         const sources = linked.filter(row => row.container_id === roomId);
@@ -280,26 +328,40 @@ export class CollaborationStore {
         const ids = new Set(messages.filter(message => message.senderConversationId === null && message.content.toLowerCase().includes(needle)).map(message => message.id));
         for (const source of sources) if (ids.has(String(source.message_id))) matched.add(String(source.task_id));
       }
-      clauses.push(`(instr(lower(json_extract(payload_json, '$.title')), lower(?)) > 0
-        OR instr(lower(json_extract(payload_json, '$.goal')), lower(?)) > 0
-        OR EXISTS (SELECT 1 FROM task_context_sources s JOIN conversation_timeline t ON t.conversation_id = s.container_id AND t.id = s.message_id
-          WHERE s.task_id = task_contexts.id AND s.kind = 'conversation' AND t.kind = 'message' AND json_extract(t.payload_json, '$.role') = 'user'
+      // Scope by the indexed metadata first. Open task bodies only for a
+      // keyword search or for the requested result page.
+      const candidates = this.db.prepare(`SELECT payload_json FROM current_tasks WHERE ${clauses.join(" AND ")}`).all(...params);
+      for (const task of this.revisions.forSearch(candidates.map(row => String(row.payload_json)))) {
+        if (performance.now() - start >= 4) { yield; start = performance.now(); }
+        if ([task.title, task.goal, task.summary, task.decisions, task.nextStep, ...(task.keywords ?? [])]
+          .some(field => field.toLowerCase().includes(needle))) matchedRevisions.push(task.id + ":" + task.revision);
+      }
+      clauses.push(`(EXISTS (SELECT 1 FROM task_context_sources s JOIN conversation_timeline t ON t.conversation_id = s.container_id AND t.id = s.message_id
+          WHERE s.task_id = current_tasks.id AND s.kind = 'conversation' AND t.kind = 'message' AND json_extract(t.payload_json, '$.role') = 'user'
             AND substr(json_extract(t.payload_json, '$.content'), 1, 12) <> '[Team group '
             AND instr(lower(json_extract(t.payload_json, '$.content')), lower(?)) > 0)
-        OR id IN (SELECT value FROM json_each(?)))`);
-      params.push(input.query, input.query, input.query, JSON.stringify([...matched]));
+        OR id IN (SELECT value FROM json_each(?))
+        OR (id || ':' || json_extract(payload_json, '$.revision')) IN (SELECT value FROM json_each(?)))`);
+      params.push(input.query, JSON.stringify([...matched]), JSON.stringify(matchedRevisions));
     }
-    const total = Number(this.db.prepare(`SELECT count(*) AS count FROM task_contexts WHERE ${clauses.join(" AND ")}`).get(...params)?.count ?? 0);
+    const total = Number(this.db.prepare(`SELECT count(*) AS count FROM current_tasks WHERE ${clauses.join(" AND ")}`).get(...params)?.count ?? 0);
     if (input.beforeId !== undefined) {
-      const before = this.task(input.beforeId);
-      clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))"); params.push(before.updatedAt, before.updatedAt, before.id);
+      const before = this.db.prepare("SELECT updated_at FROM current_tasks WHERE id = ?").get(input.beforeId);
+      if (typeof before?.updated_at !== "string") throw new CollaborationError("TASK_NOT_FOUND", "Task context is unavailable.");
+      clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
+      params.push(before.updated_at, before.updated_at, input.beforeId);
     }
-    const rows = this.db.prepare(`SELECT payload_json FROM task_contexts WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ?`).all(...params, input.limit + 1);
-    const items = rows.slice(0, input.limit).map(row => { const task = taskContextSchema.parse(JSON.parse(String(row.payload_json))); return { ...task, userMessageCount: this.userMessageCount(task.id) }; });
+    const rows = this.db.prepare(`SELECT payload_json FROM current_tasks WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ?`).all(...params, input.limit + 1);
+    const items: TaskContextPage["items"] = [];
+    for (const row of rows.slice(0, input.limit)) {
+      if (performance.now() - start >= 4) { yield; start = performance.now(); }
+      const task = this.revisions.forList(String(row.payload_json));
+      items.push({ ...task, userMessageCount: this.userMessageCount(task.id) });
+    }
     const unclassified = input.conversationId === undefined ? [] : this.db.prepare(`SELECT t.id, t.run_id FROM conversation_timeline t
       WHERE t.conversation_id = ? AND t.kind = 'message' AND json_extract(t.payload_json, '$.role') = 'user'
       AND NOT EXISTS (SELECT 1 FROM task_context_sources s WHERE s.message_id = t.id AND s.container_id = t.conversation_id)
-      AND t.run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM task_context_bindings b WHERE b.run_id = t.run_id)
+      AND t.run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM task_activity b WHERE b.kind = 'binding' AND b.run_id = t.run_id)
       ORDER BY t.sequence DESC LIMIT 10`).all(input.conversationId).map(row => taskSourceSchema.parse({
         kind: "conversation", containerId: input.conversationId, messageId: row.id, runId: row.run_id, purpose: "request",
       }));
@@ -307,15 +369,18 @@ export class CollaborationStore {
   }
 
   public syncWorkItems(items: readonly TeamWorkItemView[]): void {
+    if (!items.length) return;
+    const current = this.db.prepare(`SELECT payload_json, updated_at, json_extract(payload_json, '$.status') AS status
+      FROM current_tasks WHERE id = ?`);
     for (const item of items) {
       const team = item.teamInstanceId === undefined ? null : this.context.team(item.teamInstanceId);
       const ownerId = item.executionConversationId ?? team?.rootConversationId ?? item.sourceConversationId;
       if (ownerId === null || ownerId === undefined) continue;
-      const previousRow = this.db.prepare("SELECT payload_json FROM task_contexts WHERE id = ?").get(item.id);
-      const previous = previousRow === undefined ? null : taskContextSchema.parse(JSON.parse(String(previousRow.payload_json)));
+      const previousRow = current.get(item.id);
       const status = ["completed", "failed", "cancelled", "blocked"].includes(item.status) ? item.status
         : ["inbox", "triaging", "needs_clarification", "planned", "queued"].includes(item.status) ? "pending" : "running";
-      if (previous !== null && previous.updatedAt === item.updatedAt && previous.status === status) continue;
+      if (previousRow && previousRow.updated_at === item.updatedAt && previousRow.status === status) continue;
+      const previous = previousRow === undefined ? null : this.revisions.read(String(previousRow.payload_json));
       this.write(() => this.saveTask(taskContextSchema.parse({
         id: item.id, title: item.title, goal: item.requirement.slice(0, 4000),
         summary: (item.resultSummary ?? item.blockedReason ?? "").slice(0, 4000),
@@ -350,9 +415,9 @@ export class CollaborationStore {
   }
 
   public updateTask(raw: UpdateTaskContextInput, actor: "user" | "agent" = "user"): TaskContext {
-    const input = updateTaskContextInputSchema.parse(raw); const fingerprint = JSON.stringify(input);
+    const input = updateTaskContextInputSchema.parse(raw); const fingerprint = this.requestFingerprint(JSON.stringify(input));
     return this.write(() => {
-      const saved = this.db.prepare("SELECT * FROM collaboration_requests WHERE request_id = ?").get(`task:${input.requestId}`);
+      const saved = this.db.prepare("SELECT target_id AS result_id, fingerprint FROM storage_operations WHERE kind = 'request' AND id = ?").get(`task:${input.requestId}`);
       if (saved !== undefined) {
         if (saved.fingerprint !== fingerprint) throw new CollaborationError("IDEMPOTENCY_CONFLICT", "Request content changed.");
         return this.task(String(saved.result_id));
@@ -368,7 +433,9 @@ export class CollaborationStore {
       const completionRequested = actor === "agent" && input.status === "completed" && !this.getCompletionPolicy(teamInstanceId !== null && (input.source?.kind === "group"
         || this.db.prepare("SELECT 1 FROM task_context_sources WHERE task_id = ? AND kind = 'group' LIMIT 1").get(previous?.id ?? "") !== undefined)
         ? { teamInstanceId } : { conversationId: previous?.ownerConversationId ?? owner.id }).allowAgentCompletion;
+      const keywords = input.keywords ?? previous?.keywords;
       const task = taskContextSchema.parse({
+        ...(keywords?.length ? { keywords: [...new Set(keywords)] } : {}),
         id: previous?.id ?? randomUUID(), title: input.title, goal: input.goal, summary: input.summary,
         decisions: input.decisions, nextStep: input.nextStep, status: completionRequested ? previous?.status === "completed" ? "completed" : previous?.status ?? "running" : input.status,
         completionRequested: completionRequested && previous?.status !== "completed",
@@ -378,28 +445,44 @@ export class CollaborationStore {
         workItemId: previous?.workItemId ?? null, createdAt: previous?.createdAt ?? now, updatedAt: now,
         revision: (previous?.revision ?? 0) + 1, mergedIntoId: null,
       });
-      const unchanged = previous !== null && (["title", "goal", "summary", "decisions", "nextStep", "status", "completionRequested", "completedBy"] as const)
+      const unchanged = previous !== null && JSON.stringify(previous.keywords) === JSON.stringify(task.keywords)
+        && (["title", "goal", "summary", "decisions", "nextStep", "status", "completionRequested", "completedBy"] as const)
         .every(key => previous[key] === task[key]);
       if (!unchanged) this.saveTask(task);
       if (input.source !== undefined) this.linkTask({ id: task.id, source: input.source });
-      this.db.prepare("INSERT INTO collaboration_requests VALUES (?, ?, ?)").run(`task:${input.requestId}`, fingerprint, task.id);
+      this.db.prepare("INSERT INTO storage_operations(kind, id, fingerprint, target_id) VALUES ('request', ?, ?, ?)").run(`task:${input.requestId}`, fingerprint, task.id);
       return unchanged ? previous : task;
     });
   }
 
+  /** Runs inside the owner's move transaction. Historical work items keep their execution workspace. */
+  public moveOwnedTasks(owners: readonly string[], from: string | null, to: string | null): void {
+    const rows = this.db.prepare(
+      `SELECT payload_json FROM current_tasks WHERE project_id IS ? AND work_item_id IS NULL
+        AND owner_id IN (${owners.map(() => "?").join(", ")})`,
+    ).all(from, ...owners);
+    for (const row of rows) {
+      const task = this.revisions.read(String(row.payload_json));
+      if (task.status === "completed" || task.mergedIntoId != null) continue;
+      this.saveTask({ ...task, projectId: to, revision: task.revision + 1, updatedAt: new Date().toISOString() });
+    }
+  }
+
+  /** Called inside the update, merge or project-move transaction. */
   private saveTask(task: TaskContext): void {
-    this.db.prepare(`INSERT INTO task_contexts VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET owner_id = excluded.owner_id, project_id = excluded.project_id,
-        team_instance_id = excluded.team_instance_id, work_item_id = excluded.work_item_id,
-        updated_at = excluded.updated_at, payload_json = excluded.payload_json`)
-      .run(task.id, task.ownerConversationId, task.projectId, task.teamInstanceId, task.workItemId, task.updatedAt, JSON.stringify(task));
-    this.db.prepare("INSERT INTO task_context_revisions VALUES (?, ?, ?)").run(task.id, task.revision, JSON.stringify(task));
+    if (task.revision > 1) {
+      const previous = this.db.prepare(`UPDATE task_activity SET is_current = 0
+        WHERE is_current = 1 AND task_id = ? AND revision = ?`).run(task.id, task.revision - 1);
+      if (previous.changes !== 1) throw new CollaborationError("TASK_REVISION_CONFLICT", "Task revision changed.");
+    }
+    this.db.prepare(`INSERT INTO task_activity(kind, task_id, revision, payload_json, updated_at, is_current, container_id)
+      VALUES ('revision', ?, ?, ?, ?, 1, ?)`).run(task.id, task.revision, this.revisions.append(task), task.updatedAt, task.ownerConversationId);
   }
 
   public linkTask(raw: LinkTaskContextInput): void {
     const task = this.task(raw.id); const source = taskSourceSchema.parse(raw.source);
     if (raw.remove) {
-      this.db.prepare("DELETE FROM task_context_sources WHERE task_id = ? AND kind = ? AND container_id = ? AND message_id = ?")
+      this.db.prepare("DELETE FROM task_activity WHERE kind IN ('conversation','group') AND task_id = ? AND kind = ? AND container_id = ? AND message_id = ?")
         .run(task.id, source.kind, source.containerId, source.messageId); return;
     }
     if (source.kind === "group") {
@@ -412,7 +495,7 @@ export class CollaborationStore {
       if (origin.id !== task.ownerConversationId && !sameTeam && !sameRoot && origin.projectId !== task.projectId) throw new CollaborationError("TASK_SCOPE", "Source belongs to another project.");
       if (!this.sourceExists(source)) throw new CollaborationError("TASK_SOURCE_NOT_FOUND", "Source message is unavailable.");
     }
-    this.db.prepare("INSERT OR IGNORE INTO task_context_sources(task_id, kind, container_id, message_id, payload_json) VALUES (?, ?, ?, ?, ?)")
+    this.db.prepare("INSERT OR IGNORE INTO task_activity(task_id, kind, container_id, message_id, payload_json) VALUES (?, ?, ?, ?, ?)")
       .run(task.id, source.kind, source.containerId, source.messageId, JSON.stringify(source));
   }
 
@@ -423,9 +506,9 @@ export class CollaborationStore {
       if (source.id === target.id || target.mergedIntoId !== null || source.mergedIntoId !== null) throw new CollaborationError("TASK_MERGE", "Select two active directory entries.");
       if (source.revision !== input.expectedRevision) throw new CollaborationError("TASK_REVISION_CONFLICT", "Task changed.");
       if (source.projectId !== target.projectId || source.teamInstanceId !== target.teamInstanceId) throw new CollaborationError("TASK_SCOPE", "Cannot merge different scopes.");
-      this.db.prepare(`INSERT OR IGNORE INTO task_context_sources(task_id, kind, container_id, message_id, payload_json)
+      this.db.prepare(`INSERT OR IGNORE INTO task_activity(task_id, kind, container_id, message_id, payload_json)
         SELECT ?, kind, container_id, message_id, payload_json FROM task_context_sources WHERE task_id = ?`).run(target.id, source.id);
-      this.db.prepare("UPDATE task_context_bindings SET task_id = ? WHERE task_id = ? AND run_id NOT IN (SELECT run_id FROM task_context_bindings WHERE task_id = ?)").run(target.id, source.id, target.id);
+      this.db.prepare("UPDATE task_activity SET task_id = ? WHERE kind = 'binding' AND task_id = ? AND run_id NOT IN (SELECT run_id FROM task_activity WHERE kind = 'binding' AND task_id = ?)").run(target.id, source.id, target.id);
       this.saveTask({ ...source, mergedIntoId: target.id, revision: source.revision + 1, updatedAt: new Date().toISOString() });
       return target;
     });
@@ -433,12 +516,12 @@ export class CollaborationStore {
 
   public bindTask(runId: string, taskId: string, conversationId: string): void {
     this.assertTaskAccess(taskId, conversationId);
-    this.db.prepare(`INSERT INTO task_context_bindings VALUES (?, ?, ?, ?)
-      ON CONFLICT(run_id, task_id) DO UPDATE SET updated_at = excluded.updated_at`)
+    this.db.prepare(`INSERT INTO task_activity(kind, run_id, task_id, container_id, updated_at) VALUES ('binding', ?, ?, ?, ?)
+      ON CONFLICT(run_id, task_id) WHERE kind = 'binding' DO UPDATE SET updated_at = excluded.updated_at`)
       .run(runId, taskId, conversationId, new Date().toISOString());
   }
   public runTasks(runId: string): TaskContext[] {
-    return this.db.prepare("SELECT task_id FROM task_context_bindings WHERE run_id = ? ORDER BY updated_at DESC, rowid DESC").all(runId).map(row => this.task(String(row.task_id)));
+    return this.db.prepare("SELECT task_id FROM task_activity WHERE kind = 'binding' AND run_id = ? ORDER BY updated_at DESC, rowid DESC").all(runId).map(row => this.task(String(row.task_id)));
   }
 
   public members(teamInstanceId: string): TeamChatMember[] {
@@ -475,19 +558,19 @@ export class CollaborationStore {
   }
   public postMessage(raw: PostTeamChatInput, senderId: string | null, runId: string | null = null, causeId: string | null = null): TeamChatMessage {
     const input = postTeamChatInputSchema.parse(raw); this.assertMember(input.teamInstanceId, senderId);
-    const fingerprint = this.groupFingerprint(JSON.stringify({ ...input, senderId }));
+    const fingerprint = this.requestFingerprint(JSON.stringify({ ...input, senderId }));
     const canonical = this.journal.request(input.teamInstanceId, input.requestId);
     if (canonical !== undefined) {
       if (canonical.fingerprint !== fingerprint) throw new CollaborationError("IDEMPOTENCY_CONFLICT", "Message content changed.");
       const message = this.journal.message(input.teamInstanceId, canonical.messageId)!;
       this.write(() => {
         this.projectMessage(message);
-        this.db.prepare("INSERT OR IGNORE INTO collaboration_requests VALUES (?, ?, ?)").run(`group:${input.requestId}`, fingerprint, message.id);
+        this.db.prepare("INSERT OR IGNORE INTO storage_operations(kind, id, fingerprint, target_id) VALUES ('request', ?, ?, ?)").run(`group:${input.requestId}`, fingerprint, message.id);
       });
       return this.message(message.id);
     }
     {
-      const saved = this.db.prepare("SELECT * FROM collaboration_requests WHERE request_id = ?").get(`group:${input.requestId}`);
+      const saved = this.db.prepare("SELECT target_id AS result_id, fingerprint FROM storage_operations WHERE kind = 'request' AND id = ?").get(`group:${input.requestId}`);
       if (saved !== undefined) {
         if (saved.fingerprint !== fingerprint) throw new CollaborationError("IDEMPOTENCY_CONFLICT", "Message content changed.");
         return this.message(String(saved.result_id));
@@ -561,20 +644,19 @@ export class CollaborationStore {
       this.journal.appendMessage(message, { id: input.requestId, fingerprint });
       return this.write(() => {
       this.projectMessage(message);
-      this.db.prepare("INSERT INTO collaboration_requests VALUES (?, ?, ?)").run(`group:${input.requestId}`, fingerprint, id);
+      this.db.prepare("INSERT INTO storage_operations(kind, id, fingerprint, target_id) VALUES ('request', ?, ?, ?)").run(`group:${input.requestId}`, fingerprint, id);
       return this.message(id);
       });
     }
   }
   public hasGroupRequest(teamInstanceId: string, requestId: string): boolean {
     return this.journal.request(teamInstanceId, requestId) !== undefined
-      || this.db.prepare("SELECT 1 FROM collaboration_requests WHERE request_id = ?").get(`group:${requestId}`) !== undefined;
+      || this.db.prepare("SELECT 1 FROM storage_operations WHERE kind = 'request' AND id = ?").get(`group:${requestId}`) !== undefined;
   }
   public coordinator(teamInstanceId: string) {
-    const row = this.db.prepare("SELECT payload_json FROM team_chat_messages WHERE team_instance_id = ? AND json_extract(payload_json, '$.coordinator') IS NOT NULL ORDER BY sequence DESC LIMIT 1").get(teamInstanceId);
+    const row = this.db.prepare("SELECT id FROM team_chat_messages WHERE team_instance_id = ? AND json_extract(payload_json, '$.coordinator') IS NOT NULL ORDER BY sequence DESC LIMIT 1").get(teamInstanceId);
     if (row === undefined) return null;
-    const metadata = teamChatMessageSchema.parse(JSON.parse(String(row.payload_json)));
-    return this.journal.message(teamInstanceId, metadata.id)?.coordinator ?? null;
+    return this.journal.message(teamInstanceId, String(row.id))?.coordinator ?? null;
   }
   public coordinatorRoom(conversationId: string) { return this.coordinatorRooms.get(conversationId) ?? null; }
   public coordinatorConversation(teamInstanceId: string): string | null {
@@ -657,35 +739,62 @@ export class CollaborationStore {
     const candidates = this.journal.messages(input.teamInstanceId, rows.slice(0, scanLimit).map(row => String(row.id)));
     if (candidates.length !== Math.min(rows.length, scanLimit)) throw new Error("Canonical group messages are missing; SQL metadata cannot replace them.");
     const matches = candidates.filter(message => input.query === undefined || message.content.toLocaleLowerCase().includes(input.query.toLocaleLowerCase()));
-    const selected = matches.slice(0, input.limit)
-      .map(message => {
-        let deliveries = this.messageDeliveries(message.id);
-        if (rows.find(row => row.id === message.id)?.payload_json !== this.messageMetadata(message) || deliveries.length !== message.deliveries.length) {
-          this.write(() => this.projectMessage(message)); deliveries = this.messageDeliveries(message.id);
-        }
-        return { ...message, deliveries };
-      });
+    const page = matches.slice(0, input.limit);
+    const byMessage = this.deliveriesByMessage(page.map(message => message.id));
+    const metadata = new Map(rows.map(row => [row.id, row.payload_json]));
+    const selected = page.map(message => {
+      let deliveries = byMessage.get(message.id) ?? [];
+      if (metadata.get(message.id) !== this.messageMetadata(message) || deliveries.length !== message.deliveries.length) {
+        this.write(() => this.projectMessage(message));
+        deliveries = this.messageDeliveries(message.id);
+      }
+      return { ...message, deliveries };
+    });
     const messages = ascending ? selected : selected.reverse();
-    const read = (reader: string) => Number(this.db.prepare("SELECT sequence FROM team_chat_reads WHERE team_instance_id = ? AND reader_id = ?").get(input.teamInstanceId, reader)?.sequence ?? 0);
-    const coordinator = this.coordinator(input.teamInstanceId);
-    const coordinatorActive = this.coordinatorConversations(input.teamInstanceId).some(conversation => conversation.activeRunId !== null);
-    const members = this.executionMembers(input.teamInstanceId);
-    const activeMemberCount = members.filter(member => member.activeRunId !== null).length;
-    const pendingDeliveryCount = Number(this.db.prepare("SELECT COUNT(*) AS count FROM team_chat_deliveries d JOIN team_chat_messages m ON m.id = d.message_id WHERE m.team_instance_id = ? AND d.status = 'pending' AND d.error IS NULL").get(input.teamInstanceId)?.count ?? 0);
-    const paused = members.length > 0 && members.every(member => this.context.isExecutionPaused(member.id));
+    const read = (reader: string) => Number(this.db.prepare("SELECT sequence FROM team_chat WHERE kind = 'read' AND team_instance_id = ? AND reader_id = ?").get(input.teamInstanceId, reader)?.sequence ?? 0);
+    const { coordinator, activity } = this.teamActivityState(input.teamInstanceId);
     const hasMore = matches.length > input.limit || rows.length > scanLimit;
     const lastScanned = matches.length > input.limit ? matches[input.limit - 1]?.sequence : rows[Math.min(rows.length, scanLimit) - 1]?.sequence;
     return { messages, nextBeforeSequence: searching ? hasMore ? Number(lastScanned) : null : rows.length > input.limit ? messages[0]?.sequence ?? null : null,
       userReadSequence: read("user"), memberReadSequence: memberId === null ? 0 : read(memberId),
-      activity: { status: paused ? "paused" : coordinatorActive || this.pendingCoordinations(input.teamInstanceId).length > 0 ? "coordinating"
-        : activeMemberCount > 0 || pendingDeliveryCount > 0 ? "working" : coordinator?.status === "failed" ? "failed" : "idle", activeMemberCount, pendingDeliveryCount },
+      activity,
       coordinator: coordinator === null ? null : { agentId: coordinator.agentId, modelSelection: coordinator.modelSelection } };
+  }
+  private teamActivityState(teamInstanceId: string) {
+    const coordinator = this.coordinator(teamInstanceId);
+    const coordinatorActive = this.coordinatorConversations(teamInstanceId).some(conversation => conversation.activeRunId !== null);
+    const members = this.executionMembers(teamInstanceId);
+    const activeMemberCount = members.filter(member => member.activeRunId !== null).length;
+    const pendingDeliveryCount = Number(this.db.prepare("SELECT COUNT(*) AS count FROM team_chat_deliveries d JOIN team_chat_messages m ON m.id = d.message_id WHERE m.team_instance_id = ? AND d.status = 'pending' AND d.error IS NULL").get(teamInstanceId)?.count ?? 0);
+    const paused = members.length > 0 && members.every(member => this.context.isExecutionPaused(member.id));
+    const status: "paused" | "coordinating" | "working" | "failed" | "idle" = paused ? "paused"
+      : coordinatorActive || this.pendingCoordinations(teamInstanceId).length > 0 ? "coordinating"
+      : activeMemberCount > 0 || pendingDeliveryCount > 0 ? "working"
+      : coordinator?.status === "failed" ? "failed" : "idle";
+    return { coordinator, activity: { status, activeMemberCount, pendingDeliveryCount } };
+  }
+  /** Lists active team chat instance IDs that still have unread member replies or unacknowledged coordination failures. */
+  public listUnreadTeamInstanceIds(): string[] {
+    const instances = this.db.prepare("SELECT id FROM team_instances WHERE archived_at IS NULL AND deleted_at IS NULL").all();
+    const unread: string[] = [];
+    for (const row of instances) {
+      const teamInstanceId = String(row.id);
+      const userReadSequence = Number(this.db.prepare("SELECT sequence FROM team_chat WHERE kind = 'read' AND team_instance_id = ? AND reader_id = 'user'").get(teamInstanceId)?.sequence ?? 0);
+      if (this.db.prepare("SELECT 1 FROM team_chat_messages WHERE team_instance_id = ? AND sequence > ? AND json_extract(payload_json, '$.senderConversationId') IS NOT NULL LIMIT 1").get(teamInstanceId, userReadSequence) !== undefined) {
+        unread.push(teamInstanceId);
+        continue;
+      }
+      const latest = Number(this.db.prepare("SELECT COALESCE(MAX(sequence), 0) AS last FROM team_chat_messages WHERE team_instance_id = ?").get(teamInstanceId)?.last ?? 0);
+      if (latest > userReadSequence && this.teamActivityState(teamInstanceId).activity.status === "failed") unread.push(teamInstanceId);
+    }
+    return unread;
   }
   public markRead(input: MarkTeamChatReadInput, memberId: string | null): boolean {
     this.assertMember(input.teamInstanceId, memberId, true);
     const max = Number(this.db.prepare("SELECT COALESCE(MAX(sequence), 0) AS last FROM team_chat_messages WHERE team_instance_id = ?").get(input.teamInstanceId)?.last);
     if (input.throughSequence > max) throw new CollaborationError("READ_RANGE", "Cannot mark unseen future messages.");
-    return this.db.prepare(`INSERT INTO team_chat_reads VALUES (?, ?, ?) ON CONFLICT(team_instance_id, reader_id)
+    return this.db.prepare(`INSERT INTO team_chat(kind, team_instance_id, reader_id, sequence) VALUES ('read', ?, ?, ?)
+      ON CONFLICT(team_instance_id, reader_id) WHERE kind = 'read'
       DO UPDATE SET sequence = excluded.sequence WHERE sequence < excluded.sequence`)
       .run(input.teamInstanceId, memberId ?? "user", input.throughSequence).changes > 0 && input.throughSequence > 0;
   }
@@ -694,13 +803,13 @@ export class CollaborationStore {
       .map(row => ({ id: String(row.id), conversationId: String(row.conversation_id), message: this.message(String(row.message_id)) }));
   }
   public consumeDelivery(id: string, runId: string, inputId?: string): void {
-    this.db.prepare("UPDATE team_chat_deliveries SET status = 'consumed', run_id = ?, input_id = COALESCE(?, input_id) WHERE id = ? AND status IN ('pending','delivered')")
+    this.db.prepare("UPDATE team_chat SET status = 'consumed', run_id = ?, input_id = COALESCE(?, input_id) WHERE kind = 'delivery' AND id = ? AND status IN ('pending','delivered')")
       .run(runId, inputId ?? null, id);
     const row = this.db.prepare("SELECT message_id FROM team_chat_deliveries WHERE id = ?").get(id);
     if (row !== undefined) this.relateRun(runId, String(row.message_id));
   }
   public deliver(id: string, inputId: string): void {
-    this.db.prepare("UPDATE team_chat_deliveries SET status = 'delivered', input_id = ? WHERE id = ? AND status = 'pending'").run(inputId, id);
+    this.db.prepare("UPDATE team_chat SET status = 'delivered', input_id = ? WHERE kind = 'delivery' AND id = ? AND status = 'pending'").run(inputId, id);
   }
   public bindInput(inputId: string, runId: string, messageId: string): void {
     const coordination = this.db.prepare("SELECT id FROM team_chat_messages WHERE json_extract(payload_json, '$.coordinator.pendingMessageId') = ? AND json_extract(payload_json, '$.coordinator.status') = 'pending'").get(inputId);
@@ -719,7 +828,7 @@ export class CollaborationStore {
     }
   }
   public runMessages(runId: string): TeamChatMessage[] {
-    return this.db.prepare("SELECT message_id FROM team_chat_run_sources WHERE run_id = ? UNION SELECT message_id FROM team_chat_deliveries WHERE run_id = ?").all(runId, runId).map(row => this.message(String(row.message_id)));
+    return this.db.prepare("SELECT source_message_id AS message_id FROM team_chat WHERE kind = 'source' AND run_id = ? UNION SELECT message_id FROM team_chat_deliveries WHERE run_id = ?").all(runId, runId).map(row => this.message(String(row.message_id)));
   }
   public autoMessageDepthLimit(conversationId: string, sourceRunIds: readonly string[]): number {
     const team = this.context.teamForConversation(conversationId);
@@ -735,7 +844,7 @@ export class CollaborationStore {
     return this.db.prepare("SELECT message_id FROM team_chat_deliveries WHERE run_id = ? ORDER BY rowid").all(runId).map(row => this.message(String(row.message_id)));
   }
   public relateRun(runId: string, messageId: string): void {
-    this.db.prepare("INSERT OR IGNORE INTO team_chat_run_sources VALUES (?, ?)").run(runId, messageId);
+    this.db.prepare("INSERT OR IGNORE INTO team_chat(kind, run_id, source_message_id) VALUES ('source', ?, ?)").run(runId, messageId);
   }
   public deliverySource(id: string): TeamChatMessage | null {
     const row = this.db.prepare("SELECT message_id FROM team_chat_deliveries WHERE id = ?").get(id);
@@ -754,20 +863,20 @@ export class CollaborationStore {
         status: teamChatDeliverySchema.shape.status.parse(row.status), error: row.error === null ? null : String(row.error), message: this.message(String(row.message_id)) }));
   }
   public receiptRecorded(id: string): void {
-    this.db.prepare("UPDATE team_chat_deliveries SET receipt_recorded = 1 WHERE id = ?").run(id);
+    this.db.prepare("UPDATE team_chat SET receipt_recorded = 1 WHERE kind = 'delivery' AND id = ?").run(id);
   }
   public resumeDelivery(id: string): void {
-    this.db.prepare("UPDATE team_chat_deliveries SET error = NULL WHERE id = ? AND status = 'pending'").run(id);
+    this.db.prepare("UPDATE team_chat SET error = NULL WHERE kind = 'delivery' AND id = ? AND status = 'pending'").run(id);
   }
   public hasDelivery(id: string): boolean { return this.db.prepare("SELECT 1 FROM team_chat_deliveries WHERE id = ?").get(id) !== undefined; }
   public finishRun(runId: string, status: "completed" | "failed" | "cancelled", error: string | null): void {
-    this.db.prepare("UPDATE team_chat_deliveries SET status = ?, error = ? WHERE run_id = ? AND status IN ('consumed','delivered')").run(status, error, runId);
+    this.db.prepare("UPDATE team_chat SET status = ?, error = ? WHERE kind = 'delivery' AND run_id = ? AND status IN ('consumed','delivered')").run(status, error, runId);
   }
   public cancelDelivery(id: string): void {
-    this.db.prepare("UPDATE team_chat_deliveries SET status = 'cancelled', error = '用户已取消投递' WHERE id = ? AND status = 'pending'").run(id);
+    this.db.prepare("UPDATE team_chat SET status = 'cancelled', error = '用户已取消投递' WHERE kind = 'delivery' AND id = ? AND status = 'pending'").run(id);
   }
   public cancelPending(conversationId: string): void {
-    this.db.prepare("UPDATE team_chat_deliveries SET status = 'cancelled', error = '成员已停止' WHERE conversation_id = ? AND status = 'pending'").run(conversationId);
+    this.db.prepare("UPDATE team_chat SET status = 'cancelled', error = '成员已停止' WHERE kind = 'delivery' AND conversation_id = ? AND status = 'pending'").run(conversationId);
   }
   public cancelRoom(teamInstanceId: string): void {
     for (const row of this.db.prepare("SELECT id FROM team_chat_messages WHERE team_instance_id = ? AND json_extract(payload_json, '$.coordinator.status') IN ('pending', 'failed', 'paused')").all(teamInstanceId)) {
@@ -777,13 +886,13 @@ export class CollaborationStore {
         this.journal.coordinate(cancelled, { type: "cancelled", at: new Date().toISOString(), detail: "团队已删除" }); this.write(() => this.projectMessage(cancelled));
       }
     }
-    this.db.prepare("UPDATE team_chat_deliveries SET status = 'cancelled', error = '团队已删除' WHERE status = 'pending' AND message_id IN (SELECT id FROM team_chat_messages WHERE team_instance_id = ?)").run(teamInstanceId);
+    this.db.prepare("UPDATE team_chat SET status = 'cancelled', error = '团队已删除' WHERE kind = 'delivery' AND status = 'pending' AND message_id IN (SELECT id FROM team_chat_messages WHERE team_instance_id = ?)").run(teamInstanceId);
   }
   public recoverDeliveries(): void {
     for (const row of this.db.prepare("SELECT id FROM team_chat_messages WHERE json_extract(payload_json, '$.coordinator.status') = 'pending'").all()) {
       this.finishCoordination(String(row.id), [], "上次协调已中断，请继续协调。");
     }
-    this.db.prepare("UPDATE team_chat_deliveries SET error = 'Restart paused this request; resume explicitly.' WHERE status = 'pending'").run();
+    this.db.prepare("UPDATE team_chat SET error = 'Restart paused this request; resume explicitly.' WHERE kind = 'delivery' AND status = 'pending'").run();
     const rows = this.db.prepare("SELECT * FROM team_chat_deliveries WHERE status = 'consumed'").all();
     for (const row of rows) {
       const runId = String(row.run_id);

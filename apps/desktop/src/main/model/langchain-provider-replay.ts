@@ -1,6 +1,6 @@
 import type { ContentBlock } from "@langchain/core/messages";
-import type { ModelApiFormat } from "@agent/protocol";
-import type { CompleteTurnInput, ModelMessage, ModelProviderState } from "./model-contracts.js";
+import { isRecord, type ModelApiFormat } from "@agent/protocol";
+import type { CompleteTurnInput, ModelMessage, ModelProviderState } from "@agent/core";
 import { isTextRuntimeContext, withLatestRuntimeContextAtTail } from "./model-runtime-context.js";
 import { compactProviderReplayState } from "./provider-replay-state.js";
 
@@ -8,10 +8,6 @@ const AI_SDK_PROVIDER_STATE_VERSION = 1;
 const GEMINI_FUNCTION_CALL_SIGNATURES_KEY = "__gemini_function_call_thought_signatures__";
 type JsonRecord = Record<string, unknown>;
 type LangChainContent = string | ContentBlock[];
-
-function isRecord(value: unknown): value is JsonRecord {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function stringValue(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -201,6 +197,20 @@ export function providerReplayFields(
       model_provider: "openai",
       output: payload.outputItems,
     };
+  }
+  if (apiFormat === "openai-responses" && payload.version === 2 && Array.isArray(responseMetadata?.output)) {
+    // The streaming converter can expose encrypted reasoning only in the terminal output.
+    // The ChatGPT plan SDK's zero-data-retention mode replays it through additional_kwargs.
+    const output: readonly unknown[] = responseMetadata.output;
+    const reasoning = output.findLast((item) => isRecord(item)
+      && item.type === "reasoning" && typeof item.encrypted_content === "string" && item.encrypted_content.length > 0);
+    if (isRecord(reasoning)) {
+      const summary: readonly unknown[] = Array.isArray(reasoning.summary) ? reasoning.summary : [];
+      additionalKwargs = {
+        ...additionalKwargs,
+        reasoning: { ...reasoning, summary },
+      };
+    }
   }
   if (apiFormat === "anthropic-messages" && content === undefined) {
     content = restoreContent(payload.contentBlocks);

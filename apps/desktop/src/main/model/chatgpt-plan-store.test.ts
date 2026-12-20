@@ -36,4 +36,14 @@ describe("authorization storage recovery", () => {
     expect(() => store.prepareSignIn()).toThrow(); expect(await readFile(file, "utf8")).toBe("broken");
     security.available = false; expect(() => store.prepareSignIn()).toThrow("系统安全存储不可用");
   });
+  it("removes a saved connection by providerId and returns false for unknown ids", async () => {
+    const { store } = await fixture();
+    const id1 = "00000000-0000-4000-8000-000000000001";
+    const id2 = "00000000-0000-4000-8000-000000000002";
+    store.save({ providerId: id1, clientId: "c1", label: "ChatGPT 1", subject: "s1", email: "a@example.test", idToken: null, accessToken: null, refreshToken: null, expiresAt: 0, scopes: [] });
+    store.save({ providerId: id2, clientId: "c2", label: "ChatGPT 2", subject: "s2", email: "b@example.test", idToken: null, accessToken: null, refreshToken: null, expiresAt: 0, scopes: [] });
+    expect(store.remove(id1)).toBe(true);
+    expect(store.list().map((item) => item.providerId)).toEqual([id2]);
+    expect(store.remove(id1)).toBe(false);
+  });
 });

@@ -1,4 +1,9 @@
+import { presentTimelineItem } from "./tool-presentation.js";
 import { dialog } from "electron";
+import {
+  resolveInheritedConversationModelSelection,
+  sameConversationModelSelection,
+} from "../agent/delegation-model-selection.js";
 import { publishConversationAttentionEvent } from "../windows/conversation-attention.js";
 import {
   conversationContextUsageIpcArgumentsSchema,
@@ -47,14 +52,14 @@ export function registerConversationCatalogHandlers(
     return conversationListResponseSchema.parse(database.listConversationHierarchy());
   });
 
-  ipcMain.handle(IPC_CHANNELS.conversationCreate, (event, ...args: unknown[]) => {
+  ipcMain.handle(IPC_CHANNELS.conversationCreate, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     const [input] = createConversationIpcArgumentsSchema.parse(args);
     const modelSelection = input.modelSelection === undefined
       ? undefined
       : credentials.resolveSelection(input.modelSelection);
     const conversation = conversationSummarySchema.parse(
-      conversationLifecycle.createConversation(input.projectId ?? null, {
+      await conversationLifecycle.createConversationAsync(input.projectId ?? null, {
         ...(input.agent === undefined ? {} : { agent: input.agent }),
         ...(modelSelection === undefined ? {} : { modelSelection }),
         ...(input.teamId === undefined ? {} : { teamId: input.teamId }),
@@ -109,23 +114,53 @@ export function registerConversationCatalogHandlers(
     }
   );
 
-  ipcMain.handle(IPC_CHANNELS.conversationFork, (event, ...args: unknown[]) => {
+  ipcMain.handle(IPC_CHANNELS.conversationFork, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     const [input] = forkConversationIpcArgumentsSchema.parse(args);
-    eventProjector.ensureConversationHistoryProjected(input.conversationId);
-    const conversation = database.forkConversation(
-      input.conversationId,
-      input.throughMessageId === undefined ? "side" : "sibling",
-      input.throughMessageId,
-    );
-    threadLogLegacyImporter.importConversationIfMissing(conversation.id);
-    if (conversation.workspaceRootPath !== null) {
-      projectRegistry.inheritConversationWorkspace(
+    await eventProjector.ensureConversationHistoryProjectedAsync(input.conversationId);
+    const handoff = input.handoff;
+    let createdId: string | undefined;
+    const fork = () => {
+      let conversation = database.forkConversation(
         input.conversationId,
-        conversation.id
+        input.throughMessageId === undefined ? "side" : "sibling",
+        input.throughMessageId,
       );
+      createdId = conversation.id;
+      if (conversation.modelSelection === null) {
+        const inheritedSelection = resolveInheritedConversationModelSelection(
+          database,
+          input.conversationId,
+          credentials.getPreferredSelection(),
+        );
+        if (inheritedSelection !== null) {
+          conversation = conversationLifecycle.setConversationModelSelection(
+            conversation.id,
+            inheritedSelection,
+          );
+        }
+      }
+      threadLogLegacyImporter.importConversationIfMissing(conversation.id);
+      if (conversation.workspaceRootPath !== null) {
+        projectRegistry.inheritConversationWorkspace(
+          input.conversationId,
+          conversation.id
+        );
+      }
+      return conversationSummarySchema.parse(conversation);
+    };
+    if (!handoff) return fork();
+    try {
+      const child = await conversationLifecycle.runAwaitableCommand([input.conversationId],
+        () => agentRuntime.handoffToSideConversation(input.conversationId, handoff, fork, emitConversationRunEvent));
+      emitConversationRunEvent({ type: "conversation.updated", conversation: child });
+      return conversationSummarySchema.parse(child);
+    } catch (error) {
+      if (createdId && database.getConversation(createdId).activeRunId === null) {
+        await conversationDeletion.requestDeletion(createdId);
+      }
+      throw error;
     }
-    return conversationSummarySchema.parse(conversation);
   });
 
   ipcMain.handle(IPC_CHANNELS.conversationListForks, (event, ...args: unknown[]) => {
@@ -136,19 +171,20 @@ export function registerConversationCatalogHandlers(
     );
   });
 
-  ipcMain.handle(IPC_CHANNELS.conversationRename, (event, ...args: unknown[]) => {
+  ipcMain.handle(IPC_CHANNELS.conversationRename, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     const [input] = renameConversationIpcArgumentsSchema.parse(args);
-    return conversationSummarySchema.parse(
-      conversationLifecycle.renameConversation(input.conversationId, input.title)
-    );
+    return conversationSummarySchema.parse(await conversationLifecycle.runAwaitableCommand([input.conversationId],
+      () => conversationLifecycle.renameConversation(input.conversationId, input.title)));
   });
 
-  ipcMain.handle(IPC_CHANNELS.conversationReorder, (event, ...args: unknown[]) => {
+  ipcMain.handle(IPC_CHANNELS.conversationReorder, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     const [input] = reorderConversationsIpcArgumentsSchema.parse(args);
-    conversationLifecycle.reorderConversations(input.conversationIds);
-    return conversationListResponseSchema.parse(database.listConversations());
+    return await conversationLifecycle.runAwaitableCommand(input.conversationIds, () => {
+      conversationLifecycle.reorderConversations(input.conversationIds);
+      return conversationListResponseSchema.parse(database.listConversations());
+    });
   });
 
   ipcMain.handle(IPC_CHANNELS.conversationSetProject, (event, ...args: unknown[]) => {
@@ -169,10 +205,28 @@ export function registerConversationCatalogHandlers(
     const [input] = setConversationModelSelectionIpcArgumentsSchema.parse(args);
     const selection = credentials.resolveSelection(input.modelSelection);
     const current = database.getConversation(input.conversationId);
+    const previousSelection = current.modelSelection;
     const conversation = current.teamWorkItemId === null
       ? conversationLifecycle.setConversationModelSelection(input.conversationId, selection)
       : teamWorkItems.updateModelSelection(input.conversationId, selection);
-    if (current.threadKind !== "subagent" && current.teamWorkItemId === null) {
+    if (current.threadKind === "team_lead" && current.teamWorkItemId === null) {
+      for (const member of database.listTeamMemberConversations(current.id)) {
+        if (member.isArchived) continue;
+        if (
+          member.modelSelection === null
+          || sameConversationModelSelection(member.modelSelection, previousSelection)
+        ) {
+          const updatedMember = conversationLifecycle.setConversationModelSelection(member.id, selection);
+          emitConversationRunEvent({ type: "conversation.updated", conversation: updatedMember });
+        }
+      }
+    }
+    if (
+      current.parentConversationId === null
+      && current.teamId === null
+      && current.threadKind !== "subagent"
+      && current.teamWorkItemId === null
+    ) {
       credentials.setRecentSelection(selection);
     }
     return conversationSummarySchema.parse(conversation);
@@ -240,7 +294,7 @@ export function registerConversationCatalogHandlers(
       const [input] = conversationReferenceIpcArgumentsSchema.parse(args);
       await eventProjector.prepareTimeline(input.conversationId);
       return conversationTimelineResponseSchema.parse(
-        eventProjector.listTimeline(input.conversationId)
+        eventProjector.listTimeline(input.conversationId).map(presentTimelineItem)
       );
     }
   );
@@ -262,34 +316,22 @@ export function registerConversationCatalogHandlers(
     }
   );
 
-  ipcMain.handle(
-    IPC_CHANNELS.conversationCloseTaskList,
-    (event, ...args: unknown[]) => {
+  for (const channel of [IPC_CHANNELS.conversationCloseTaskList, IPC_CHANNELS.conversationDeleteTaskList]) {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = conversationReferenceIpcArgumentsSchema.parse(args);
-      database.closeTaskList(input.conversationId);
+      conversationLifecycle.closeTaskList(input.conversationId);
       return voidIpcResponseSchema.parse(undefined);
-    }
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.conversationDeleteTaskList,
-    (event, ...args: unknown[]) => {
-      getTrustedWindow(event, getMainWindow);
-      const [input] = conversationReferenceIpcArgumentsSchema.parse(args);
-      database.deleteTaskList(input.conversationId);
-      return voidIpcResponseSchema.parse(undefined);
-    }
-  );
+    });
+  }
 
   ipcMain.handle(
     IPC_CHANNELS.conversationMarkResultViewed,
-    (event, ...args: unknown[]) => {
+    async (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = conversationReferenceIpcArgumentsSchema.parse(args);
-      const conversation = conversationSummarySchema.parse(
-        conversationLifecycle.markConversationResultViewed(input.conversationId)
-      );
+      const conversation = conversationSummarySchema.parse(await conversationLifecycle.runAwaitableCommand([input.conversationId],
+        () => conversationLifecycle.markConversationResultViewed(input.conversationId)));
       emitConversationRunEvent({
         conversation,
         type: "conversation.updated"
@@ -303,9 +345,9 @@ export function registerConversationCatalogHandlers(
     async (event, ...args: unknown[]) => {
       getTrustedWindow(event, getMainWindow);
       const [input] = conversationContextUsageIpcArgumentsSchema.parse(args);
-      await eventProjector.prepareTimeline(input.conversationId);
+      const history = await eventProjector.prepareUsageHistory(input.conversationId);
       return conversationContextUsageSchema.parse(
-        agentRuntime.getContextUsage(input)
+        agentRuntime.getContextUsage(input, history)
       );
     }
   );

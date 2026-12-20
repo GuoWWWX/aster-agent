@@ -1,0 +1,200 @@
+{
+  "benchmark": "pinchbench",
+  "startedAt": "2026-12-08T15:51:27.604Z",
+  "requestedModel": "b9181ca7-848e-43d1-b151-ec779483c89f:gpt-6.1-sol",
+  "suiteSize": 3,
+  "results": [
+    {
+      "taskId": "task_k8s_debugging",
+      "name": "K8s/IaC Debugging",
+      "category": "coding",
+      "modelUsed": "gpt-6.1-sol",
+      "score": 1,
+      "maxScore": 1,
+      "passed": true,
+      "breakdown": {
+        "file_exists": 1,
+        "valid_yaml": 1,
+        "selector_matches_labels": 1,
+        "memory_limit_valid": 1,
+        "secret_reference_used": 1,
+        "service_targetport_correct": 1
+      },
+      "notes": "",
+      "runError": null,
+      "durationMs": 32003,
+      "conversationIds": [
+        "9ae6e8e8-3eb4-4f90-bab3-4c10f4bc689d"
+      ],
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\9ae6e8e8-3eb4-4f90-bab3-4c10f4bc689d",
+      "toolCallsTotal": 3,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 3,
+      "parallelBatches": 0,
+      "toolsUsed": [
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "d969b5d7-bb1f-4b91-a2e0-6c67afddfe02",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "replace_in_file",
+          "status": "completed",
+          "batchId": "326faad5-ea42-465a-9366-c5b368b5a3c3",
+          "executionMode": "serial"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "2f6753e9-31be-4d00-9d52-1330feaf3845",
+          "executionMode": "parallel"
+        }
+      ]
+    },
+    {
+      "taskId": "task_cicd_pipeline_debug",
+      "name": "CI/CD Pipeline Debug",
+      "category": "coding",
+      "modelUsed": "gpt-6.1-sol",
+      "score": 0.6666666666666666,
+      "maxScore": 1,
+      "passed": false,
+      "breakdown": {
+        "file_exists": 1,
+        "valid_yaml": 1,
+        "runner_label_fixed": 1,
+        "coverage_condition_fixed": 0,
+        "deploy_downloads_artifact": 1,
+        "redundant_env_removed": 0
+      },
+      "notes": "",
+      "runError": null,
+      "durationMs": 45721,
+      "conversationIds": [
+        "c0bf469c-cd16-4e11-89e3-47a13ac5a6e5"
+      ],
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\c0bf469c-cd16-4e11-89e3-47a13ac5a6e5",
+      "toolCallsTotal": 3,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 3,
+      "parallelBatches": 0,
+      "toolsUsed": [
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "efc82004-4b18-4b6d-a5bd-133e0b247121",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "replace_in_file",
+          "status": "completed",
+          "batchId": "5517c5c7-e0db-489b-a4e8-3950ca820aef",
+          "executionMode": "serial"
+        },
+        {
+          "name": "run_command",
+          "status": "completed",
+          "batchId": "5718be50-93cf-4d0b-8143-5178d972f5ad",
+          "executionMode": "parallel"
+        }
+      ]
+    },
+    {
+      "taskId": "task_skill_search",
+      "name": "Search and Replace in Files",
+      "category": "skills",
+      "modelUsed": "gpt-6.1-sol",
+      "score": 1,
+      "maxScore": 1,
+      "passed": true,
+      "breakdown": {
+        "settings_host_updated": 1,
+        "settings_db_updated": 1,
+        "settings_loglevel_updated": 1,
+        "settings_api_updated": 1,
+        "yaml_host_updated": 1,
+        "yaml_db_updated": 1
+      },
+      "notes": "",
+      "runError": null,
+      "durationMs": 54887,
+      "conversationIds": [
+        "ba1bcba0-f789-4a4a-8977-aac5ec47c9cc"
+      ],
+      "workspaceDir": "C:\\Users\\gyx\\.aster\\workspaces\\ba1bcba0-f789-4a4a-8977-aac5ec47c9cc",
+      "toolCallsTotal": 8,
+      "toolCallsFailed": 0,
+      "validationFailedCount": 0,
+      "totalToolTurns": 5,
+      "parallelBatches": 2,
+      "toolsUsed": [
+        {
+          "name": "find_files",
+          "status": "completed",
+          "batchId": "630259cd-7549-4246-98db-79e42d53e3e0",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "b86921c4-6955-4598-900d-c8b2c49e40bb",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "b86921c4-6955-4598-900d-c8b2c49e40bb",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "replace_in_file",
+          "status": "completed",
+          "batchId": "cbf2a0fe-96e7-4599-82d1-77c3b4b732e3",
+          "executionMode": "serial"
+        },
+        {
+          "name": "replace_in_file",
+          "status": "completed",
+          "batchId": "cf48c290-fc7b-4a6f-8b30-386de9c86209",
+          "executionMode": "serial"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "81256013-4927-4efa-97d0-76ab994fd8e1",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "read_file",
+          "status": "completed",
+          "batchId": "81256013-4927-4efa-97d0-76ab994fd8e1",
+          "executionMode": "parallel"
+        },
+        {
+          "name": "search_text",
+          "status": "completed",
+          "batchId": "81256013-4927-4efa-97d0-76ab994fd8e1",
+          "executionMode": "parallel"
+        }
+      ]
+    }
+  ],
+  "finishedAt": "2026-12-08T15:53:40.221Z",
+  "summary": {
+    "tasksRun": 3,
+    "fullPassCount": 2,
+    "averageScore": 0.8889,
+    "percentageScore": 88.9,
+    "totalTools": 14,
+    "totalFailedTools": 0,
+    "toolSuccessRate": 100,
+    "totalValidationFailed": 0,
+    "totalToolTurns": 11,
+    "totalParallelBatches": 2,
+    "parallelTurnRate": 18.2,
+    "totalDurationMs": 132611
+  }
+}

@@ -10,10 +10,12 @@ import type {
   ModelMessageAttachment,
   ModelMessage,
   ModelToolDefinition,
-} from "../model/model-contracts.js";
+} from "@agent/core";
 import { AgentDatabase, type StoredContextMessage } from "../storage/agent-database.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
 import { ThreadLog } from "../storage/thread-log.js";
+import { sameThreadLogSource, type UsageHistory } from "../storage/thread-log-read-index.js";
+import type { ToolOutputStore } from "../storage/tool-output-store.js";
 import { buildManagedContext, type ManagedContextSourceMessage } from "./context-manager.js";
 
 export type CompiledContext = {
@@ -35,8 +37,22 @@ export type ContextCompilerInput = {
   reservedTaskListTokens?: number;
   reservedSkillTokens: number;
   systemMessage: ModelMessage;
+  memoryReferences?: string | null;
   toolDefinitions: readonly ModelToolDefinition[];
 };
+
+/** Only retire uploads if this exact request included both pixels and a durable reference. */
+export function canRecallUploads(uploads: readonly ModelMessage[], messages: readonly ModelMessage[]): boolean {
+  const paths = new Map<string, string>();
+  for (const message of messages) {
+    if (message.role !== "user") continue;
+    for (const item of message.attachments) {
+      if (item.kind === "text" && item.readPath) paths.set(item.id, item.readPath);
+    }
+  }
+  return uploads.every(message => message.attachments.every(item =>
+    item.kind === "image" && item.data && item.readPath && paths.get(item.id) === item.readPath));
+}
 
 export function transientImageContextMessage(
   attachments: readonly ModelMessageAttachment[],
@@ -60,11 +76,14 @@ export class ContextCompiler {
     private readonly database: AgentDatabase,
     private readonly attachments: ConversationAttachmentStore | null,
     private readonly threadLog: ThreadLog | null = null,
+    private readonly toolOutputStore: ToolOutputStore | null = null,
   ) {}
 
-  public compile(input: ContextCompilerInput): CompiledContext {
+  public compile(input: ContextCompilerInput, preview?: UsageHistory): CompiledContext {
     // A corrupt canonical log must fail visibly, never silently use a stale SQL history.
-    const threadContext = this.threadLog?.readUncoveredContext(input.conversationId) ?? null;
+    const currentPreview = preview !== undefined && preview.conversationId === input.conversationId
+      && this.threadLog !== null && sameThreadLogSource(preview.source, this.threadLog.getSourceSignature(input.conversationId));
+    const threadContext = currentPreview ? preview.context : this.threadLog?.readUncoveredContext(input.conversationId) ?? null;
     const databaseMessages = threadContext === null
       ? this.database.listContextMessages(input.conversationId)
       : [];
@@ -82,6 +101,16 @@ export class ContextCompiler {
     ) ?? [];
     const transientImageMessage = transientImageContextMessage(currentImageAttachments);
     const transientMessages = transientImageMessage === null ? [] : [transientImageMessage];
+    if (input.memoryReferences != null) {
+      transientMessages.push({
+        attachments: [],
+        content: input.memoryReferences,
+        role: "user",
+        runtimeContext: "memory",
+        toolCallId: null,
+        toolCalls: [],
+      });
+    }
     const coveredMatches = threadContext === null ? [] : this.threadLog?.searchCoveredContext(
       input.conversationId, sourceMessages.findLast((message) => message.role === "user")?.content ?? "",
     ) ?? [];
@@ -142,6 +171,14 @@ export class ContextCompiler {
         : { reservedTaskListTokens: input.reservedTaskListTokens }),
       sourceMessages: storedMessages,
       transientMessages,
+      ...(this.toolOutputStore === null
+        ? {}
+        : {
+            toolOutputSpill: {
+              conversationId: input.conversationId,
+              store: this.toolOutputStore,
+            },
+          }),
     });
     return {
       compactionCandidates: managed.compactionCandidates,
@@ -189,7 +226,10 @@ function sanitizeStoredModelMessages<T extends StoredContextMessage>(messages: r
       });
       if (message.content.trim().length === 0 && toolCalls.length === 0) return [];
       const sanitized = { ...message, toolCalls };
-      if (toolCalls.length === 0 || toolCalls.length !== message.toolCalls.length) {
+      if (
+        toolCalls.length !== message.toolCalls.length
+        || (toolCalls.length === 0 && message.providerState?.apiFormat !== "openai-responses")
+      ) {
         delete sanitized.providerState;
       }
       return [sanitized];

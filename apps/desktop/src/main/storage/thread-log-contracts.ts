@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ModelProviderState, ModelToolCall } from "../model/model-contracts.js";
+import type { ModelProviderState, ModelToolCall } from "@agent/core";
 
 const threadLogEventTypeSchema = z.enum([
   "group_message",
@@ -74,7 +74,20 @@ export type ThreadLogRead = {
 export type ThreadLogSourceSignature = {
   modifiedAtMs: number;
   sizeBytes: number;
+  revision?: string;
 };
+
+export function threadLogSourceSignature(metadata: { mtimeMs: number; size: number; dev: number; ino: number; ctimeMs: number }): ThreadLogSourceSignature {
+  return {
+    modifiedAtMs: metadata.mtimeMs, sizeBytes: metadata.size,
+    revision: [metadata.dev, metadata.ino, metadata.ctimeMs].join(":"),
+  };
+}
+
+export function sameThreadLogSource(left: ThreadLogSourceSignature | null, right: ThreadLogSourceSignature | null): boolean {
+  return left?.sizeBytes === right?.sizeBytes && left?.modifiedAtMs === right?.modifiedAtMs && left?.revision === right?.revision;
+}
+
 
 export type ThreadLogRecordLocation = { offset: number; length: number };
 export type ThreadLogScanCursor = {

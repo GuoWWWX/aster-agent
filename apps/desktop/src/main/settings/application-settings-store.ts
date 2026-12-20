@@ -7,7 +7,7 @@ import {
   type AgentTeam,
   type ApplicationSettings,
 } from "@agent/protocol";
-import { readJsonConfiguration, writeJsonConfiguration } from "./json-configuration-file.js";
+import { readJsonConfiguration, writeJsonConfiguration } from "@agent/core";
 import { SettingsJsoncFile } from "./settings-jsonc-file.js";
 
 export class ApplicationSettingsStore {
@@ -63,18 +63,19 @@ export class ApplicationSettingsStore {
 
   public getConfiguration(): ApplicationSettings {
     if (this.settings !== null) {
+      const sections = this.settings.readValues(["agents", "teams", "appearance", "general", "permissionPolicies"]);
       return applicationSettingsSchema.parse({
         agentDirectory: {
-          agents: this.settings.readValue("agents")
+          agents: sections.agents
             ?? DEFAULT_APPLICATION_SETTINGS.agentDirectory.agents,
-          teams: this.settings.readValue("teams")
+          teams: sections.teams
             ?? DEFAULT_APPLICATION_SETTINGS.agentDirectory.teams,
         },
-        appearance: this.settings.readValue("appearance")
+        appearance: sections.appearance
           ?? DEFAULT_APPLICATION_SETTINGS.appearance,
-        general: this.settings.readValue("general")
+        general: sections.general
           ?? DEFAULT_APPLICATION_SETTINGS.general,
-        permissionPolicies: this.settings.readValue("permissionPolicies")
+        permissionPolicies: sections.permissionPolicies
           ?? DEFAULT_APPLICATION_SETTINGS.permissionPolicies,
         version: 1,
       });

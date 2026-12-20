@@ -5,11 +5,44 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ThreadLog } from "../storage/thread-log.js";
-import { ContextCompiler } from "./context-compiler.js";
+import { canRecallUploads, ContextCompiler, type ContextCompilerInput } from "./context-compiler.js";
 
 describe("ContextCompiler", () => {
+  it("uses a background usage snapshot only for the matching conversation and journal revision", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "context-usage-"));
+    const database = new AgentDatabase(":memory:");
+    try {
+      const log = new ThreadLog(root);
+      const conversationId = crypto.randomUUID();
+      const append = (content: string) => log.append(conversationId, {
+        type: "user_message", payload: { content, runId: crypto.randomUUID() },
+      });
+      append("initial input");
+      const compiler = new ContextCompiler(database, null, log);
+      const input: ContextCompilerInput = {
+        conversationId, contextWindowTokens: 32_000, outputReserveTokens: 500,
+        estimatedSkillCatalogTokens: 0, reservedSkillTokens: 0, includeImageData: false, toolDefinitions: [],
+        contextCompressionConfiguration: { mode: "tokens", percentageThreshold: 80, tokenThreshold: 24_000 },
+        systemMessage: { role: "system", attachments: [], content: "system", toolCallId: null, toolCalls: [] },
+      };
+      const expected = compiler.compile(input);
+      const syncRead = vi.spyOn(log, "readUncoveredContext");
+      const preview = { conversationId, source: log.getSourceSignature(conversationId)!, context: log.readUncoveredContext(conversationId)! };
+      syncRead.mockClear();
+      expect(compiler.compile(input, preview).usage).toEqual(expected.usage);
+      expect(syncRead).not.toHaveBeenCalled();
+      compiler.compile(input, { ...preview, conversationId: crypto.randomUUID() });
+      expect(syncRead).toHaveBeenCalledOnce();
+      append("newer input");
+      expect(compiler.compile(input, preview).messages.at(-1)?.content).toBe("newer input");
+    } finally {
+      database.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps only the latest user images inline and turns historical images into references", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "agent-context-images-"));
     const database = new AgentDatabase(":memory:");
@@ -90,6 +123,9 @@ describe("ContextCompiler", () => {
         expect.objectContaining({ kind: "text", name: "current.png", readState: "metadata_only" }),
       ]);
       expect(users).toHaveLength(2);
+      expect(canRecallUploads(context.transientMessages, users)).toBe(true);
+      expect(canRecallUploads(context.transientMessages, users.slice(0, 1))).toBe(false);
+      expect(canRecallUploads(estimate.transientMessages, users)).toBe(false);
       const currentAttachment = context.transientMessages[0]?.attachments[0];
       expect(currentAttachment).toMatchObject({ kind: "image", name: "current.png" });
       expect(currentAttachment?.kind === "image" ? typeof currentAttachment.data : null)
@@ -195,7 +231,8 @@ describe("ContextCompiler", () => {
     database.close();
   });
 
-  it("keeps provider replay for tool results but removes it from completed final replies", () => {
+  it.each(["openai-responses", "anthropic-messages"] as const)(
+    "replays %s tool state and retains final replay only for Responses", (apiFormat) => {
     const database = new AgentDatabase(":memory:");
     const conversation = database.createConversation(null);
     const first = database.createRunWithUserMessage(
@@ -209,7 +246,7 @@ describe("ContextCompiler", () => {
       name: "read_file",
     };
     const toolProviderState = {
-      apiFormat: "openai-responses" as const,
+      apiFormat,
       baseUrl: "https://example.test/v1",
       modelId: "test-model",
       payload: [{ id: "reasoning-tool", type: "reasoning" }],
@@ -283,7 +320,7 @@ describe("ContextCompiler", () => {
       message.role === "assistant" && message.content === "配置使用深色主题。"
     );
     expect(toolAssistant?.providerState).toEqual(toolProviderState);
-    expect(finalAssistant?.providerState).toBeUndefined();
+    expect(finalAssistant?.providerState).toEqual(apiFormat === "openai-responses" ? finalProviderState : undefined);
     database.close();
   });
 

@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { conversationRunEventSchema, localControlCommandSchema, type LocalControlCommand } from "@agent/protocol";
-import { toMainAgentError } from "../errors/agent-error.js";
+import { toMainAgentError } from "@agent/core";
 
 const MAX_REQUEST_BYTES = 1_048_576;
 const MAX_STREAM_BUFFER_BYTES = 2_097_152;

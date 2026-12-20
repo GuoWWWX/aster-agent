@@ -6,8 +6,10 @@ import { EditorState, StateEffect } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { memo, useEffect, useMemo, useRef, type ReactElement } from "react";
 import { highlightCode, isLargeCodeSource } from "./code-highlighter.js";
-import { documentCodeHighlighting } from "../editor/document-code-editor-theme.js";
-import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
+import { jsxCodeParser } from "./jsx-code-parser.js";
+import { viewportCodeHighlighting } from "./viewport-code-highlighting.js";
+import { documentCodeHighlighting, documentCodeHighlightStyle } from "../editor/document-code-editor-theme.js";
+import { useResolvedThemeMode } from "../../shared/theme/use-resolved-theme.js";
 import { mermaidLanguageDescription } from "../editor/cm/mermaid-language.js";
 
 // CodeMirror's viewport and long-line gaps bound DOM size without truncating source.
@@ -33,29 +35,56 @@ export const CodeSourceView = memo(function CodeSourceView({ source, language }:
 
 function VirtualCodeSource({ source, language }: { source: string; language: string }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
-  const isDark = useWorkbenchUiStore(state => state.themeMode === "dark");
+  const isDark = useResolvedThemeMode() === "dark";
+  const editor = useRef<EditorView | null>(null);
+  const previous = useRef("");
+  useEffect(() => {
+    const next = source.replace(/\r?\n$/u, "");
+    const before = previous.current;
+    previous.current = next;
+    const view = editor.current;
+    if (!view || next === before) return;
+    const append = next.startsWith(before);
+    const from = append ? view.state.doc.length : 0;
+    const insert = view.state.toText(append ? next.slice(before.length) : next);
+    // The streaming scroll observer owns tail following. EditorView.scrollIntoView
+    // would also move the outer conversation when this block is offscreen.
+    view.dispatch({ changes: { from, to: view.state.doc.length, insert } });
+  }, [source]);
   useEffect(() => {
     if (host.current === null) return;
     const htmlSource = /^(html|htm)$/iu.test(language);
-    const view = new EditorView({ parent: host.current, state: EditorState.create({ doc: source.replace(/\r?\n$/u, ""), extensions: [
+    const jsx = jsxCodeParser(language);
+    const view = new EditorView({ parent: host.current, state: EditorState.create({ doc: previous.current, extensions: [
       sourceTheme, EditorState.readOnly.of(true), EditorView.editable.of(false), keymap.of(defaultKeymap),
+      // Default scrollIntoView walks scrollable ancestors, including the whole
+      // conversation. Following streamed code must only move the inner scroller.
+      EditorView.scrollHandler.of((editor, _range, options) => {
+        if (options.y !== "end") return false;
+        editor.scrollDOM.scrollTop = editor.scrollDOM.scrollHeight;
+        return true;
+      }),
       documentCodeHighlighting(isDark), EditorView.theme({}, { dark: isDark }),
       ...(htmlSource ? [html()] : []),
+      ...(jsx ? [viewportCodeHighlighting(jsx, documentCodeHighlightStyle(isDark))] : []),
       EditorView.contentAttributes.of({ "aria-label": "代码源码", "aria-readonly": "true", tabindex: "0" }),
     ] }) });
+    editor.current = view;
     let disposed = false;
     const languageName = /^(ps|ps1|pwsh)$/iu.test(language) ? "powershell" : language;
-    const description = htmlSource ? null : languageName.toLowerCase() === "mermaid" ? mermaidLanguageDescription : LanguageDescription.matchLanguageName(languages, languageName, false)
+    const description = htmlSource || jsx ? null : languageName.toLowerCase() === "mermaid" ? mermaidLanguageDescription : LanguageDescription.matchLanguageName(languages, languageName, false)
       ?? LanguageDescription.matchFilename(languages, `source.${languageName}`);
     if (description !== null) {
       void description.load().then(support => {
-        if (!disposed) view.dispatch({ effects: StateEffect.appendConfig.of(support) });
+        if (disposed) return;
+        const highlighter = viewportCodeHighlighting(support.language.parser, documentCodeHighlightStyle(isDark));
+        view.dispatch({ effects: StateEffect.appendConfig.of(highlighter) });
       }).catch((error: unknown) => {
         // Keep the readable/copyable source if a language chunk cannot load.
         console.warn("Unable to load code source language", language, error);
       });
     }
-    return () => { disposed = true; view.destroy(); };
-  }, [source, language, isDark]);
+    return () => { disposed = true; editor.current = null; view.destroy(); };
+  }, [language, isDark]);
   return <div ref={host} className="min-w-0 overflow-hidden bg-[var(--app-muted)]" data-virtual-code-source />;
 }

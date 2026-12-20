@@ -1,5 +1,5 @@
-import type { ModelConfiguration, ModelProviderAdapter } from "../model/model-contracts.js";
-import { ModelResponseError } from "../model/model-request-error.js";
+import type { ModelConfiguration, ModelProviderAdapter } from "@agent/core";
+import { ModelResponseError } from "@agent/core";
 import { ModelGateway } from "../model/model-gateway.js";
 import titlePrompt from "./prompts/conversation-title.md";
 

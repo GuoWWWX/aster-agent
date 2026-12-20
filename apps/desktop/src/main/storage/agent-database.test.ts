@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import * as fs from "node:fs";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,6 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 
 import { AgentDatabase, type RunExecutionSnapshot } from "./agent-database.js";
+import { PERSISTED_CONVERSATION_TABLES, teamExecutionScopeKey } from "./database/context.js";
+import { createPreviousDatabase, openVersion36Database } from "./previous-agent-database.fixture.js";
+
+vi.mock("node:fs", async importOriginal => ({ ...await importOriginal<typeof import("node:fs")>() }));
 
 const temporaryDirectories: string[] = [];
 
@@ -141,14 +146,16 @@ describe("AgentDatabase", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "agent-post-cutover-upgrade-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "db.sqlite");
-    const original = new AgentDatabase(databasePath);
+    const original = openVersion36Database(databasePath);
     const project = { id: crypto.randomUUID(), name: "Retained project", rootPath: "D:\\workspace\\retained", isPinned: false };
     original.saveProject(project);
-    original.activateVolatileConversationProjection();
-    original.finalizeJsonlConversationStorage();
     original.close();
 
     const legacy = new DatabaseSync(databasePath);
+    // The pre-v38 cutover wrote its marker into storage_imports.
+    legacy.exec("PRAGMA foreign_keys = OFF");
+    for (const table of PERSISTED_CONVERSATION_TABLES) legacy.exec(`DROP TABLE IF EXISTS "${table}"`);
+    legacy.exec("INSERT INTO storage_imports VALUES ('jsonl-conversation-storage', 'conversation-jsonl-v1', 'old')");
     legacy.prepare("DELETE FROM schema_migrations WHERE version >= ?").run(pendingVersion);
     legacy.close();
 
@@ -160,7 +167,7 @@ describe("AgentDatabase", () => {
 
     const persisted = new DatabaseSync(databasePath);
     expect(persisted.prepare("SELECT name FROM sqlite_master WHERE name = 'conversations'").get()).toBeUndefined();
-    expect(persisted.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()?.version).toBe(35);
+    expect(persisted.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()?.version).toBe(40);
     persisted.close();
     const reopened = new AgentDatabase(databasePath);
     expect(reopened.listProjects()).toEqual([project]);
@@ -210,10 +217,10 @@ describe("AgentDatabase", () => {
       .all() as Array<Record<string, unknown>>;
     secondMetadata.close();
 
-    expect(firstRow.version).toBe(35);
-    expect(firstRow.name).toBe("task-completion-policies");
+    expect(firstRow.version).toBe(40);
+    expect(firstRow.name).toBe("task-revision-journals");
     expect(secondRow).toEqual(firstRow);
-    expect(migrationCount.count).toBe(35);
+    expect(migrationCount.count).toBe(40);
     expect(historyIndexes.map((row) => row.name)).toEqual([
       "conversation_timeline_conversation_sequence",
       "model_messages_conversation_sequence",
@@ -229,21 +236,25 @@ describe("AgentDatabase", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "team-v28-upgrade-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "team.sqlite");
-    const original = new AgentDatabase(databasePath);
+    const original = openVersion36Database(databasePath, true);
     original.syncTeamDirectory(structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION));
     const project = { id: crypto.randomUUID(), name: "Migration", rootPath: "D:\\workspace\\team-upgrade", isPinned: false };
     original.saveProject(project);
     const instance = original.createTeamInstance({ teamId: "default-team", scope: "project", projectId: project.id });
     const lead = original.createConversation(project.id, { threadKind: "team_lead", teamId: instance.teamId });
-    original.bindTeamExecutionConversation({ conversationId: lead.id, projectId: project.id, sourceConversationId: null, teamId: instance.teamId, teamInstanceId: instance.id });
     const agent = { id: "developer", name: "开发", role: "开发", instructions: "", isDefault: false };
     const member = original.createConversation(project.id, { agent, parentConversationId: lead.id, teamId: instance.teamId, threadKind: "agent" });
-    original.bindTeamMemberConversation({ agentId: agent.id, conversationId: member.id, teamExecutionConversationId: lead.id });
     const selection = { providerId: crypto.randomUUID(), modelId: "migration-model", reasoning: null };
     const task = original.createTeamWorkItem({ teamId: instance.teamId, teamInstanceId: instance.id, projectId: project.id,
       title: "保留任务", requirement: "保留验收历史", acceptanceCriteria: ["保留"], priority: "normal", permissionMode: "read_only" }, selection);
     original.close();
     const legacy = new DatabaseSync(databasePath);
+    legacy.prepare(`INSERT INTO team_execution_conversations(team_instance_id, team_id, project_id, scope_key,
+      conversation_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'old', 'old')`)
+      .run(instance.id, instance.teamId, project.id, teamExecutionScopeKey(project.id, null), lead.id);
+    legacy.prepare(`INSERT INTO team_member_conversations(team_execution_conversation_id, team_id,
+      agent_id, conversation_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'old', 'old')`)
+      .run(lead.id, instance.teamId, agent.id, member.id);
     legacy.exec("PRAGMA foreign_keys = OFF; DROP INDEX team_member_conversations_role; DROP TABLE team_instance_worker_counts;");
     for (const name of ["team_work_items", "team_member_conversations"]) {
       const table = legacy.prepare("SELECT sql FROM sqlite_master WHERE name = ? AND type = 'table'").get(name)!;
@@ -276,79 +287,70 @@ describe("AgentDatabase", () => {
     reopened.close();
   });
 
-  it("imports former standalone LangGraph checkpoints idempotently", async () => {
-    const directory = await mkdtemp(path.join(os.tmpdir(), "agent-checkpoint-import-"));
+  it("archives a populated v35 database once, compacts it and removes only legacy graph tables", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-v36-"));
     temporaryDirectories.push(directory);
-    const databasePath = path.join(directory, "db.sqlite");
-    const legacyPath = path.join(directory, "langgraph-checkpoints.sqlite");
-    const legacy = new DatabaseSync(legacyPath);
-    legacy.exec(`
-      CREATE TABLE langgraph_checkpoints (
-        thread_id TEXT NOT NULL,
-        checkpoint_ns TEXT NOT NULL,
-        checkpoint_id TEXT NOT NULL,
-        parent_checkpoint_id TEXT,
-        checkpoint_type TEXT NOT NULL,
-        checkpoint_blob BLOB NOT NULL,
-        metadata_type TEXT NOT NULL,
-        metadata_blob BLOB NOT NULL,
-        created_at TEXT NOT NULL,
-        PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
-      );
-      CREATE TABLE langgraph_checkpoint_writes (
-        thread_id TEXT NOT NULL,
-        checkpoint_ns TEXT NOT NULL,
-        checkpoint_id TEXT NOT NULL,
-        task_id TEXT NOT NULL,
-        write_idx INTEGER NOT NULL,
-        channel TEXT NOT NULL,
-        value_type TEXT NOT NULL,
-        value_blob BLOB NOT NULL,
-        created_at TEXT NOT NULL,
-        PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, write_idx)
-      );
+    const file = path.join(directory, "db.sqlite");
+    const previous = createPreviousDatabase(file, 35);
+    previous.exec(`
+      PRAGMA journal_mode = WAL;
+      INSERT INTO langgraph_checkpoint_writes VALUES ('run', '', 'event', 'task', 0, 'test', 'json', zeroblob(2097152), 'old');
+      INSERT INTO langgraph_checkpoint_blobs VALUES ('run', '', 'value', '1', 'json', zeroblob(512));
+      INSERT INTO storage_imports VALUES ('langgraph-checkpoints', 'retired', 'old');
+      INSERT INTO storage_imports VALUES ('fixture', 'keep', 'old');
+      INSERT INTO task_completion_policies VALUES ('test-policy', 1);
     `);
-    legacy.prepare(
-      `INSERT INTO langgraph_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      "conversation-1",
-      "",
-      "checkpoint-1",
-      null,
-      "json",
-      new Uint8Array([1]),
-      "json",
-      new Uint8Array([2]),
-      "2026-09-07T00:00:00.000Z",
-    );
-    legacy.close();
+    previous.close();
+    const before = (await stat(file)).size;
+    for (let i = 0; i < 2; i++) {
+      const upgraded = new AgentDatabase(file);
+      upgraded.close();
+      const disk = new DatabaseSync(file, { readOnly: true });
+      try {
+        expect(disk.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'langgraph_%'").all()).toEqual([]);
+        expect(disk.prepare("SELECT source_kind FROM storage_imports").all()).toEqual([{ source_kind: "fixture" }]);
+        expect(disk.prepare("SELECT allow_agent_completion FROM task_activity WHERE kind = 'policy'").get()?.allow_agent_completion).toBe(1);
+        expect(disk.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+        expect(disk.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      } finally { disk.close(); }
+    }
+    expect((await stat(file)).size).toBeLessThan(before / 2);
+    const files = (await readdir(directory)).filter(name => name.endsWith(".bak"));
+    expect(files).toHaveLength(1);
+    const backup = new DatabaseSync(path.join(directory, files[0]!), { readOnly: true });
+    try {
+      expect(backup.prepare("SELECT MAX(version) AS v FROM schema_migrations").get()?.v).toBe(35);
+      expect(backup.prepare("SELECT length(value_blob) AS n FROM langgraph_checkpoint_writes").get()?.n).toBe(2097152);
+      expect(backup.prepare("SELECT COUNT(*) AS n FROM langgraph_checkpoint_blobs").get()?.n).toBe(1);
+    } finally { backup.close(); }
+  });
 
-    const database = new AgentDatabase(databasePath);
-    database.importLegacyCheckpointDatabases([legacyPath]);
-    const migratedDatabase = new DatabaseSync(databasePath);
-    migratedDatabase.prepare("DELETE FROM langgraph_checkpoints").run();
-    migratedDatabase.close();
-    database.importLegacyCheckpointDatabases([legacyPath]);
-    database.close();
-
-    const migrated = new DatabaseSync(databasePath);
-    const checkpointCount = migrated.prepare(
-      "SELECT COUNT(*) AS count FROM langgraph_checkpoints",
-    ).get() as Record<string, unknown>;
-    const migrationCount = migrated.prepare(
-      "SELECT COUNT(*) AS count FROM schema_migrations",
-    ).get() as Record<string, unknown>;
-    migrated.close();
-
-    expect(checkpointCount.count).toBe(0);
-    expect(migrationCount.count).toBe(35);
+  it("rolls back v36 when the pre-upgrade backup fails", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-v36-failure-"));
+    temporaryDirectories.push(directory);
+    const file = path.join(directory, "db.sqlite");
+    const previous = createPreviousDatabase(file, 35);
+    previous.exec("INSERT INTO langgraph_checkpoint_blobs VALUES ('run', '', 'value', '1', 'json', zeroblob(512))");
+    previous.close();
+    const fail = vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
+      throw new Error("simulated archive failure");
+    });
+    try {
+      expect(() => new AgentDatabase(file).close()).toThrow("simulated archive failure");
+    } finally { fail.mockRestore(); }
+    const disk = new DatabaseSync(file, { readOnly: true });
+    try {
+      expect(disk.prepare("SELECT MAX(version) AS v FROM schema_migrations").get()?.v).toBe(35);
+      expect(disk.prepare("SELECT COUNT(*) AS n FROM langgraph_checkpoint_blobs").get()?.n).toBe(1);
+    } finally { disk.close(); }
+    expect((await readdir(directory)).filter(name => name.endsWith(".tmp") || name.endsWith(".bak"))).toEqual([]);
   });
 
   it("adds hidden turn summaries when upgrading an existing version 19 database", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "agent-database-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "agent.sqlite");
-    const current = new AgentDatabase(databasePath);
+    const current = openVersion36Database(databasePath);
     current.close();
 
     const legacy = new DatabaseSync(databasePath);
@@ -380,7 +382,7 @@ describe("AgentDatabase", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "agent-database-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "agent.sqlite");
-    const database = new AgentDatabase(databasePath);
+    const database = openVersion36Database(databasePath, true);
     database.syncTeamDirectory(structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION));
     const project = {
       id: "00000000-0000-4000-8000-000000000061",
@@ -799,7 +801,7 @@ describe("AgentDatabase", () => {
     futureDatabase.close();
 
     expect(() => new AgentDatabase(databasePath)).toThrow(
-      "newer than supported version 35",
+      "newer than supported version 40",
     );
   });
 
@@ -2143,6 +2145,11 @@ describe("AgentDatabase", () => {
       { version: 33 },
       { version: 34 },
       { version: 35 },
+      { version: 36 },
+      { version: 37 },
+      { version: 38 },
+      { version: 39 },
+      { version: 40 },
     ]);
     metadata.close();
   });
@@ -2345,7 +2352,7 @@ describe("AgentDatabase", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "agent-database-subagent-avatar-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "agent.sqlite");
-    const database = new AgentDatabase(databasePath);
+    const database = openVersion36Database(databasePath);
     const parent = database.createConversation(null);
     const subagent = database.forkConversation(parent.id, "subagent");
     database.setConversationAvatarIcon(subagent.id, "bot");
@@ -2962,7 +2969,7 @@ describe("AgentDatabase", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "agent-database-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "agent.sqlite");
-    const database = new AgentDatabase(databasePath);
+    const database = openVersion36Database(databasePath);
     const conversation = database.createConversation(null);
     database.setConversationArchived(conversation.id, true);
     database.close();
@@ -2983,7 +2990,7 @@ describe("AgentDatabase", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "agent-database-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "agent.sqlite");
-    const database = new AgentDatabase(databasePath);
+    const database = openVersion36Database(databasePath);
     const conversation = database.createConversation(null);
     database.close();
 
@@ -3438,7 +3445,7 @@ describe("AgentDatabase", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "agent-database-"));
     temporaryDirectories.push(directory);
     const databasePath = path.join(directory, "agent.sqlite");
-    const database = new AgentDatabase(databasePath);
+    const database = openVersion36Database(databasePath);
     const parent = database.createConversation(null);
     const parentRun = database.createRunWithUserMessage(parent.id, "主任务", "test-model");
     database.finishRun(parentRun.runId, "completed", null);
@@ -4208,6 +4215,39 @@ describe("AgentDatabase", () => {
     ]);
     expect(reopened.listConversationIdsWithPendingMessages()).toEqual([conversation.id]);
     reopened.close();
+  });
+
+  it("allows switching the bound Agent on a normal conversation while keeping subagents locked", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "agent-switch-binding-"));
+    temporaryDirectories.push(directory);
+    const database = new AgentDatabase(path.join(directory, "agent.sqlite"));
+    const main = database.createConversation(null);
+    const leadBinding = {
+      id: "team-lead",
+      instructions: "协调任务",
+      isDefault: false,
+      name: "Team Lead",
+      role: "负责人",
+    };
+    const developerBinding = {
+      id: "developer",
+      instructions: "编写代码",
+      isDefault: false,
+      name: "通用开发 Agent",
+      role: "开发",
+    };
+
+    database.bindConversationAgent(main.id, leadBinding);
+    const rebound = database.bindConversationAgent(main.id, developerBinding);
+    expect(rebound.agentId).toBe("developer");
+    expect(database.getConversationAgentBinding(main.id)?.id).toBe("developer");
+
+    const subagent = database.forkConversation(main.id, "subagent");
+    database.bindConversationAgent(subagent.id, leadBinding);
+    expect(() => database.bindConversationAgent(subagent.id, developerBinding)).toThrow(
+      "This conversation is already bound to another Agent.",
+    );
+    database.close();
   });
 
 });

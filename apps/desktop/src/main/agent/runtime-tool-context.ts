@@ -6,7 +6,7 @@ import type {
   ModelReasoningOption,
 } from "@agent/protocol";
 
-import type { ModelConfiguration } from "../model/model-contracts.js";
+import type { ModelConfiguration } from "@agent/core";
 import type { ProjectOperationOwner } from "../tools/project-tool-registry.js";
 import type { ToolHandlerExecutionContext } from "../tools/tool-handler-registry.js";
 

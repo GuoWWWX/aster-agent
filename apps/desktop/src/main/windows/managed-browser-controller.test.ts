@@ -34,6 +34,7 @@ const electronMocks = vi.hoisted(() => {
     popup,
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system" },
     loadOverlayUrl,
+    openExternal: vi.fn(() => Promise.resolve()),
     openPath: vi.fn(() => Promise.resolve("")),
     overlayViews,
     showMessageBox: vi.fn(() => Promise.resolve({ response: 0 })),
@@ -44,6 +45,7 @@ const electronMocks = vi.hoisted(() => {
 
 vi.mock("electron", () => ({
   app: { getPath: electronMocks.getPath },
+  clipboard: { writeText: vi.fn() },
   BrowserWindow: class {
     public readonly setBackgroundColor = vi.fn((color: string) => { electronMocks.backgroundColors.push(color); });
     public readonly setContentSize = vi.fn();
@@ -67,6 +69,7 @@ vi.mock("electron", () => ({
           }),
         },
         executeJavaScript: vi.fn(() => Promise.resolve()),
+        executeJavaScriptInIsolatedWorld: vi.fn(() => Promise.resolve(true)),
         getTitle: () => "Background",
         getURL: () => url,
         isDestroyed: () => electronMocks.backgroundWebContentsDestroyed,
@@ -92,6 +95,7 @@ vi.mock("electron", () => ({
   nativeTheme: electronMocks.nativeTheme,
   session: { fromPartition: electronMocks.fromPartition },
   shell: {
+    openExternal: electronMocks.openExternal,
     openPath: electronMocks.openPath,
     showItemInFolder: electronMocks.showItemInFolder,
   },
@@ -390,6 +394,15 @@ describe("ManagedBrowserController", () => {
     controller.setBounds({ sessionId: session.sessionId, x: 10, y: 20, width: 460, height: 600, visible: true });
     expect(electronMocks.viewOptions).toHaveLength(1);
     expect(electronMocks.viewOptions[0]).toHaveProperty("webContents", electronMocks.backgroundContents[0]);
+    const calls = electronMocks.backgroundNativeCalls;
+    expect(calls.filter(method => method === "Emulation.clearDeviceMetricsOverride")).toHaveLength(1);
+    const moves = calls.length;
+    for (let x = 100; x < 220; x++) {
+      controller.setBounds({ sessionId: session.sessionId, x, y: 100, width: 1200 - x, height: 600, visible: true });
+    }
+    expect(calls.slice(moves)).not.toContain("Emulation.setDeviceMetricsOverride");
+    const view = electronMocks.overlayViews[0] as { setBounds: ReturnType<typeof vi.fn> };
+    expect(view.setBounds).toHaveBeenLastCalledWith({ x: 219, y: 100, width: 981, height: 600 });
     expect(addView).toHaveBeenCalledOnce();
     expect(electronMocks.backgroundWindowOptions).toHaveLength(1);
     expect(electronMocks.backgroundNativeCalls.filter(call => call.startsWith("load:"))).toEqual(loads);
@@ -712,10 +725,13 @@ describe("ManagedBrowserController", () => {
     );
     const session = await controller.open({});
 
+    const events = vi.fn();
+    controller.onEvent(events);
     await expect(controller.observe({ sessionId: session.sessionId })).resolves.toMatchObject({
       title: "Example",
       viewport: { height: 600, width: 900 },
     });
+    expect(events).not.toHaveBeenCalledWith(expect.objectContaining({ type: "agentInteraction" }));
     await controller.interact({
       button: "left",
       clickCount: 2,
@@ -729,6 +745,7 @@ describe("ManagedBrowserController", () => {
     await controller.reload({ sessionId: session.sessionId });
     controller.stop({ sessionId: session.sessionId });
 
+    expect(events).toHaveBeenCalledWith({ type: "agentInteraction", sessionId: session.sessionId });
     expect(page.interact).toHaveBeenCalledWith({
       button: "left",
       clickCount: 2,
@@ -873,7 +890,7 @@ describe("ManagedBrowserController", () => {
       "终端",
       "浏览器",
       "文件",
-      "侧边聊天",
+      "子对话",
     ]);
     expect(addTemplate?.[0]?.enabled).toBe(false);
     expect(electronMocks.popup).toHaveBeenLastCalledWith({ window, x: 800, y: 72 });
@@ -903,5 +920,158 @@ describe("ManagedBrowserController", () => {
       sessionId: session.sessionId,
       type: "workspaceTabMenu",
     });
+  });
+
+  it("synchronously updates visible browser bounds on OS window resize and respects breakpoint hiding", async () => {
+    const windowEmitter = new EventEmitter();
+    let contentSize: [number, number] = [1_400, 900];
+    const window = {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      getContentSize: () => contentSize,
+      isDestroyed: () => false,
+      on: windowEmitter.on.bind(windowEmitter),
+      removeListener: windowEmitter.removeListener.bind(windowEmitter),
+      webContents: {
+        on: vi.fn(),
+        removeListener: vi.fn(),
+      },
+    } as unknown as BrowserWindow;
+
+    const visiblePage = createFakePage();
+    const hiddenPage = createFakePage();
+    const pages = [visiblePage, hiddenPage];
+    const controller = new ManagedBrowserController(
+      () => window,
+      { getConfiguration: () => browserConfiguration() },
+      () => pages.shift() ?? createFakePage(),
+    );
+    const detach = controller.attachRenderer(window, () => undefined);
+    const visibleSession = await controller.open({});
+    const hiddenSession = await controller.open({});
+
+    controller.setBounds({
+      height: 820,
+      sessionId: visibleSession.sessionId,
+      visible: true,
+      width: 500,
+      x: 900,
+      y: 80,
+    });
+    controller.setBounds({
+      height: 820,
+      sessionId: hiddenSession.sessionId,
+      visible: false,
+      width: 500,
+      x: 900,
+      y: 80,
+    });
+    visiblePage.setBounds.mockClear();
+    visiblePage.setVisible.mockClear();
+    hiddenPage.setBounds.mockClear();
+    hiddenPage.setVisible.mockClear();
+
+    contentSize = [1_600, 1_000];
+    windowEmitter.emit("resize");
+    expect(visiblePage.setBounds).toHaveBeenCalledWith({
+      height: 920,
+      width: 500,
+      x: 1_100,
+      y: 80,
+    });
+    expect(visiblePage.setVisible).toHaveBeenLastCalledWith(true);
+    expect(hiddenPage.setBounds).not.toHaveBeenCalled();
+    expect(hiddenPage.setVisible).not.toHaveBeenCalled();
+
+    // Below 1180px the right sidebar is hidden by CSS media query.
+    contentSize = [1_100, 900];
+    windowEmitter.emit("resize");
+    expect(visiblePage.setVisible).toHaveBeenLastCalledWith(false);
+
+    // Growing back restores the view with width clamped above main content reserve.
+    contentSize = [1_220, 900];
+    windowEmitter.emit("resize");
+    expect(visiblePage.setBounds).toHaveBeenLastCalledWith({
+      height: 820,
+      width: 500,
+      x: 720,
+      y: 80,
+    });
+    expect(visiblePage.setVisible).toHaveBeenLastCalledWith(true);
+
+    detach();
+    visiblePage.setBounds.mockClear();
+    contentSize = [1_500, 900];
+    windowEmitter.emit("resize");
+    expect(visiblePage.setBounds).not.toHaveBeenCalled();
+  });
+
+  it("emits quoteSelection events when page selection shortcuts trigger", async () => {
+    const page = createFakePage();
+    const window = createFakeWindow();
+    const captured: {
+      shortcuts?: {
+        onQuoteSelection: (payload: { pageTitle: string; pageUrl: string; text: string }) => void;
+      };
+    } = {};
+    const controller = new ManagedBrowserController(
+      () => window,
+      { getConfiguration: () => browserConfiguration() },
+      (_win, shortcuts) => {
+        captured.shortcuts = shortcuts;
+        return page;
+      },
+    );
+    const events: ManagedBrowserEvent[] = [];
+    controller.onEvent((event) => events.push(event));
+    const session = await controller.open({});
+
+    captured.shortcuts?.onQuoteSelection({
+      pageTitle: "Aster Guide",
+      pageUrl: "https://example.com/guide",
+      text: "  Selected web snippet  ",
+    });
+    captured.shortcuts?.onQuoteSelection({
+      pageTitle: "Aster Guide",
+      pageUrl: "https://example.com/guide",
+      text: "   ",
+    });
+
+    expect(events).toContainEqual({
+      pageTitle: "Aster Guide",
+      pageUrl: "https://example.com/guide",
+      sessionId: session.sessionId,
+      text: "Selected web snippet",
+      type: "quoteSelection",
+    });
+    expect(events.filter((event) => event.type === "quoteSelection")).toHaveLength(1);
+  });
+
+  it("opens only clean http/https URLs in the local default browser via openExternal", async () => {
+    electronMocks.openExternal.mockClear();
+    let currentUrl = "https://example.com/guide?tab=1";
+    const page = createFakePage();
+    page.getState = vi.fn(() => ({
+      canGoBack: false,
+      canGoForward: false,
+      isLoading: false,
+      title: "Guide",
+      url: currentUrl,
+      zoomPercent: 100,
+    }));
+    const controller = new ManagedBrowserController(
+      () => createFakeWindow(),
+      { getConfiguration: () => browserConfiguration() },
+      () => page,
+    );
+    const session = await controller.open({});
+
+    await controller.command({ command: "openExternal", sessionId: session.sessionId });
+    expect(electronMocks.openExternal).toHaveBeenCalledWith("https://example.com/guide?tab=1");
+
+    currentUrl = "about:blank";
+    await expect(controller.command({ command: "openExternal", sessionId: session.sessionId })).rejects.toThrow("本地默认浏览器");
+
+    currentUrl = "https://user:secret@example.com/private";
+    await expect(controller.command({ command: "openExternal", sessionId: session.sessionId })).rejects.toThrow("本地默认浏览器");
   });
 });

@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 
+import { createAbortError } from "@agent/core";
 import {
   workspaceBrowserTabCloseRequestSchema,
+  workspaceBrowserTabGroupsSyncEventSchema,
   workspaceBrowserTabOpenedInputSchema,
   workspaceBrowserTabOpenRequestSchema,
   type ManagedBrowserSession,
   type WorkspaceBrowserTabCloseRequest,
+  type WorkspaceBrowserTabGroupsSyncEvent,
   type WorkspaceBrowserTabOpenRequest,
   type WorkspaceBrowserTabOpenedInput,
 } from "@agent/protocol";
@@ -29,6 +32,7 @@ export type OpenedWorkspaceBrowserTab = {
 export type WorkspaceBrowserTabPort = {
   close(input: { conversationId: string; sessionId: string }): void;
   open(input: OpenWorkspaceBrowserTabInput): Promise<OpenedWorkspaceBrowserTab>;
+  syncGroups?(event: WorkspaceBrowserTabGroupsSyncEvent): void;
 };
 
 export type WorkspaceBrowserTabOpenRequestListener = (
@@ -37,6 +41,10 @@ export type WorkspaceBrowserTabOpenRequestListener = (
 
 export type WorkspaceBrowserTabCloseRequestListener = (
   request: WorkspaceBrowserTabCloseRequest,
+) => boolean;
+
+export type WorkspaceBrowserTabGroupsUpdatedListener = (
+  event: WorkspaceBrowserTabGroupsSyncEvent,
 ) => boolean;
 
 type PendingOpenRequest = {
@@ -48,18 +56,13 @@ type PendingOpenRequest = {
   timeout: ReturnType<typeof setTimeout>;
 };
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The operation was aborted.", "AbortError");
-}
-
 /**
  * Main owns the Agent browser session, while Renderer owns the visible tab and
  * its global title de-duplication. The acknowledgement joins those lifecycles.
  */
 export class WorkspaceBrowserTabController implements WorkspaceBrowserTabPort {
   private readonly closeListeners = new Set<WorkspaceBrowserTabCloseRequestListener>();
+  private readonly groupListeners = new Set<WorkspaceBrowserTabGroupsUpdatedListener>();
   private readonly listeners = new Set<WorkspaceBrowserTabOpenRequestListener>();
   private readonly pending = new Map<string, PendingOpenRequest>();
 
@@ -73,13 +76,23 @@ export class WorkspaceBrowserTabController implements WorkspaceBrowserTabPort {
     return () => this.closeListeners.delete(listener);
   }
 
+  public onGroupsUpdated(listener: WorkspaceBrowserTabGroupsUpdatedListener): () => void {
+    this.groupListeners.add(listener);
+    return () => this.groupListeners.delete(listener);
+  }
+
+  public syncGroups(event: WorkspaceBrowserTabGroupsSyncEvent): void {
+    const parsed = workspaceBrowserTabGroupsSyncEventSchema.parse(event);
+    for (const listener of this.groupListeners) listener(parsed);
+  }
+
   public close(input: { conversationId: string; sessionId: string }): void {
     const request = workspaceBrowserTabCloseRequestSchema.parse(input);
     for (const listener of this.closeListeners) listener(request);
   }
 
   public open(input: OpenWorkspaceBrowserTabInput): Promise<OpenedWorkspaceBrowserTab> {
-    if (input.signal.aborted) return Promise.reject(abortError(input.signal));
+    if (input.signal.aborted) return Promise.reject(createAbortError(input.signal));
     const request = workspaceBrowserTabOpenRequestSchema.parse({
       ...(input.background === undefined ? {} : { background: input.background }),
       conversationId: input.conversationId,
@@ -102,7 +115,7 @@ export class WorkspaceBrowserTabController implements WorkspaceBrowserTabPort {
         if (reason !== undefined) pending.reject(reason);
         else if (result !== undefined) pending.resolve(result);
       };
-      const onAbort = (): void => settle(abortError(input.signal));
+      const onAbort = (): void => settle(createAbortError(input.signal));
       const timeout = setTimeout(() => {
         settle(new Error("The workspace did not confirm that the browser tab was opened in time."));
       }, OPEN_REQUEST_TIMEOUT_MS);
@@ -135,5 +148,6 @@ export class WorkspaceBrowserTabController implements WorkspaceBrowserTabPort {
     }
     this.listeners.clear();
     this.closeListeners.clear();
+    this.groupListeners.clear();
   }
 }

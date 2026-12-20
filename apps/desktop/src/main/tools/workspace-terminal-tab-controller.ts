@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { createAbortError } from "@agent/core";
 import {
   workspaceTerminalTabCloseRequestSchema,
   workspaceTerminalTabOpenedInputSchema,
@@ -47,12 +48,6 @@ type PendingOpenRequest = {
   timeout: ReturnType<typeof setTimeout>;
 };
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The operation was aborted.", "AbortError");
-}
-
 /**
  * Bridges the model tool in Main and the Renderer-owned terminal tab state.
  * The Renderer owns title de-duplication because it knows every open workspace tab.
@@ -80,7 +75,7 @@ export class WorkspaceTerminalTabController {
   }
 
   public open(input: OpenWorkspaceTerminalTabInput): Promise<OpenedWorkspaceTerminalTab> {
-    if (input.signal.aborted) return Promise.reject(abortError(input.signal));
+    if (input.signal.aborted) return Promise.reject(createAbortError(input.signal));
 
     const request = workspaceTerminalTabOpenRequestSchema.parse({
       conversationId: input.conversationId,
@@ -103,7 +98,7 @@ export class WorkspaceTerminalTabController {
           pending.resolve(result);
         }
       };
-      const onAbort = (): void => settle(abortError(input.signal));
+      const onAbort = (): void => settle(createAbortError(input.signal));
       const timeout = setTimeout(() => {
         settle(new Error("The workspace did not confirm that the terminal tab was opened in time."));
       }, OPEN_REQUEST_TIMEOUT_MS);

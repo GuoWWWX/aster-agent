@@ -3,6 +3,10 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@agent/core": ["../../packages/core/src/index.ts"],
+      "@agent/protocol/browser": ["../../packages/protocol/src/workspace/browser.ts"],
+      "@agent/protocol/native-overlay": ["../../packages/protocol/src/workspace/native-overlay.ts"],
+      "@agent/protocol/preload": ["../../packages/protocol/src/preload.ts"],
       "@agent/protocol": ["../../packages/protocol/src/index.ts"]
     },
     "types": ["node"]

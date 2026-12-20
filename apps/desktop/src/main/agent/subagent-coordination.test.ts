@@ -6,9 +6,9 @@ import { AgentDatabase } from "../storage/agent-database.js";
 import { ThreadLog } from "../storage/thread-log.js";
 import { EventProjector } from "../storage/event-projector.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
-import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "../model/model-contracts.js";
+import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "@agent/core";
 import { AgentRuntime } from "./agent-runtime.js";
 
 function runtimeFor(database: AgentDatabase, model: ModelProviderAdapter, log?: ThreadLog, projector?: EventProjector) {
@@ -31,7 +31,7 @@ describe("Subagent coordination", () => {
       const parent = lifecycle.createConversation(null);
       const child = lifecycle.createConversation(null);
       const model = { completeTurn: vi.fn(() => Promise.resolve({ content: "不应唤醒", toolCalls: [], finishReason: "stop" as const })) };
-      runtimeFor(source, model, log, projector).cancelConversation(parent.id);
+      void runtimeFor(source, model, log, projector).cancelConversation(parent.id);
       const trigger = source.sendAgentMessage({ senderConversationId: parent.id, targetConversationId: child.id,
         runId: crypto.randomUUID(), content: "请补充验证" });
       log.append(child.id, { type: "agent_message", payload: { message: trigger } });
@@ -70,7 +70,7 @@ describe("Subagent coordination", () => {
     } });
     for (const id of [parent.id, child.id, nested.id, unrelated.id]) runtime.sendMessage({ conversationId: id, content: "等待取消" }, () => undefined);
     await vi.waitFor(() => expect(started).toHaveLength(4));
-    runtime.cancelConversation(parent.id);
+    void runtime.cancelConversation(parent.id);
     await vi.waitFor(() => {
       for (const id of [parent.id, child.id, nested.id]) {
         expect(db.getConversation(id).lastRunStatus).toBe("cancelled");
@@ -78,7 +78,7 @@ describe("Subagent coordination", () => {
       }
     });
     expect(db.getConversation(unrelated.id).activeRunId).not.toBeNull();
-    runtime.cancelConversation(unrelated.id);
+    void runtime.cancelConversation(unrelated.id);
     await vi.waitFor(() => expect(db.getConversation(unrelated.id).activeRunId).toBeNull());
     await new Promise<void>((resolve) => setImmediate(resolve));
     db.close();
@@ -130,7 +130,7 @@ describe("Subagent coordination", () => {
       db.sendAgentMessage({ senderConversationId: source.id, targetConversationId: parent.id,
         messageType: "agent_result", content: "迟到结果", runId: crypto.randomUUID(), taskId: null });
       runtime.resumePendingMessages(() => undefined);
-      runtime.cancelConversation(parent.id);
+      void runtime.cancelConversation(parent.id);
       projector.checkpointInactiveConversations();
       const restored = new AgentDatabase(":memory:");
       const nextProjector = new EventProjector(restored, new ThreadLog(directory));

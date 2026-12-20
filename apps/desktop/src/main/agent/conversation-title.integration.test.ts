@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationRunEvent } from "@agent/protocol";
-import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "../model/model-contracts.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import type { CompleteTurnInput, ModelProviderAdapter, ModelTurnResult } from "@agent/core";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import { EventProjector } from "../storage/event-projector.js";
@@ -75,7 +75,7 @@ describe("background conversation naming", () => {
       await vi.waitFor(() => expect(naming.completeTurn).toHaveBeenCalledTimes(1));
       if (change === "manual") f.lifecycle.renameConversation(f.conversation.id, "用户自己的名字");
       else if (change === "archive") f.lifecycle.setConversationArchived(f.conversation.id, true);
-      else f.runtime.cancelConversation(f.conversation.id);
+      else void f.runtime.cancelConversation(f.conversation.id);
       done.resolve(answer("后台生成的名字")); await new Promise(resolve => setImmediate(resolve));
       expect(f.database.getConversation(f.conversation.id).title).toBe(change === "manual" ? "用户自己的名字" : "首条用户消息");
     } finally { done.resolve(answer("结束")); await f.cleanup(); }

@@ -3,9 +3,13 @@ import { z } from "zod";
 
 import { APPLICATION_DISPLAY_NAME } from "@agent/protocol";
 
-import { toolErrorContent } from "../errors/tool-error.js";
-import type { ModelToolDefinition } from "../model/model-contracts.js";
-import { modelToolParameters, parseToolArguments } from "../model/tool-arguments.js";
+import {
+  modelToolParameters,
+  parseValidatedToolArguments,
+  toolErrorContent,
+} from "@agent/core";
+import type { ModelToolDefinition } from "@agent/core";
+import { getToolValidationOptions } from "./tool-manual-catalog.js";
 import type { ToolExecution, ToolExecutionResult } from "./project-tool-registry.js";
 import type { ToolExecutionPolicy } from "./tool-execution-policy.js";
 
@@ -238,7 +242,11 @@ export class WebSearchTool {
   public prepareApproval(rawArguments: string, signal: AbortSignal): ToolExecution {
     try {
       signal.throwIfAborted();
-      const input = webSearchArgumentsSchema.parse(parseToolArguments(rawArguments));
+      const input = parseValidatedToolArguments(
+        webSearchArgumentsSchema,
+        rawArguments,
+        getToolValidationOptions("web_search"),
+      );
       return { kind: "approved_action", isError: false, content: JSON.stringify({ ok: true, value: { status: "awaiting_approval" } }),
         action: { permissionTool: "web_search", pattern: JSON.stringify(input), rejectionMessage: "用户拒绝了本次联网搜索。",
           execute: () => this.execute(JSON.stringify(input), signal) } };
@@ -250,7 +258,11 @@ export class WebSearchTool {
 
   public async execute(rawArguments: string, signal: AbortSignal): Promise<ToolExecutionResult> {
     try {
-      const input = webSearchArgumentsSchema.parse(parseToolArguments(rawArguments));
+      const input = parseValidatedToolArguments(
+        webSearchArgumentsSchema,
+        rawArguments,
+        getToolValidationOptions("web_search"),
+      );
       const results = await this.provider(
         input.query,
         {

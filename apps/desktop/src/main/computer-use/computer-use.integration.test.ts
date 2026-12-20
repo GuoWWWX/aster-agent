@@ -7,10 +7,10 @@ import { conversationAttachmentSchema } from "@agent/protocol";
 import { z } from "zod";
 import { AgentRuntime } from "../agent/agent-runtime.js";
 import { AgentDatabase } from "../storage/agent-database.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import { ProjectRegistry } from "@agent/core";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { ConversationAttachmentStore } from "../storage/conversation-attachment-store.js";
-import type { CompleteTurnInput, ModelProviderAdapter } from "../model/model-contracts.js";
+import type { CompleteTurnInput, ModelProviderAdapter } from "@agent/core";
 import { ComputerUseTool } from "./computer-use-tool.js";
 import type { ComputerControlPort } from "./windows-computer-controller.js";
 import { IntegrationConfigurationStore } from "../settings/integration-configuration-store.js";
@@ -37,14 +37,14 @@ describe("computer use through the existing Runtime", () => {
       ? { data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nksAAAAASUVORK5CYII=", width: 1, height: 1 }
       : { performed: true } }));
     const releaseRun = vi.fn(); const stop = vi.fn();
-    const computer = new ComputerUseTool({ execute, releaseRun, getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop },
+    const computer = new ComputerUseTool({ supported: true, execute, releaseRun, getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop },
       { getConfiguration: () => ({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true }) });
     const requests: CompleteTurnInput[] = [];
     const model: ModelProviderAdapter = { completeTurn: (input) => {
       requests.push(input); expect(input.tools.some((tool) => tool.name === "computer_use")).toBe(true);
       const step = requests.length;
       if (step === 4 && ending === "failed") throw new Error("fixture terminal failure");
-      if (step === 4 && ending === "cancelled") { runtime.cancelConversation(conversation.id); input.signal.throwIfAborted(); }
+      if (step === 4 && ending === "cancelled") { void runtime.cancelConversation(conversation.id); input.signal.throwIfAborted(); }
       return Promise.resolve(step === 1 ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "load-computer", name: "load_skill", arguments: JSON.stringify({ skillId }) }] }
         : step < 4 ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: `computer-${step}`, name: "computer_use",
         arguments: JSON.stringify(step === 2 ? { action: "screenshot", windowId: "123" } : { action: "click", windowId: "123", x: 0, y: 0 }) }] }

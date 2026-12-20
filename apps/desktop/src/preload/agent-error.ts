@@ -1,7 +1,7 @@
 import {
   AgentClientError,
   parseSerializedAgentError,
-} from "../../../../packages/protocol/src/agent-error.js";
+} from "@agent/protocol/preload";
 
 export function toAgentClientError(reason: unknown): AgentClientError {
   const parsed = parseSerializedAgentError(reason);

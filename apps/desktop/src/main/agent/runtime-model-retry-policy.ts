@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationModelRetryItem, ConversationRunEvent } from "@agent/protocol";
 
-import type { AgentGraphModelRetry } from "./langgraph-executor.js";
-import { isAbortError, isRetryableModelError, modelRetryDelay, modelRetryReason } from "./runtime-model-retry.js";
+import { isAbortError } from "@agent/core";
+import type { AgentLoopModelRetry } from "./agent-loop.js";
+import { isRetryableModelError, modelRetryDelay, modelRetryReason } from "./runtime-model-retry.js";
 
 type ModelRetryPolicyInput = {
   apiKey: string;
@@ -15,11 +16,11 @@ type ModelRetryPolicyInput = {
   persistRetry: (retry: ConversationModelRetryItem) => void;
   runId: string;
   signal: AbortSignal;
-  wait: AgentGraphModelRetry["wait"];
+  wait: AgentLoopModelRetry["wait"];
 };
 
-/** Owns one Run's reconnect observations; LangGraph still performs all retries. */
-export function createRuntimeModelRetryPolicy(input: ModelRetryPolicyInput): AgentGraphModelRetry {
+/** Owns one Run's reconnect observations; the agent loop performs retries. */
+export function createRuntimeModelRetryPolicy(input: ModelRetryPolicyInput): AgentLoopModelRetry {
   const retries = new Map<string, ConversationModelRetryItem>();
   const updateRetry = (
     requestId: string,

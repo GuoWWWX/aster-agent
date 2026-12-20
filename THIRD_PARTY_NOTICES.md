@@ -14,6 +14,10 @@ md-king 以 MIT License 发布，版权所有 © 2026 GuoWWWX。其许可证原�
 
 这些品牌名称和标识属于各自权利人。仓库未附 Gemini 和 Z.ai 标识的单独再分发许可；使用或再分发时应核对权利人的条款。Google 提供[品牌使用指引](https://about.google/brand-resource-center/guidance/)，Simple Icons 也提供[图标和商标说明](https://github.com/simple-icons/simple-icons/blob/develop/DISCLAIMER.md)。Aster 的 MIT 许可证不授予第三方商标权，也不表示这些供应商认可或赞助 Aster。
 
+## Piper 发音组件
+
+桌面端使用 `piper-phonemize@1.6.1` 的 WebAssembly 发音组件处理普通话和美式英语。该发布包标注 `GPL-3.0-or-later`。[对应版本源码](https://github.com/csukuangfj/piper-phonemize/tree/5f92f0be450da6d26bf0321f814411b1369f1e49) · [许可证全文](./licenses/piper-phonemize-COPYING.txt)
+
 ## 依赖包和构建产物
 
 项目依赖通过 `pnpm-lock.yaml` 锁定，依赖包的许可证和版权信息以其各自随包提供的文件为准。安装依赖后，可分别运行 `pnpm --filter @agent/desktop licenses list --prod`、`pnpm --filter @agent/web licenses list --prod` 和 `pnpm --filter @agent/protocol licenses list --prod` 查看生产依赖的许可证元数据。

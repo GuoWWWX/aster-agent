@@ -11,7 +11,7 @@ import type {
   ModelProviderState,
   ModelProviderTokenUsage,
   ModelToolCall,
-} from "../model/model-contracts.js";
+} from "@agent/core";
 
 export function readProjectionString(payload: Record<string, unknown>, key: string): string | null {
   const value = payload[key];

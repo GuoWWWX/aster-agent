@@ -1,4 +1,4 @@
-import { getUserErrorMessage } from "../../runtime/index.js";
+import { getUserErrorMessage } from "@agent/client";
 import { type AutoSaveState } from "./use-queued-auto-save.js";
 
 export function autoSaveStateLabel(state: AutoSaveState): string | null {

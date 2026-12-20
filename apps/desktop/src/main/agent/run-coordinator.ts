@@ -1,3 +1,5 @@
+import { RuntimeDispatchQueue } from "./runtime-dispatch-queue.js";
+
 export type ActiveRun = {
   conversationId: string;
   controller: AbortController;
@@ -16,6 +18,8 @@ export class RunCoordinator {
   private readonly activeRunIdsByConversation = new Map<string, string>();
 
   private readonly replacingRunIds = new Set<string>();
+
+  public constructor(private readonly dispatchQueue = new RuntimeDispatchQueue()) {}
 
   public cancel(runId: string): void {
     this.activeRuns
@@ -80,7 +84,8 @@ export class RunCoordinator {
   ): ActiveRun {
     const controller = new AbortController();
     const activeRun = this.register(runId, controller, conversationId);
-    setImmediate(() => {
+    this.dispatchQueue.enqueue(() => {
+      // Even an already-cancelled Run must execute its normal terminal path.
       void execute(controller);
     });
     return activeRun;

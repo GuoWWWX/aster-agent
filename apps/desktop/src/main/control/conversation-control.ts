@@ -19,7 +19,7 @@ import type { ComputerControlPort } from "../computer-use/windows-computer-contr
 export class ConversationControl {
   public constructor(
     private readonly database: Pick<AgentDatabase, "listProjects" | "listConversationHierarchy" | "getConversation" | "isTeamWorkItemExecutionTreeConversation" | "collaboration">,
-    private readonly lifecycle: Pick<ConversationLifecycleService, "createConversation" | "setConversationPermissionMode" | "setConversationModelSelection" | "renameConversation" | "setConversationArchived">,
+    private readonly lifecycle: Pick<ConversationLifecycleService, "createConversation" | "setConversationPermissionMode" | "setConversationModelSelection" | "renameConversation" | "setConversationArchived" | "runAwaitableCommand">,
     private readonly runtime: Pick<AgentRuntime, "sendMessage" | "cancelConversation" | "listUserQuestions" | "answerUserQuestion" | "approveToolChange" | "listBackgroundCommands" | "readBackgroundCommand" | "stopBackgroundCommand" | "postTeamChat" | "pauseTeamChat">,
     private readonly projector: Pick<EventProjector, "prepareTimeline" | "listTimelinePage">,
     private readonly settings: Pick<ApplicationSettingsStore, "getConfiguration">,
@@ -48,7 +48,8 @@ export class ConversationControl {
       case "team_chat.pause": await this.runtime.pauseTeamChat(command.input.teamInstanceId, this.emit); return null;
       case "team_chat.members": return z.array(teamChatMemberSchema).parse(this.database.collaboration.members(command.input.teamInstanceId));
       case "conversations.rename": {
-        const conversation = conversationSummarySchema.parse(this.lifecycle.renameConversation(command.input.conversationId, command.input.title));
+        const conversation = conversationSummarySchema.parse(await this.lifecycle.runAwaitableCommand([command.input.conversationId],
+          () => this.lifecycle.renameConversation(command.input.conversationId, command.input.title)));
         this.emit({ type: "conversation.updated", conversation });
         return conversation;
       }
@@ -100,24 +101,28 @@ export class ConversationControl {
       case "conversations.read":
         await this.projector.prepareTimeline(command.input.conversationId);
         return conversationTimelinePageSchema.parse(this.projector.listTimelinePage(command.input));
-      case "messages.send": {
-        const conversation = this.database.getConversation(command.input.conversationId);
-        const selection = conversation.modelSelection;
-        const input = { ...command.input,
-          permissionMode: conversation.permissionMode ?? this.settings.getConfiguration().general.defaultPermissionMode,
-          deliveryMode: command.input.deliveryMode ?? this.settings.getConfiguration().general.defaultMessageDeliveryMode,
-          ...(selection === null ? {} : { providerId: selection.providerId, modelId: selection.modelId,
-            ...(selection.reasoning === null ? {} : { reasoning: selection.reasoning }) }),
-        };
-        return conversationMessageSubmissionSchema.parse(
-          this.database.isTeamWorkItemExecutionTreeConversation(conversation.id)
-            ? this.teams.sendExecutionGuidance(input, this.emit)
-            : this.runtime.sendMessage(input, this.emit),
-        );
-      }
-      case "runs.cancel":
-        this.runtime.cancelConversation(command.input.conversationId);
+      case "messages.send":
+        return await this.lifecycle.runAwaitableCommand([command.input.conversationId], () => {
+          const conversation = this.database.getConversation(command.input.conversationId);
+          const selection = conversation.modelSelection;
+          const input = { ...command.input,
+            permissionMode: conversation.permissionMode ?? this.settings.getConfiguration().general.defaultPermissionMode,
+            deliveryMode: command.input.deliveryMode ?? this.settings.getConfiguration().general.defaultMessageDeliveryMode,
+            ...(selection === null ? {} : { providerId: selection.providerId, modelId: selection.modelId,
+              ...(selection.reasoning === null ? {} : { reasoning: selection.reasoning }) }),
+          };
+          return conversationMessageSubmissionSchema.parse(
+            this.database.isTeamWorkItemExecutionTreeConversation(conversation.id)
+              ? this.teams.sendExecutionGuidance(input, this.emit)
+              : this.runtime.sendMessage(input, this.emit),
+          );
+        });
+      case "runs.cancel": {
+        const { finished } = await this.lifecycle.runAwaitableCommand([command.input.conversationId],
+          () => ({ finished: this.runtime.cancelConversation(command.input.conversationId) }));
+        await finished;
         return { cancelled: true };
+      }
     }
   }
 }

@@ -4,9 +4,10 @@ import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ConversationRunEvent } from "@agent/protocol";
-import type { ModelProviderAdapter } from "../model/model-contracts.js";
-import { ProjectRegistry } from "../projects/project-registry.js";
+import type { ModelProviderAdapter } from "@agent/core";
+import { ProjectRegistry } from "@agent/core";
 import { AgentDatabase } from "../storage/agent-database.js";
+import { ConversationLifecycleService } from "../storage/conversation-lifecycle-service.js";
 import { EventProjector } from "../storage/event-projector.js";
 import { ThreadLog } from "../storage/thread-log.js";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
@@ -171,8 +172,8 @@ it.each([false, true])("allows retry after failed decision persistence without l
   const threadLog = writeAhead ? new ThreadLog(path.join(root, "conversations")) : null;
   let failNext = true;
   if (threadLog !== null) {
-    const append = threadLog.append.bind(threadLog);
-    vi.spyOn(threadLog, "append").mockImplementation((id, event) => {
+    const append = threadLog.journal.append.bind(threadLog.journal);
+    vi.spyOn(threadLog.journal, "append").mockImplementation((id, event) => {
       if (event.type === "tool_approval_decided" && failNext) { failNext = false; throw new Error("fixture decision write failed"); }
       return append(id, event);
     });
@@ -304,3 +305,75 @@ it.each([
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("uses one ordered journal for a real tool lifecycle and a rename while its fake execution waits", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "aster-journal-mixed-commands-"));
+  const database = new AgentDatabase(":memory:");
+  const projects = new ProjectRegistry(database);
+  const log = new ThreadLog(path.join(dir, "conversations"));
+  const projector = new EventProjector(database, log);
+  const lifecycle = new ConversationLifecycleService(database, log, projector);
+  const id = lifecycle.createConversation(null).id;
+  const tools = new ProjectToolRegistry(projects);
+  const admitted = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const completed = Promise.withResolvers<Extract<ConversationRunEvent, { type: "run.finished" }>>();
+  const execute = vi.spyOn(tools, "executePreparedCommand").mockImplementation(async () => {
+    admitted.resolve();
+    await finish.promise;
+    return { content: JSON.stringify({ ok: true, value: { receipt: "journal fixture only" } }), isError: false, kind: "completed" };
+  });
+  let calls = 0;
+  const model: ModelProviderAdapter = {
+    completeTurn: () => Promise.resolve(++calls === 1 ? {
+      content: "", finishReason: "tool_calls", toolCalls: [{
+        id: "fixture-tool-call", name: "run_command", arguments: JSON.stringify({ command: "not-executed-by-fixture", yieldTimeMs: 0 }),
+      }],
+    } : { content: "done", finishReason: "stop", toolCalls: [] }),
+  };
+  const runtime = new AgentRuntime(database, { getConfiguration: () => ({
+    apiKey: "fixture", apiFormat: "openai-chat-completions", baseUrl: "https://fixture.invalid/v1",
+    modelId: "fixture", reasoningOptions: [],
+  }) }, projects, tools, model, undefined, undefined, null, null, null, null, null, undefined, null, log, projector);
+  const beforeNotification: boolean[] = [];
+  try {
+    runtime.sendMessage({ content: "run fake tool", conversationId: id, permissionMode: "request_approval" }, event => {
+      if (event.type === "tool.approval_requested") runtime.approveToolChange({ approved: true, runId: event.runId, toolId: event.tool.id, scope: "once" });
+      if (event.type === "tool.completed") {
+        beforeNotification.push(log.read(id)?.events.some(entry => entry.type === "tool_result" && entry.payload.toolId === event.tool.id) === true);
+      }
+      if (event.type === "run.finished") completed.resolve(event);
+    });
+    await Promise.race([admitted.promise, completed.promise.then(() => { throw new Error("Run finished without admitting the fixture tool."); })]);
+    const started = log.read(id)?.events.find(event => event.type === "tool_call_requested");
+    expect(started).toBeDefined();
+    expect(lifecycle.renameConversation(id, "updated while the tool waits").title).toBe("updated while the tool waits");
+    const rename = log.read(id)?.events.at(-1);
+    expect(rename?.type).toBe("conversation_properties_changed");
+    expect(rename!.sequence).toBeGreaterThan(started!.sequence);
+    finish.resolve();
+    expect((await completed.promise).status).toBe("completed");
+    expect(execute).toHaveBeenCalledOnce();
+    expect(beforeNotification).toEqual([true]);
+    const events = log.read(id)?.events ?? [];
+    expect(events.map(event => event.sequence)).toEqual(events.map((_, index) => index + 1));
+    const results = events.filter(event => event.type === "tool_result" && event.payload.toolCallId === "fixture-tool-call");
+    expect(results).toHaveLength(1);
+    expect(results[0]!.sequence).toBeGreaterThan(rename!.sequence);
+
+    const recovered = new AgentDatabase(":memory:");
+    try {
+      const replay = new EventProjector(recovered, log);
+      replay.projectAllConversationLogs();
+      expect(recovered.getConversation(id).title).toBe("updated while the tool waits");
+      expect(recovered.listTimeline(id).filter(item => item.kind === "tool" && item.status === "completed")).toHaveLength(1);
+      expect(replay.verifyConversation(id).isConsistent).toBe(true);
+    } finally { recovered.close(); }
+  } finally {
+    finish.resolve();
+    await runtime.stopAllRuns();
+    await tools.dispose();
+    database.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 15_000);

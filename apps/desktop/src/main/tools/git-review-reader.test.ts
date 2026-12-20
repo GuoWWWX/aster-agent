@@ -21,6 +21,37 @@ function result(stdout = "", exitCode = 0, stderr = "") {
 }
 
 describe("GitReviewReader", () => {
+  it.each([8, 9, 2514, 10000])("bounds Git jobs for %i untracked paths", async count => {
+    const status = Array.from({ length: count }, (_, index) => `?? file-${index}.txt\0`).join("");
+    let active = 0;
+    let peakStats = 0;
+    const runGit = vi.fn(async (_directory: string, args: readonly string[]) => {
+      if (args.includes("--show-toplevel")) return result("D:/Agent");
+      if (args.includes("@{upstream}")) return result("", 1);
+      if (args.includes("status")) return result(status);
+      if (args.includes("--no-index")) {
+        peakStats = Math.max(peakStats, ++active);
+        await Promise.resolve();
+        active--;
+        return result(args.includes("--numstat") ? "1\t0\tfile" : "diff content", 1);
+      }
+      return result();
+    });
+    const reader = new GitReviewReader(
+      { getProject: () => ({ id: projectId, name: "Agent", rootPath: "D:/Agent" }) }, runGit,
+    );
+    const snapshot = await reader.getSnapshot({ projectId });
+    expect(snapshot.changes).toHaveLength(count);
+    expect(peakStats).toBe(count > 8 ? 0 : 2);
+    expect(runGit).toHaveBeenCalledTimes(count > 8 ? 6 : 6 + count);
+    if (count > 8) {
+      expect(snapshot.changes[0]).toMatchObject({ statsDeferred: true, additions: null });
+      const diff = await reader.getFileDiff({ projectId, path: `file-${count - 1}.txt` });
+      expect(diff.content).toBe("diff content");
+    }
+  });
+
+
   it("rejects a branch occupied by another worktree before switching", async () => {
     const runGit = vi.fn((_directory: string, args: readonly string[]) => Promise.resolve(result(
       args[0] === "rev-parse" ? "D:/Agent\n" : "feature/demo\t\t \tD:/other\n",

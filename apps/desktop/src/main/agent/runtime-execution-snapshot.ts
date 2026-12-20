@@ -4,11 +4,12 @@ import {
   type ConversationPermissionMode,
   type ModelReasoningOption,
 } from "@agent/protocol";
-import type { ModelConfiguration } from "../model/model-contracts.js";
-import { type ModelToolDefinition } from "../model/model-contracts.js";
+import type { ModelConfiguration } from "@agent/core";
+import { type ModelToolDefinition } from "@agent/core";
 import { type RunExecutionSnapshot } from "../storage/agent-database.js";
 
 export function createRunExecutionSnapshot(input: {
+  inputSource?: "voice" | undefined;
   configuration: ModelConfiguration;
   contextCompressionConfiguration: ContextCompressionThreshold;
   permissionMode: ConversationPermissionMode;
@@ -19,6 +20,7 @@ export function createRunExecutionSnapshot(input: {
 }): RunExecutionSnapshot {
   const { mode, percentageThreshold, tokenThreshold } = input.contextCompressionConfiguration;
   return {
+    ...(input.inputSource === undefined ? {} : { inputSource: input.inputSource }),
     apiFormat: input.configuration.apiFormat,
     baseUrl: input.configuration.baseUrl,
     contextCompressionConfiguration: {

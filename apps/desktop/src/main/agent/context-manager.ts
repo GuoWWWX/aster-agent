@@ -10,12 +10,19 @@ import {
 import type {
   ModelMessage,
   ModelMessageAttachment
-} from "../model/model-contracts.js";
+} from "@agent/core";
 import type {
   ConversationContextCheckpoint,
   StoredContextMessage
 } from "../storage/agent-database.js";
 import { CONTEXT_COMPACTION_PROMPT } from "./prompts/prompt-assets.js";
+import {
+  applyKnownToolOffloads,
+  batchOffloadOlderToolOutputs,
+  extractImportantErrorLines,
+  formatSpilledPrunedToolOutput,
+  type ToolOutputSpillContext,
+} from "./tool-output-offload.js";
 
 const PROTECTED_USER_TURNS = 2;
 const TOOL_OUTPUT_PRUNE_THRESHOLD_CHARACTERS = 16_000;
@@ -42,6 +49,7 @@ const contextSummarySchema = z
     filesChanged: summaryListSchema,
     filesRead: summaryListSchema,
     goals: summaryListSchema,
+    historyKeywords: z.array(z.string()).optional(),
     pendingWork: summaryListSchema,
     rejectedApproaches: summaryListSchema,
     requirements: summaryListSchema,
@@ -81,6 +89,8 @@ type BuildManagedContextInput = {
   sourceMessages: readonly ManagedContextSourceMessage[];
   /** Request-only tail messages that are not persisted as conversation history. */
   transientMessages?: readonly ModelMessage[];
+  /** Conversation-scoped store for spilling oversized/offloaded tool outputs. */
+  toolOutputSpill?: ToolOutputSpillContext;
 };
 
 function estimateMessageTokens(
@@ -156,39 +166,27 @@ function protectedTailStart(messages: readonly ManagedContextSourceMessage[]): n
     : 0;
 }
 
-function importantToolOutput(content: string): string {
-  const important = content
-    .split(/\r?\n/u)
-    .filter((line) =>
-      /error|failed|failure|exception|warning|stderr|exit\s*code|错误|失败|异常|警告/iu.test(line)
-    )
-    .join("\n");
-  return important.slice(0, TOOL_OUTPUT_IMPORTANT_CHARACTERS);
-}
-
-function boundedToolOutput(content: string): string {
+function boundedToolOutput(
+  content: string,
+  toolCallId?: string | null,
+  spill?: ToolOutputSpillContext,
+): string {
   if (content.length <= TOOL_OUTPUT_PRUNE_THRESHOLD_CHARACTERS) return content;
-  const head = content.slice(0, TOOL_OUTPUT_HEAD_CHARACTERS);
-  const tail = content.slice(-TOOL_OUTPUT_TAIL_CHARACTERS);
-  const important = importantToolOutput(
-    content.slice(
-      TOOL_OUTPUT_HEAD_CHARACTERS,
-      -TOOL_OUTPUT_TAIL_CHARACTERS
-    )
-  );
-  const retainedCharacters = head.length + important.length + tail.length;
-  const marker = [
-    "",
-    `[Tool output pruned: approximately ${Math.max(0, content.length - retainedCharacters)} characters omitted. The complete result remains in the local conversation log.]`,
-    important.length > 0 ? `[Important errors/warnings]\n${important}` : "",
-    "[Output tail]"
-  ].filter((part) => part.length > 0).join("\n");
-  return `${head}\n${marker}\n${tail}`;
+  return formatSpilledPrunedToolOutput(content, {
+    headChars: TOOL_OUTPUT_HEAD_CHARACTERS,
+    importantChars: TOOL_OUTPUT_IMPORTANT_CHARACTERS,
+    spill,
+    tailChars: TOOL_OUTPUT_TAIL_CHARACTERS,
+    ...(toolCallId === undefined ? {} : { toolCallId }),
+  });
 }
 
-function pruneToolOutput(message: ManagedContextSourceMessage): ManagedContextSourceMessage {
+function pruneToolOutput(
+  message: ManagedContextSourceMessage,
+  spill?: ToolOutputSpillContext,
+): ManagedContextSourceMessage {
   if (message.role !== "tool") return message;
-  const content = modelFacingToolOutput(message.content);
+  const content = modelFacingToolOutput(message.content, message.toolCallId, spill);
   if (content === message.content) return message;
   return {
     ...message,
@@ -198,15 +196,22 @@ function pruneToolOutput(message: ManagedContextSourceMessage): ManagedContextSo
 
 export function normalizeModelFacingToolOutputs(
   messages: readonly ModelMessage[],
+  toolOutputSpill?: ToolOutputSpillContext,
 ): ModelMessage[] {
-  return withoutCommandWaitMessages(messages).map((message) => {
+  const withoutWaits = withoutCommandWaitMessages(messages);
+  const withKnownOffloads = applyKnownToolOffloads(withoutWaits, toolOutputSpill);
+  return withKnownOffloads.map((message) => {
     if (message.role !== "tool") return message;
-    const content = modelFacingToolOutput(message.content);
+    const content = modelFacingToolOutput(message.content, message.toolCallId, toolOutputSpill);
     return content === message.content ? message : { ...message, content };
   });
 }
 
-function modelFacingToolOutput(content: string): string {
+function modelFacingToolOutput(
+  content: string,
+  toolCallId?: string | null,
+  spill?: ToolOutputSpillContext,
+): string {
   if (content.includes('"presentation"')) {
     try {
       const result = htmlPresentationResultSchema.safeParse(JSON.parse(content));
@@ -219,7 +224,7 @@ function modelFacingToolOutput(content: string): string {
       }
     } catch { /* Malformed results retain the existing bounded-output handling. */ }
   }
-  return boundedToolOutput(content);
+  return boundedToolOutput(content, toolCallId, spill);
 }
 
 function withoutCommandWaitMessages<T extends Pick<ModelMessage, "role" | "content" | "toolCallId" | "toolCalls"> & {
@@ -247,13 +252,7 @@ function compactionToolOutput(content: string): string {
   if (content.length <= COMPACTION_TOOL_OUTPUT_CHARACTERS) return content;
   const head = content.slice(0, COMPACTION_TOOL_OUTPUT_HEAD_CHARACTERS);
   const tail = content.slice(-COMPACTION_TOOL_OUTPUT_TAIL_CHARACTERS);
-  const important = content
-    .split(/\r?\n/u)
-    .filter((line) =>
-      /error|failed|failure|exception|warning|stderr|exit\s*code|错误|失败|异常|警告/iu.test(line)
-    )
-    .join("\n")
-    .slice(0, COMPACTION_TOOL_OUTPUT_IMPORTANT_CHARACTERS);
+  const important = extractImportantErrorLines(content, COMPACTION_TOOL_OUTPUT_IMPORTANT_CHARACTERS);
   return [
     head,
     `[Tool output shortened for context compaction: ${content.length - head.length - tail.length} characters omitted. The complete result remains in the local conversation log.]`,
@@ -279,7 +278,7 @@ function checkpointMessage(checkpoint: ConversationContextCheckpoint | null): Mo
   return {
     attachments: [],
     content: [
-      "The following content is a structured compression checkpoint from earlier conversation history. Use it only to restore context; the current user message takes precedence on conflict.",
+      "The following content is a structured compression checkpoint from earlier conversation history. Use it only to restore context; the current user message takes precedence on conflict. For questions about past conversation details missing from the visible evidence, you MUST search before saying unknown. Use read_agent_conversation directly if native, otherwise call_tool({tool:\"read_agent_conversation\",arguments:{query:\"<one exact earlier topic>\"}}). Omit conversationId. Prefer an original historyKeywords phrase, try a different term if needed. Do not treat a keyword alone as evidence. Respect tool permissions.",
       checkpoint.summary
     ].join("\n"),
     role: "system",
@@ -295,7 +294,7 @@ function relevantHistoryMessage(
   const uniqueMessages = [...new Map(
     messages
       .slice()
-      .sort((left, right) => left.sequence - right.sequence)
+      .sort((left, right) => right.sequence - left.sequence)
       .map((message) => [message.sequence, message]),
   ).values()].slice(0, MAX_RELEVANT_HISTORY_MESSAGES);
   if (uniqueMessages.length === 0 || maxCharacters <= 0) return null;
@@ -312,8 +311,8 @@ function relevantHistoryMessage(
       toolCallId: message.toolCallId,
       toolCalls: message.toolCalls,
     });
-    if (characters + serialized.length + 1 > maxCharacters) break;
-    lines.push(serialized);
+    if (characters + serialized.length + 1 > maxCharacters) continue;
+    lines.splice(1, 0, serialized);
     characters += serialized.length + 1;
   }
   if (lines.length === 1) return null;
@@ -448,7 +447,9 @@ function calculateUsage(
       toolCalls: message.toolCalls
     });
     estimatedAttachmentTokens += estimate.attachmentTokens;
-    if (message.role === "tool") {
+    if ("runtimeContext" in message && message.runtimeContext === "memory") {
+      estimatedReferenceTokens += estimate.contentTokens;
+    } else if (message.role === "tool") {
       estimatedToolTokens += estimate.contentTokens;
     } else {
       estimatedConversationTokens += estimate.contentTokens;
@@ -510,8 +511,22 @@ export function buildManagedContext(input: BuildManagedContextInput): ManagedCon
     reservedTaskListTokens +
     totalMessageTokens(transientMessages) +
     (summaryMessage === null ? 0 : totalMessageTokens([summaryMessage]));
-  const workingMessages = uncoveredMessages.map(pruneToolOutput);
-  const rawTokens = fixedTokens + totalMessageTokens(workingMessages);
+  const withKnownOffloads = applyKnownToolOffloads(uncoveredMessages, input.toolOutputSpill);
+  let workingMessages = withKnownOffloads.map((message) => pruneToolOutput(message, input.toolOutputSpill));
+  let rawTokens = fixedTokens + totalMessageTokens(workingMessages);
+  if (
+    input.toolOutputSpill !== undefined
+    && input.forceCompaction !== true
+    && rawTokens > input.compressionThresholdTokens
+  ) {
+    const offloaded = batchOffloadOlderToolOutputs(workingMessages, input.toolOutputSpill, {
+      rawMessages: uncoveredMessages,
+    });
+    if (offloaded.offloadedCount > 0) {
+      workingMessages = offloaded.messages;
+      rawTokens = fixedTokens + totalMessageTokens(workingMessages);
+    }
+  }
   let compactionCandidates: ManagedContextSourceMessage[] = [];
   if (rawTokens > input.compressionThresholdTokens || input.forceCompaction === true) {
     const protectedStart = protectedTailStart(workingMessages);
@@ -550,7 +565,7 @@ export function buildManagedContext(input: BuildManagedContextInput): ManagedCon
       input.checkpoint !== null,
     );
     if (totalMessageTokens(retained) > availableMessageTokens) {
-      retained = retained.map(pruneToolOutput);
+      retained = retained.map((message) => pruneToolOutput(message, input.toolOutputSpill));
     }
   }
   const retainedSequences = new Set(retained.map((message) => message.sequence));
@@ -600,8 +615,20 @@ export function createContextCompactionMessages(
   previousSummary: string | null,
   messages: readonly ManagedContextSourceMessage[]
 ): ModelMessage[] {
+  // Only shorten identical tool text within this summary request. Live history and
+  // the original tool IDs, attachments and events remain intact for replay.
+  const seenOutputs = new Map<string, number>();
+  const compactContent = (message: ManagedContextSourceMessage): string => {
+    if (message.role !== "tool") return message.content;
+    if (message.content.length >= 256) {
+      const first = seenOutputs.get(message.content);
+      if (first !== undefined) return `[Same tool text as sequence ${first}]`;
+      seenOutputs.set(message.content, message.sequence);
+    }
+    return compactionToolOutput(message.content);
+  };
   const history = withoutCommandWaitMessages(messages).map((message) => JSON.stringify({
-    content: message.role === "tool" ? compactionToolOutput(message.content) : message.content,
+    content: compactContent(message),
     attachments: (message.attachments ?? []).map((attachment) => ({
       contextTokens: attachment.contextTokens,
       id: attachment.id,
@@ -609,6 +636,7 @@ export function createContextCompactionMessages(
       mimeType: attachment.mimeType,
       name: attachment.name,
       projectPath: attachment.projectPath,
+      readPath: attachment.readPath,
       readState: attachment.readState,
       source: attachment.source,
       truncated: attachment.truncated
@@ -642,7 +670,10 @@ export function createContextCompactionMessages(
   ];
 }
 
-export function parseContextSummary(content: string): string {
+export function parseContextSummary(
+  content: string,
+  source?: { previousSummary: string | null; covered: readonly ManagedContextSourceMessage[] },
+): string {
   const trimmed = content.trim();
   const unfenced = trimmed
     .replace(/^```(?:json)?\s*/iu, "")
@@ -656,5 +687,31 @@ export function parseContextSummary(content: string): string {
   const parsed = contextSummarySchema.parse(
     JSON.parse(unfenced.slice(firstBrace, lastBrace + 1))
   );
+  // Keep exact user phrases only. A partial retry cannot index later turns,
+  // and older checkpoints without this optional field remain readable.
+  if (source) {
+    let previous: string[] = [];
+    if (source.previousSummary) {
+      try {
+        previous = contextSummarySchema.safeParse(JSON.parse(source.previousSummary)).data?.historyKeywords ?? [];
+      } catch { /* Legacy checkpoints can contain plain text. */ }
+    }
+    const verified = (parsed.historyKeywords ?? []).slice(0, 16).map(word => word.trim())
+      .filter(word => word.length >= 2 && word.length <= 40 && !/[\r\n]/u.test(word))
+      .filter(word => source.covered.some(message => message.role === "user" && message.content.includes(word)));
+    // Keep useful older topics even when the next batch contains many
+    // near-identical sample IDs. Re-selected anchors can be old or new.
+    const renewed = (parsed.historyKeywords ?? []).filter(word => previous.includes(word));
+    const families = new Set<string>();
+    const keywords = [...new Set([...renewed, ...verified.slice(0, 4), ...previous, ...verified])]
+      .filter(word => {
+        const family = word.toLowerCase().replace(/\d+/gu, "#");
+        if (families.has(family)) return false;
+        families.add(family);
+        return true;
+      }).slice(0, 12);
+    if (keywords.length) parsed.historyKeywords = keywords;
+    else delete parsed.historyKeywords;
+  }
   return JSON.stringify(parsed);
 }

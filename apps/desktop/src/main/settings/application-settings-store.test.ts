@@ -19,6 +19,19 @@ afterEach(async () => {
 });
 
 describe("ApplicationSettingsStore", () => {
+  it("persists and clears per-extension defaults without changing other settings", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-viewer-preferences-"));
+    temporaryDirectories.push(directory);
+    const reopen = () => new ApplicationSettingsStore(new SettingsJsoncFile(path.join(directory, "settings.jsonc")));
+    const store = reopen();
+    const current = store.getConfiguration();
+    const fileViewerDefaults = { ".csv": "@host", ".pdf": "third.party:reader" };
+    store.saveConfiguration({ ...current, general: { ...current.general, fileViewerDefaults } });
+    expect(reopen().getConfiguration().general).toEqual({ ...current.general, fileViewerDefaults });
+    store.saveConfiguration({ ...current, general: { ...current.general, fileViewerDefaults: {} } });
+    expect(reopen().getConfiguration().general.fileViewerDefaults).toEqual({});
+  });
+
   it("defaults legacy settings to tray and persists a remembered close choice", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "aster-close-behavior-"));
     temporaryDirectories.push(directory);

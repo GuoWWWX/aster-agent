@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compilePreviewSource } from "./code-preview-compiler.js";
-import { ToolArgumentsError } from "../model/tool-arguments.js";
+import { ToolArgumentsError } from "@agent/core";
 
 describe("isolated component preview compilation", () => {
   it("preserves ordinary HTML without invoking a compiler", async () => {

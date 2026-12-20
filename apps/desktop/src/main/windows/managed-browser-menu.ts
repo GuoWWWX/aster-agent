@@ -1,3 +1,5 @@
+import { escapeHtml } from "@agent/core";
+
 const ACTION_PREFIX = "aster-browser-menu:";
 export const MANAGED_BROWSER_MENU_ACTION_SIGNAL = "aster-browser-menu-action";
 
@@ -327,13 +329,4 @@ function formatBytes(bytes: number): string {
   if (bytes < 1_048_576) return `${(bytes / 1_024).toFixed(1)} KB`;
   if (bytes < 1_073_741_824) return `${(bytes / 1_048_576).toFixed(1)} MB`;
   return `${(bytes / 1_073_741_824).toFixed(1)} GB`;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }

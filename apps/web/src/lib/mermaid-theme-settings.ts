@@ -53,3 +53,8 @@ export function resolveMermaidTheme(source: string, dark: boolean, settings: Mer
   const type = MERMAID_DIAGRAM_IDS.find(id => id === mermaidDiagramType(source));
   return (type === undefined ? undefined : settings.diagrams[type]?.[mode]) ?? settings[mode];
 }
+
+/** 判断一个代码块的语言标记是不是 mermaid。 */
+export function isMermaidLanguage(language: string | undefined) {
+  return language?.trim().toLowerCase() === "mermaid";
+}

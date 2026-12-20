@@ -1,6 +1,6 @@
 import { fileTypeFromBuffer } from "file-type";
 import { z } from "zod";
-import type { ModelConfiguration } from "./model-contracts.js";
+import type { ModelConfiguration } from "@agent/core";
 
 const MAX_RESPONSE_BYTES = 100 * 1024 * 1024;
 const responseSchema = z.object({ data: z.array(z.object({ b64_json: z.string().min(1).max(36_000_000) })).min(1).max(10) });

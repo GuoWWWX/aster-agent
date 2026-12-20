@@ -1,6 +1,6 @@
-import { app, dialog, Menu, nativeImage, Tray, type BrowserWindow, type Event } from "electron";
-import path from "node:path";
+import { app, dialog, Menu, Tray, type BrowserWindow, type Event } from "electron";
 import type { ApplicationSettingsStore } from "../settings/application-settings-store.js";
+import { loadTrayAppIcon } from "./app-icon.js";
 
 export class WindowCloseController {
   private tray: Tray | null = null;
@@ -13,6 +13,11 @@ export class WindowCloseController {
     private readonly reportError: (error: unknown) => void,
   ) {
     window.on("close", (event) => this.onClose(event));
+    try {
+      this.ensureTray();
+    } catch (error) {
+      this.reportError(error);
+    }
   }
 
   public beginQuit(): void {
@@ -35,22 +40,23 @@ export class WindowCloseController {
     }
   }
 
+  private ensureTray(): void {
+    if (this.tray !== null) return;
+    const icon = loadTrayAppIcon();
+    if (icon.isEmpty()) throw new Error("无法加载托盘图标。");
+    const tray = new Tray(icon);
+    tray.setToolTip("Aster");
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "打开 Aster", click: () => this.show() },
+      { label: "退出 Aster", click: () => this.quit() },
+    ]));
+    tray.on("click", () => this.show());
+    tray.on("double-click", () => this.show());
+    this.tray = tray;
+  }
+
   private hide(): void {
-    if (this.tray === null) {
-      const iconPath = path.resolve(app.getAppPath(), app.isPackaged ? "renderer" : "../web/public",
-        process.platform === "win32" ? "aster-logo.ico" : "aster-logo.png");
-      const icon = nativeImage.createFromPath(iconPath);
-      if (icon.isEmpty()) throw new Error("无法加载托盘图标。");
-      const tray = new Tray(icon);
-      tray.setToolTip("Aster");
-      tray.setContextMenu(Menu.buildFromTemplate([
-        { label: "打开 Aster", click: () => this.show() },
-        { label: "退出 Aster", click: () => this.quit() },
-      ]));
-      tray.on("click", () => this.show());
-      tray.on("double-click", () => this.show());
-      this.tray = tray;
-    }
+    this.ensureTray();
     this.window.hide();
   }
 
