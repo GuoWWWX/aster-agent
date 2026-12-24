@@ -37,6 +37,7 @@ const TITLEBAR_CONTEXT = {
   settings: "Agent、团队、模型、工具与工作区偏好",
   tasks: "持续接收、规划和跟踪任务",
   team: "查看团队进度、Agent 状态与协作动态",
+  display: "副屏桌面",
   schedules: "配置定时任务，查看执行记录",
 } as const;
 

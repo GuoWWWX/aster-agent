@@ -1,5 +1,5 @@
 import { saveWorkbenchSession, startupSession } from "../stores/workbench-session.js";
-import { CalendarClock, PanelsTopLeft, Settings, UsersRound } from "lucide-react";
+import { CalendarClock, MonitorPlay, PanelsTopLeft, Settings, UsersRound } from "lucide-react";
 import { createElement, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentProfile, TeamInstanceView } from "@agent/protocol";
 import type { AppTitlebarConversationTab } from "../components/layout/app-titlebar.js";
@@ -46,6 +46,10 @@ import type { ProjectSessionsController } from "../features/projects/sessions/us
 import type { ProjectTreeController } from "../features/projects/tree/use-project-tree.js";
 import type { AgentClient } from "@agent/client";
 import { useWorkbenchUiStore, type ActivityView, type SettingsSection } from "../stores/workbench-ui-store.js";
+
+function pageActivity(id: keyof typeof FUNCTION_TABS): ActivityView {
+  return id === "page:team" ? "team" : id === "page:schedules" ? "schedules" : id === "page:display" ? "display" : "settings";
+}
 
 /** Manages open titlebar tabs, multi-pane split layout, navigation history, and session selection routing. */
 export function useWorkbenchTabs({
@@ -103,6 +107,7 @@ export function useWorkbenchTabs({
   );
 
   const activeTabId = activeActivity === "settings" ? "page:settings"
+    : activeActivity === "display" ? "page:display"
     : activeActivity === "schedules" ? "page:schedules"
     : activeActivity === "team" || activeActivity === "tasks" ? "page:team"
     : teamChatTarget !== null ? teamChatTabId(teamChatTarget.instanceId) : projectSessions.activeSessionId;
@@ -156,7 +161,11 @@ export function useWorkbenchTabs({
   const tabSource = `${splitLayout.focusedPaneId}:${activeTabId ?? ""}:${availableConversationIds.join(",")}`;
   if (!restoring && previousTabSource !== tabSource) {
     setPreviousTabSource(tabSource);
-    const next = reconcileSplitLayout(splitLayout, availableConversationIds, activeTabId);
+    const existingDisplay = activeTabId === "page:display"
+      ? allPanes(splitLayout).find((pane) => pane.tabs.ids.includes(activeTabId))
+      : undefined;
+    const target = existingDisplay ? focusPane(splitLayout, existingDisplay.id) : splitLayout;
+    const next = reconcileSplitLayout(target, availableConversationIds, activeTabId);
     if (next !== splitLayout) {
       setSplitLayout(next);
     }
@@ -176,7 +185,7 @@ export function useWorkbenchTabs({
     }
     useWorkbenchUiStore.getState().closeTeamChat();
     if (isFunctionTab(nextTabId)) {
-      setActiveActivity(nextTabId === "page:team" ? "team" : nextTabId === "page:schedules" ? "schedules" : "settings");
+      setActiveActivity(pageActivity(nextTabId));
       return;
     }
     setActiveActivity("conversations");
@@ -208,11 +217,8 @@ export function useWorkbenchTabs({
   const buildPaneTabs = useCallback((pane: WorkbenchPane): AppTitlebarConversationTab[] => {
     return pane.tabs.ids.flatMap<AppTitlebarConversationTab>((id) => {
       if (isFunctionTab(id)) {
-        const PageIcon = id === "page:schedules"
-          ? CalendarClock
-          : id === "page:team"
-            ? PanelsTopLeft
-            : Settings;
+        const PageIcon = { "page:schedules": CalendarClock, "page:team": PanelsTopLeft,
+          "page:display": MonitorPlay, "page:settings": Settings }[id];
         const title = FUNCTION_TABS[id];
         return [{
           id,
@@ -289,7 +295,7 @@ export function useWorkbenchTabs({
     }
     uiState.closeTeamChat();
     if (isFunctionTab(sessionId)) {
-      setActiveActivity(sessionId === "page:team" ? "team" : sessionId === "page:schedules" ? "schedules" : "settings");
+      setActiveActivity(pageActivity(sessionId));
       return;
     }
     setActiveActivity("conversations");

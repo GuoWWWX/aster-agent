@@ -9,6 +9,8 @@ import { computerApplicationSchema, computerUseArgumentsSchema, type ComputerApp
 import type { AnnotationCursorKeyframe } from "../annotations/annotation-drawing-plan.js";
 import { sampleSmoothCurve } from "../annotations/annotation-svg-renderer.js";
 import type { ScreenDisplayInfo, ScreenPresentationPort } from "../windows/screen-annotation-overlay.js";
+import { DisplayFrames } from "./display-frames.js";
+import type { DisplayFrameRequest } from "@agent/protocol";
 import type { VirtualDisplayPreviewPort } from "../windows/virtual-display-preview.js";
 import type { ComputerApplicationPermissions, ComputerUseExecutionContext } from "./computer-application-permissions.js";
 import type {
@@ -182,6 +184,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   private annotationAnimationAbort: AbortController | null = null;
   private virtualDisplaySession: ActiveVirtualDisplaySession | null = null;
   private readonly cursors: ComputerCursorRegistry;
+  private readonly displayFrames: DisplayFrames;
   private readonly liveFrames = new LiveWindowFrames();
   public constructor(
     private readonly configuration: { getConfiguration(): ComputerUseConfiguration },
@@ -192,7 +195,14 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     resolveConversationTitle: ((conversationId: string) => string | null) | null = null,
   ) {
     this.cursors = new ComputerCursorRegistry(resolveConversationTitle);
+    this.displayFrames = new DisplayFrames(
+      () => this.socket && !this.socket.destroyed ? this.virtualDisplaySession : null,
+      () => this.activeRuns.values(),
+      () => this.configuration.getConfiguration().showAiCursor ? this.cursors.listActiveCursors() : [],
+      preview,
+    );
   }
+  public getDisplayFrame(input: DisplayFrameRequest) { return this.displayFrames.read(input); }
   public getStatus(): ComputerUseStatus {
     const displays = this.presentation?.listDisplays() ?? [];
     const running = this.socket !== null && !this.socket.destroyed;
@@ -232,6 +242,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   }
   public stop(): void {
     this.liveFrames.stop();
+    this.displayFrames.clear();
     this.generation++;
     this.virtualDisplaySession = null;
     this.annotationOwner = null;
@@ -795,6 +806,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
                   }
                 } else {
                   try {
+                    this.displayFrames.track(parsedEvent.data);
                     this.preview?.pushCursor({
                       ...(parsedEvent.data.cursorId === undefined ? {} : { cursorId: parsedEvent.data.cursorId }),
                       ...(parsedEvent.data.style === undefined ? {} : { style: parsedEvent.data.style }),
@@ -952,7 +964,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         const matched = nonPrimary.find((display) => (
           Math.abs(display.bounds.x * display.scaleFactor - physicalBounds.x) <= 24
           && Math.abs(display.bounds.y * display.scaleFactor - physicalBounds.y) <= 24
-        )) ?? nonPrimary[0];
+        )) ?? (nonPrimary.length === 1 ? nonPrimary[0] : undefined);
         if (matched !== undefined) return matched;
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -999,14 +1011,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       physicalBounds: vd.bounds,
       relocatedWindowCount: vd.relocatedWindowCount,
     };
-    if (background) return;
-    await this.preview?.show({
-      displayId: this.virtualDisplaySession.displayId,
-      source: this.virtualDisplaySession.source,
-      backendLabel: this.driverProvider.backendLabel,
-      physicalBounds: this.virtualDisplaySession.physicalBounds,
-      relocatedWindowCount: this.virtualDisplaySession.relocatedWindowCount,
-    });
+    // The workbench subscribes on demand. Only openPreview() opens the floating window.
   }
   private request(
     command:

@@ -391,6 +391,7 @@ export interface DesktopBridge {
   chooseComputerApplication(): Promise<ComputerApplication | null>;
   getComputerUseApplicationIcons(): Promise<ComputerApplicationIcons>;
   getComputerUseStatus(): Promise<ComputerUseStatus>;
+  getDisplayFrame(input: DisplayFrameRequest): Promise<DisplayFrame>;
   startComputerUse(): Promise<ComputerUseStatus>;
   stopComputerUse(): Promise<void>;
   listComputerUseAccessRequests(input: ListComputerAccessRequestsInput): Promise<ComputerAccessRequest[]>;
@@ -572,6 +573,8 @@ import type {
   ComputerUseConfiguration,
   ComputerUseDriverInstallResult,
   ComputerUseStatus,
+  DisplayFrame,
+  DisplayFrameRequest,
   ListComputerAccessRequestsInput,
   RespondComputerAccessRequestInput,
 } from "../workspace/computer-use.js";

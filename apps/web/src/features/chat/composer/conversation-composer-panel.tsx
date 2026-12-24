@@ -38,6 +38,7 @@ import type { ComposerInputHandle, ComposerLayoutMetrics } from "./composer-inpu
 import { ComposerMarkdownEditor } from "./composer-markdown-editor.js";
 import type { ConversationWorkspaceState } from "../session/use-conversation-workspace-state.js";
 import { useConversationVoice } from "./use-conversation-voice.js";
+import { ConversationDisplayPreview } from "../../display/display-workspace.js";
 import { ComputerAccessPanel } from "./computer-access-panel.js";
 import { UserQuestionPanel } from "./user-question-panel.js";
 import { VoiceSessionBar } from "../../voice/voice-session-bar.js";
@@ -297,6 +298,9 @@ export function ConversationComposerPanel({
 
       {groupChat === null ? (
         <UserQuestionPanel active={active} controller={userQuestions} />
+      ) : null}
+      {active && groupChat === null && (isRunning || currentActiveRunId !== null) ? (
+        <ConversationDisplayPreview agentClient={agentClient} conversationId={session.id} />
       ) : null}
       <VoiceSessionBar voice={voice} onOpenSettings={handleOpenVoiceSettings} />
       <form

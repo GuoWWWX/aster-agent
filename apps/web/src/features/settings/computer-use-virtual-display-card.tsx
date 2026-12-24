@@ -70,7 +70,7 @@ export function ComputerUseVirtualDisplayCard({
           <p>{draft.workspaceMode === "background"
             ? "原地查看窗口、调用控件，不模拟鼠标和键盘。新开应用需要副屏，应用自身可能弹窗或抢焦点。"
             : draft.workspaceMode === "virtual_display"
-              ? "将操作的窗口移至副屏并打开预览，鼠标和键盘仍与主屏共享。"
+              ? "将操作的窗口移至副屏，可在“副屏桌面”查看。系统鼠标和键盘仍与主屏共享。"
               : "优先调用后台控件，必要时允许使用真实鼠标和键盘。"}</p>
         </div>
         <Select

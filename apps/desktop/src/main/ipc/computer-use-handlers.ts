@@ -12,6 +12,8 @@ import {
   computerUseConfigurationSchema,
   computerUseDriverInstallResultSchema,
   computerUseStatusSchema,
+  displayFrameRequestSchema,
+  displayFrameSchema,
   listComputerAccessRequestsIpcArgumentsSchema,
   respondComputerAccessRequestIpcArgumentsSchema,
   saveComputerUseConfigurationArgumentsSchema,
@@ -41,6 +43,11 @@ export function registerComputerUseHandlers(
     const saved = computerUseConfiguration.saveConfiguration(input, baselineApplications);
     computerUse.stop();
     return computerUseConfigurationSchema.parse(saved);
+  });
+  ipcMain.handle(IPC_CHANNELS.computerUseDisplayFrame, async (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = z.tuple([displayFrameRequestSchema]).parse(args);
+    return displayFrameSchema.parse(await computerUse.getDisplayFrame?.(input) ?? null);
   });
   ipcMain.handle(IPC_CHANNELS.computerUseGetStatus, (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow); parseNoArguments(args);

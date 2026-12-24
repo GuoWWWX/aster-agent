@@ -1,5 +1,6 @@
 export const FUNCTION_TABS = {
   "page:team": "任务看板",
+  "page:display": "副屏桌面",
   "page:settings": "设置",
   "page:schedules": "定时任务",
 } as const;

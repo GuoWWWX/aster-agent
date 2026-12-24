@@ -1,5 +1,7 @@
 import type {
   ComputerUseArguments,
+  DisplayFrame,
+  DisplayFrameRequest,
   ComputerUseDriverInstallResult,
   ComputerUsePlatform,
   ComputerUseStatus,
@@ -33,6 +35,7 @@ export interface ComputerControlPort {
 
 /** Extended host port including preview, window recovery, and OS driver/component setup. */
 export interface DesktopComputerControlPort extends ComputerControlPort {
+  getDisplayFrame?(input: DisplayFrameRequest): Promise<DisplayFrame>;
   openPreview(): Promise<ComputerUseStatus>;
   returnWindows(): Promise<ComputerUseStatus>;
   installVirtualDisplayDriver(): Promise<ComputerUseDriverInstallResult>;

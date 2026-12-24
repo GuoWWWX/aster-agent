@@ -158,6 +158,26 @@ export const computerUseActiveCursorSchema = z.object({
 }).strict();
 export type ComputerUseActiveCursor = z.infer<typeof computerUseActiveCursorSchema>;
 
+export const displayFrameRequestSchema = z.object({
+  full: z.boolean(),
+  conversationIds: z.array(z.string().min(1).max(128)).max(32),
+}).strict();
+export type DisplayFrameRequest = z.infer<typeof displayFrameRequestSchema>;
+
+export const displayFrameSchema = z.object({
+  width: z.number().positive(),
+  height: z.number().positive(),
+  image: z.string().startsWith("data:image/jpeg;base64,").nullable(),
+  conversationIds: z.array(z.string()),
+  cursors: z.array(z.object({
+    color: computerUseActiveCursorSchema.shape.color,
+    label: computerUseActiveCursorSchema.shape.label,
+    x: z.number().min(0).max(1).optional(),
+    y: z.number().min(0).max(1).optional(),
+  }).strict()),
+}).strict().nullable();
+export type DisplayFrame = z.infer<typeof displayFrameSchema>;
+
 export const computerUseStatusSchema = z.object({
   workspaceMode: computerUseWorkspaceModeSchema.optional(),
   supported: z.boolean(),

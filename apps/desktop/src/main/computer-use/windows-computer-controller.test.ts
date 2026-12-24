@@ -562,6 +562,8 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
       backendId: "parsec_vdd",
       backendLabel: "Parsec 虚拟副屏",
     });
+    expect(showPreview).not.toHaveBeenCalled();
+    await f.controller.openPreview();
     expect(showPreview).toHaveBeenCalledWith({
       displayId: "2",
       source: "virtual_driver",

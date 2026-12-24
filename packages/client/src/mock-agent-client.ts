@@ -293,6 +293,7 @@ export class MockAgentClient implements AgentClient, MockClientHost {
   public saveComputerUseConfiguration(input: ComputerUseConfiguration, baselineApplications?: ComputerApplication[]): Promise<ComputerUseConfiguration> { return settingsOps.saveComputerUseConfiguration(this.state, this, input, baselineApplications); }
   public chooseComputerApplication(): Promise<ComputerApplication | null> { return Promise.resolve(null); }
   public getComputerUseApplicationIcons(): Promise<Record<string, string | null>> { return Promise.resolve({}); }
+  public getDisplayFrame(): Promise<null> { return Promise.resolve(null); }
   public getComputerUseStatus(): Promise<ComputerUseStatus> { return settingsOps.getComputerUseStatus(); }
   public startComputerUse(): Promise<ComputerUseStatus> { return Promise.reject(new Error("请在 Windows 桌面版使用电脑控制。")); }
   public stopComputerUse(): Promise<void> { return Promise.resolve(); }

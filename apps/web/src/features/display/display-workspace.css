@@ -1,0 +1,77 @@
+.display-workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--app-canvas);
+  font-size: var(--app-font-size-control);
+}
+
+.display-workspace > header,
+.display-workspace > footer,
+.display-mini {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--app-panel);
+}
+
+.display-workspace > header {
+  padding: 6px 12px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.display-workspace > footer {
+  padding: 8px 12px;
+  gap: 14px;
+  color: var(--app-muted-foreground);
+  border-top: 1px solid var(--app-border);
+}
+
+.display-stage {
+  container-type: size;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.display-image { position: relative; overflow: hidden; }
+.display-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.display-pointer { position: absolute; display: grid; pointer-events: none; filter: drop-shadow(0 1px 2px #0008); }
+.display-pointer > span {
+  position: absolute;
+
+  width: max-content;
+  max-width: min(200px, 60cqw);
+  height: max-content;
+  padding: 2px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  background: var(--app-panel);
+  border-radius: 4px;
+  border-left: 3px solid currentColor;
+  color: var(--app-foreground);
+}
+
+.display-mini {
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 6px;
+  padding: 5px 10px 5px 5px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  color: var(--app-foreground);
+  font-size: var(--app-font-size-control);
+  cursor: pointer;
+}
+.display-mini:hover { border-color: var(--app-accent); }
+.display-mini .display-stage { width: 112px; height: 63px; flex: 0 1 112px; border-radius: 4px; background: var(--app-canvas); }

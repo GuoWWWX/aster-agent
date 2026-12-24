@@ -21,7 +21,7 @@ import type { ComposerQuoteSourceKind } from "../components/selection/text-selec
 
 export type { ThemeMode };
 
-export type ActivityView = "conversations" | "team" | "tasks" | "settings" | "schedules";
+export type ActivityView = "conversations" | "team" | "tasks" | "settings" | "schedules" | "display";
 
 export type AppearanceThemeCenterTab = "colors" | "icons" | "wallpaper";
 

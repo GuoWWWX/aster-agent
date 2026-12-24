@@ -131,6 +131,7 @@ try {
   }, 20_000);
   it.runIf(process.platform === "win32")("renders all corners and a capture-excluded, noninteractive control hint on every screen", async () => {
     const result = await nativeSession(`
+[AsterComputer]::Init()
 $flags=[Reflection.BindingFlags]'NonPublic,Static'
 Add-Type -TypeDefinition 'public static class AsterIndicatorOrder { [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls,string title); [System.Runtime.InteropServices.DllImport("user32.dll")] static extern System.IntPtr GetTopWindow(System.IntPtr window); [System.Runtime.InteropServices.DllImport("user32.dll")] static extern System.IntPtr GetWindow(System.IntPtr window,uint command); public static bool Above(System.IntPtr a,System.IntPtr b) { for(System.IntPtr w=GetTopWindow(System.IntPtr.Zero);w!=System.IntPtr.Zero;w=GetWindow(w,2)) {if(w==a)return true;if(w==b)return false;}return false;} }'
 $taskbar=[AsterIndicatorOrder]::FindWindow('Shell_TrayWnd',$null)
@@ -231,6 +232,7 @@ try {
   }, 20_000);
   it.runIf(process.platform === "win32")("keeps the target-window image unchanged while control indicators are visible", async () => {
     const result = await nativeSession(`
+[AsterComputer]::Init()
 Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition 'public sealed class AsterTestSurface : System.Windows.Forms.Form { protected override bool ShowWithoutActivation {get{return true;}} }'
 $surface=[AsterTestSurface]::new();$session=$null
 try {
@@ -241,7 +243,13 @@ try {
   $painted=$false;$paintTimer=[Diagnostics.Stopwatch]::StartNew()
   do {
     $surface.Refresh();[Windows.Forms.Application]::DoEvents()
-    $before=[AsterComputer]::Capture($surface.Handle)
+    try { $before=[AsterComputer]::Capture($surface.Handle) }
+    catch {
+      # The first PrintWindow call can return a blank frame before DWM paints the offscreen form.
+      if($_.Exception.GetBaseException().Message -ne 'CAPTURE_UNAVAILABLE'){throw}
+      Start-Sleep -Milliseconds 25
+      continue
+    }
     $stream=[IO.MemoryStream]::new([Convert]::FromBase64String($before.data));$bitmap=[Drawing.Bitmap]::new($stream)
     try {$pixel=$bitmap.GetPixel(50,50);$painted=$pixel.G -eq 255 -and $pixel.R -eq 0 -and $pixel.B -eq 0} finally {$bitmap.Dispose();$stream.Dispose()}
     if(-not $painted){Start-Sleep -Milliseconds 25}

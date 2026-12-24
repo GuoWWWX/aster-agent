@@ -7,6 +7,7 @@ import { useArePluginsSynced, useIsActivityPageEnabled } from "../../../shared/e
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { isManagedTeamWorkItemSession } from "../../projects/sessions/conversation-mode.js";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
+import { DisplayWorkspace } from "../../display/display-workspace.js";
 import { ScheduledTasksWorkspace } from "../../schedules/scheduled-tasks-workspace.js";
 import { LazySettingsWorkspace } from "../../settings/lazy-settings-workspace.js";
 import { TeamChatWorkspace } from "../../team/chat/team-chat-workspace.js";
@@ -138,6 +139,7 @@ export function SplitPaneBody({
   const hasSettingsTab = isSettingsActive || pane.tabs.ids.includes("page:settings");
   const isFunctionPageTab =
     activeTabId === "page:team"
+    || activeTabId === "page:display"
     || activeTabId === "page:schedules"
     || activeTabId === "page:settings";
   const isConversationTab = !isFunctionPageTab && (paneSession !== null || paneTeamChat !== null);
@@ -204,6 +206,8 @@ export function SplitPaneBody({
             </section>
           )}
         </div>
+      ) : activeTabId === "page:display" ? (
+        <DisplayWorkspace agentClient={agentClient} />
       ) : activeTabId === "page:schedules" ? (
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <ScheduledTasksWorkspace

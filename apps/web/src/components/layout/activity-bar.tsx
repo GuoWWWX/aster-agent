@@ -2,6 +2,7 @@ import {
   ArrowDownToLine,
   CalendarClock,
   MessageSquareText,
+  MonitorPlay,
   Moon,
   Puzzle,
   Settings,
@@ -29,6 +30,7 @@ const CORE_TOP_ACTIVITY_ITEMS: readonly ActivityItem[] = [
 ];
 
 const CORE_BOTTOM_ACTIVITY_ITEMS: readonly ActivityItem[] = [
+  { id: "display", label: "副屏桌面", icon: MonitorPlay, iconMotion: "pulse" },
   { id: "schedules", label: "定时任务", icon: CalendarClock, iconMotion: "wiggle" },
 ];
 

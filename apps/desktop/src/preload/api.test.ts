@@ -28,6 +28,9 @@ describe("Desktop preload bridge", () => {
     const respondInput = { requestId: "00000000-0000-4000-8000-000000000002", decision: "session" as const };
     await bridge.respondComputerUseAccessRequest(respondInput);
     expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseRespondAccessRequest, respondInput);
+    const frame = { conversationIds: [listInput.conversationId], full: false };
+    await bridge.getDisplayFrame(frame);
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseDisplayFrame, frame);
     await bridge.openComputerUsePreview();
     expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.computerUseOpenPreview);
     await bridge.returnComputerUseWindows();

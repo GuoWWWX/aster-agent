@@ -34,6 +34,7 @@ describe("result viewed IPC notification", () => {
       getStatus: vi.fn(() => ({ supported: true, running: false, elevated: false })),
       start: vi.fn(() => ({ supported: true, running: true, elevated: true })),
       stop: vi.fn(),
+      getDisplayFrame: vi.fn(() => null),
       openPreview: vi.fn(() => ({ supported: true, running: true, elevated: false })),
       returnWindows: vi.fn(() => ({ supported: true, running: true, elevated: false })),
       installVirtualDisplayDriver: vi.fn(() => ({ launched: true, method: "package_manager" as const, message: "已启动安装。" })),
@@ -68,6 +69,10 @@ describe("result viewed IPC notification", () => {
     await expect(handler(IPC_CHANNELS.computerUseListAccessRequests)(event, { conversationId: "invalid" })).rejects.toThrow();
     expect(await handler(IPC_CHANNELS.computerUseRespondAccessRequest)(event, { requestId: sampleRequest.id, decision: "permanent" })).toMatchObject({ status: "resolved", decision: "permanent" });
     await expect(handler(IPC_CHANNELS.computerUseRespondAccessRequest)(event, { requestId: sampleRequest.id, decision: "always" })).rejects.toThrow();
+    const request = { conversationIds: [conversation.id], full: false };
+    expect(await handler(IPC_CHANNELS.computerUseDisplayFrame)(event, request)).toBeNull();
+    await expect(handler(IPC_CHANNELS.computerUseDisplayFrame)(event, { ...request, displayId: "primary" })).rejects.toThrow();
+    expect(controller.getDisplayFrame).toHaveBeenCalledExactlyOnceWith(request);
     expect(await handler(IPC_CHANNELS.computerUseOpenPreview)(event)).toMatchObject({ running: true });
     expect(controller.openPreview).toHaveBeenCalledOnce();
     expect(await handler(IPC_CHANNELS.computerUseReturnWindows)(event)).toMatchObject({ running: true });
@@ -93,6 +98,7 @@ describe("result viewed IPC notification", () => {
       IPC_CHANNELS.computerUseSaveConfiguration,
       IPC_CHANNELS.computerUseChooseApplication,
       IPC_CHANNELS.computerUseGetApplicationIcons,
+      IPC_CHANNELS.computerUseDisplayFrame,
       IPC_CHANNELS.computerUseGetStatus,
       IPC_CHANNELS.computerUseStart,
       IPC_CHANNELS.computerUseStop,

@@ -3,7 +3,7 @@ import type { ActivityView, SettingsSection } from "./workbench-ui-store.js";
 import { MAX_SPLIT_PANES, type WorkbenchSplitLayout } from "../features/chat/workbench-split/types.js";
 
 const key = "aster.workbench.session.v1";
-const activities: ActivityView[] = ["conversations", "settings", "schedules", "team", "tasks"];
+const activities: ActivityView[] = ["conversations", "settings", "schedules", "display", "team", "tasks"];
 const sections: SettingsSection[] = ["accounts", "about", "general", "models", "reasoning", "agents", "memory", "mcp",
   "skills", "plugins", "permissions", "browser", "computer-use", "terminal", "voice", "sounds", "archived", "appearance"];
 

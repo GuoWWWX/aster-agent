@@ -44,6 +44,7 @@ export type VirtualDisplayCursorEvent = {
 };
 
 export type VirtualDisplayPreviewPort = {
+  captureFrame?(displayId: string, full: boolean): Promise<string | null>;
   isOpen(): boolean;
   show(state: VirtualDisplayPreviewState): Promise<void>;
   updateState(state: VirtualDisplayPreviewState): void;
@@ -95,6 +96,7 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
   private latestState: (VirtualDisplayPreviewState & { sourceId: string | null }) | null = null;
   private lastBounds: { x: number; y: number; width: number; height: number } | null = null;
   private ready = false;
+  private generation = 0;
   private disposed = false;
   private permissionHooked = false;
   private fallbackTimer: ReturnType<typeof setInterval> | undefined;
@@ -104,6 +106,18 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
   ) {
     ipcMain.on(PREVIEW_ACTION_CHANNEL, this.handleAction);
     ipcMain.on(PREVIEW_STREAM_STATUS_CHANNEL, this.handleStreamStatus);
+  }
+
+  public async captureFrame(displayId: string, full: boolean): Promise<string | null> {
+    if (this.disposed || !displayId || displayId === String(screen.getPrimaryDisplay().id)) return null;
+    const sources = await desktopCapturer.getSources({
+      types: ["screen"],
+      thumbnailSize: full ? { width: 1600, height: 1000 } : { width: 480, height: 300 },
+    });
+    if (this.disposed || displayId === String(screen.getPrimaryDisplay().id)) return null;
+    const image = sources.find((source) => source.display_id === displayId)?.thumbnail;
+    if (!image || image.isEmpty()) return null;
+    return "data:image/jpeg;base64," + image.toJPEG(84).toString("base64");
   }
 
   public isOpen(): boolean {
@@ -117,8 +131,9 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
 
   public async show(state: VirtualDisplayPreviewState): Promise<void> {
     if (this.disposed) return;
+    const generation = ++this.generation;
     const sourceId = await this.resolveScreenSourceId(state.displayId);
-    if (this.disposed) return;
+    if (this.disposed || this.generation !== generation) return;
     this.latestState = { ...state, sourceId };
     const win = this.ensureWindow();
     if (!win.isVisible()) {
@@ -128,7 +143,7 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
   }
 
   public updateState(state: VirtualDisplayPreviewState): void {
-    if (this.disposed) return;
+    if (!this.isOpen()) return;
     const prevSourceId = this.latestState?.displayId === state.displayId
       ? (this.latestState?.sourceId ?? null)
       : null;
@@ -158,6 +173,7 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
   }
 
   public hide(): void {
+    this.generation++;
     this.stopFallbackCapture();
     this.latestState = null;
     if (
@@ -165,7 +181,7 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
       && !this.previewWindow.isDestroyed()
       && this.previewWindow.isVisible()
     ) {
-      this.previewWindow.hide();
+      this.previewWindow.destroy();
     }
   }
 
@@ -187,13 +203,8 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
         types: ["screen"],
         thumbnailSize: { width: 1, height: 1 },
       });
-      if (displayId !== null) {
-        const exact = sources.find((src) => src.display_id === displayId);
-        if (exact !== undefined) return exact.id;
-      }
-      const primaryId = String(screen.getPrimaryDisplay().id);
-      const nonPrimary = sources.find((src) => src.display_id !== primaryId);
-      return nonPrimary?.id ?? sources[0]?.id ?? null;
+      if (!displayId || displayId === String(screen.getPrimaryDisplay().id)) return null;
+      return sources.find((src) => src.display_id === displayId)?.id ?? null;
     } catch {
       return null;
     }
@@ -253,9 +264,9 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
           if (this.disposed || this.previewWindow === undefined || this.previewWindow.isDestroyed()) {
             return;
           }
-          const matched = (targetDisplayId !== null
-            ? sources.find((s) => s.display_id === targetDisplayId)
-            : undefined) ?? sources.at(-1);
+          if (!targetDisplayId || this.latestState?.displayId !== targetDisplayId
+            || targetDisplayId === String(screen.getPrimaryDisplay().id) || !this.isOpen()) return;
+          const matched = sources.find((s) => s.display_id === targetDisplayId);
           if (matched === undefined || matched.thumbnail.isEmpty()) return;
           this.previewWindow.webContents.send(PREVIEW_FRAME_CHANNEL, {
             dataUrl: matched.thumbnail.toDataURL(),

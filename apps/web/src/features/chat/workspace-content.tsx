@@ -29,6 +29,7 @@ import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { isManagedTeamWorkItemSession } from "../projects/sessions/conversation-mode.js";
 import { isCompanionSession, useCompanionsStore } from "../companions/use-companions-store.js";
 import type { ProjectSession } from "../projects/sessions/project-session-model.js";
+import { DisplayWorkspace } from "../display/display-workspace.js";
 import { ScheduledTasksWorkspace } from "../schedules/scheduled-tasks-workspace.js";
 import { LazySettingsWorkspace } from "../settings/lazy-settings-workspace.js";
 import { TaskListLauncher } from "../team/chat/task-context-directory.js";
@@ -280,6 +281,8 @@ export function WorkspaceContent({
             </Button>
           </section>
         )
+      ) : activeActivity === "display" ? (
+        <DisplayWorkspace agentClient={agentClient} />
       ) : activeActivity === "schedules" ? (
         <ScheduledTasksWorkspace
           agentClient={agentClient}
