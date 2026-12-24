@@ -4,10 +4,12 @@ import { dialog, shell } from "electron";
 import {
   addProjectResponseSchema,
   createProjectEntryIpcArgumentsSchema,
+  createProjectIpcArgumentsSchema,
   IPC_CHANNELS,
   listProjectEntriesIpcArgumentsSchema,
   openProjectFileExternalIpcArgumentsSchema,
   openProjectFileWithEditorIpcArgumentsSchema,
+  pickProjectDirectoriesResponseSchema,
   projectDirectoryListingSchema,
   projectEntrySchema,
   projectFileSchema,
@@ -25,6 +27,7 @@ import {
   setProjectPinnedIpcArgumentsSchema,
   setProjectTeamsInNavigatorIpcArgumentsSchema,
   systemEditorListResponseSchema,
+  updateProjectIpcArgumentsSchema,
   writeProjectFileIpcArgumentsSchema,
   voidIpcResponseSchema,
 } from "@agent/protocol";
@@ -64,6 +67,32 @@ export function registerProjectHandlers(
     return addProjectResponseSchema.parse(
       await projectRegistry.registerDirectory(selectedDirectory)
     );
+  });
+
+  ipcMain.handle(IPC_CHANNELS.projectPickDirectories, async (event, ...args: unknown[]) => {
+    const window = getTrustedWindow(event, getMainWindow);
+    parseNoArguments(args);
+
+    const selection = await dialog.showOpenDialog(window, {
+      properties: ["openDirectory", "multiSelections"],
+      title: "选择项目目录"
+    });
+    if (selection.canceled) {
+      return pickProjectDirectoriesResponseSchema.parse([]);
+    }
+    return pickProjectDirectoriesResponseSchema.parse(selection.filePaths);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.projectCreate, async (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = createProjectIpcArgumentsSchema.parse(args);
+    return projectSummarySchema.parse(await projectRegistry.createProject(input));
+  });
+
+  ipcMain.handle(IPC_CHANNELS.projectUpdate, async (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = updateProjectIpcArgumentsSchema.parse(args);
+    return projectSummarySchema.parse(await projectRegistry.updateProject(input));
   });
 
   ipcMain.handle(IPC_CHANNELS.projectRename, (event, ...args: unknown[]) => {

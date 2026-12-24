@@ -35,7 +35,22 @@ export {
   type OfficeXlsxSheetPreview,
 } from "./office.js";
 
+export {
+  buildProjectRootDisplayNames,
+  deriveDefaultProjectName,
+  formatMultiRootVirtualPath,
+  getProjectRootPaths,
+  isMultiRootProject,
+  isVirtualRootDirectory,
+  MULTI_ROOT_VIRTUAL_PREFIX,
+  parseMultiRootPath,
+  resolveProjectEntryAbsolutePath,
+  type ParsedMultiRootPath,
+  type ProjectRootsLike,
+} from "./project-roots.js";
+
 const MAX_PROJECT_NAME_LENGTH = 160;
+const MAX_PROJECT_ROOTS = 64;
 const MAX_PROJECT_ENTRY_NAME_LENGTH = 255;
 const MAX_PROJECT_PATH_LENGTH = 32_767;
 const MAX_PROJECT_FILE_CONTENT_LENGTH = 2_100_000;
@@ -70,7 +85,37 @@ export const projectSummarySchema = z
     isPinned: z.boolean().optional(),
     name: z.string().trim().min(1).max(MAX_PROJECT_NAME_LENGTH),
     rootPath: z.string().trim().min(1).max(MAX_PROJECT_PATH_LENGTH),
+    rootPaths: z
+      .array(z.string().trim().min(1).max(MAX_PROJECT_PATH_LENGTH))
+      .min(1)
+      .max(MAX_PROJECT_ROOTS)
+      .optional(),
     showTeamsInNavigator: z.boolean().optional()
+  })
+  .strict();
+
+export const pickProjectDirectoriesResponseSchema = z
+  .array(z.string().trim().min(1).max(MAX_PROJECT_PATH_LENGTH))
+  .max(MAX_PROJECT_ROOTS);
+
+export const createProjectInputSchema = z
+  .object({
+    name: z.string().trim().max(MAX_PROJECT_NAME_LENGTH).optional(),
+    rootPaths: z
+      .array(z.string().trim().min(1).max(MAX_PROJECT_PATH_LENGTH))
+      .min(1)
+      .max(MAX_PROJECT_ROOTS)
+  })
+  .strict();
+
+export const updateProjectInputSchema = z
+  .object({
+    name: z.string().trim().max(MAX_PROJECT_NAME_LENGTH).optional(),
+    projectId: projectIdSchema,
+    rootPaths: z
+      .array(z.string().trim().min(1).max(MAX_PROJECT_PATH_LENGTH))
+      .min(1)
+      .max(MAX_PROJECT_ROOTS)
   })
   .strict();
 
@@ -259,6 +304,8 @@ export type SystemEditor = z.infer<typeof systemEditorSchema>;
 export type OpenProjectFileWithEditorInput = z.infer<typeof openProjectFileWithEditorInputSchema>;
 
 export type ProjectSummary = z.infer<typeof projectSummarySchema>;
+export type CreateProjectInput = z.infer<typeof createProjectInputSchema>;
+export type UpdateProjectInput = z.infer<typeof updateProjectInputSchema>;
 export type ProjectReferenceInput = z.infer<typeof projectReferenceInputSchema>;
 export type RenameProjectInput = z.infer<typeof renameProjectInputSchema>;
 export type SetProjectPinnedInput = z.infer<typeof setProjectPinnedInputSchema>;

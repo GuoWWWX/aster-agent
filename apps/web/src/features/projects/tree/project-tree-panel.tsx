@@ -46,11 +46,15 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from "react";
-import type { ProjectEntry } from "@agent/protocol";
+import {
+  formatMultiRootVirtualPath,
+  isMultiRootProject,
+  resolveProjectEntryAbsolutePath,
+  type ProjectEntry,
+} from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import {
   copyPathWithToast,
-  joinProjectAbsolutePath,
   openProjectFileExternalWithToast,
   revealProjectPathWithToast,
 } from "../../workspace/previews/project-path-actions.js";
@@ -168,6 +172,11 @@ export function ProjectTreePanel({
   const selectedDirectoryPath = selectedEntry?.kind === "directory"
     ? selectedEntry.path
     : parentDirectoryPath(tree.selectedPath ?? "");
+  const effectiveCreateDirectoryPath = selectedDirectoryPath.length === 0
+    && tree.activeProject !== null
+    && isMultiRootProject(tree.activeProject)
+    ? formatMultiRootVirtualPath(0)
+    : selectedDirectoryPath;
 
   function startDrag(
     event: DragEvent<HTMLElement>,
@@ -277,7 +286,7 @@ export function ProjectTreePanel({
     event.preventDefault();
     if (createKind === null || isCreating) return;
     setIsCreating(true);
-    const entry = await tree.createEntry(createKind, selectedDirectoryPath, draftName);
+    const entry = await tree.createEntry(createKind, effectiveCreateDirectoryPath, draftName);
     setIsCreating(false);
     if (entry === null) return;
     if (entry.kind === "file") onOpenFile?.(entry);
@@ -522,9 +531,20 @@ export function ProjectTreePanel({
       ) : null}
 
       {!isCollapsed && tree.activeProject !== null ? (
-        <TooltipAnchor content={tree.activeProject.rootPath} delay={300} interactive side="top">
+        <TooltipAnchor
+          content={
+            isMultiRootProject(tree.activeProject)
+              ? (tree.activeProject.rootPaths ?? [tree.activeProject.rootPath]).join("\n")
+              : tree.activeProject.rootPath
+          }
+          delay={300}
+          interactive
+          side="top"
+        >
           <footer className="project-tree-panel__footer">
-            {tree.activeProject.rootPath}
+            {isMultiRootProject(tree.activeProject)
+              ? `${tree.activeProject.rootPath} 等 ${(tree.activeProject.rootPaths ?? [tree.activeProject.rootPath]).length} 个目录`
+              : tree.activeProject.rootPath}
           </footer>
         </TooltipAnchor>
       ) : null}
@@ -538,9 +558,9 @@ export function ProjectTreePanel({
             <DialogTitle>
               {lastCreateKind === "file" ? "新建文件" : "新建文件夹"}
             </DialogTitle>
-            <TooltipAnchor content={selectedDirectoryPath || "项目根目录"} delay={300} interactive>
+            <TooltipAnchor content={effectiveCreateDirectoryPath || "项目根目录"} delay={300} interactive>
               <p>
-                位置：{selectedDirectoryPath || "项目根目录"}
+                位置：{effectiveCreateDirectoryPath || "项目根目录"}
               </p>
             </TooltipAnchor>
             <input
@@ -575,7 +595,7 @@ export function ProjectTreePanel({
       >
         {(menu) => {
           const activeProject = tree.activeProject;
-          const absolutePath = joinProjectAbsolutePath(activeProject?.rootPath, menu.entry.path);
+          const absolutePath = resolveProjectEntryAbsolutePath(activeProject, menu.entry.path);
           return (
             <>
               <MenuItem

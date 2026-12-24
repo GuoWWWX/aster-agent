@@ -220,6 +220,7 @@ type RuntimeWorkspace = {
   kind: "conversation" | "project";
   name: string;
   rootPath: string;
+  rootPaths?: string[] | undefined;
 };
 
 export class AgentRuntime {
@@ -4973,13 +4974,26 @@ export class AgentRuntime {
         ...this.coordinationContext(conversation),
         ...(workspace === null
           ? []
-          : [
-            workspace.kind === "project"
-              ? `Current project: ${workspace.name}`
-              : `Current conversation working directory: ${workspace.name}`,
-            `Authorized root: ${workspace.rootPath}`,
-            "Every file-tool path is a POSIX path relative to the authorized root; an empty path means the root. Do not call a tool merely to discover the authorized root."
-          ]),
+          : workspace.rootPaths !== undefined && workspace.rootPaths.length > 1
+            ? [
+              workspace.kind === "project"
+                ? `Current project: ${workspace.name}`
+                : `Current conversation working directory: ${workspace.name}`,
+              "Authorized roots (primary first):",
+              ...workspace.rootPaths.map((rootPath, index) => (
+                index === 0
+                  ? `- [primary] ${rootPath} (plain relative paths or @roots/0/...)`
+                  : `- [@roots/${index}] ${rootPath}`
+              )),
+              "Every file-tool path is a POSIX path relative to an authorized root. Plain paths target the primary root; prefix paths with @roots/<index>/ to access additional roots; an empty path searches all roots (or targets the primary root). Do not call a tool merely to discover authorized roots."
+            ]
+            : [
+              workspace.kind === "project"
+                ? `Current project: ${workspace.name}`
+                : `Current conversation working directory: ${workspace.name}`,
+              `Authorized root: ${workspace.rootPath}`,
+              "Every file-tool path is a POSIX path relative to the authorized root; an empty path means the root. Do not call a tool merely to discover the authorized root."
+            ]),
         ...(memoryPrompt?.instructions == null ? [] : [memoryPrompt.instructions]),
       ].join("\n"),
       role: "system",

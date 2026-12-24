@@ -1,13 +1,17 @@
 import {
   Archive,
   ArchiveRestore,
+  Check,
   ChevronRight,
   Columns2,
   Copy,
   Eye,
   EyeOff,
+  Folder,
+  FolderInput,
   FolderOpen,
   MessageSquarePlus,
+  MessageSquareText,
   Palette,
   Pencil,
   Pin,
@@ -122,7 +126,9 @@ export function NavigatorContextMenuView({
   onClose,
   onDeleteSession,
   onDeleteTeamInstance,
+  onEditProject,
   onEditTeamInstance,
+  onMoveSessionToProject,
   onRemoveProject,
   onRename,
   onSetArchived,
@@ -146,7 +152,9 @@ export function NavigatorContextMenuView({
   onClose: () => void;
   onDeleteSession: (session: ProjectSession) => void;
   onDeleteTeamInstance: (instance: TeamInstanceView) => void;
+  onEditProject?: ((project: ProjectSummary) => void) | undefined;
   onEditTeamInstance: (instance: TeamInstanceView) => void;
+  onMoveSessionToProject?: ((session: ProjectSession, projectId: string | null) => void) | undefined;
   onRemoveProject: (project: ProjectSummary) => void;
   onRename: (target: NavigatorMenuTarget) => void;
   onSetArchived: (session: ProjectSession, archived: boolean) => void;
@@ -249,6 +257,75 @@ export function NavigatorContextMenuView({
                 {target.session.isPinned ? "取消置顶" : "置顶"}
               </MenuItem>
             ) : null}
+            {onMoveSessionToProject !== undefined && target.session.parentConversationId === null ? (
+              <MenuSubmenu>
+                <MenuSubmenuTrigger
+                  className="project-navigator__color-submenu-trigger"
+                  closeDelay={180}
+                  delay={70}
+                  disabled={sessionIsRunning || sessionIsManagedTeamWorkItem || target.session.teamId !== null}
+                  title={
+                    sessionIsManagedTeamWorkItem
+                      ? "团队执行对话保留所属项目的归属"
+                      : target.session.teamId !== null
+                        ? "团队对话不能直接移动项目"
+                        : sessionIsRunning
+                          ? "运行中的对话不能移动项目"
+                          : undefined
+                  }
+                >
+                  <FolderInput aria-hidden="true" size={15} />
+                  <span>移动到项目</span>
+                  <span className="project-navigator__color-submenu-meta">
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="project-navigator__color-submenu-chevron"
+                      size={13}
+                    />
+                  </span>
+                </MenuSubmenuTrigger>
+                <MenuContent
+                  align="start"
+                  alignOffset={-6}
+                  className="project-navigator__context-menu max-h-[280px] overflow-y-auto"
+                  side="right"
+                  sideOffset={6}
+                >
+                  {projects.map((project) => (
+                    <MenuItem
+                      key={project.id}
+                      disabled={target.session.projectId === project.id}
+                      onClick={() => {
+                        onClose();
+                        onMoveSessionToProject(target.session, project.id);
+                      }}
+                    >
+                      <Folder aria-hidden="true" size={15} />
+                      <span className="truncate">{project.name}</span>
+                      {target.session.projectId === project.id ? (
+                        <Check aria-hidden="true" className="ml-auto shrink-0" size={14} />
+                      ) : null}
+                    </MenuItem>
+                  ))}
+                  {projects.length > 0 ? (
+                    <MenuSeparator className="project-navigator__context-menu-separator" />
+                  ) : null}
+                  <MenuItem
+                    disabled={target.session.projectId === null}
+                    onClick={() => {
+                      onClose();
+                      onMoveSessionToProject(target.session, null);
+                    }}
+                  >
+                    <MessageSquareText aria-hidden="true" size={15} />
+                    <span>移出项目（独立对话）</span>
+                    {target.session.projectId === null ? (
+                      <Check aria-hidden="true" className="ml-auto shrink-0" size={14} />
+                    ) : null}
+                  </MenuItem>
+                </MenuContent>
+              </MenuSubmenu>
+            ) : null}
             <MenuItem
               disabled={sessionIsRunning || sessionIsManagedTeamWorkItem}
               title={sessionIsManagedTeamWorkItem
@@ -319,6 +396,17 @@ export function NavigatorContextMenuView({
               <Pencil aria-hidden="true" size={15} />
               重命名
             </MenuItem>
+            {onEditProject !== undefined ? (
+              <MenuItem
+                onClick={() => {
+                  onClose();
+                  onEditProject(target.project);
+                }}
+              >
+                <Settings2 aria-hidden="true" size={15} />
+                编辑项目
+              </MenuItem>
+            ) : null}
             <ProjectColorSubmenu
               activeAccent={projectCurrentAccent}
               customColor={projectCustomColor}

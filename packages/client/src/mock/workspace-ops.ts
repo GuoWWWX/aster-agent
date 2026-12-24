@@ -141,6 +141,24 @@ export function addProject(): Promise<ProjectSummary | null> {
   );
 }
 
+export function pickProjectDirectories(): Promise<string[]> {
+  return Promise.reject(
+    new Error("Project selection is unavailable in the mock host."),
+  );
+}
+
+export function createProject(): Promise<ProjectSummary> {
+  return Promise.reject(
+    new Error("Project creation is unavailable in the mock host."),
+  );
+}
+
+export function updateProject(): Promise<ProjectSummary> {
+  return Promise.reject(
+    new Error("Project editing is unavailable in the mock host."),
+  );
+}
+
 export function createProjectEntry(
   state: MockClientState,
   input: CreateProjectEntryInput,

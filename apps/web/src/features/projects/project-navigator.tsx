@@ -8,7 +8,7 @@ import type {
   TeamInstanceView,
   TeamNavigationWorkItem,
 } from "@agent/protocol";
-import type { AgentClient } from "@agent/client";
+import { getUserErrorMessage, type AgentClient } from "@agent/client";
 import { useChatCallback } from "../chat/session/use-chat-callback.js";
 import { WorkbenchPanel } from "../../components/layout/panel.js";
 import { useErrorMessageToast } from "../../shared/ui/use-error-message-toast.js";
@@ -36,6 +36,7 @@ import type {
   ProjectNavigatorLocateRequest,
 } from "./navigator/navigator-types.js";
 import { ProjectNavigatorAllConversationsSection } from "./navigator/project-navigator-all-conversations.js";
+import { ProjectEditorDialog, type ProjectEditorDialogState } from "./navigator/project-editor-dialog.js";
 import { ProjectNavigatorDialogs } from "./navigator/project-navigator-dialogs.js";
 import {
   ProjectNavigatorPinnedSection,
@@ -168,8 +169,23 @@ export function ProjectNavigator({
   } = useNavigatorExpansion({ activeProjectId, isLoadingSessions, locateRequest, sessions });
   const [query, setQuery] = useState("");
   const [sortOption, setSortOption] = useState<NavigatorSortOption>("custom");
+  const [projectEditor, setProjectEditor] = useState<ProjectEditorDialogState | null>(null);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const bodyContentRef = useRef<HTMLDivElement>(null);
+
+  const openCreateProjectDialog = (): void => {
+    tree.clearOperationError();
+    setProjectEditor({ kind: "create" });
+  };
+
+  const handleMoveSessionToProject = useChatCallback(
+    (session: ProjectSession, projectId: string | null): void => {
+      if (session.projectId === projectId) return;
+      void onSetSessionProject(session.id, projectId).then((moved) => {
+        if (moved) revealProject(projectId);
+      });
+    },
+  );
 
   const dnd = useProjectNavigatorDnd({
     normalizedQuery,
@@ -388,7 +404,7 @@ export function ProjectNavigator({
         isCreatingSession={isCreatingSession}
         query={query}
         sortOption={sortOption}
-        onAddProject={() => void tree.addProject()}
+        onAddProject={openCreateProjectDialog}
         onCreateSession={() => {
           if (activeProjectId === null) onCreateTemporarySession();
           else onCreateProjectSession(activeProjectId);
@@ -455,7 +471,7 @@ export function ProjectNavigator({
                 sessionsByProjectId={sessionsByProjectId}
                 sortOption={sortOption}
                 visibleProjects={visibleProjects}
-                onAddProject={() => void tree.addProject()}
+                onAddProject={openCreateProjectDialog}
                 onCreateProjectSession={onCreateProjectSession}
                 onCreateTeam={actions.openCreateTeamDialog}
                 onOpenProjectActionsMenu={actions.openProjectActionsMenu}
@@ -508,9 +524,32 @@ export function ProjectNavigator({
         canSplitRight={canSplitRight}
         isCreatingSession={isCreatingSession}
         onCreateSideSession={onCreateSideSession}
+        onEditProject={(project) => {
+          tree.clearOperationError();
+          setProjectEditor({ kind: "edit", project });
+        }}
+        onMoveSessionToProject={handleMoveSessionToProject}
         onOpenSessionInSplit={onOpenSessionInSplit}
         projects={tree.projects}
         teams={teams}
+      />
+      <ProjectEditorDialog
+        state={projectEditor}
+        onCancel={() => setProjectEditor(null)}
+        onPickDirectories={() => tree.pickProjectDirectories()}
+        onSubmit={async ({ name, projectId, rootPaths }) => {
+          try {
+            if (projectId === undefined) {
+              await tree.createProject({ ...(name === undefined ? {} : { name }), rootPaths });
+            } else {
+              await tree.updateProject({ ...(name === undefined ? {} : { name }), projectId, rootPaths });
+            }
+            setProjectEditor(null);
+            return null;
+          } catch (error) {
+            return getUserErrorMessage(error, projectId === undefined ? "创建项目失败" : "更新项目失败");
+          }
+        }}
       />
     </WorkbenchPanel>
   );

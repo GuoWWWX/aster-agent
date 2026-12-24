@@ -40,6 +40,11 @@ export type ProjectNavigatorDndController = {
   dragItem: NavigatorDragItem | null;
   dropIndicator: NavigatorDropIndicator | null;
   dropProjectId: string | null | undefined;
+  getAllConversationsHeaderDropProps: () => {
+    "data-drop-project": true | undefined;
+    onDragOver: (event: DragEvent<HTMLElement>) => void;
+    onDrop: (event: DragEvent<HTMLElement>) => void;
+  };
   getProjectRowDragProps: (
     project: ProjectSummary,
     projectGroupIds: readonly string[],
@@ -205,10 +210,27 @@ export function useProjectNavigatorDnd({
     };
   }
 
+  function getAllConversationsHeaderDropProps(): {
+    "data-drop-project": true | undefined;
+    onDragOver: (event: DragEvent<HTMLElement>) => void;
+    onDrop: (event: DragEvent<HTMLElement>) => void;
+  } {
+    return {
+      "data-drop-project": dropProjectId === null || undefined,
+      onDragOver: (event) => {
+        updateProjectDrop(event, null);
+      },
+      onDrop: (event) => {
+        moveSessionToProject(event, null);
+      },
+    };
+  }
+
   return {
     dragItem,
     dropIndicator,
     dropProjectId,
+    getAllConversationsHeaderDropProps,
     getProjectRowDragProps,
     getSessionDragProps,
     getTeamDragProps,

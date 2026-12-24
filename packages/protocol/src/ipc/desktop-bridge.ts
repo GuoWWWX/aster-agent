@@ -101,6 +101,7 @@ import type { ApplicationStorageLocation } from "../core/application-storage.js"
 import type { ModelCatalog } from "../models/model-catalog.js";
 import type {
   CreateProjectEntryInput,
+  CreateProjectInput,
   ListProjectEntriesInput,
   OfficeDocumentPreview,
   OpenProjectFileWithEditorInput,
@@ -119,6 +120,7 @@ import type {
   SetProjectTeamsInNavigatorInput,
   ProjectSummary,
   SystemEditor,
+  UpdateProjectInput,
   WriteProjectFileInput
 } from "../workspace/project.js";
 import type { RuntimeInfo } from "../core/runtime.js";
@@ -248,6 +250,9 @@ export interface DesktopBridge {
   onMemoryStateChanged(listener: (state: MemoryStateSnapshot) => void): () => void;
 
   addProject(): Promise<ProjectSummary | null>;
+  pickProjectDirectories(): Promise<string[]>;
+  createProject(input: CreateProjectInput): Promise<ProjectSummary>;
+  updateProject(input: UpdateProjectInput): Promise<ProjectSummary>;
   createProjectEntry(input: CreateProjectEntryInput): Promise<ProjectEntry>;
   createConfigurationWorkspaceEntry(
     input: CreateConfigurationWorkspaceEntryInput
