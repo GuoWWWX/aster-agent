@@ -1,8 +1,10 @@
-import { useRef, useState, type DragEvent } from "react";
+import { useState, type DragEvent } from "react";
 
 import "./tab-reorder.css";
 
 export type TabReorderOptions = {
+  // A moved tab can unmount before dragend. Split bars share the workbench drag instead.
+  sourceId?: string | null;
   onDragEnd?: (() => void) | undefined;
   onDragStart?: ((id: string, event: DragEvent<HTMLElement>) => void) | undefined;
 };
@@ -11,12 +13,11 @@ export function useTabReorder(
   onMove: (source: string, target: string, side: "before" | "after") => void,
   options?: TabReorderOptions,
 ) {
-  const sourceRef = useRef<string | null>(null);
-  const [source, setSource] = useState<string | null>(null);
+  const [localSource, setLocalSource] = useState<string | null>(null);
+  const source = options?.sourceId === undefined ? localSource : options.sourceId;
   const [drop, setDrop] = useState<{ id: string; side: "before" | "after" } | null>(null);
   function finish() {
-    sourceRef.current = null;
-    setSource(null);
+    setLocalSource(null);
     setDrop(null);
     options?.onDragEnd?.();
   }
@@ -30,15 +31,14 @@ export function useTabReorder(
     "data-tab-dragging": source === id ? "true" : undefined,
     "data-tab-drop": drop?.id === id ? drop.side : undefined,
     onDragStart(event: DragEvent<HTMLElement>) {
-      sourceRef.current = id;
-      setSource(id);
+      if (options?.sourceId === undefined) setLocalSource(id);
       event.dataTransfer.effectAllowed = "copyMove";
       event.dataTransfer.setData("text/plain", id);
       options?.onDragStart?.(id, event);
       event.stopPropagation();
     },
     onDragOver(event: DragEvent<HTMLElement>) {
-      if (sourceRef.current === null) return;
+      if (source === null) return;
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer.dropEffect = "move";
@@ -56,10 +56,10 @@ export function useTabReorder(
       }
     },
     onDrop(event: DragEvent<HTMLElement>) {
-      if (sourceRef.current === null) return;
+      if (source === null) return;
       event.preventDefault();
       event.stopPropagation();
-      onMove(sourceRef.current, id, sideAt(event));
+      onMove(source, id, sideAt(event));
       finish();
     },
     onDragEnd: finish,
@@ -78,7 +78,7 @@ export function useTabReorder(
     listProps: {
       "data-tab-reordering": source === null ? undefined : "true",
       onDragOver(event: DragEvent<HTMLElement>) {
-        if (sourceRef.current === null) return;
+        if (source === null) return;
         event.preventDefault();
         event.stopPropagation();
         event.dataTransfer.dropEffect = "move";
@@ -88,11 +88,11 @@ export function useTabReorder(
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDrop(null);
       },
       onDrop(event: DragEvent<HTMLElement>) {
-        if (sourceRef.current === null) return;
+        if (source === null) return;
         event.preventDefault();
         event.stopPropagation();
         const target = listTarget(event);
-        if (target !== null) onMove(sourceRef.current, target.id, target.side);
+        if (target !== null) onMove(source, target.id, target.side);
         finish();
       },
     },

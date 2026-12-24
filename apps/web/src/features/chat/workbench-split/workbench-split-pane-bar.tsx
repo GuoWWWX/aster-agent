@@ -7,14 +7,16 @@ import {
   TooltipSideContext,
 } from "@agent/ui";
 import { Columns2, MessageSquareText, Pin, Rows2, X } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent, type ReactElement } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type ReactElement } from "react";
 import {
   beginWorkbenchDrag,
   clearActiveWorkbenchDrag,
   getActiveWorkbenchDrag,
   readWorkbenchDragData,
+  subscribeWorkbenchDrag,
 } from "@/shared/ui/conversation-drag.js";
 import { useTabReorder } from "@/shared/ui/use-tab-reorder.js";
+import { useRevealActiveTab } from "../../../components/layout/use-reveal-active-tab.js";
 import type { AppTitlebarConversationTab } from "../../../components/layout/app-titlebar.js";
 import { ConversationWorkIndicator } from "../session/conversation-work-state.js";
 import { MAX_SPLIT_PANES } from "./workbench-split-model.js";
@@ -69,6 +71,9 @@ export function WorkbenchSplitPaneBar({
   const [isBarDropTarget, setIsBarDropTarget] = useState(false);
   const tabsRef = useRef<HTMLDivElement>(null);
   const isTitlebar = variant === "titlebar";
+  const drag = useSyncExternalStore(subscribeWorkbenchDrag, getActiveWorkbenchDrag);
+  const windowDragRegion = drag === null ? "true" : "false";
+  useRevealActiveTab(tabsRef, activeTabId, tabs.map((tab) => tab.id).join(","));
 
   useEffect(() => {
     const list = tabsRef.current;
@@ -92,6 +97,7 @@ export function WorkbenchSplitPaneBar({
   const reorderTabProps = useTabReorder(
     (source, target, side) => onMoveTab(paneId, source, target, side),
     {
+      sourceId: drag?.sourcePaneId === paneId ? drag.tabId : null,
       onDragEnd: clearActiveWorkbenchDrag,
       onDragStart: (id, event) => {
         const tab = tabs.find((candidate) => candidate.id === id);
@@ -229,7 +235,7 @@ export function WorkbenchSplitPaneBar({
     <TooltipSideContext.Provider value="bottom">
       <div
         className={isTitlebar ? "workbench-split-pane__bar workbench-split-pane__bar--titlebar" : "workbench-split-pane__bar"}
-        data-app-drag-region={isTitlebar ? "true" : undefined}
+        data-app-drag-region={isTitlebar ? windowDragRegion : undefined}
         data-bar-drop={isBarDropTarget ? "true" : undefined}
         data-focused={String(isFocused)}
         data-pane-id={paneId}
@@ -247,7 +253,7 @@ export function WorkbenchSplitPaneBar({
         onPointerDown={() => onFocusPane(paneId)}
       >
         {isTitlebar ? (
-          <div className="workbench-split-pane__tabs-surface" data-app-drag-region="true">
+          <div className="workbench-split-pane__tabs-surface" data-app-drag-region={windowDragRegion}>
             {tabList}
           </div>
         ) : (

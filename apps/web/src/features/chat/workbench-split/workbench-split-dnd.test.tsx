@@ -23,6 +23,7 @@ import {
   dropTabOnPane,
   MAX_SPLIT_PANES,
   resizeSplitChildren,
+  splitPane,
   topEdgePanes,
   totalPaneCount,
 } from "./workbench-split-model.js";
@@ -82,7 +83,7 @@ function createSyntheticDataTransfer(): DataTransfer {
 
 function dispatchDrag(
   target: Element,
-  type: "dragover" | "drop" | "dragleave",
+  type: "dragstart" | "dragend" | "dragover" | "drop" | "dragleave",
   coords: { clientX?: number; clientY?: number } = {},
   dataTransfer: DataTransfer = createSyntheticDataTransfer(),
 ): void {
@@ -363,6 +364,63 @@ describe("conversation drag @mention and split-screen DnD", () => {
     expect(topEdgePanes(layout)).toHaveLength(2);
     expect(container.querySelectorAll('.workbench-split-pane[data-top-edge="true"] .workbench-split-pane__bar')).toHaveLength(0);
     expect(container.querySelectorAll('.workbench-split-pane[data-top-edge="false"] .workbench-split-pane__bar')).toHaveLength(1);
+  });
+
+  it("moves a tab back across titlebars without relying on dragend from the removed element", () => {
+    const one = createSinglePaneLayout({ ids: ["chat", "page:settings"], previewId: null }, "chat");
+    let layout = splitPane(one, one.focusedPaneId, "right", "page:schedules");
+    const container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    const renderBars = () => act(() => root!.render(
+      <TooltipProvider>
+        {allPanes(layout).map((pane) => (
+          <WorkbenchSplitPaneBar
+            key={pane.id}
+            activeTabId={pane.activeTabId}
+            canClosePane canSplitDown canSplitRight
+            isFocused={layout.focusedPaneId === pane.id}
+            paneId={pane.id}
+            paneIndexLabel={pane.id}
+            tabs={pane.tabs.ids.map((id) => ({ id, isRunning: false, title: id }))}
+            variant="titlebar"
+            onCloseOtherTabs={vi.fn()}
+            onClosePane={vi.fn()}
+            onCloseTab={vi.fn()}
+            onDropTabOnBar={(id, tab, from) => { layout = dropTabOnPane(layout, id, "center", tab, from); }}
+            onFocusPane={vi.fn()}
+            onKeepTab={vi.fn()}
+            onMoveTab={vi.fn()}
+            onSelectTab={vi.fn()}
+            onSplitPane={vi.fn()}
+          />
+        ))}
+      </TooltipProvider>,
+    ));
+    renderBars();
+    const tab = (id: string) => container.querySelector<HTMLElement>(`[data-reorder-tab-id="${id}"]`)!;
+    const surface = (index: number) => container.querySelectorAll<HTMLElement>(".workbench-split-pane__tabs-surface")[index]!;
+    const move = (id: string, target: Element) => {
+      const transfer = createSyntheticDataTransfer();
+      dispatchDrag(tab(id), "dragstart", {}, transfer);
+      expect(surface(0).dataset.appDragRegion).toBe("false");
+      expect(surface(1).dataset.appDragRegion).toBe("false");
+      dispatchDrag(target, "dragover", {}, transfer);
+      expect(transfer.dropEffect).toBe("move");
+      dispatchDrag(target, "drop", {}, transfer);
+      renderBars();
+      expect(surface(0).dataset.appDragRegion).toBe("true");
+      expect(container.querySelectorAll(`[data-reorder-tab-id="${id}"]`)).toHaveLength(1);
+      expect(tab(id).dataset.active).toBe("true");
+      expect(tab(id).closest<HTMLElement>("[data-pane-id]")?.dataset.paneId).toBe(layout.focusedPaneId);
+    };
+    move("page:settings", surface(1));
+    move("page:schedules", tab("chat"));
+    expect(allPanes(layout).map((pane) => pane.tabs.ids)).toEqual([["chat", "page:schedules"], ["page:settings"]]);
+    move("page:settings", surface(0));
+    expect(totalPaneCount(layout)).toBe(1);
+    dispatchDrag(tab("chat"), "dragstart");
+    dispatchDrag(tab("chat"), "dragend");
+    expect(surface(0).dataset.appDragRegion).toBe("true");
   });
 
   it("supports continued nested vertical/horizontal splitting, tab-bar drags across panes, and top-edge titlebar groups", async () => {

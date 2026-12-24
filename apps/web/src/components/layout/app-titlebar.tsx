@@ -23,7 +23,6 @@ import {
 import {
   memo,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -37,7 +36,7 @@ import type { WindowState } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import { prefetchConversationTimeline } from "../../features/chat/timeline/conversation-timeline-cache.js";
 import { isFunctionTab, teamChatInstanceId } from "../../features/chat/workbench-split/workbench-tabs.js";
-import { isWorkbenchPanelResizing, subscribeWorkbenchPanelResizeEnd } from "./live-panel-resize.js";
+import { useRevealActiveTab } from "./use-reveal-active-tab.js";
 import { useTabReorder } from "@/shared/ui/use-tab-reorder.js";
 import { AppLogo } from "@/shared/ui/app-logo.js";
 
@@ -225,47 +224,7 @@ export function AppTitlebar({
   const closeTab = useChatCallback(onCloseConversationTab);
   const keepTab = useChatCallback(onKeepConversationTab);
   const tabIds = conversationTabs.map((tab) => tab.id).join(",");
-  useLayoutEffect(() => {
-    const list = tabsRef.current;
-    if (list === null) return;
-    const revealActive = (): void => {
-      const selected = list.querySelector<HTMLElement>('[data-active="true"]');
-      if (selected === null) return;
-      const bounds = list.getBoundingClientRect();
-      const tab = selected.getBoundingClientRect();
-      if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
-      else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
-    };
-    let pendingReveal = false;
-    const syncActiveTab = (): void => {
-      if (isWorkbenchPanelResizing()) {
-        pendingReveal = true;
-        return;
-      }
-      pendingReveal = false;
-      revealActive();
-    };
-    const unsubscribeResizeEnd = subscribeWorkbenchPanelResizeEnd(() => {
-      if (!pendingReveal) return;
-      pendingReveal = false;
-      revealActive();
-    });
-    if (typeof ResizeObserver === "undefined") {
-      const frame = window.requestAnimationFrame(syncActiveTab);
-      return () => {
-        window.cancelAnimationFrame(frame);
-        unsubscribeResizeEnd();
-      };
-    }
-    // The initial observer notification already follows layout. Measuring
-    // during React's commit forces the newly visible conversation to reflow.
-    const observer = new ResizeObserver(syncActiveTab);
-    observer.observe(list);
-    return () => {
-      observer.disconnect();
-      unsubscribeResizeEnd();
-    };
-  }, [activeConversationId, tabIds]);
+  useRevealActiveTab(tabsRef, activeConversationId, tabIds);
   const hasConversationTabs = splitTabs === undefined && conversationTabs.length > 0;
   useEffect(() => {
     if (!hasConversationTabs) return undefined;
