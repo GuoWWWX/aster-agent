@@ -1,4 +1,4 @@
-import { resolveDocumentReference, stripReferenceMetadata } from "@agent/markdown";
+import { relaxedEmphasisPlugin, relaxedStrongPlugin, resolveDocumentReference, stripReferenceMetadata } from "@agent/markdown";
 import { Spinner } from "@agent/ui";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
 import {
@@ -12,12 +12,23 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { LiveMarkdownEditor } from "../editor/live-markdown-editor.js";
+import MarkdownIt from "markdown-it";
 import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import { highlightCode, languageFromPath } from "./code-highlighter.js";
 import { formatFileReferenceLineBadge } from "./workspace-file-link.js";
 
+import "./agent-markdown.css";
 import "./reference-hover-preview.css";
+
+// A passive document preview must not open links, mount editor controls or fetch images on hover.
+const previewMarkdown = new MarkdownIt({ html: false, breaks: true })
+  .use(relaxedStrongPlugin)
+  .use(relaxedEmphasisPlugin);
+previewMarkdown.renderer.rules.link_open = () => '<span class="agent-reference-preview__link">';
+previewMarkdown.renderer.rules.link_close = () => "</span>";
+previewMarkdown.renderer.rules.image = (tokens, index) => previewMarkdown.utils.escapeHtml(tokens[index]?.content || "图片");
+previewMarkdown.renderer.rules.table_open = () => '<div class="agent-markdown__table-scroll"><table>';
+previewMarkdown.renderer.rules.table_close = () => "</table></div>";
 
 const OPEN_DELAY_MS = 400;
 const SWITCH_DELAY_MS = 80;
@@ -446,28 +457,21 @@ export function ReferenceHoverPreview({
       return { kind: "binary" as const, loaded };
     }
 
-    const useMarkdownMode = loaded.isMarkdown && loaded.startLine === undefined;
-    if (useMarkdownMode) {
-      const resolved = loaded.fragment === undefined
-        ? undefined
-        : resolveDocumentReference(loaded.content, loaded.fragment);
-      const rawMarkdown = resolved === undefined
-        ? loaded.content
-        : loaded.content.slice(resolved.from, resolved.to);
-      const cleanMarkdown = stripReferenceMetadata(rawMarkdown).trim();
-      const clippedMarkdown = cleanMarkdown.length > MAX_MARKDOWN_PREVIEW_CHARS
-        ? `${cleanMarkdown.slice(0, MAX_MARKDOWN_PREVIEW_CHARS)}\n\n…`
-        : cleanMarkdown;
-      const badge = resolved === undefined
-        ? formatFileReferenceLineBadge(loaded.startLine, loaded.endLine)
-        : formatFileReferenceLineBadge(resolved.startLine, resolved.endLine);
-
+    if (loaded.isMarkdown) {
+      const range = formatFileReferenceLineBadge(loaded.startLine, loaded.endLine);
+      const fragment = range ?? loaded.fragment;
+      const resolved = fragment ? resolveDocumentReference(loaded.content, fragment) : undefined;
+      if (fragment && !resolved) return { kind: "missing" as const, badge: range };
+      const raw = resolved ? loaded.content.slice(resolved.from, resolved.to) : loaded.content;
+      const clean = stripReferenceMetadata(raw).trimEnd();
+      const clipped = clean.length > MAX_MARKDOWN_PREVIEW_CHARS;
       return {
         kind: "markdown" as const,
         loaded,
-        markdown: clippedMarkdown,
-        badge,
-        sectionTitle: resolved?.kind === "heading" ? resolved.title : undefined,
+        markup: { __html: previewMarkdown.render(clean.slice(0, MAX_MARKDOWN_PREVIEW_CHARS)) },
+        copyText: resolved?.kind === "lines" ? raw.replace(/\r\n?/gu, "\n") : clean,
+        clipped,
+        badge: resolved ? formatFileReferenceLineBadge(resolved.startLine, resolved.endLine) : undefined,
       };
     }
 
@@ -484,7 +488,7 @@ export function ReferenceHoverPreview({
 
   const badge = resolvedPreview?.badge ?? undefined;
   const copyText = resolvedPreview?.kind === "markdown"
-    ? resolvedPreview.markdown
+    ? resolvedPreview.copyText
     : resolvedPreview?.kind === "code"
       ? resolvedPreview.codeSlice.rawSnippet
       : "";
@@ -584,17 +588,9 @@ export function ReferenceHoverPreview({
               <span>二进制文件暂不支持文本预览，可点击右上角在右侧打开。</span>
             </div>
           ) : resolvedPreview.kind === "markdown" ? (
-            <div className="agent-reference-preview__markdown">
-              <LiveMarkdownEditor
-                documentKey={`hover-preview:${resolvedPreview.loaded.path}:${hover.target.href}`}
-                initialContent={resolvedPreview.markdown}
-                isDark={isDark}
-                markdownSourcePath={resolvedPreview.loaded.path}
-                openLinksOnClick={false}
-                readOnly={true}
-                onDocChanged={() => undefined}
-              />
-            </div>
+            <div className="agent-reference-preview__markdown agent-markdown" dangerouslySetInnerHTML={resolvedPreview.markup} />
+          ) : resolvedPreview.kind === "missing" ? (
+            <div className="agent-reference-preview__status">未找到引用位置，请打开文件查看。</div>
           ) : (
             <div className="agent-reference-preview__code">
               {resolvedPreview.codeSlice.lines.map((line) => (
@@ -614,6 +610,9 @@ export function ReferenceHoverPreview({
           )}
         </div>
 
+        {resolvedPreview?.kind === "markdown" && (resolvedPreview.clipped || resolvedPreview.loaded.truncated) ? (
+          <div className="agent-reference-preview__footer">仅显示部分内容，可在右侧栏打开文件查看。</div>
+        ) : null}
         {resolvedPreview?.kind === "code" && (resolvedPreview.codeSlice.hiddenTailLines > 0 || resolvedPreview.codeSlice.truncatedBySliceCap || resolvedPreview.loaded.truncated) ? (
           <div className="agent-reference-preview__footer">
             {resolvedPreview.codeSlice.truncatedBySliceCap

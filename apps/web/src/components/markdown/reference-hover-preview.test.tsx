@@ -16,6 +16,60 @@ afterEach(() => {
 });
 
 describe("ReferenceHoverPreview helpers and interactions", () => {
+  it.each([
+    { fragment: "#L5-17", isDark: false },
+    { startLine: 5, endLine: 17, isDark: true },
+  ])("renders the Markdown excerpt and copies only the referenced lines ($isDark)", async (range) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const snippet = [
+      "## 交换机升级", "", "> 当前状态：已恢复", "", "### 问题情况", "", "检查 `HTTPS` 配置。", "",
+      "- **处置措施**：验证[升级包](./upgrade)", "", "| 设备 | 状态 |", "| --- | --- |", "| 01 | 已恢复 |",
+    ].join("\n");
+    const loaded = {
+      path: "记录.md", title: "记录", isMarkdown: true,
+      content: ["上文", "", "其他章节", "", snippet, "下文"].join("\n").replaceAll("\n", "\r\n"),
+      ...range,
+    };
+    const onOpen = vi.fn();
+    const host = document.createElement("div");
+    const anchor = document.createElement("a");
+    anchor.dataset.fileRefHref = "记录.md#L5-17";
+    host.append(anchor);
+    document.body.append(host);
+    const root = createRoot(document.createElement("div"));
+    try {
+      act(() => root.render(createElement(ReferenceHoverPreview, {
+        containerRef: { current: host }, enabled: true, isDark: range.isDark, load: () => Promise.resolve(loaded), onOpen,
+      })));
+      await act(async () => {
+        anchor.dispatchEvent(new Event("pointerover", { bubbles: true }));
+        vi.advanceTimersByTime(420);
+        await Promise.resolve();
+      });
+      const popover = document.querySelector<HTMLElement>("[data-reference-preview]")!;
+      expect(popover.querySelector(".agent-reference-preview__badge")?.textContent).toBe("#L5-17");
+      expect(popover.querySelector("h2")?.textContent).toBe("交换机升级");
+      expect(popover.querySelector("blockquote")?.textContent).toContain("当前状态");
+      expect(popover.querySelector("li strong")?.textContent).toBe("处置措施");
+      expect(popover.querySelector("code")?.textContent).toBe("HTTPS");
+      expect(popover.querySelector("tbody td")?.textContent).toBe("01");
+      expect(popover.querySelector(".agent-reference-preview__code-line, .cm-editor")).toBeNull();
+      expect(popover.textContent).not.toMatch(/上文|其他章节|下文|## |\*\*|\.\/upgrade/u);
+      await act(async () => {
+        popover.querySelector<HTMLButtonElement>("[aria-label='复制引用片段']")?.click();
+        await Promise.resolve();
+      });
+      expect(writeText).toHaveBeenCalledWith(snippet);
+      act(() => popover.querySelector<HTMLButtonElement>("[aria-label='在右侧栏打开并定位']")?.click());
+      expect(onOpen).toHaveBeenCalledWith({ href: anchor.dataset.fileRefHref }, loaded);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it("balances multiline highlight spans across individual line fragments", () => {
     const html = `<span class="hljs-comment">/* header\n * middle\n */</span>\n<span class="hljs-keyword">const</span> x = <span class="hljs-number">1</span>;`;
     expect(splitHighlightedHtmlLines(html)).toEqual([
