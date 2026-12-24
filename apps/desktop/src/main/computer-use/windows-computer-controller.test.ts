@@ -31,7 +31,7 @@ function fixture(
     peer.once("connect", () => peer?.write(`${JSON.stringify({ token, elevated: false })}\n`));
     let buffer = "";
     peer.on("data", (chunk: string) => { buffer += chunk; while (buffer.includes("\n")) {
-      const index = buffer.indexOf("\n"); const request = z.object({ id: z.string(), command: z.object({ action: z.string() }).passthrough(), applications: z.unknown(), expectedExecutablePath: z.string().optional(), cursor: z.object({ cursorId: z.string(), ownerId: z.string(), style: z.string(), ownerTag: z.string() }).optional() }).parse(JSON.parse(buffer.slice(0, index))); buffer = buffer.slice(index + 1);
+      const index = buffer.indexOf("\n"); const request = z.object({ id: z.string(), command: z.object({ action: z.string() }).passthrough(), applications: z.unknown(), activateExisting: z.boolean().optional(), expectedExecutablePath: z.string().optional(), cursor: z.object({ cursorId: z.string(), ownerId: z.string(), style: z.string(), ownerTag: z.string() }).optional() }).parse(JSON.parse(buffer.slice(0, index))); buffer = buffer.slice(index + 1);
       if (request.command.action === "identify") peer?.write(`${JSON.stringify({ id: request.id, ok: true, value: { executablePath: "C:\\Editor.exe" } })}\n`);
       else if (request.command.action === "upsert_cursor" || request.command.action === "remove_cursors" || request.command.action === "animate_cursor_path") {
         cursorOps.push({ id: request.id, command: request.command, cursor: request.cursor });
@@ -328,6 +328,67 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     expect(await f.controller.execute({ action: "observe", windowId: "123" }, signal)).toMatchObject({ ok: false, code: "APPLICATION_ACCESS_DENIED" });
     expect(f.requests).toHaveLength(2);
   });
+  it.each([true, false])("discovers a tray app once and requires in-chat authorization before activation (allowed=%s)", async (allow) => {
+    const app = { id: "22222222-2222-4222-8222-222222222222", name: "Chat", executablePath: "C:\\Chat.exe", enabled: true };
+    let granted = false;
+    const authorize = vi.fn(() => { granted = allow; return Promise.resolve(granted); });
+    const f = fixture({
+      describe: () => app, state: () => granted ? "allowed" : "ask", authorize,
+      grants: () => granted ? [app] : [], clearSession: vi.fn(),
+    });
+    f.set({ workspaceMode: "virtual_display", applications: [] });
+    const starting = f.controller.start();
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const bounds = { x: 3072, y: 1069, width: 1920, height: 1080 };
+    f.reply(0, { virtualDisplay: { active: true, source: "virtual_driver", driverIndex: 0, bounds,
+      workArea: bounds, relocatedWindowCount: 0 } });
+    await starting;
+    const context = { conversationId: "33333333-3333-4333-8333-333333333333" };
+    const signal = new AbortController().signal;
+    const listing = f.controller.execute({ action: "list", query: "Chat" }, signal, context);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    expect(f.requests[1]?.command).toEqual({ action: "list", query: "chat" });
+    f.reply(1, { windows: [], runningApps: [app.executablePath], registeredApps: [app.executablePath] });
+    const response = await listing;
+    expect(response).toMatchObject({ ok: true, value: { windows: [], applications: [
+      { id: app.id, name: "Chat", authorized: false, runningInBackground: true },
+    ] } });
+    expect(JSON.stringify(response)).not.toContain("Chat.exe");
+    expect(authorize).not.toHaveBeenCalled();
+    const launch = f.controller.execute({ action: "launch", applicationId: app.id }, signal, context);
+    await vi.waitFor(() => expect(authorize).toHaveBeenCalledWith(app, expect.any(AbortSignal), context));
+    if (!allow) {
+      expect(await launch).toEqual({ ok: false, code: "APPLICATION_ACCESS_DENIED" });
+      expect(f.requests).toHaveLength(2);
+      return;
+    }
+    await vi.waitFor(() => expect(f.requests).toHaveLength(3));
+    expect(f.requests[2]).toMatchObject({ command: { action: "launch", applicationId: app.id }, activateExisting: true });
+    expect(f.requests[2]?.applications).toContainEqual(app);
+    f.reply(2, { launched: true, placement: "secondary", windowId: "24" });
+    expect(await launch).toMatchObject({ ok: true, value: { placement: "secondary" } });
+  });
+
+  it("omits blocked background programs and preserves stable IDs through the visible transition", async () => {
+    const blocked = { id: "22222222-2222-4222-8222-222222222222", name: "Hidden", executablePath: "C:\\Hidden.exe", enabled: true };
+    const f = fixture();
+    f.set({ applications: [], blockedApplications: [blocked] });
+    await f.controller.start();
+    const signal = new AbortController().signal;
+    const first = f.controller.execute({ action: "list" }, signal);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    f.reply(0, { windows: [], runningApps: [blocked.executablePath, "C:\\Chat.exe"] });
+    const listing = await first;
+    if (!listing.ok) throw new Error(listing.code);
+    const apps = z.array(z.object({ id: z.uuid(), name: z.string() })).parse(listing.value.applications);
+    expect(apps.map((app) => app.name)).toEqual(["Chat"]);
+    const next = f.controller.execute({ action: "list" }, signal);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    f.reply(1, { windows: [{ windowId: "24", executablePath: "C:\\Chat.exe", title: "private" }] });
+    expect(await next).toMatchObject({ ok: true, value: { windows: [{ applicationId: apps[0]!.id, title: "" }],
+      applications: [{ id: apps[0]!.id, authorized: false }] } });
+  });
+
   it("asks software permission before reading and checks it even when tool approval has already passed", async () => {
     const application = { id: "11111111-1111-4111-8111-111111111111", name: "Editor", executablePath: "C:\\Editor.exe", enabled: true };
     let allowed = false;

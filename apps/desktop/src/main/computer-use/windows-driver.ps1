@@ -1620,6 +1620,30 @@ public static class AsterComputer {
     }, IntPtr.Zero);
     return found;
   }
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
+  [DllImport("user32.dll",EntryPoint="GetWindowLongW")] static extern int WindowStyle(IntPtr window,int index);
+
+  // Tray windows are candidates for an application permission request, never input targets.
+  // No hidden window title, handle or geometry leaves the driver.
+  public static string[] TrayApplications() {
+    var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    EnumWindows(delegate(IntPtr h,IntPtr _) {
+      if(IsWindowVisible(h) || IsControlWindow(h)) return true;
+      IntPtr owner=GetWindow(h,4);
+      // WinForms can keep an invisible owner for a form without a taskbar button.
+      if(owner!=IntPtr.Zero && IsWindowVisible(owner)) return true;
+      int style=WindowStyle(h,-16), ex=WindowStyle(h,-20);
+      Rect rect;
+      if((style&0x40000000)!=0 || (style&0xc00000)!=0xc00000 || (ex&0x08000080)!=0 ||
+          !GetWindowRect(h,out rect) || rect.Right-rect.Left<160 || rect.Bottom-rect.Top<80) return true;
+      string executable=OwnerPathOf(h);
+      if(!String.IsNullOrEmpty(executable) && !IsFrameHost(executable) &&
+          executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)) paths.Add(executable);
+      return paths.Count<128;
+    },IntPtr.Zero);
+    var result=new string[paths.Count];paths.CopyTo(result);return result;
+  }
+
   public static object[] Windows() {
     List<object> values=new List<object>();
     EnumWindows(delegate(IntPtr h, IntPtr _) {
@@ -2651,7 +2675,7 @@ function ConvertTo-AsterInputStep($raw) {
 function Assert-AsterBackgroundLaunch([string]$executablePath) {
   if ($executablePath -match '\\WindowsApps\\' -or [IO.Path]::GetExtension($executablePath) -ne '.exe') { throw 'BACKGROUND_LAUNCH_UNSUPPORTED' }
   $existing = [AsterComputer]::Windows() | Where-Object { [string]::Equals($_.executablePath, $executablePath, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
-  if ($null -ne $existing) { throw 'BACKGROUND_ALREADY_OPEN' }
+  if ($null -ne $existing -or [AsterComputer]::TrayApplications() -contains $executablePath) { throw 'BACKGROUND_ALREADY_OPEN' }
 }
 function Start-AsterBackgroundApplication([string]$executablePath, $session) {
   Assert-AsterBackgroundLaunch $executablePath
@@ -2685,7 +2709,7 @@ function Start-AsterBackgroundApplication([string]$executablePath, $session) {
   return $result
 }
 function Wait-AsterDisplayWindow($result, [string]$executablePath, $session, $existing) {
-  # Wait out the splash HWND. Only move a unique NEW window belonging to the authorized application.
+  # A tray application may restore an existing HWND. Match the approved path, not the launcher PID.
   $deadline = [Diagnostics.Stopwatch]::StartNew()
   $candidate = $null
   $stableSince = 0
@@ -2706,6 +2730,7 @@ function Wait-AsterDisplayWindow($result, [string]$executablePath, $session, $ex
     }
     if ($null -ne $id -and $now - $stableSince -ge 350) {
       $hwnd = [IntPtr]::new([long]$id)
+      if (![String]::Equals([AsterComputer]::PathOf($hwnd), $executablePath, [StringComparison]::OrdinalIgnoreCase)) { break }
       if ([AsterVirtualDisplay]::IsOnAiDisplay($hwnd)) {
         if ($onDisplaySince -lt 0) { $onDisplaySince = $now }
         if ($now - $onDisplaySince -ge 650) {
@@ -2715,9 +2740,7 @@ function Wait-AsterDisplayWindow($result, [string]$executablePath, $session, $ex
         }
       } else {
         $onDisplaySince = -1
-        if ([String]::Equals([AsterComputer]::PathOf($hwnd), $executablePath, [StringComparison]::OrdinalIgnoreCase)) {
-          [void][AsterVirtualDisplay]::EnsureWindowOnAiDisplay($hwnd, [uint32]$HostPid)
-        }
+        [void][AsterVirtualDisplay]::EnsureWindowOnAiDisplay($hwnd, [uint32]$HostPid)
       }
     }
     Start-Sleep -Milliseconds 100
@@ -2878,7 +2901,28 @@ try {
             }
           }
         })
-        $value = @{ windows=$windows }
+        $candidates = [AsterComputer]::TrayApplications()
+        $registered = @()
+        if ($command.PSObject.Properties['query'] -and $command.query -match '^[\p{L}\p{N} _()+.-]{1,120}$') {
+          $name = $command.query -replace '(?i)\.exe$',''
+          $processes = [Diagnostics.Process]::GetProcessesByName($name)
+          $currentSession = [Diagnostics.Process]::GetCurrentProcess().SessionId
+          foreach ($proc in $processes) {
+            try {
+              if ($proc.SessionId -eq $currentSession -and $proc.Id -ne $PID) { $candidates += $proc.MainModule.FileName }
+            } catch { } finally { $proc.Dispose() }
+          }
+          foreach ($root in @('HKEY_CURRENT_USER\Software','HKEY_LOCAL_MACHINE\Software','HKEY_LOCAL_MACHINE\Software\WOW6432Node')) {
+            try {
+              $entry = [Microsoft.Win32.Registry]::GetValue("$root\Microsoft\Windows\CurrentVersion\App Paths\$name.exe",'',$null)
+              if ($entry -is [string]) {
+                $exe = $entry.Trim('"')
+                if ($exe -match '^[a-z]:\\[^":]+\.exe$' -and [IO.File]::Exists($exe)) { $registered += $exe }
+              }
+            } catch { }
+          }
+        }
+        $value = @{ windows=$windows; runningApps=@($candidates | Where-Object { $_ -match '^[a-z]:\\[^":]+\.exe$' } | Sort-Object -Unique | Select-Object -First 160); registeredApps=$registered }
       } elseif ($command.action -eq 'set_annotations') {
         $count = [Math]::Max(0, [int]$command.count)
         $session.SetAnnotationCount($count)
@@ -2897,7 +2941,19 @@ try {
           if (!$virtualDisplayActive) { throw 'VIRTUAL_DISPLAY_SETUP_FAILED' }
           $value = Start-AsterBackgroundApplication $application.executablePath $session
         } else {
-          $value = Start-AsterApplication $application.executablePath $session $virtualDisplayActive
+          $activate = $virtualDisplayActive -and $request.PSObject.Properties['activateExisting'] -and $request.activateExisting
+          if ($activate) {
+            # The user may have restored it during the permission prompt. Never launch again in that case.
+            $visible = @([AsterComputer]::Windows() | Where-Object {
+              [String]::Equals($_.executablePath, $application.executablePath, [StringComparison]::OrdinalIgnoreCase)
+            })
+          }
+          if ($activate -and $visible.Count -gt 0) {
+            $value = Wait-AsterDisplayWindow @{ launched=$false; reused=$true } $application.executablePath $session @()
+          } else {
+            # Normal activation lets the application handle login, locks and single-instance handoff.
+            $value = Start-AsterApplication $application.executablePath $session $virtualDisplayActive
+          }
         }
       } else {
         $window = [IntPtr]::new([long]$command.windowId)

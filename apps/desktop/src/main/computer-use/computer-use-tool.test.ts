@@ -60,9 +60,18 @@ describe("computer use tool", () => {
     f.set({ workspaceMode: "virtual_display" });
     const description = f.tool.getDefinitions()[0]!.description;
     expect(description).toContain("isOnAiDisplay");
+    expect(description).toContain("query");
     expect(description).toContain("applicationId");
     expect(description).not.toContain("run_command");
   });
+  it("passes a name query to list without turning it into a command or grant", async () => {
+    const f = fixture();
+    const signal = new AbortController().signal;
+    const context = { conversationId: id };
+    await f.tool.execute('{"action":"list","query":"QQ"}', signal, context);
+    expect(f.execute).toHaveBeenCalledExactlyOnceWith({ action: "list", query: "QQ" }, signal, context);
+  });
+
   it("offers startup and reuses run_command for opening software", async () => {
     const f = fixture(); const description = f.tool.getDefinitions()[0]!.description;
     expect(description).toContain("run_command"); expect(description).not.toContain("only be started by the user");

@@ -9,6 +9,7 @@ import { computerApplicationSchema, computerUseArgumentsSchema, type ComputerApp
 import type { AnnotationCursorKeyframe } from "../annotations/annotation-drawing-plan.js";
 import { sampleSmoothCurve } from "../annotations/annotation-svg-renderer.js";
 import type { ScreenDisplayInfo, ScreenPresentationPort } from "../windows/screen-annotation-overlay.js";
+import { applicationName, discoverLaunchEntries } from "./windows-application-discovery.js";
 import { DisplayFrames } from "./display-frames.js";
 import type { DisplayFrameRequest } from "@agent/protocol";
 import type { VirtualDisplayPreviewPort } from "../windows/virtual-display-preview.js";
@@ -177,6 +178,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   private generation = 0;
   private sessionAbort = new AbortController();
   private readonly catalog = new Map<string, ComputerApplication>();
+  private readonly backgroundApps = new Set<string>();
   private readonly participants = new WeakMap<AbortSignal, number>();
   private readonly stoppedRuns = new WeakSet<AbortSignal>();
   private readonly activeRuns = new Map<AbortSignal, ActiveRunEntry>();
@@ -271,7 +273,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     const reject = this.rejectPending; this.rejectPending = null;
     reject?.(controlError("PROCESS_CANCELLED", "电脑控制已停止。"));
     this.sessionAbort.abort(); this.sessionAbort = new AbortController();
-    this.permissions?.clearSession(); this.catalog.clear();
+    this.permissions?.clearSession(); this.catalog.clear(); this.backgroundApps.clear();
     const connected = this.socket !== null;
     this.socket?.destroy(); this.socket = null;
     this.server?.close(); this.server = null;
@@ -536,7 +538,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         }
       }
       const ownerId = this.claimRun(signal, context);
-      if (command.action === "list") return this.list(configuration, signal);
+      if (command.action === "list") return this.list(configuration, signal, command.query);
       let application: ComputerApplication | undefined;
       let expectedExecutablePath: string | undefined;
       let resolvedCursor: CursorDescriptor | undefined;
@@ -702,10 +704,30 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     const matches = (value: ComputerApplication): boolean => value.enabled && value.executablePath.toLowerCase() === application.executablePath.toLowerCase();
     return configuration.blockedApplications.some(matches) ? "blocked" : configuration.accessMode === "all" || configuration.applications.some(matches) ? "allowed" : "ask";
   }
-  private async list(configuration: ComputerUseConfiguration, signal: AbortSignal): Promise<ComputerResponse> {
-    const response = await this.request({ action: "list" }, configuration, signal);
+  private async list(configuration: ComputerUseConfiguration, signal: AbortSignal, query?: string): Promise<ComputerResponse> {
+    const generation = this.generation;
+    const name = query ? applicationName(query) : "";
+    const response = await this.request({ action: "list", ...(name ? { query: name } : {}) }, configuration, signal);
     if (!response.ok) return response;
-    const metadata = z.object({ windows: z.array(windowMetadataSchema).max(1000) }).strict().parse(response.value);
+    const metadata = z.object({
+      windows: z.array(windowMetadataSchema).max(1000),
+      runningApps: z.array(z.string()).max(160).default([]),
+      registeredApps: z.array(z.string()).max(3).default([]),
+    }).strict().parse(response.value);
+    const { matches, candidates, running } = await discoverLaunchEntries(metadata, name, signal);
+    signal.throwIfAborted();
+    if (generation !== this.generation) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
+    const shortcuts = new Map<string, string>();
+    for (const { executablePath, shortcut } of candidates) {
+      try {
+        const application = this.describe(executablePath);
+        if (shortcut) shortcuts.set(application.id, shortcut);
+      } catch (error) {
+        if (error instanceof z.ZodError || (error instanceof Error && "code" in error
+          && ["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ELOOP"].includes(String(error.code)))) continue;
+        throw error;
+      }
+    }
     const windows = [];
     for (const window of metadata.windows) {
       let application: ComputerApplication;
@@ -714,7 +736,8 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         throw error;
       }
       const access = this.access(application, this.configuration.getConfiguration());
-      if (access === "blocked") continue;
+      if (access === "blocked" || (name && !matches(window.executablePath)
+        && !application.name.toLowerCase().includes(name) && !shortcuts.has(application.id))) continue;
       const authorized = access === "allowed";
       const bounds = window.bounds;
       const screen = this.virtualDisplaySession?.physicalBounds;
@@ -735,8 +758,18 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       });
     }
     for (const application of configuration.applications) this.catalog.set(application.id, application);
-    const applications = [...this.catalog.values()].filter((value) => this.access(value, this.configuration.getConfiguration()) !== "blocked")
-      .map((value) => ({ id: value.id, name: value.name, authorized: this.access(value, this.configuration.getConfiguration()) === "allowed" }));
+    const visible = new Set(windows.map((window) => window.applicationId));
+    const applications = [...this.catalog.values()].flatMap((value) => {
+      const shortcut = shortcuts.get(value.id);
+      if (name && !shortcut && !matches(value.executablePath) && !value.name.toLowerCase().includes(name)) return [];
+      const access = this.access(value, this.configuration.getConfiguration());
+      if (access === "blocked") return [];
+      const inTray = !visible.has(value.id) && running.has(value.executablePath.toLowerCase());
+      if (inTray) this.backgroundApps.add(value.id);
+      else this.backgroundApps.delete(value.id);
+      return [{ id: value.id, name: value.name, authorized: access === "allowed",
+        ...(inTray ? { runningInBackground: true } : {}), ...(shortcut ? { shortcut } : {}) }];
+    });
     const displays = this.presentation?.listDisplays().map((display) => ({
       ...display,
       ...(this.virtualDisplaySession?.displayIndex === display.displayIndex
@@ -1084,6 +1117,9 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       if (signal.aborted) { abort(); return; }
       const applications = [...(this.permissions?.grants() ?? configuration.applications), ...[...this.catalog.values()].filter((value) => this.access(value, configuration) === "allowed").map((value) => ({ ...value, enabled: true }))];
       const envelope: Record<string, unknown> = {
+        ...(command.action === "launch" && configuration.workspaceMode === "virtual_display"
+          && "applicationId" in command && typeof command.applicationId === "string"
+          && this.backgroundApps.has(command.applicationId) ? { activateExisting: true } : {}),
         backgroundOnly: configuration.workspaceMode === "background",
         id,
         command,

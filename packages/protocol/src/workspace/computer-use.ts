@@ -253,7 +253,7 @@ export const computerUseArgumentsSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status") }).strict(),
   z.object({ action: z.literal("start") }).strict(),
   z.object({ action: z.literal("stop") }).strict(),
-  z.object({ action: z.literal("list") }).strict(),
+  z.object({ action: z.literal("list"), query: z.string().trim().min(1).max(120).optional() }).strict(),
   z.object({ action: z.literal("launch"), applicationId: z.uuid() }).strict(),
   z.object({ action: z.literal("displays") }).strict(),
   z.object({
