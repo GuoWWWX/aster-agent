@@ -214,6 +214,7 @@ export type ConversationDeletionTask = {
 };
 
 export type SendAgentMessageInput = {
+  handoff?: true;
   id?: string;
   autoWake?: boolean;
   deliveryMode?: "queue" | "steer";

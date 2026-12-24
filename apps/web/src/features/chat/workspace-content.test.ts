@@ -390,6 +390,14 @@ describe("run activity projection", () => {
     const projected = groupRunActivities([...taskTools, visible, assistantMessage("answer", "完成")]);
     expect(projected[0]).toMatchObject({ kind: "run_activity", items: [visible] });
   });
+  it("hides handoff receipts, including legacy records, without hiding ordinary notifications", () => {
+    const note = { ...subagentTaskResult(), messageType: "notification" as const, autoWake: false, content: "请核对结果" };
+    const sent = { ...note, content: `用户已将待办「检查」交给子对话 ${note.senderConversationId}。请勿重复执行，继续处理其他工作。` };
+    const stopped = { ...note, content: `转交任务「检查」已停止。子对话 ${note.senderConversationId}。` };
+    const receipt = { ...note, handoff: true as const };
+    expect(projectSubagentMessagesForParentTimeline([sent, stopped, receipt, note], new Set())).toEqual([note]);
+  });
+
   it("hides legacy Subagent messages and removes their receipt divider before grouping", () => {
     const legacyNotification = {
       ...subagentTaskResult(),

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ModelMessage, ModelToolCall, ModelTurnResult } from "@agent/core";
+import { ModelResponseError, type ModelMessage, type ModelToolCall, type ModelTurnResult } from "@agent/core";
 import { compactProviderReplayState } from "../model/provider-replay-state.js";
 import { normalizeModelFacingToolOutputs } from "./context-manager.js";
 import { isContextOverflowError } from "./runtime-model-retry.js";
@@ -29,6 +29,7 @@ export type AgentLoopInitialPreparation = {
 };
 
 export type AgentLoopModelCallHooks = {
+  preferHttp?: boolean;
   onTextDelta?(): void;
 };
 
@@ -129,12 +130,13 @@ async function callModel(
   let attempt = 0;
   let overflow = 0;
   let request = messages;
+  let preferHttp = false;
   for (;;) {
     signal.throwIfAborted();
     let streamed = false;
     let failure: unknown = null;
     try {
-      const result = await callbacks.callModel(request, turn, { onTextDelta: () => { streamed = true; } });
+      const result = await callbacks.callModel(request, turn, { preferHttp, onTextDelta: () => { streamed = true; } });
       signal.throwIfAborted();
       const empty = result.toolCalls.length === 0 && result.content.trim().length === 0;
       if (!empty || retry === undefined || streamed || attempt >= retry.maxRetries) {
@@ -160,6 +162,7 @@ async function callModel(
         await retry.onFailure?.({ attempt, error, requestId });
         throw error;
       }
+      if (error instanceof ModelResponseError && error.issue === "socket_interrupted") preferHttp = true;
       failure = error;
     }
     attempt++;

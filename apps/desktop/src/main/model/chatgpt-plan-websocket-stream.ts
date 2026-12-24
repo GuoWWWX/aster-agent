@@ -147,12 +147,12 @@ export function sendChatGptWsTurn(input: {
         return;
       }
       if (parsed.type === "response.incomplete") {
-        finishTerminal("error", new ModelResponseError("ChatGPT 响应不完整，请重试。"));
+        finishTerminal("error", new ModelResponseError("ChatGPT 响应不完整，请重试。", "incomplete"));
         return;
       }
       if (parsed.type === "error") {
         const info = extractWsErrorInfo(parsed);
-        failStream(new ModelResponseError(info.message ?? "ChatGPT 响应出错，请重试。"));
+        failStream(new ModelResponseError(info.message ?? "ChatGPT 响应出错，请重试。", "provider_error"));
         return;
       }
       streamController?.enqueue(encoder.encode(`data: ${rawText}\n\n`));
@@ -203,11 +203,11 @@ export function sendChatGptWsTurn(input: {
     };
 
     const onSocketError = (): void => {
-      failStream(new ModelResponseError("ChatGPT 响应未完成，请重试。"));
+      failStream(new ModelResponseError("ChatGPT 响应未完成，请重试。", "socket_interrupted"));
     };
 
     const onSocketClose = (): void => {
-      failStream(new ModelResponseError("ChatGPT 响应未完成，请重试。"));
+      failStream(new ModelResponseError("ChatGPT 响应未完成，请重试。", "socket_interrupted"));
     };
 
     const onAbort = (): void => {

@@ -16,7 +16,10 @@ export class ModelRequestError extends Error {
 export class ModelResponseError extends Error {
   public readonly code = "MODEL_RESPONSE_INVALID";
 
-  public constructor(message: string) {
+  public constructor(
+    message: string,
+    public readonly issue?: "socket_interrupted" | "incomplete" | "provider_error" | "empty" | "invalid_tool",
+  ) {
     super(message);
     this.name = "ModelResponseError";
   }

@@ -2448,6 +2448,7 @@ export class AgentRuntime {
               activeAssistantContentPersisted = false;
             }
             const request: ModelTurnRequest = {
+              ...(hooks?.preferHttp ? { preferHttp: true } : {}),
               configuration,
               conversationId,
               emit,
@@ -3806,6 +3807,7 @@ export class AgentRuntime {
       type: "model.request_started"
     });
     const result = await this.modelGateway.completeTurn({
+      ...(input.preferHttp ? { preferHttp: true } : {}),
       cacheKey: `aster:${input.conversationId}`,
       onFirstToken: (latencyMs) => {
         this.emit(input.emit, {

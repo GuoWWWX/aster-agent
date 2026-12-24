@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { conversationDisplayTitle } from "../../projects/sessions/conversation-display.js";
 import { conversationTypeLabel, toolConversationTargets } from "./tool-conversation-identity.js";
 
 describe("collaboration tool targets", () => {
@@ -6,6 +7,12 @@ describe("collaboration tool targets", () => {
   const result = JSON.stringify({ ok: true, value: { message: {
     conversationId: "recipient", senderConversationId: "sender", senderTitle: "审查助手",
   } } });
+
+  it("prefers the current title and never uses the conversation identifier as its label", () => {
+    expect(conversationDisplayTitle("id", "最新名称", "旧名称")).toBe("最新名称");
+    expect(conversationDisplayTitle("id", "id", "旧名称")).toBe("旧名称");
+    expect(conversationDisplayTitle("id", " ", "id")).toBe("未命名对话");
+  });
 
   it("uses the recipient for send and the sender for receive", () => {
     expect(toolConversationTargets({ ...base, name: "send_agent_message", result })).toEqual([{ id: "recipient" }]);

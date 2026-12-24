@@ -68,6 +68,40 @@ afterEach(() => {
 });
 
 describe("ChatGPT plan WebSocket transport", () => {
+  it("switches an interrupted response to HTTP only for the requested retry", async () => {
+    const pool = new ChatGptPlanWebSocketPool({
+      createWebSocket: (url, headers) => {
+        const ws = new MockWebSocket(url, headers);
+        queueMicrotask(() => ws.emitOpen());
+        ws.send = () => queueMicrotask(() => {
+          ws.emitJson({ type: "response.created", response: { id: "r1" } });
+          ws.close(1006);
+        });
+        return ws;
+      },
+    });
+    poolsToDispose.push(pool);
+    const http = vi.fn<typeof fetch>().mockResolvedValueOnce(sse([
+      { type: "response.output_text.delta", delta: "Done" },
+      { type: "response.completed", response: { id: "r2", status: "completed",
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Done" }] }] } },
+    ]));
+    const adapter = new LangChainModelAdapter("openai-responses", http, undefined, pool);
+    const input: CompleteTurnInput = {
+      cacheKey: "aster:child",
+      configuration: { apiFormat: "openai-responses", baseUrl: "https://api.openai.com/v1", apiKey: "chatgpt-plan",
+        modelId: "example-model", reasoningOptions: [],
+        authentication: { type: "chatgpt-plan", getAccessToken: () => Promise.resolve("fixture") } },
+      messages: [message("user", "Check text")], maxOutputTokens: 128,
+      onTextDelta: () => undefined, reasoning: undefined, signal: AbortSignal.timeout(5000), tools: [],
+    };
+    await expect(adapter.completeTurn(input)).rejects.toMatchObject({ issue: "socket_interrupted" });
+    expect(http).not.toHaveBeenCalled();
+    await expect(adapter.completeTurn({ ...input, preferHttp: true })).resolves.toMatchObject({ content: "Done" });
+    await expect(adapter.completeTurn(input)).rejects.toMatchObject({ issue: "socket_interrupted" });
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps twenty interleaved conversations independent and sends only their follow-ups", async () => {
     let opened = 0;
     let sentBytes = 0;

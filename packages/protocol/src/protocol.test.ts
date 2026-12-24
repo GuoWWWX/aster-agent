@@ -15,6 +15,7 @@ import {
   conversationContextUsageInputSchema,
   conversationContextUsageSchema,
   conversationAgentMessageItemSchema,
+  conversationTaskSchema,
   conversationAttachmentPreviewSchema,
   conversationMessageItemSchema,
   conversationRunEventSchema,
@@ -113,6 +114,8 @@ describe("protocol bootstrap contract", () => {
       status: "unread",
     });
     expect(message.fileChanges).toEqual([]);
+    expect(conversationAgentMessageItemSchema.safeParse({ ...message, handoff: true }).success).toBe(true);
+    expect(conversationAgentMessageItemSchema.safeParse({ ...message, handoff: "yes" }).success).toBe(false);
     expect(conversationAgentMessageItemSchema.parse({ ...message, deliveryMode: "queue" }).deliveryMode).toBe("queue");
     expect(conversationAgentMessageItemSchema.parse({ ...message, deliveryMode: "steer" }).deliveryMode).toBe("steer");
     expect(conversationAgentMessageItemSchema.safeParse({ ...message, deliveryMode: "replace" }).success).toBe(false);
@@ -1464,4 +1467,15 @@ describe("GPT reasoning summary identity", () => {
   it.each(["gpt-oss-120b", "deepseek-reasoner", "qwen3", "my-gpt-6-proxy"])("does not infer summaries for %s", modelId => {
     expect(isGptReasoningSummaryModel(modelId)).toBe(false);
   });
+});
+
+it("validates side task progress and reads legacy tasks without a delegation state", () => {
+  const task = { title: "检查", id: "00000000-0000-4000-8000-000000000002", status: "running" };
+  const delegation = { status: "retrying", attempt: 1, maxAttempts: 5 };
+  const child = { ...task, delegatedConversationId: "00000000-0000-4000-8000-000000000003" };
+  expect(conversationTaskSchema.safeParse(task).success).toBe(true);
+  expect(conversationTaskSchema.safeParse({ ...task, delegation }).success).toBe(false);
+  expect(conversationTaskSchema.safeParse({ ...child, delegation }).success).toBe(true);
+  expect(conversationTaskSchema.safeParse({ ...child, delegation: { ...delegation, attempt: 6 } }).success).toBe(false);
+  expect(conversationTaskSchema.safeParse({ ...child, delegation: { status: "returned" } }).success).toBe(false);
 });

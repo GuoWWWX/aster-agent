@@ -64,6 +64,16 @@ export function isRetryableModelError(error: unknown): boolean {
 }
 
 export function modelRetryReason(error: unknown, apiKey: string): string {
+  // Persist only known categories, never raw provider text or request payloads.
+  if (error instanceof ModelResponseError && error.issue) {
+    return {
+      socket_interrupted: "模型连接在响应完成前中断，改用 HTTP 重试。",
+      incomplete: "模型响应未完成。",
+      provider_error: "模型服务返回错误事件。",
+      empty: "模型未返回响应内容。",
+      invalid_tool: "模型返回的工具调用格式无效。",
+    }[error.issue];
+  }
   const agentError = toMainAgentError(error, {
     operation: "model.retry",
     redactValues: [apiKey],

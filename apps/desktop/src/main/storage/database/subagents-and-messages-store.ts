@@ -9,7 +9,10 @@ import type { TaskListTaskInput, AgentDatabaseContext } from "./context.js";
 function preserveTaskHandoff(task: TaskListTaskInput, previous: TaskListTaskInput | undefined) {
   const delegatedConversationId = task.delegatedConversationId
     ?? (previous?.title === task.title ? previous.delegatedConversationId : undefined);
-  return delegatedConversationId === undefined ? {} : { delegatedConversationId };
+  if (!delegatedConversationId) return {};
+  const delegation = task.delegatedConversationId !== undefined ? task.delegation
+    : previous?.status === task.status ? previous.delegation : undefined;
+  return { delegatedConversationId, ...(delegation ? { delegation } : {}) };
 }
 
 export class SubagentsAndMessagesStore {
@@ -540,6 +543,7 @@ export class SubagentsAndMessagesStore {
     const message = conversationAgentMessageItemSchema.parse({
       content: input.content,
       conversationId: target.id,
+      ...(input.handoff ? { handoff: true } : {}),
       ...(input.executionStatus === undefined ? {} : { executionStatus: input.executionStatus }),
       ...(input.summaryStatus === undefined ? {} : { summaryStatus: input.summaryStatus }),
       ...(input.executionError === undefined ? {} : { executionError: input.executionError }),

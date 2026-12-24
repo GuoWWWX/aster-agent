@@ -96,7 +96,7 @@ export function classifyChatGptFailureError(code: string | null | undefined): Er
   if (code === "subscription_sharing_usage_unavailable") {
     return new ModelRequestError(503, `暂时无法检查 ChatGPT 套餐用量（${code}），请稍后重试。`);
   }
-  return new ModelResponseError(`ChatGPT 响应失败${code ? `（${code}）` : ""}，请重试。`);
+  return new ModelResponseError(`ChatGPT 响应失败${code ? `（${code}）` : ""}，请重试。`, "provider_error");
 }
 
 export function adaptChatGptPlanRequest(
@@ -146,7 +146,7 @@ export function adaptChatGptPlanRequest(
 }
 
 function requireCompletedResponse(response: Response): Response {
-  if (response.body === null) throw new ModelResponseError("ChatGPT 响应为空，请重试。");
+  if (response.body === null) throw new ModelResponseError("ChatGPT 响应为空，请重试。", "empty");
   const decoder = new TextDecoder();
   let pending = "";
   let completed = false;
@@ -154,7 +154,7 @@ function requireCompletedResponse(response: Response): Response {
     if (!line.startsWith("data:")) return;
     const data = line.slice(5).trim();
     if (data === "[DONE]") {
-      if (!completed) throw new ModelResponseError("ChatGPT 响应未完成，请重试。");
+      if (!completed) throw new ModelResponseError("ChatGPT 响应未完成，请重试。", "incomplete");
       return;
     }
     let raw: unknown;
@@ -165,7 +165,7 @@ function requireCompletedResponse(response: Response): Response {
     const event = z.object({ type: z.string() }).passthrough().safeParse(raw);
     if (!event.success) return;
     if (event.data.type === "response.completed") completed = true;
-    if (event.data.type === "response.incomplete") throw new ModelResponseError("ChatGPT 响应不完整，请重试。");
+    if (event.data.type === "response.incomplete") throw new ModelResponseError("ChatGPT 响应不完整，请重试。", "incomplete");
     if (event.data.type !== "response.failed") return;
     const failure = z.object({ response: z.object({ error: z.object({
       code: z.string().max(100).regex(/^[a-z0-9_]+$/u).nullish(),
@@ -184,7 +184,7 @@ function requireCompletedResponse(response: Response): Response {
     flush() {
       pending += decoder.decode();
       if (pending.length > 0) inspect(pending);
-      if (!completed) throw new ModelResponseError("ChatGPT 响应未完成，请重试。");
+      if (!completed) throw new ModelResponseError("ChatGPT 响应未完成，请重试。", "incomplete");
     },
   }));
   const headers = new Headers(response.headers);

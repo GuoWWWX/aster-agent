@@ -212,6 +212,7 @@ export function ConversationComposerPanel({
     >
       {groupChat !== null ? null : timelineSession.taskList !== null ? (
         <ConversationTaskListPanel
+          relatedSessions={relatedSessions}
           active={active}
           allowClose={teamManaged || !isEndedSubagent}
           fileChanges={timelineView.activeFileChanges}

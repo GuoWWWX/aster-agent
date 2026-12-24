@@ -86,6 +86,26 @@ it("offers handoff only for available tasks and includes the observed list revis
   expect(handoff).toHaveBeenCalledWith("available", list.updatedAt);
 });
 
+it("opens a stopped child by title and offers a separate retry action", () => {
+  const open = vi.fn();
+  const handoff = vi.fn();
+  const child = { ...session, id: "child-internal", title: "核对结果" };
+  const list: ConversationTaskList = { ...taskList, tasks: [{ ...taskList.tasks[0]!, status: "failed",
+    delegatedConversationId: child.id, delegation: { status: "stopped" }, reason: "子对话已停止，可重新转交" }] };
+  act(() => root.render(<TooltipProvider>
+    <ConversationTaskListPanel active fileChanges={undefined} isActioning={false} isRunActive={false}
+      lastRunStatus="completed" taskList={list} onClose={() => {}} onOpenReview={() => {}} onHandoff={handoff}
+      relatedSessions={[child]} onOpenChild={open} />
+  </TooltipProvider>));
+  act(() => summary().click());
+  expect(document.body.textContent).toContain("已停止");
+  expect(document.body.textContent).not.toContain(child.id);
+  act(() => document.querySelector<HTMLButtonElement>('button[aria-label="查看子对话 核对结果"]')!.click());
+  expect(open).toHaveBeenCalledWith(child.id);
+  act(() => document.querySelector<HTMLButtonElement>('button[aria-label="重新转交"]')!.click());
+  expect(handoff).toHaveBeenCalledWith("task-1", list.updatedAt);
+});
+
 it("offers queue handoff by message ID without sending or deleting from the renderer", () => {
   const handoff = vi.fn();
   const other = vi.fn();

@@ -123,6 +123,8 @@ export type ModelReasoningDelta = {
 export type CompleteTurnInput = {
   /** Stable opaque conversation scope; never a per-request or Run identifier. */
   cacheKey?: string;
+  /** Only set on a retry of a disconnected WebSocket request. */
+  preferHttp?: boolean;
   configuration: ModelConfiguration;
   maxOutputTokens: number;
   messages: ModelMessage[];

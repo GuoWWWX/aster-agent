@@ -1,3 +1,4 @@
+import { conversationDisplayTitle } from "../../projects/sessions/conversation-display.js";
 import { createContext, useContext, type ReactElement } from "react";
 import type { ConversationToolItem } from "@agent/protocol";
 
@@ -60,7 +61,8 @@ export function ToolConversationIdentity({
 }): ReactElement {
   const context = useContext(ToolConversationContext);
   const session = context.sessions.get(target.id);
-  const title = session?.title ?? target.title ?? "对话不可用";
+  const title = session === undefined && target.title === undefined
+    ? "对话不可用" : conversationDisplayTitle(target.id, session?.title, target.title);
   const kind = session === undefined ? "对话" : conversationTypeLabel(session);
   const content = <>
     {/* The legacy timeline span rule must not shrink identity metadata or avatars. */}
