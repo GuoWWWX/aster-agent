@@ -13,6 +13,15 @@ function fixture() {
   return { tool, controller, execute, releaseRun, set: (next: Partial<ComputerUseConfiguration>) => { configuration = { ...configuration, ...next }; } };
 }
 describe("computer use tool", () => {
+  it("rejects physical input before approval and exposes mode-specific guidance", async () => {
+    const f = fixture();
+    f.set({ workspaceMode: "background" });
+    expect(f.tool.getDefinitions()[0]?.description).toContain("Smart background");
+    const result = await f.tool.execute('{"action":"key","windowId":"123","key":"Enter"}', new AbortController().signal);
+    expect(result).toMatchObject({ kind: "completed", isError: true });
+    expect(result.content).toContain("BACKGROUND_INPUT_REQUIRED");
+    expect(f.execute).not.toHaveBeenCalled();
+  });
   it("makes an authorized live frame a transient image only", async () => {
     const f = fixture();
     f.set({ liveWindowVision: true });

@@ -67,13 +67,17 @@ export function ComputerUseVirtualDisplayCard({
       <div className="settings-general-row">
         <div>
           <h4>工作屏幕模式</h4>
-          <p>共享模式保留你的本地应用并通过后台 UIA 减少抢鼠标；独立虚拟副屏模式会将 AI 操作的窗口自动移入虚拟副屏并在画中画窗口实时预览。</p>
+          <p>{draft.workspaceMode === "background"
+            ? "原地查看窗口、调用控件，不模拟鼠标和键盘。新开应用需要副屏，应用自身可能弹窗或抢焦点。"
+            : draft.workspaceMode === "virtual_display"
+              ? "将操作的窗口移至副屏并打开预览，鼠标和键盘仍与主屏共享。"
+              : "优先调用后台控件，必要时允许使用真实鼠标和键盘。"}</p>
         </div>
         <Select
           value={draft.workspaceMode}
           disabled={busy || unsupported}
           onValueChange={(value) => {
-            if (value === "shared" || value === "virtual_display") {
+            if (value === "shared" || value === "virtual_display" || value === "background") {
               onUpdate({ ...draft, workspaceMode: value });
             }
           }}
@@ -82,7 +86,8 @@ export function ComputerUseVirtualDisplayCard({
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="end">
-            <SelectItem value="shared">共享当前桌面（不占鼠标）</SelectItem>
+            <SelectItem value="background">智能后台</SelectItem>
+            <SelectItem value="shared">共享当前桌面</SelectItem>
             <SelectItem value="virtual_display">AI 独立虚拟副屏（不占主屏）</SelectItem>
           </SelectContent>
         </Select>
@@ -142,7 +147,7 @@ export function ComputerUseVirtualDisplayCard({
         </div>
       </div>
 
-      {draft.workspaceMode === "virtual_display" ? (
+      {draft.workspaceMode !== "shared" ? (
         <>
           <div className="settings-general-row">
             <div>

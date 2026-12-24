@@ -203,6 +203,7 @@ public static class AsterVirtualDisplay {
   }
 
   private sealed class SavedWindowPlacement {
+    public uint ProcessId;
     public Rectangle Bounds;
     public bool WasMaximized;
   }
@@ -498,6 +499,73 @@ public static class AsterVirtualDisplay {
     return state;
   }
 
+  [StructLayout(LayoutKind.Sequential)]
+  private struct StartupInfo {
+    public int size;
+    public IntPtr reserved, desktop, title;
+    public int x, y, width, height, xChars, yChars, fill, flags;
+    public short show, reservedLength;
+    public IntPtr reservedPointer, stdinHandle, stdoutHandle, stderrHandle;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct ProcessInfo {
+    public IntPtr process, thread;
+    public uint pid, tid;
+  }
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern bool CreateProcessW(string application, IntPtr commandLine, IntPtr processAttributes,
+    IntPtr threadAttributes, bool inheritHandles, uint creationFlags, IntPtr environment, string currentDirectory,
+    ref StartupInfo startup, out ProcessInfo info);
+
+  [DllImport("kernel32.dll")]
+  private static extern bool CloseHandle(IntPtr handle);
+
+  // Supply positioning hints only to the selected executable, never to a shell.
+  public static uint LaunchOnDisplay(string executable) {
+    lock (stateGate) {
+      LiveMonitor screen = active ? FindMonitorByDevice(EnumerateMonitors(), activeDeviceName) : null;
+      if (screen == null || screen.Primary || screen.Bounds != activeBounds) throw new Exception("VIRTUAL_DISPLAY_SETUP_FAILED");
+      StartupInfo start = new StartupInfo();
+      start.size = Marshal.SizeOf(typeof(StartupInfo));
+      start.flags = 0x0001 | 0x0004; // STARTF_USESHOWWINDOW | STARTF_USEPOSITION
+      start.show = 4; // SW_SHOWNOACTIVATE
+      start.x = activeWorkArea.Left + 12;
+      start.y = activeWorkArea.Top + 12;
+      ProcessInfo info;
+      if (!CreateProcessW(executable, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, false, 0x08000000,
+        IntPtr.Zero, System.IO.Path.GetDirectoryName(executable), ref start, out info)) throw new Exception("BACKGROUND_LAUNCH_FAILED");
+      CloseHandle(info.thread);
+      CloseHandle(info.process);
+      return info.pid;
+    }
+  }
+
+  public static bool PlaceNewWindow(IntPtr hwnd, uint processId) {
+    lock (stateGate) {
+      uint owner;
+      LiveMonitor screen = active ? FindMonitorByDevice(EnumerateMonitors(), activeDeviceName) : null;
+      RECT r;
+      if (screen == null || screen.Primary || screen.Bounds != activeBounds || !IsWindowVisible(hwnd)
+          || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != processId || IsIconic(hwnd)
+          || !GetWindowRect(hwnd, out r)) return false;
+      if (!activeBounds.Contains(Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom))) {
+        if (IsZoomed(hwnd)) return false;
+        int width = Math.Min(r.Right - r.Left, activeWorkArea.Width - 24);
+        int height = Math.Min(r.Bottom - r.Top, activeWorkArea.Height - 24);
+        if (width <= 0 || height <= 0 || !SetWindowPos(hwnd, IntPtr.Zero, activeWorkArea.Left + 12,
+          activeWorkArea.Top + 12, width, height, SWP_NOZORDER | SWP_NOACTIVATE)) return false;
+      }
+      RECT actual;
+      if (!GetWindowRect(hwnd, out actual) || !activeBounds.Contains(Rectangle.FromLTRB(actual.Left, actual.Top, actual.Right, actual.Bottom))) return false;
+      relocatedWindows[hwnd] = new SavedWindowPlacement {
+        Bounds = new Rectangle(0, 0, actual.Right - actual.Left, actual.Bottom - actual.Top), ProcessId = owner
+      };
+      return true;
+    }
+  }
+
   public static bool EnsureWindowOnAiDisplay(IntPtr hwnd, uint excludedPid) {
     lock (stateGate) {
       if (!active || hwnd == IntPtr.Zero || !IsWindow(hwnd) || !IsWindowVisible(hwnd)) return false;
@@ -515,6 +583,7 @@ public static class AsterVirtualDisplay {
 
       if (!relocatedWindows.ContainsKey(hwnd)) {
         SavedWindowPlacement saved = new SavedWindowPlacement();
+        saved.ProcessId = pid;
         saved.Bounds = new Rectangle(rect.Left, rect.Top, w, h);
         saved.WasMaximized = IsZoomed(hwnd);
         relocatedWindows[hwnd] = saved;
@@ -548,7 +617,8 @@ public static class AsterVirtualDisplay {
       List<IntPtr> handles = new List<IntPtr>(relocatedWindows.Keys);
       foreach (IntPtr hwnd in handles) {
         SavedWindowPlacement saved = relocatedWindows[hwnd];
-        if (!IsWindow(hwnd)) continue;
+        uint owner;
+        if (!IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != saved.ProcessId) continue;
         if (IsZoomed(hwnd)) ShowWindow(hwnd, 9);
         int w = Math.Max(120, Math.Min(saved.Bounds.Width, safeWork.Width));
         int h = Math.Max(120, Math.Min(saved.Bounds.Height, safeWork.Height));

@@ -1595,6 +1595,19 @@ public static class AsterComputer {
   }
   public static bool IsControlWindow(IntPtr h) { uint pid;GetWindowThreadProcessId(h,out pid);return pid!=0 && pid==GetCurrentProcessId(); }
   public static string PathOf(IntPtr h) { return IsControlWindow(h) ? "" : ApplicationPathOf(h,OwnerPathOf(h)); }
+  // Owned/tool windows may be visible even when Process.MainWindowHandle is zero.
+  public static IntPtr UniqueProcessWindow(uint processId) {
+    IntPtr found=IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h, IntPtr unused) {
+      uint pid;
+      GetWindowThreadProcessId(h,out pid);
+      if(pid!=processId || !IsWindowVisible(h) || GetWindowText(h,new StringBuilder(2),2)==0) return true;
+      if(found!=IntPtr.Zero) { found=IntPtr.Zero; return false; }
+      found=h;
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
   public static object[] Windows() {
     List<object> values=new List<object>();
     EnumWindows(delegate(IntPtr h, IntPtr _) {
@@ -2323,12 +2336,18 @@ public static class AsterComputer {
     return CapturePixels(h);
   }
   static object CapturePixels(IntPtr h,string previousFrame=null) {
-    if(previousFrame!=null && (!IsWindowVisible(h) || IsIconic(h) || IsHungAppWindow(h))) throw new Exception("WINDOW_UNAVAILABLE");
+    if(!IsWindowVisible(h) || IsIconic(h) || IsHungAppWindow(h)) throw new Exception("WINDOW_UNAVAILABLE");
     Rect r=Bounds(h); int w=r.Right-r.Left, height=r.Bottom-r.Top;
     if(w>4096||height>4096) throw new Exception("WINDOW_TOO_LARGE");
     using(Bitmap image=new Bitmap(w,height)) using(Graphics graphics=Graphics.FromImage(image)) {
       IntPtr dc=graphics.GetHdc(); bool captured; try { captured=PrintWindow(h,dc,2); } finally { graphics.ReleaseHdc(dc); }
-      if(!captured) throw new Exception("CAPTURE_UNAVAILABLE");
+      if(!captured || IsIconic(h) || !IsWindowVisible(h)) throw new Exception("CAPTURE_UNAVAILABLE");
+      // A renderer can acknowledge PrintWindow while leaving a completely black bitmap.
+      bool hasPixels=false;
+      for(int row=0;row<16 && !hasPixels;row++) for(int col=0;col<16;col++) {
+        if((image.GetPixel((w-1)*col/15,(height-1)*row/15).ToArgb() & 0x00ffffff)!=0) { hasPixels=true; break; }
+      }
+      if(!hasPixels) throw new Exception("CAPTURE_UNAVAILABLE");
       using(MemoryStream stream=new MemoryStream()) {
         image.Save(stream,ImageFormat.Png);
         byte[] bytes=stream.GetBuffer();
@@ -2615,6 +2634,42 @@ function ConvertTo-AsterInputStep($raw) {
   $step.FallbackToClick = if ($null -ne $raw.PSObject.Properties['fallbackToClick'] -and $null -ne $raw.fallbackToClick) { [bool]$raw.fallbackToClick } else { $true }
   return $step
 }
+function Assert-AsterBackgroundLaunch([string]$executablePath) {
+  if ($executablePath -match '\\WindowsApps\\' -or [IO.Path]::GetExtension($executablePath) -ne '.exe') { throw 'BACKGROUND_LAUNCH_UNSUPPORTED' }
+  $existing = [AsterComputer]::Windows() | Where-Object { [string]::Equals($_.executablePath, $executablePath, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+  if ($null -ne $existing) { throw 'BACKGROUND_ALREADY_OPEN' }
+}
+function Start-AsterBackgroundApplication([string]$executablePath, $session) {
+  Assert-AsterBackgroundLaunch $executablePath
+  $session.CheckActive()
+  $newPid = [AsterVirtualDisplay]::LaunchOnDisplay($executablePath)
+  $result = @{ launched=$true; processId=$newPid; placement='unconfirmed' }
+  $process = $null
+  try {
+    $process = [Diagnostics.Process]::GetProcessById($newPid)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (!$process.HasExited -and $timer.ElapsedMilliseconds -lt 5000) {
+      $session.CheckActive()
+      $process.Refresh()
+      $windowHandle = $process.MainWindowHandle
+      if ($windowHandle -eq [IntPtr]::Zero) { $windowHandle = [AsterComputer]::UniqueProcessWindow($newPid) }
+      if ($windowHandle -ne [IntPtr]::Zero -and [string]::Equals([AsterComputer]::PathOf($windowHandle), $executablePath, [StringComparison]::OrdinalIgnoreCase)) {
+        $session.CheckActive()
+        if ([AsterVirtualDisplay]::PlaceNewWindow($windowHandle, $newPid)) {
+          $result.windowId = $windowHandle.ToInt64().ToString()
+          $result.placement = 'secondary'
+        }
+        break
+      }
+      Start-Sleep -Milliseconds 100
+    }
+  } catch {
+    # The process may already have exited or delegated startup. Never replay launch.
+    $session.CheckActive()
+  } finally { if ($null -ne $process) { $process.Dispose() } }
+  $result.relocatedWindowCount = [AsterVirtualDisplay]::GetRelocatedCount()
+  return $result
+}
 function Start-AsterApplication([string]$executablePath, $session, [bool]$waitForWindow = $false) {
   if ($executablePath -match '^(?<root>[a-zA-Z]:\\.+?\\WindowsApps\\(?<pkg>[^\\]+))\\(?<rel>.+)$') {
     $manifestPath = Join-Path $Matches['root'] 'AppxManifest.xml'
@@ -2701,13 +2756,15 @@ try {
       $session.CheckActive()
       $request = $line | ConvertFrom-Json
       $command = $request.command
+      $backgroundOnly = [bool]$request.backgroundOnly
       $allowed = @($request.applications | Where-Object { $_.enabled })
       $blocked = @($request.blockedApplications | Where-Object { $_.enabled })
       if ($command.action -eq 'configure_session') {
         $cursorOn = if ($null -ne $command.PSObject.Properties['showAiCursor'] -and $null -ne $command.showAiCursor) { [bool]$command.showAiCursor } else { $true }
         $session.SetShowAiCursor($cursorOn)
         $vdState = $null
-        if ($command.workspaceMode -eq 'virtual_display') {
+        if ($backgroundOnly) { Assert-AsterBackgroundLaunch $request.expectedExecutablePath }
+        if ($command.workspaceMode -in @('virtual_display','background')) {
           if (-not $virtualDisplayLoaded) { throw 'VIRTUAL_DISPLAY_SETUP_FAILED' }
           $parts = ([string]$command.virtualDisplayResolution) -split 'x'
           $vw = if ($parts.Length -eq 2) { [int]$parts[0] } else { 1920 }
@@ -2786,8 +2843,13 @@ try {
         $application = $allowed | Where-Object { $_.id -eq $command.applicationId } | Select-Object -First 1
         if ($null -eq $application) { throw 'APPLICATION_NOT_ALLOWED' }
         if ($blocked | Where-Object { [String]::Equals($_.executablePath,$application.executablePath,[StringComparison]::OrdinalIgnoreCase) }) { throw 'APPLICATION_BLOCKED' }
-        $value = Start-AsterApplication $application.executablePath $session $virtualDisplayActive
-        if ($virtualDisplayActive -and $null -ne $value.windowId) {
+        if ($backgroundOnly) {
+          if (!$virtualDisplayActive) { throw 'VIRTUAL_DISPLAY_SETUP_FAILED' }
+          $value = Start-AsterBackgroundApplication $application.executablePath $session
+        } else {
+          $value = Start-AsterApplication $application.executablePath $session $virtualDisplayActive
+        }
+        if (!$backgroundOnly -and $virtualDisplayActive -and $null -ne $value.windowId) {
           [void][AsterVirtualDisplay]::EnsureWindowOnAiDisplay([IntPtr]::new([long]$value.windowId), [uint32]$HostPid)
           $value.relocatedWindowCount = [AsterVirtualDisplay]::GetRelocatedCount()
         }
@@ -2798,8 +2860,16 @@ try {
         if (-not [String]::Equals($path,$request.expectedExecutablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'WINDOW_CHANGED' }
         if ($blocked | Where-Object { [String]::Equals($_.executablePath,$path,[StringComparison]::OrdinalIgnoreCase) -or [String]::Equals($_.executablePath,$ownerPath,[StringComparison]::OrdinalIgnoreCase) }) { throw 'APPLICATION_BLOCKED' }
         if ($request.accessMode -ne 'all' -and -not ($allowed | Where-Object { [String]::Equals($_.executablePath,$path,[StringComparison]::OrdinalIgnoreCase) })) { throw 'APPLICATION_NOT_ALLOWED' }
+        if ($backgroundOnly -and $command.action -notin @('observe','screenshot','sample_window')) {
+          $batch = if ($command.action -eq 'sequence') { $command.steps } else { $command }
+          foreach ($step in $batch) {
+            if ($step.action -eq 'wait') { continue }
+            if ($step.action -ne 'act_element' -or $step.operation -eq 'focus') { throw 'BACKGROUND_INPUT_REQUIRED' }
+            $step | Add-Member -NotePropertyName fallbackToClick -NotePropertyValue $false -Force
+          }
+        }
         $relocatedCount = -1
-        if ($virtualDisplayActive -and $command.action -ne 'sample_window') {
+        if (!$backgroundOnly -and $virtualDisplayActive -and $command.action -ne 'sample_window') {
           [void][AsterVirtualDisplay]::EnsureWindowOnAiDisplay($window, [uint32]$HostPid)
           $relocatedCount = [AsterVirtualDisplay]::GetRelocatedCount()
         }
@@ -2837,7 +2907,7 @@ try {
         $response=@{ id=$request.id; ok=$true; value=$value }
       }
     } catch {
-      $codes=@('APPLICATION_BLOCKED','APPLICATION_NOT_ALLOWED','WINDOW_CHANGED','WINDOW_UNAVAILABLE','FOCUS_REQUIRED','USER_INPUT_ACTIVE','FOCUS_CHANGED','INPUT_BLOCKED','POINT_OUTSIDE_WINDOW','WINDOW_OCCLUDED','WINDOW_TOO_LARGE','CAPTURE_UNAVAILABLE','INVALID_KEY','INVALID_ACTION','CLIPBOARD_UNAVAILABLE','CLIPBOARD_CHANGED','INPUT_SEQUENCE_LIMIT','ELEMENT_NOT_FOUND','ELEMENT_STALE','ELEMENT_PATTERN_UNSUPPORTED','VIRTUAL_DISPLAY_DRIVER_MISSING','VIRTUAL_DISPLAY_SETUP_FAILED')
+      $codes=@('BACKGROUND_LAUNCH_FAILED','BACKGROUND_ALREADY_OPEN','BACKGROUND_LAUNCH_UNSUPPORTED','BACKGROUND_INPUT_REQUIRED','APPLICATION_BLOCKED','APPLICATION_NOT_ALLOWED','WINDOW_CHANGED','WINDOW_UNAVAILABLE','FOCUS_REQUIRED','USER_INPUT_ACTIVE','FOCUS_CHANGED','INPUT_BLOCKED','POINT_OUTSIDE_WINDOW','WINDOW_OCCLUDED','WINDOW_TOO_LARGE','CAPTURE_UNAVAILABLE','INVALID_KEY','INVALID_ACTION','CLIPBOARD_UNAVAILABLE','CLIPBOARD_CHANGED','INPUT_SEQUENCE_LIMIT','ELEMENT_NOT_FOUND','ELEMENT_STALE','ELEMENT_PATTERN_UNSUPPORTED','VIRTUAL_DISPLAY_DRIVER_MISSING','VIRTUAL_DISPLAY_SETUP_FAILED')
       $code='COMPUTER_OPERATION_FAILED'
       foreach ($candidate in $codes) { if ($_.Exception.ToString().Contains($candidate)) { $code=$candidate; break } }
       $response=@{ id=$request.id; ok=$false; code=$code }

@@ -19,6 +19,7 @@ import type {
 } from "./computer-control-port.js";
 import { ComputerCursorRegistry, type CursorDescriptor } from "./computer-cursor-registry.js";
 import { createWindowsParsecVddProvider } from "./virtual-display-driver.js";
+import { disablePhysicalFallback, requiresForegroundInput } from "./background-input.js";
 import driverSource from "./windows-driver.ps1";
 import { LiveWindowFrames } from "./live-window-frames.js";
 import virtualDisplaySource from "./windows-virtual-display.cs";
@@ -197,6 +198,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     const running = this.socket !== null && !this.socket.destroyed;
     const driverInstalled = this.driverProvider.isReady();
     return {
+      workspaceMode: this.configuration.getConfiguration().workspaceMode,
       supported: this.supported,
       running,
       elevated: this.elevated,
@@ -341,6 +343,10 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       if (configuration.administrator && !this.getStatus().running) return { ok: false as const, code: "ADMINISTRATOR_START_REQUIRED" };
       if (!this.getStatus().running) return { ok: false as const, code: "COMPUTER_START_REQUIRED" };
       if (configuration.administrator !== this.elevated) return { ok: false as const, code: "COMPUTER_PERMISSION_CHANGED" };
+      if (configuration.workspaceMode === "background") {
+        if (requiresForegroundInput(command)) return { ok: false, code: "BACKGROUND_INPUT_REQUIRED" };
+        disablePhysicalFallback(command);
+      }
       if (command.action === "displays" || command.action === "capture_screen" || command.action === "annotate_screen" || command.action === "clear_annotations") {
         if (this.presentation === null) return { ok: false as const, code: "PRESENTATION_UNAVAILABLE" };
         switch (command.action) {
@@ -537,6 +543,15 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       if (access !== "allowed" && !(await this.permissions?.authorize(application, AbortSignal.any([signal, this.sessionAbort.signal]), context))) return { ok: false as const, code: "APPLICATION_ACCESS_DENIED" };
       signal.throwIfAborted();
       if (generation !== this.generation) throw controlError("PROCESS_CANCELLED", "电脑控制已停止。");
+      if (command.action === "launch" && configuration.workspaceMode === "background" && !this.virtualDisplaySession) {
+        const error = await this.configureVirtualDisplaySession(configuration, application.executablePath);
+        signal.throwIfAborted();
+        if (generation !== this.generation) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
+        if (error) return { ok: false, code: error };
+        if (this.access(application, this.configuration.getConfiguration()) !== "allowed") {
+          return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
+        }
+      }
       this.catalog.set(application.id, { ...application, enabled: true });
       const response = await this.request(prepareDriverCommand(command), this.configuration.getConfiguration(), signal, expectedExecutablePath, resolvedCursor);
       if (response.ok && configuration.liveWindowVision && "windowId" in command && command.action !== "screenshot"
@@ -567,6 +582,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     if (
       command.action === "start"
       || command.action === "stop"
+      || command.action === "launch"
       || command.action === "list"
       || command.action === "annotate_screen"
       || command.action === "clear_annotations"
@@ -943,7 +959,9 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     }
     return null;
   }
-  private async configureVirtualDisplaySession(configuration: ComputerUseConfiguration): Promise<void> {
+  private async configureVirtualDisplaySession(configuration: ComputerUseConfiguration, launchPath?: string): Promise<string | undefined> {
+    const background = configuration.workspaceMode === "background";
+    const generation = this.generation;
     const response = await this.request(
       {
         action: "configure_session",
@@ -954,8 +972,10 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       },
       configuration,
       this.sessionAbort.signal,
+      launchPath,
     );
     if (!response.ok) {
+      if (background) return response.code;
       this.stop();
       throw controlError(
         "CONFLICT",
@@ -966,8 +986,9 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     }
     const parsed = virtualDisplayConfigureResultSchema.parse(response.value);
     const vd = parsed.virtualDisplay;
-    if (vd === undefined || vd === null) return;
+    if (!vd?.active) return "VIRTUAL_DISPLAY_SETUP_FAILED";
     const electronDisplay = await this.resolveElectronDisplay(vd.bounds);
+    if (generation !== this.generation) return "COMPUTER_CONTROL_STOPPED";
     this.virtualDisplaySession = {
       source: vd.source,
       driverIndex: vd.driverIndex,
@@ -976,6 +997,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       physicalBounds: vd.bounds,
       relocatedWindowCount: vd.relocatedWindowCount,
     };
+    if (background) return;
     await this.preview?.show({
       displayId: this.virtualDisplaySession.displayId,
       source: this.virtualDisplaySession.source,
@@ -1036,6 +1058,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       if (signal.aborted) { abort(); return; }
       const applications = [...(this.permissions?.grants() ?? configuration.applications), ...[...this.catalog.values()].filter((value) => this.access(value, configuration) === "allowed").map((value) => ({ ...value, enabled: true }))];
       const envelope: Record<string, unknown> = {
+        backgroundOnly: configuration.workspaceMode === "background",
         id,
         command,
         applications,

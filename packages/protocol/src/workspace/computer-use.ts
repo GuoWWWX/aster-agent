@@ -16,7 +16,7 @@ export const computerApplicationSchema = z.object({
 export const computerUsePlatformSchema = z.enum(["win32", "darwin", "linux", "unsupported"]);
 export type ComputerUsePlatform = z.infer<typeof computerUsePlatformSchema>;
 
-export const computerUseWorkspaceModeSchema = z.enum(["shared", "virtual_display"]);
+export const computerUseWorkspaceModeSchema = z.enum(["shared", "virtual_display", "background"]);
 export type ComputerUseWorkspaceMode = z.infer<typeof computerUseWorkspaceModeSchema>;
 
 export const computerUseVirtualDisplayResolutionSchema = z.enum(["1920x1080", "1600x900", "1280x720"]);
@@ -159,6 +159,7 @@ export const computerUseActiveCursorSchema = z.object({
 export type ComputerUseActiveCursor = z.infer<typeof computerUseActiveCursorSchema>;
 
 export const computerUseStatusSchema = z.object({
+  workspaceMode: computerUseWorkspaceModeSchema.optional(),
   supported: z.boolean(),
   running: z.boolean(),
   elevated: z.boolean(),

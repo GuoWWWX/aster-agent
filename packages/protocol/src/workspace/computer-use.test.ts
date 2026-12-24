@@ -14,6 +14,12 @@ import {
 import { conversationRunEventSchema } from "../conversation/index.js";
 const application = { id: "11111111-1111-4111-8111-111111111111", name: "记事本", executablePath: "C:\\Windows\\notepad.exe", enabled: true };
 describe("computer use boundary", () => {
+  it("keeps old workspaces shared and reserves background mode selection for settings", () => {
+    const old = { version: 1, enabled: true, administrator: false, applications: [] };
+    expect(computerUseConfigurationSchema.parse(old).workspaceMode).toBe("shared");
+    expect(computerUseConfigurationSchema.parse({ ...old, workspaceMode: "background" }).workspaceMode).toBe("background");
+    expect(computerUseArgumentsSchema.safeParse({ action: "start", workspaceMode: "shared" }).success).toBe(false);
+  });
   it("defaults to no access and rejects duplicate grants", () => {
     expect(computerUseConfigurationSchema.parse(DEFAULT_COMPUTER_USE_CONFIGURATION)).toMatchObject({ enabled: false, administrator: false, applications: [] });
     expect(computerUseConfigurationSchema.safeParse({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, applications: [application, { ...application, executablePath: application.executablePath.toUpperCase() }] }).success).toBe(false);

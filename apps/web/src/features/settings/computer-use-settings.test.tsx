@@ -10,8 +10,11 @@ import { ComputerUseSettings } from "./computer-use-settings.js";
 let root: Root | undefined;
 beforeEach(() => Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }));
 afterEach(() => { clearMessages(); act(() => root?.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); });
-async function fixture() {
+async function fixture(background = false) {
   const client = new MockAgentClient();
+  if (background) vi.spyOn(client, "getComputerUseConfiguration").mockResolvedValue({
+    ...DEFAULT_COMPUTER_USE_CONFIGURATION, workspaceMode: "background",
+  });
   vi.spyOn(client, "getComputerUseStatus").mockResolvedValue({ supported: true, running: false, elevated: false });
   const save = vi.spyOn(client, "saveComputerUseConfiguration");
   const start = vi.spyOn(client, "startComputerUse").mockResolvedValue({ supported: true, running: true, elevated: false });
@@ -22,6 +25,13 @@ async function fixture() {
   return { client, container, save, start, checkbox, button };
 }
 describe("ComputerUseSettings", () => {
+  it("explains the saved smart background mode without enabling a driver or starting control", async () => {
+    const f = await fixture(true);
+    expect(f.container.textContent).toContain("不模拟鼠标和键盘");
+    expect(f.container.textContent).toContain("虚拟副屏分辨率");
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.save).not.toHaveBeenCalled();
+  });
   it("loads defaults without writing configuration or starting a helper", async () => {
     const f = await fixture(); expect(f.checkbox("启用电脑控制").checked).toBe(false);
     expect(f.container.textContent).toContain("尚未授权任何软件"); expect(f.save).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled();

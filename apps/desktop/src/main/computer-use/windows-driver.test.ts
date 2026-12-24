@@ -9,6 +9,7 @@ import { computerUseArgumentsSchema, DEFAULT_COMPUTER_USE_CONFIGURATION, type Co
 import { WindowsComputerController } from "./windows-computer-controller.js";
 import { ComputerApplicationPermissions, type ComputerAccessDecision } from "./computer-application-permissions.js";
 import source from "./windows-driver.ps1";
+import virtualDisplaySource from "./windows-virtual-display.cs";
 const exec = promisify(execFile);
 async function nativeSession(script: string, driver = source) {
   const prefix = driver.slice(0, driver.indexOf("[AsterComputer]::Init()"));
@@ -21,6 +22,70 @@ async function nativeSession(script: string, driver = source) {
   }
 }
 describe("Windows native control boundary", () => {
+  it.runIf(process.platform === "win32")("places only the new authorized process on a simulated display without touching real monitors", async () => {
+    const fake = virtualDisplaySource.replace("public static LiveMonitor[] EnumerateMonitors() {", `
+      public static LiveMonitor[] EnumerateMonitors() {
+        Rectangle rect = new Rectangle(-20000, -20000, 1280, 720);
+        return new [] { new LiveMonitor { DeviceName="synthetic", Bounds=rect, WorkArea=rect, Primary=false } };
+      }
+      private static LiveMonitor[] UnusedMonitors() {`);
+    expect(fake).not.toEqual(virtualDisplaySource);
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster display fixture "));
+    const executable = path.join(directory, "test app.exe");
+    try {
+      const result = await nativeSession(`
+$exe = '${executable.replaceAll("'", "''")}'
+Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms -TypeDefinition ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(fake).toString("base64")}')))
+Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms -OutputAssembly $exe -OutputType WindowsApplication -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+public sealed class SecondaryFixture : Form {
+  protected override bool ShowWithoutActivation { get { return true; } }
+  protected override CreateParams CreateParams { get { var p=base.CreateParams; p.ExStyle|=0x08000080; return p; } }
+  [STAThread] public static void Main() {
+    var f = new SecondaryFixture { Text="Aster synthetic", ShowInTaskbar=false, StartPosition=FormStartPosition.Manual,
+      Location=new Point(-22000,-22000), Size=new Size(320,200) };
+    var timer = new Timer { Interval=12000 };
+    timer.Tick += delegate { f.Close(); }; timer.Start();
+    Application.Run(f);
+  }
+}
+'@
+$session = [pscustomobject]@{}
+$session | Add-Member ScriptMethod CheckActive {}
+$launch = $null
+try {
+  $screen = [AsterVirtualDisplay]::Activate(1280,720,$false)
+  if ($screen.deviceName -ne "synthetic") { throw 'invalid fixture' }
+  $launch = Start-AsterBackgroundApplication $exe $session
+  if ($launch.placement -ne 'secondary') {
+    $proc = Get-Process -Id $launch.processId -ErrorAction SilentlyContinue
+    $matches = @([AsterComputer]::Windows() | Where-Object { $_.executablePath -eq $exe })
+    throw "new window not confirmed, process handle $($proc.MainWindowHandle) matching windows $($matches.Length)"
+  }
+  $h = [IntPtr]::new([long]$launch.windowId)
+  if ([AsterVirtualDisplay]::PlaceNewWindow($h, [uint32]$PID)) { throw 'foreign window moved' }
+  $bounds = [AsterComputer]::Bounds($h)
+  if ($bounds.Left -lt -20000 -or $bounds.Right -gt -18720) { throw 'outside simulated screen' }
+  $window = [AsterComputer]::Windows() | Where-Object { $_.windowId -eq $launch.windowId }
+  if ($window.isForeground) { throw 'unexpected activation' }
+  Write-Output 'position-verified'
+} finally {
+  [AsterVirtualDisplay]::Cleanup()
+  if ($null -ne $launch) {
+    $app = Get-Process -Id $launch.processId -ErrorAction SilentlyContinue
+    if ($app -and $app.Path -eq $exe) {
+      if (!$app.CloseMainWindow() -or !$app.WaitForExit(2000)) { $app.Kill(); [void]$app.WaitForExit(2000) }
+    }
+  }
+}
+`);
+      expect(result.stdout).toContain("position-verified");
+    } finally {
+      await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 30_000);
   it.runIf(process.platform === "win32")("does not reposition stable indicators on polling ticks and restores them only when needed", async () => {
     const counted = source.replace('[DllImport("user32.dll",SetLastError=true)] static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);',
       '[DllImport("user32.dll",EntryPoint="SetWindowPos",SetLastError=true)] static extern bool NativeSetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);public static int PositionChanges;static bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags){PositionChanges++;return NativeSetWindowPos(window,after,x,y,width,height,flags);}');
@@ -248,7 +313,7 @@ try {
       expect(await controller.execute({ action: "observe", windowId: "1" }, signal)).toMatchObject({ ok: false, code: "WINDOW_UNAVAILABLE" });
     } finally { controller.stop(); }
   }, 30_000);
-  it.runIf(process.platform === "win32")("observes and captures only an authorized test window, then applies revocation", async () => {
+  it.runIf(process.platform === "win32").each(["shared", "background"] as const)("observes and captures only an authorized test window, then applies revocation (%s)", async (workspaceMode) => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "aster-computer-host-"));
     const executable = path.join(directory, "test-window.exe");
     // Offscreen, no activation and no taskbar entry: this fixture cannot steal the user's foreground window.
@@ -256,12 +321,12 @@ try {
 public class TestWindow:Form {
   protected override bool ShowWithoutActivation { get { return true; } }
   protected override CreateParams CreateParams { get { var p=base.CreateParams;p.ExStyle|=0x08000080;return p; } }
-  [STAThread] public static void Main() { var f=new TestWindow(); f.Text="Aster computer boundary fixture";f.ShowInTaskbar=false;f.StartPosition=FormStartPosition.Manual;f.Location=new Point(-20000,-20000);f.Size=new Size(320,200);f.Controls.Add(new Label { Text="authorized content",AutoSize=true });Application.Run(f); }
+  [STAThread] public static void Main() { var f=new TestWindow(); f.Text="Aster computer boundary fixture";f.ShowInTaskbar=false;f.StartPosition=FormStartPosition.Manual;f.Location=new Point(-20000,-20000);f.Size=new Size(320,200);f.Controls.Add(new Label { Text="authorized content",AutoSize=true });f.Controls.Add(new TextBox { AccessibleName="Test editor", Top=60, Text="before" });Application.Run(f); }
 }`;
     const compile = `Add-Type -TypeDefinition @'\n${hostSource}\n'@ -ReferencedAssemblies System.Drawing,System.Windows.Forms -OutputAssembly '${executable.replaceAll("'", "''")}' -OutputType WindowsApplication`;
     await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(compile, "utf16le").toString("base64")], { windowsHide: true, timeout: 15000 });
     const host = spawn(executable, [], { windowsHide: true, stdio: "ignore" });
-    const configuration: ComputerUseConfiguration = { ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true,
+    const configuration: ComputerUseConfiguration = { ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true, workspaceMode,
       applications: [{ id: "11111111-1111-4111-8111-111111111111", name: "Fixture", executablePath: executable, enabled: true }] };
     const prompt = vi.fn<() => Promise<ComputerAccessDecision>>().mockResolvedValue("session");
     const store = { getConfiguration: () => configuration, saveConfiguration: (value: ComputerUseConfiguration) => Object.assign(configuration, value) };
@@ -281,6 +346,26 @@ public class TestWindow:Form {
       const screenshot = await controller.execute({ action: "screenshot", windowId }, signal);
       if (!screenshot.ok) throw new Error(screenshot.code);
       expect(z.object({ data: z.string() }).parse(screenshot.value).data).toMatch(/^iVBOR/u);
+      if (workspaceMode === "background") {
+        expect(await controller.execute({ action: "launch", applicationId: configuration.applications[0]!.id }, signal))
+          .toMatchObject({ ok: false, code: "BACKGROUND_ALREADY_OPEN" });
+        expect(controller.getStatus().virtualDisplay?.active).toBe(false);
+        if (!observed.ok) throw new Error(observed.code);
+        const edit = z.object({ elements: z.array(z.object({ elementId: z.string(), name: z.string() })) })
+          .parse(observed.value).elements.find(item => item.name === "Test editor");
+        if (!edit) throw new Error("Test editor not present");
+        const input = computerUseArgumentsSchema.parse({ action: "act_element", windowId, elementId: edit.elementId,
+          operation: "set_value", value: "after", screenshotAfter: true });
+        const result = await controller.execute(input, signal);
+        expect(result).toMatchObject({ ok: true, value: { method: "uia_value", mouseMoved: false } });
+        if (!result.ok) throw new Error(result.code);
+        const after = z.object({ data: z.string().regex(/^iVBOR/u) }).parse(result.value.screenshot);
+        expect(after.data).not.toBe(screenshot.value.data);
+        expect(JSON.stringify(await controller.execute({ action: "observe", windowId }, signal))).toContain("after");
+        const state = await controller.execute({ action: "list" }, signal);
+        if (!state.ok) throw new Error(state.code);
+        expect(state.value.windows).toContainEqual(expect.objectContaining({ windowId, isForeground: false }));
+      }
       configuration.accessMode = "all"; configuration.blockedApplications = [...configuration.applications];
       expect(await controller.execute({ action: "screenshot", windowId }, signal)).toMatchObject({ ok: false, code: "APPLICATION_BLOCKED" });
       configuration.accessMode = "ask"; configuration.blockedApplications = []; configuration.applications = [];

@@ -53,6 +53,74 @@ function fixture(
   };
 }
 describe.runIf(process.platform === "win32")("Windows computer transport", () => {
+  it("rejects an entire mixed batch before any input and never falls back to physical clicks in background", async () => {
+    const f = fixture();
+    f.set({ workspaceMode: "background" });
+    const signal = new AbortController().signal;
+    const status = await f.controller.start();
+    expect(status).toMatchObject({ workspaceMode: "background", virtualDisplay: { active: false } });
+    const step = { action: "act_element", elementId: "e1", fallbackToClick: true } as const;
+    for (const action of [
+      { action: "focus" }, { ...step, operation: "focus" }, { action: "paste", text: "example" },
+      { action: "sequence", steps: [step, { action: "click", x: 1, y: 1 }] },
+    ]) {
+      expect(await f.controller.execute(computerUseArgumentsSchema.parse({ ...action, windowId: "123" }), signal))
+        .toMatchObject({ ok: false, code: "BACKGROUND_INPUT_REQUIRED" });
+    }
+    expect(f.requests).toHaveLength(0);
+    const pending = f.controller.execute(computerUseArgumentsSchema.parse({
+      action: "sequence", windowId: "123", steps: [step, { action: "wait", durationMs: 60 }], screenshotAfter: true,
+    }), signal);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    expect(f.requests[0]?.command).toMatchObject({
+      steps: [{ action: "act_element", fallbackToClick: false }, { action: "wait" }], screenshotAfter: true,
+    });
+    f.reply(0, { performed: true });
+    expect(await pending).toMatchObject({ ok: true });
+  });
+
+  it("mounts a display only for an authorized background launch and keeps the session if unavailable", async () => {
+    const f = fixture();
+    f.set({ workspaceMode: "background" });
+    const signal = new AbortController().signal;
+    await f.controller.start();
+    expect(f.requests).toHaveLength(0);
+    const open = (applicationId: string) => f.controller.execute({ action: "launch", applicationId }, signal);
+    expect(await open("22222222-2222-4222-8222-222222222222")).toMatchObject({ ok: false });
+    expect(f.requests).toHaveLength(0);
+    const pending = open("11111111-1111-4111-8111-111111111111");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    expect(f.requests[0]?.command).toMatchObject({ action: "configure_session", workspaceMode: "background" });
+    f.failOperation(0, "VIRTUAL_DISPLAY_DRIVER_MISSING");
+    expect(await pending).toMatchObject({ ok: false, code: "VIRTUAL_DISPLAY_DRIVER_MISSING" });
+    expect(f.controller.getStatus().running).toBe(true);
+    expect(f.requests).toHaveLength(1);
+  });
+  it("reuses a lazy secondary display and never retries an unconfirmed launch", async () => {
+    const f = fixture();
+    f.set({ workspaceMode: "background" });
+    const signal = new AbortController().signal;
+    await f.controller.start();
+    const command = { action: "launch", applicationId: "11111111-1111-4111-8111-111111111111" } as const;
+    const pending = f.controller.execute(command, signal);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const bounds = { x: 1600, y: 0, width: 1280, height: 720 };
+    f.reply(0, { virtualDisplay: { active: true, source: "secondary_monitor", driverIndex: -1, bounds,
+      workArea: bounds, relocatedWindowCount: 0 } });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    expect(f.requests[1]?.command).toEqual(command);
+    f.reply(1, { launched: true, placement: "unconfirmed" });
+    expect(await pending).toMatchObject({ ok: true, value: { placement: "unconfirmed" } });
+    expect(f.requests).toHaveLength(2);
+    expect(f.controller.getStatus().virtualDisplay).toMatchObject({ active: true, previewOpen: false });
+    const next = f.controller.execute(command, signal);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(3));
+    expect(f.requests[2]?.command).toEqual(command);
+    f.failOperation(2, "BACKGROUND_ALREADY_OPEN");
+    expect(await next).toMatchObject({ ok: false, code: "BACKGROUND_ALREADY_OPEN" });
+    f.controller.stop();
+    expect(f.controller.getStatus().virtualDisplay?.active).toBe(false);
+  });
   it("streams only an authorized window and stops on run release", async () => {
     const f = fixture();
     const signal = new AbortController().signal;

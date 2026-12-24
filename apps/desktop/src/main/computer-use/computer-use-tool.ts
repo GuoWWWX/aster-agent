@@ -1,3 +1,4 @@
+import { requiresForegroundInput } from "./background-input.js";
 import { randomUUID } from "node:crypto";
 import {
   annotationCoordinateModeSchema,
@@ -53,7 +54,7 @@ const modelArguments = z.object({
   elementId: z.string().optional().describe("For act_element, the exact elementId (e.g. e1) returned by observe on the same window."),
   operation: z.enum(["invoke", "set_value", "toggle", "select", "focus", "scroll"]).optional().describe("For act_element, accessible UIA operation to execute directly without moving the mouse when supported (default invoke)."),
   value: z.string().max(4000).optional().describe("Text value for act_element with operation=set_value."),
-  fallbackToClick: z.boolean().optional().describe("For act_element, fall back to real mouse/keyboard input if UIA patterns are unsupported (default true)."),
+  fallbackToClick: z.boolean().optional().describe("For act_element, fall back to real mouse/keyboard input if UIA patterns are unsupported (default true, forced off in smart background mode)."),
   x: z.number().int().optional(), y: z.number().int().optional(),
   button: z.enum(["left", "right", "middle"]).optional(), count: z.number().int().min(1).max(3).optional(), text: z.string().max(4000).optional(),
   key: z.string().optional(), modifiers: z.array(z.enum(["control", "shift", "alt", "win"])).optional(), delta: z.number().int().min(-10).max(10).optional(),
@@ -95,6 +96,12 @@ const errors: Record<string, string> = {
   APPLICATION_ACCESS_DENIED: "用户未允许访问该软件。本次控制会话不再重复请求；不要重试或改用其他工具绕过。",
   FOCUS_REQUIRED: "无法激活目标窗口，请用户切换到该窗口后重试。",
   FOCUS_CHANGED: "前台窗口已变化，本次输入已停止，请重新观察。",
+  BACKGROUND_INPUT_REQUIRED: "智能后台不模拟实体输入或聚焦。请使用 observe 和 act_element，无法完成时说明需要用户切换模式。不要改走命令注入。",
+  BACKGROUND_ALREADY_OPEN: "应用已经打开。请用 list 查找已有窗口，不要重复启动。",
+  BACKGROUND_LAUNCH_UNSUPPORTED: "此应用不能确认新窗口归属。请查看已有窗口或请用户打开应用。",
+  BACKGROUND_LAUNCH_FAILED: "未能在副屏启动应用。先检查已有窗口和应用授权，不要自动重复启动。",
+  CAPTURE_UNAVAILABLE: "未取得有效窗口画面。请用 observe 核实状态，不能用空图证明界面正常。",
+  WINDOW_UNAVAILABLE: "窗口不可用、已最小化或未响应。请重新 list，不要自行激活用户窗口。",
   WINDOW_CHANGED: "窗口所属软件在授权后发生变化，本次操作未执行，请重新查看软件列表。",
   USER_INPUT_ACTIVE: "用户正在按住修饰键或本次所用的鼠标键，请稍后重试。",
   INPUT_BLOCKED: "Windows 拒绝了输入；管理员窗口可能需要在设置中启动管理员控制。",
@@ -105,9 +112,9 @@ const errors: Record<string, string> = {
   WINDOW_OCCLUDED: "点击位置被其他窗口遮挡，请重新观察目标窗口。",
   ELEMENT_NOT_FOUND: "未找到该无障碍控件引用，请先对当前窗口重新执行 observe。",
   ELEMENT_STALE: "目标控件已失效或窗口界面已刷新，请重新 observe 后再操作。",
-  ELEMENT_PATTERN_UNSUPPORTED: "该控件不支持无障碍后台直调；可将 fallbackToClick 设为 true 或改用坐标操作。",
-  VIRTUAL_DISPLAY_DRIVER_MISSING: "未检测到可用的物理副屏或当前系统的虚拟副屏组件，请先在设置中完成驱动/权限准备，或切换回共享桌面模式。",
-  VIRTUAL_DISPLAY_SETUP_FAILED: "虚拟副屏挂载失败，请重试或切换回共享桌面模式。",
+  ELEMENT_PATTERN_UNSUPPORTED: "控件不支持后台直调，请重新查看可用控件。智能后台不会改用物理输入。",
+  VIRTUAL_DISPLAY_DRIVER_MISSING: "没有可用副屏，新应用未启动。已有窗口仍可通过 list 查找，请勿自行安装驱动或改用命令启动。",
+  VIRTUAL_DISPLAY_SETUP_FAILED: "副屏不可用，未启动应用。请先检查当前窗口和副屏状态。",
   COMPUTER_USE_UNSUPPORTED: "当前操作系统平台暂未启用桌面控制后端。",
 };
 
@@ -135,11 +142,13 @@ export class ComputerUseTool {
   public getDefinitions(): ModelToolDefinition[] {
     const configuration = this.configuration.getConfiguration();
     if (!configuration.enabled || !this.controller.supported) return [];
+    const background = configuration.workspaceMode === "background";
     return [{
       name: "computer_use",
       parameters: modelToolParameters(modelArguments),
-      description:
-        "Control Windows applications and draw click-through screen annotations through saved policy. Load the independent computer-use Skill before starting, observing, capturing displays, annotating, or giving input; reuse an already active session (`status`) instead of stopping/restarting mid-task. ALL desktop and annotation actions (`list`, `displays`, `capture_screen`, `annotate_screen`, `clear_annotations`, window observe/input) require desktop control to be started first (`start`) — NEVER call `list`, `observe`, or input actions in parallel with `status` or `start`. `list` returns authorized windows' screen `bounds` and `state` (`normal`/`minimized`/`maximized`) plus `displays`. Prefer batching predictable multi-step UI flows on one window into a single `sequence` (`focus`/`act_element`/`click`/`drag`/`type`/`paste`/`key`/`scroll`/`wait`, with optional `screenshotAfter: true` to inspect the updated window without an extra round-trip) rather than issuing 1 action per turn. For dragging a window cleanly across screen or out of initial bounds, use `drag` starting inside the titlebar (`path[0] >= 0`) with destination `path[1..]` relative to initial window top-left (negative/out-of-window offsets allowed). Reuse `run_command` to open software (`drag` accepts `smooth: true`). Verify the result, then call `stop` once finished unless leaving guide marks visible."
+      description: (background
+        ? "Smart background desktop. Load computer-use before control. Check status/start, list, observe, then use accessible act_element (except focus) or wait, including in sequence. Physical input and fallback clicks are blocked. Prefer existing windows. Use launch only for an approved new application on a secondary display. If placement is unconfirmed, list again without relaunching. Use screenshot or screenshotAfter for visual verification. Stop when finished."
+        : "Control Windows applications and draw click-through screen annotations through saved policy. Load the independent computer-use Skill before starting, observing, capturing displays, annotating, or giving input; reuse an already active session (`status`) instead of stopping/restarting mid-task. ALL desktop and annotation actions (`list`, `displays`, `capture_screen`, `annotate_screen`, `clear_annotations`, window observe/input) require desktop control to be started first (`start`) — NEVER call `list`, `observe`, or input actions in parallel with `status` or `start`. `list` returns authorized windows' screen `bounds` and `state` (`normal`/`minimized`/`maximized`) plus `displays`. Prefer batching predictable multi-step UI flows on one window into a single `sequence` (`focus`/`act_element`/`click`/`drag`/`type`/`paste`/`key`/`scroll`/`wait`, with optional `screenshotAfter: true` to inspect the updated window without an extra round-trip) rather than issuing 1 action per turn. For dragging a window cleanly across screen or out of initial bounds, use `drag` starting inside the titlebar (`path[0] >= 0`) with destination `path[1..]` relative to initial window top-left (negative/out-of-window offsets allowed). Reuse `run_command` to open software (`drag` accepts `smooth: true`). Verify the result, then call `stop` once finished unless leaving guide marks visible.")
         + (configuration.liveWindowVision ? " Changed authorized window frames may arrive automatically after input or observe. Verify the latest frame. If missing or unclear, request a screenshot." : ""),
     }];
   }
@@ -149,6 +158,9 @@ export class ComputerUseTool {
     const configuration = this.configuration.getConfiguration();
     if (!configuration.enabled) return this.failure("COMPUTER_USE_DISABLED");
     signal.throwIfAborted();
+    if (configuration.workspaceMode === "background" && requiresForegroundInput(command)) {
+      return this.failure("BACKGROUND_INPUT_REQUIRED");
+    }
     if ([
       "status", "stop", "list", "observe", "screenshot",
       "displays", "capture_screen", "annotate_screen", "clear_annotations",
