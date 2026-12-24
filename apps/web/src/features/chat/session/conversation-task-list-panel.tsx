@@ -1,3 +1,4 @@
+import { conversationDisplayTitle } from "../../projects/sessions/conversation-display.js";
 import { useRef, useState, type ReactElement } from "react";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, GitFork, ListTodo, X } from "lucide-react";
 import type { ConversationTaskList } from "@agent/protocol";
@@ -9,6 +10,8 @@ import type { TaskFileChangeSummary } from "../deliveries/task-file-change-summa
 type TaskDisplayStatus =
   | ConversationTaskList["tasks"][number]["status"]
   | "delegated"
+  | "returned"
+  | "retrying"
   | "paused"
   | "stopped"
   | "interrupted";
@@ -30,7 +33,11 @@ function taskStatusLabel(status: TaskDisplayStatus): string {
     case "interrupted":
       return "已中断";
     case "delegated":
-      return "已转交子对话";
+      return "子对话执行中";
+    case "returned":
+      return "待核验";
+    case "retrying":
+      return "正在重试";
     case "paused":
       return "已暂停";
   }
@@ -43,11 +50,11 @@ function renderTaskStatusBadge(status: TaskDisplayStatus): ReactElement {
       className="conversation-task-list__status"
       data-status={status}
     >
-      {status === "delegated" ? (
+      {status === "delegated" || status === "returned" ? (
         <GitFork aria-hidden="true" size={15} />
       ) : status === "completed" ? (
         <Check aria-hidden="true" size={15} strokeWidth={2.4} />
-      ) : status === "running" ? (
+      ) : status === "running" || status === "retrying" ? (
         <Spinner aria-hidden="true" size={15} />
       ) : status === "pending" ? (
         <Circle aria-hidden="true" size={15} strokeWidth={1.9} />
@@ -71,6 +78,7 @@ export function ConversationTaskListPanel({
   allowClose = true,
   onHandoff,
   onOpenChild,
+  relatedSessions = [],
   fileChanges,
   isActioning,
   isRunActive,
@@ -83,6 +91,7 @@ export function ConversationTaskListPanel({
   allowClose?: boolean;
   onHandoff?: (taskId: string, updatedAt: string) => void;
   onOpenChild?: (id: string) => void;
+  relatedSessions?: readonly ProjectSession[];
   fileChanges: TaskFileChangeSummary | undefined;
   onOpenReview: (path?: string) => void;
   isActioning: boolean;
@@ -101,7 +110,10 @@ export function ConversationTaskListPanel({
   const delegatedCount = taskList.tasks.filter(task => task.delegatedConversationId && task.status === "running").length;
   const runningCount = taskList.tasks.filter((task) => task.status === "running").length - delegatedCount;
   const blockedIndex = taskList.tasks.findIndex((task) => task.status === "blocked");
-  const failedIndex = taskList.tasks.findIndex((task) => task.status === "failed");
+  const stopped = (task: ConversationTaskList["tasks"][number]) => task.delegation?.status === "stopped"
+    || (task.delegatedConversationId && task.status === "failed" && task.reason === "子对话已停止，可重新转交");
+  const failedIndex = taskList.tasks.findIndex(task => task.status === "failed" && !stopped(task));
+  const returnedCount = taskList.tasks.filter(task => task.delegation?.status === "returned").length;
   const completedCount = taskList.tasks.filter((task) => task.status === "completed").length;
   const isCompleted = completedCount === taskList.tasks.length;
   const inactiveRunningStatus = runningCount === 0 || isRunActive
@@ -117,17 +129,19 @@ export function ConversationTaskListPanel({
       ? "failed"
       : blockedIndex >= 0
         ? "blocked"
-        : inactiveRunningStatus ?? "active";
+        : taskList.tasks.some(stopped) ? "stopped" : inactiveRunningStatus ?? "active";
   const summaryControlRef = useRef<HTMLDivElement>(null);
   const summaryId = `conversation-task-list-${taskList.conversationId}`;
   const selectedTask = active && expanded && selectedTaskId !== null
     ? taskList.tasks.find((task) => task.id === selectedTaskId && (task.description !== null || task.reason !== null)) ?? null
     : null;
-  const selectedTaskDisplayStatus: TaskDisplayStatus | null = selectedTask === null
-    ? null
-    : !selectedTask.delegatedConversationId && selectedTask.status === "running" && inactiveRunningStatus !== null
-      ? inactiveRunningStatus
-      : selectedTask.status;
+  function taskStatus(task: ConversationTaskList["tasks"][number]): TaskDisplayStatus {
+    if (stopped(task)) return "stopped";
+    if (task.delegation) return task.delegation.status;
+    if (task.status !== "running") return task.status;
+    return task.delegatedConversationId ? "delegated" : inactiveRunningStatus ?? "running";
+  }
+  const selectedTaskDisplayStatus = selectedTask && taskStatus(selectedTask);
 
   return (
     <div
@@ -148,8 +162,12 @@ export function ConversationTaskListPanel({
           <PopoverContent className="conversation-task-list__details w-[min(max(var(--anchor-width),340px),var(--available-width))]" id={summaryId} role="list" side="top" align="center" sideOffset={5}
             anchor={summaryControlRef} initialFocus={false} finalFocus={false} data-native-overlay-interactive="false">
             {taskList.tasks.map((task) => {
-              const displayStatus: TaskDisplayStatus = task.status !== "running" ? task.status
-                : task.delegatedConversationId ? "delegated" : inactiveRunningStatus ?? "running";
+              const displayStatus = taskStatus(task);
+              const childId = task.delegatedConversationId;
+              const childTitle = childId && conversationDisplayTitle(childId,
+                relatedSessions.find(session => session.id === childId)?.title, task.title);
+              const progress = task.delegation?.status === "retrying"
+                ? `重试 ${task.delegation.attempt}/${task.delegation.maxAttempts}` : taskStatusLabel(displayStatus);
               const hasDetail = task.description !== null || task.reason !== null;
               const isDetailOpen = selectedTask?.id === task.id;
               const detailKind = task.reason !== null ? task.status : "description";
@@ -189,14 +207,19 @@ export function ConversationTaskListPanel({
                     ) : (
                       <span className="conversation-task-list__task-title">{task.title}</span>
                     )}
+                    {childId && (
+                      <div className="flex min-w-0 items-center gap-[5px] text-xs text-[var(--app-muted-foreground)]">
+                        <span className="shrink-0">{progress}</span>
+                        <button className="min-w-0 truncate text-[var(--app-accent)] hover:underline"
+                          aria-label={`查看子对话 ${childTitle}`} title={childTitle} disabled={!onOpenChild}
+                          type="button" onClick={() => onOpenChild?.(childId)}>
+                          {childTitle === task.title ? "查看子对话" : childTitle}
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  {task.delegatedConversationId && task.status !== "failed" ? (
-                    <button className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--app-accent)]"
-                      type="button" onClick={() => onOpenChild?.(task.delegatedConversationId!)}>
-                      查看子对话
-                    </button>
-                  ) : onHandoff && task.status !== "completed" && task.status !== "running" ? (
-                    <IconButton label="交给子对话" size="compact" type="button" variant="quiet"
+                  {onHandoff && (childId ? task.status === "failed" : task.status !== "completed" && task.status !== "running") ? (
+                    <IconButton label={childId ? "重新转交" : "交给子对话"} size="compact" type="button" variant="quiet"
                       disabled={isActioning} onClick={() => onHandoff(task.id, taskList.updatedAt)}>
                       <GitFork aria-hidden="true" size={14} />
                     </IconButton>
@@ -244,7 +267,8 @@ export function ConversationTaskListPanel({
                           ? "待办已暂停"
                           : runningCount > 0
                             ? `${runningCount} 项进行中`
-                            : delegatedCount > 0 ? `${delegatedCount} 项已转交` : "待办清单"
+                            : delegatedCount > 0 ? `${delegatedCount} 项已转交`
+                              : returnedCount > 0 ? `${returnedCount} 项待核验` : "待办清单"
             }</span>
             {expanded ? <ChevronUp aria-hidden="true" className="conversation-task-list__chevron" size={15} />
               : <ChevronDown aria-hidden="true" className="conversation-task-list__chevron" size={15} />}

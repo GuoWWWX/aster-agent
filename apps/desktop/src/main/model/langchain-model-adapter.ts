@@ -500,11 +500,11 @@ function toolCallArguments(value: unknown): string {
     ? parseToolArguments(value)
     : value;
   if (!isRecord(normalized)) {
-    throw new ModelResponseError("Model returned tool arguments that are not a JSON object.");
+    throw new ModelResponseError("Model returned tool arguments that are not a JSON object.", "invalid_tool");
   }
   const serialized = JSON.stringify(normalized);
   if (typeof serialized !== "string") {
-    throw new ModelResponseError("Model returned tool arguments that are not JSON serializable.");
+    throw new ModelResponseError("Model returned tool arguments that are not JSON serializable.", "invalid_tool");
   }
   return serialized;
 }
@@ -617,10 +617,10 @@ function assistantToolCalls(message: BaseMessage, apiFormat: ModelApiFormat): un
 }
 
 function normalizeToolCall(value: unknown): ModelToolCall {
-  if (!isRecord(value)) throw new ModelResponseError("Model returned an invalid tool call.");
+  if (!isRecord(value)) throw new ModelResponseError("Model returned an invalid tool call.", "invalid_tool");
   const name = stringValue(value.name)?.trim() ?? "";
   if (name.length === 0) {
-    throw new ModelResponseError("Model returned a tool call without a name.");
+    throw new ModelResponseError("Model returned a tool call without a name.", "invalid_tool");
   }
   const id = stringValue(value.id)?.trim() ?? crypto.randomUUID();
   return {
@@ -812,7 +812,7 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
       return this.request(url, options);
     };
     let runtimeContextTail: string[] | undefined;
-    const canContinueChatGpt = this.chatGptWebSocketPool !== undefined
+    const canContinueChatGpt = !input.preferHttp && this.chatGptWebSocketPool !== undefined
       && effectiveInput.configuration.authentication?.type === "chatgpt-plan";
     const messages = toLangChainMessages(effectiveMessages, effectiveInput,
       canContinueChatGpt ? (texts) => { runtimeContextTail = texts; } : undefined);
@@ -822,7 +822,7 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
       : null;
     const model = this.factory === defaultFactory
       ? defaultFactory(effectiveInput, wrappedRequest, {
-          ...(this.chatGptWebSocketPool === undefined ? {} : { chatGptWebSocketPool: this.chatGptWebSocketPool }),
+          ...(canContinueChatGpt && this.chatGptWebSocketPool ? { chatGptWebSocketPool: this.chatGptWebSocketPool } : {}),
           ...(runtimeContextTail === undefined ? {} : { runtimeContextTail }),
           ...(streamUsage === null ? {} : { observeUsage: streamUsage.observe }),
           onChatGptRequestBody: (body, context) => {
@@ -882,7 +882,7 @@ export class LangChainModelAdapter implements ModelProviderAdapter {
         }
       }
       if (latest === null) {
-        throw new ModelResponseError("LangChain model returned no response chunks.");
+        throw new ModelResponseError("LangChain model returned no response chunks.", "empty");
       }
       const toolCalls = assistantToolCalls(latest, this.apiFormat).map(normalizeToolCall);
       const usage = streamUsage === null ? providerTokenUsage(latest, apiFormat) : streamUsage.read();

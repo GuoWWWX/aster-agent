@@ -1,3 +1,4 @@
+import { isHandoffReceipt } from "../../projects/sessions/conversation-display.js";
 import { isGptReasoningSummaryModel } from "@agent/protocol";
 import type { ConversationMessageItem, ConversationModelRetryItem, ConversationTimelineItem, ConversationToolItem } from "@agent/protocol";
 
@@ -112,6 +113,7 @@ export function projectSubagentMessagesForParentTimeline(
   const projected: ConversationTimelineItem[] = [];
 
   for (const item of timeline) {
+    if (item.kind === "agent_message" && isHandoffReceipt(item)) continue;
     if (
       item.kind === "agent_message"
       && subagentConversationIds.has(item.senderConversationId)

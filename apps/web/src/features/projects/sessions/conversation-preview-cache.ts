@@ -1,3 +1,4 @@
+import { conversationDisplayTitle, isHandoffReceipt } from "./conversation-display.js";
 import type { ConversationTimelineItem } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import type { ProjectSession } from "./project-session-model.js";
@@ -61,12 +62,12 @@ export function extractLatestConversationPreview(
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
     if (item === undefined) continue;
-    if (item.kind === "agent_message") {
+    if (item.kind === "agent_message" && !isHandoffReceipt(item)) {
       const snippet = collapseSnippet(item.content);
       if (snippet.length > 0) {
         return {
           createdAt: item.createdAt,
-          text: `${item.senderTitle}：${snippet}`,
+          text: `${conversationDisplayTitle(item.senderConversationId, item.senderTitle)}：${snippet}`,
         };
       }
     }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationRunEvent, SendConversationMessageInput } from "@agent/protocol";
-import { ProjectRegistry, type ModelProviderAdapter } from "@agent/core";
+import { ModelResponseError, ProjectRegistry, type ModelProviderAdapter } from "@agent/core";
 import { AgentRuntime } from "./agent-runtime.js";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { AgentDatabase } from "../storage/agent-database.js";
@@ -30,7 +30,12 @@ describe("side conversation handoff", () => {
         return { ...accepted, kind: "started" };
       },
     }, id => db.deletePendingMessage(id), vi.fn(), vi.fn(), vi.fn(), error => { throw error; });
-    return { input, child, finish: (status: "completed" | "failed" | "cancelled" = "completed") => publish({ type: "run.finished", conversationId: child.id,
+    return { input, child, retry: () => publish({
+      type: "model.retry_updated", conversationId: child.id, runId,
+      retry: { id: crypto.randomUUID(), kind: "model_retry", conversationId: child.id, runId, attempt: 2,
+        maxAttempts: 5, reason: "响应未完成", status: "retrying", retryInMs: 2000,
+        createdAt: child.createdAt, updatedAt: child.createdAt },
+    }), finish: (status: "completed" | "failed" | "cancelled" = "completed") => publish({ type: "run.finished", conversationId: child.id,
       status, runId, error: null }) };
   }
 
@@ -50,10 +55,27 @@ describe("side conversation handoff", () => {
     expect(() => dispatch(source)).toThrow();
     expect(db.listConversationForks(parent)).toHaveLength(1);
     finish();
+    expect(db.getTaskList(parent)?.tasks[0]).toMatchObject({ status: "pending", delegation: { status: "returned" } });
     const notices = db.listUnreadAgentMessages(parent);
     expect(notices.map(item => item.senderConversationId)).toEqual([child.id, child.id]);
-    expect(notices.every(item => item.autoWake === false)).toBe(true);
+    expect(notices.every(item => item.autoWake === false && item.handoff === true)).toBe(true);
+    expect(notices.every(item => !item.content.includes(child.id))).toBe(true);
     expect(db.listContextMessages(parent).at(-1)?.content).toContain("核验结果");
+  });
+
+  it("shows retry progress, distinguishes a stop and ignores late events after reassignment", () => {
+    const list = db.createTaskList(parent, [{ status: "pending", title: "检查结果" }]);
+    const source = { kind: "task" as const, taskId: list.tasks[0]!.id, updatedAt: list.updatedAt };
+    const first = dispatch(source);
+    first.retry();
+    expect(db.getTaskList(parent)?.tasks[0]?.delegation).toEqual({ status: "retrying", attempt: 2, maxAttempts: 5 });
+    first.finish("cancelled");
+    const stopped = db.getTaskList(parent)!;
+    expect(stopped.tasks[0]).toMatchObject({ status: "failed", delegation: { status: "stopped" } });
+    const next = dispatch({ ...source, updatedAt: stopped.updatedAt });
+    first.retry();
+    expect(db.getTaskList(parent)?.tasks[0]?.delegation).toBeUndefined();
+    expect(db.getTaskList(parent)?.tasks[0]?.delegatedConversationId).toBe(next.child.id);
   });
 
   it("allows a failed child to be retried without a late result overwriting a different task", () => {
@@ -98,6 +120,35 @@ describe("side conversation handoff", () => {
     expect(copyId).not.toBe(id);
     expect(db.getConversationAttachment(child.id, copyId)).toMatchObject({ name: "notes.txt", pendingMessageId: null });
     expect(db.isConversationAttachmentFileReferencedOutside("D:\\managed\\notes.txt", [id])).toBe(true);
+  });
+
+  it("recovers a side task after an interrupted stream without replaying the task or waking the parent", async () => {
+    const projects = new ProjectRegistry(db);
+    const completeTurn = vi.fn<ModelProviderAdapter["completeTurn"]>()
+      .mockRejectedValueOnce(new ModelResponseError("private upstream details", "socket_interrupted"))
+      .mockResolvedValue({ content: "核对完成", finishReason: "stop", toolCalls: [] });
+    const runtime = new AgentRuntime(db, { getConfiguration: () => ({
+      apiKey: "test", apiFormat: "openai-responses", baseUrl: "https://example.test/v1",
+      modelId: "test-model", reasoningOptions: [],
+    }) }, projects, new ProjectToolRegistry(projects), { completeTurn });
+    try {
+      const list = db.createTaskList(parent, [{ title: "核对两行文本", status: "pending" }]);
+      const events: ConversationRunEvent[] = [];
+      const child = runtime.handoffToSideConversation(parent,
+        { kind: "task", taskId: list.tasks[0]!.id, updatedAt: list.updatedAt },
+        () => db.forkConversation(parent, "side"), event => events.push(event));
+      await vi.waitFor(() => expect(db.getConversation(child.id).lastRunStatus).toBe("completed"), { timeout: 4000 });
+      expect(completeTurn).toHaveBeenCalledTimes(2);
+      expect(completeTurn.mock.calls[0]?.[0].preferHttp).toBeUndefined();
+      expect(completeTurn.mock.calls[1]?.[0].preferHttp).toBe(true);
+      expect(events.filter(event => event.type === "model.retry_updated").map(event => event.retry.reason))
+        .toEqual(["模型连接在响应完成前中断，改用 HTTP 重试。", "模型连接在响应完成前中断，改用 HTTP 重试。"]);
+      expect(db.getTaskList(parent)?.tasks[0]?.delegation).toEqual({ status: "returned" });
+      expect(db.getConversation(parent).activeRunId).toBeNull();
+      expect(db.listConversationForks(parent)).toHaveLength(1);
+    } finally {
+      await runtime.stopAllRuns();
+    }
   });
 
   it("runs exactly one real runtime turn in a side chat and leaves the parent idle", async () => {

@@ -221,6 +221,12 @@ export const conversationTaskListStatusSchema = z.enum(["active", "closed"]);
 export const conversationTaskSchema = z
   .object({
     delegatedConversationId: conversationIdSchema.optional(),
+    delegation: z.discriminatedUnion("status", [
+      z.object({ status: z.literal("retrying"), attempt: z.number().int().positive().max(20),
+        maxAttempts: z.number().int().positive().max(20) }).strict(),
+      z.object({ status: z.literal("returned") }).strict(),
+      z.object({ status: z.literal("stopped") }).strict(),
+    ]).optional(),
     description: z.string().trim().min(1).max(2000).nullable().default(null),
     id: timelineItemIdSchema,
     reason: z.string().trim().min(1).max(600).nullable().default(null),
@@ -229,6 +235,12 @@ export const conversationTaskSchema = z
   })
   .strict()
   .superRefine((task, context) => {
+    if (task.delegation && (!task.delegatedConversationId
+      || (task.delegation.status === "retrying" && (task.status !== "running" || task.delegation.attempt > task.delegation.maxAttempts))
+      || (task.delegation.status === "returned" && task.status !== "pending")
+      || (task.delegation.status === "stopped" && task.status !== "failed"))) {
+      context.addIssue({ code: "custom", message: "Invalid task delegation state.", path: ["delegation"] });
+    }
     if ((task.status === "blocked" || task.status === "failed") || task.reason === null) return;
     context.addIssue({
       code: "custom",

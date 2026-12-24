@@ -44,6 +44,8 @@ function taskListContextContent(taskList: ConversationTaskList): string {
     ...taskList.tasks.map((task, index) => [
       `${index + 1}. [${task.status}] ${contextTaskTitle(task.title)}`,
       task.delegatedConversationId === undefined || task.status === "completed" ? null
+        : task.delegation?.status === "returned"
+          ? `   Side conversation ${task.delegatedConversationId} has returned. Verify its result before marking complete. Do not repeat the task.`
         : `   Delegated by the user to side conversation ${task.delegatedConversationId}. Do not repeat this task. Verify its result before marking complete.`,
       task.status === "completed" || task.description === null
         ? null

@@ -120,6 +120,7 @@ export const conversationRunFileChangeSchema = z.object({
 export const conversationAgentMessageItemSchema = z
   .object({
     autoWake: z.boolean().optional(),
+    handoff: z.literal(true).optional(),
     deliveryMode: z.enum(["queue", "steer"]).optional(),
     consumedByRunId: runIdSchema.optional(),
     executionStatus: z.enum(["completed", "failed", "cancelled"]).optional(),

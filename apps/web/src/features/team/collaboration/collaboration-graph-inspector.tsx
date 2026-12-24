@@ -1,3 +1,4 @@
+import { conversationDisplayTitle, isHandoffReceipt } from "../../projects/sessions/conversation-display.js";
 import { useEffect, useState, type ReactElement } from "react";
 import { IconButton } from "@agent/ui";
 import {
@@ -85,7 +86,7 @@ function EdgeMessagePreviewList({
   const startMs = edge.firstActivityAt === null ? Number.NaN : Date.parse(edge.firstActivityAt);
   const endMs = edge.lastActivityAt === null ? Number.NaN : Date.parse(edge.lastActivityAt);
   const matched = items.filter((item): item is ConversationAgentMessageItem => {
-    if (item.kind !== "agent_message") return false;
+    if (item.kind !== "agent_message" || isHandoffReceipt(item)) return false;
     if (fromConversationId !== null && item.senderConversationId !== fromConversationId) return false;
     if (toConversationId !== null && item.conversationId !== toConversationId) return false;
     const msgMs = Date.parse(item.createdAt);
@@ -115,7 +116,7 @@ function EdgeMessagePreviewList({
           <div className="space-y-1 px-2.5 py-2" key={message.id}>
             <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--app-muted-foreground)]">
               <span className="truncate font-medium text-[var(--app-foreground)]">
-                {message.senderTitle} · {agentMessageTypeLabel(message.messageType)}
+                {conversationDisplayTitle(message.senderConversationId, message.senderTitle)} · {agentMessageTypeLabel(message.messageType)}
               </span>
               <span className="shrink-0 tabular-nums">{formatShortTime(message.createdAt)}</span>
             </div>

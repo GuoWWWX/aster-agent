@@ -1,3 +1,4 @@
+import { conversationDisplayTitle } from "../../projects/sessions/conversation-display.js";
 import { shallow } from "zustand/vanilla/shallow";
 import { memo, type ReactElement, type ReactNode } from "react";
 import { Bot, GitFork, MessageCircleQuestion } from "lucide-react";
@@ -378,6 +379,7 @@ export const TimelineItem = memo(function TimelineItem({
 
   if (item.kind === "agent_message") {
     if (item.messageType === "task_result") return null;
+    const senderTitle = conversationDisplayTitle(item.senderConversationId, item.senderTitle);
     return (
       <div
         className="chat-message-group flex w-full max-w-[var(--conversation-content-max-width)] flex-col items-end gap-[5px] self-center"
@@ -385,9 +387,9 @@ export const TimelineItem = memo(function TimelineItem({
         data-role="user"
       >
         <button
-          aria-label={`打开来源对话 ${item.senderTitle}`}
+          aria-label={`打开来源对话 ${senderTitle}`}
           className="inline-flex min-w-0 max-w-full items-center gap-[6px] rounded-[var(--app-radius)] px-[2px] py-[1px] text-[length:var(--app-font-size-control)] font-semibold text-[var(--app-muted-foreground)] hover:bg-[var(--app-hover)] hover:text-[var(--app-foreground)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] focus-visible:outline-offset-1"
-          title={`打开来源对话：${item.senderTitle}`}
+          title={`打开来源对话：${senderTitle}`}
           type="button"
           onClick={() => onSessionSelected?.(item.senderConversationId)}
         >
@@ -399,7 +401,7 @@ export const TimelineItem = memo(function TimelineItem({
             <Bot aria-hidden="true" className="shrink-0" size={15} />
           )}
           <span className="min-w-0 truncate">
-            {item.senderTitle}
+            {senderTitle}
           </span>
         </button>
         <article
