@@ -263,6 +263,14 @@ export function useConversationScrollAnchor({
     if (!active || messages === null || !(event.target instanceof Element)) return;
     const disclosure = event.target.closest("button[aria-expanded]");
     if (disclosure === null || !messages.contains(disclosure)) return;
+    // Opening a completed run starts reading at its header, even at the tail.
+    // Release follow before the first panel resize or any queued bottom snap.
+    if (disclosure.matches('.conversation-run-activity > button[aria-expanded="false"]:enabled')) {
+      isReturningToBottomRef.current = false;
+      shouldStickToBottomRef.current = false;
+      programmaticScrollTopRef.current = messages.scrollTop;
+      return;
+    }
     // Capture the position before child disclosure state changes grow the timeline.
     shouldStickToBottomRef.current = timelineAfterSequenceRef.current === null
       && isConversationScrolledToBottom(messages);
@@ -448,9 +456,11 @@ export function useConversationScrollAnchor({
     const stickIfFollowing = (): void => {
       if (!shouldStickToBottomRef.current || timelineAfterSequenceRef.current !== null) {
         if (messages.clientHeight > 0) {
-          setIsScrolledAwayFromBottom(
-            timelineAfterSequenceRef.current !== null || !isConversationScrolledToBottom(messages),
-          );
+          // Collapsing back to the tail may not fire a scroll event. Rejoin
+          // only at the actual bottom, never partway through the animation.
+          const atTail = timelineAfterSequenceRef.current === null && isConversationScrolledToBottom(messages, 1);
+          if (scrolledAway.current && atTail) shouldStickToBottomRef.current = true;
+          setIsScrolledAwayFromBottom(!atTail);
         }
         return;
       }

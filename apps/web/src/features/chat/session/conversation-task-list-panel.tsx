@@ -1,8 +1,10 @@
 import { conversationDisplayTitle } from "../../projects/sessions/conversation-display.js";
-import { useRef, useState, type ReactElement } from "react";
+import { useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, GitFork, ListTodo, X } from "lucide-react";
 import type { ConversationTaskList } from "@agent/protocol";
 import { IconButton, Popover, PopoverContent, PopoverTrigger, Spinner } from "@agent/ui";
+import { subscribeWorkbenchPanelResizeEnd } from "../../../components/layout/live-panel-resize.js";
+import { AgentMarkdown } from "../../../components/markdown/agent-markdown.js";
 import type { ProjectSession } from "../../projects/sessions/project-session-model.js";
 import { ConversationChangesBadge } from "../deliveries/conversation-file-changes.js";
 import type { TaskFileChangeSummary } from "../deliveries/task-file-change-summary.js";
@@ -103,6 +105,24 @@ export function ConversationTaskListPanel({
   const [expanded, setExpanded] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const selectedRowAnchorRef = useRef<HTMLDivElement | null>(null);
+  const detailsRef = useRef<HTMLDivElement | null>(null);
+  const [stackDetails, setStackDetails] = useState(false);
+  useLayoutEffect(() => {
+    if (!active || !expanded || !selectedTaskId) return;
+    const place = () => {
+      const rect = detailsRef.current?.getBoundingClientRect();
+      // 320px note + 8px gap + 12px window padding. On narrow screens
+      // anchor above the whole list so neighboring rows remain clickable.
+      if (rect) setStackDetails(Math.max(rect.left, window.innerWidth - rect.right) < 340);
+    };
+    place();
+    window.addEventListener("resize", place);
+    const unsubscribe = subscribeWorkbenchPanelResizeEnd(place);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("resize", place);
+    };
+  }, [active, expanded, selectedTaskId]);
   const toggleTaskDetail = (taskId: string, rowElement: HTMLDivElement | null): void => {
     selectedRowAnchorRef.current = rowElement;
     setSelectedTaskId((current) => (current === taskId ? null : taskId));
@@ -159,7 +179,7 @@ export function ConversationTaskListPanel({
         if (!open) setSelectedTaskId(null);
       }}>
       <div className="conversation-task-list__body">
-          <PopoverContent className="conversation-task-list__details w-[min(max(var(--anchor-width),340px),var(--available-width))]" id={summaryId} role="list" side="top" align="center" sideOffset={5}
+          <PopoverContent ref={detailsRef} className="conversation-task-list__details w-[min(max(var(--anchor-width),340px),var(--available-width))]" id={summaryId} role="list" side="top" align="center" sideOffset={4}
             anchor={summaryControlRef} initialFocus={false} finalFocus={false} data-native-overlay-interactive="false">
             {taskList.tasks.map((task) => {
               const displayStatus = taskStatus(task);
@@ -171,6 +191,7 @@ export function ConversationTaskListPanel({
               const hasDetail = task.description !== null || task.reason !== null;
               const isDetailOpen = selectedTask?.id === task.id;
               const detailKind = task.reason !== null ? task.status : "description";
+              const planLink = task.description?.match(/\]\([^)]*\.md(?:x)?#L\d+/iu);
               return (
                 <div
                   ref={isDetailOpen ? (node) => {
@@ -200,7 +221,7 @@ export function ConversationTaskListPanel({
                           className="conversation-task-list__task-detail-trigger"
                           data-kind={detailKind}
                         >
-                          <span>{task.reason !== null ? "原因" : "备注"}</span>
+                          <span>{task.reason !== null ? "原因" : planLink ? "计划" : "备注"}</span>
                           <ChevronRight aria-hidden="true" className="conversation-task-list__task-chevron" size={15} />
                         </span>
                       </button>
@@ -221,7 +242,7 @@ export function ConversationTaskListPanel({
                   {onHandoff && (childId ? task.status === "failed" : task.status !== "completed" && task.status !== "running") ? (
                     <IconButton label={childId ? "重新转交" : "交给子对话"} size="compact" type="button" variant="quiet"
                       disabled={isActioning} onClick={() => onHandoff(task.id, taskList.updatedAt)}>
-                      <GitFork aria-hidden="true" size={14} />
+                      <GitFork aria-hidden="true" size={15} />
                     </IconButton>
                   ) : null}
                 </div>
@@ -294,8 +315,8 @@ export function ConversationTaskListPanel({
           }}
         >
           <PopoverContent
-            anchor={selectedRowAnchorRef}
-            align="start"
+            anchor={stackDetails ? detailsRef : selectedRowAnchorRef}
+            align={stackDetails ? "center" : "start"}
             aria-label={`待办详情：${selectedTask.title}`}
             className="conversation-task-list__detail-popover w-[min(320px,var(--available-width))]"
             collisionPadding={12}
@@ -303,7 +324,7 @@ export function ConversationTaskListPanel({
             finalFocus={false}
             initialFocus={false}
             role="dialog"
-            side="right"
+            side={stackDetails ? "top" : "right"}
             sideOffset={8}
           >
             <div className="conversation-task-list__detail-header">
@@ -322,7 +343,11 @@ export function ConversationTaskListPanel({
             </div>
             <div className="conversation-task-list__detail-body">
               {selectedTask.description !== null ? (
-                <p className="conversation-task-list__task-description">{selectedTask.description}</p>
+                selectedTask.description.includes("](") ? (
+                  <div className="conversation-task-list__task-description">
+                    <AgentMarkdown immediate content={selectedTask.description} />
+                  </div>
+                ) : <p className="conversation-task-list__task-description">{selectedTask.description}</p>
               ) : null}
               {selectedTask.reason !== null ? (
                 <p className="conversation-task-list__task-reason" data-status={selectedTask.status}>

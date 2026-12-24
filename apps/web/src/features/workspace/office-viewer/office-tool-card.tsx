@@ -33,11 +33,11 @@ export function resolveOfficeToolPath(
     : typeof args?.path === "string"
       ? args.path
       : firstArgOutput;
-  if (candidatePath !== null && /\.(?:docx|xlsx|pptx)$/iu.test(candidatePath)) {
+  if (candidatePath !== null && /\.(?:docx|xlsx|pptx|csv|pdf)$/iu.test(candidatePath)) {
     return candidatePath;
   }
   const format = typeof value?.format === "string" ? value.format.toLowerCase() : null;
-  if (format === "docx" || format === "xlsx" || format === "pptx") {
+  if (format === "docx" || format === "xlsx" || format === "pptx" || format === "pdf" || format === "csv") {
     return `document.${format}`;
   }
   if (args !== null) {

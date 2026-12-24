@@ -37,6 +37,23 @@ describe("preview library activation, validation and reuse", () => {
     expect(await readFile(file, "utf8")).toBe("modified");
   });
 
+  it("resolves Antdv Next, its locale and scoped icons through the preview catalog only", async () => {
+    const libraries = new PreviewLibraries(root, () => true, vi.fn());
+    const load = vi.spyOn(libraries, "load").mockImplementation(name => Promise.resolve(
+      name === "antdv-next" ? "export const Button = 'button', locales = { zh_CN: { locale: 'zh-cn' } }"
+        : "export const SearchOutlined = 'span'"));
+    const code = `<script setup>
+      import {Button} from 'antdv-next'
+      import {SearchOutlined} from '@antdv-next/icons'
+      import zh from 'antdv-next/dist/locale/zh_CN'
+    </script><template><Button><SearchOutlined/>{{zh.locale}}</Button></template>`;
+    expect(await compilePreviewSource(code, "vue", libraries)).toContain("zh-cn");
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledWith("antdv-next");
+    expect(load).toHaveBeenCalledWith("@antdv-next/icons");
+    await expect(compilePreviewSource(code.replace("antdv-next", "antdv-next/private"), "vue", libraries)).rejects.toThrow("清单");
+  });
+
   it("shares builds across code blocks and files, without sharing origins or keeping disabled modules", async () => {
     let enabled = true;
     const libraries = new PreviewLibraries(root, () => enabled, vi.fn());

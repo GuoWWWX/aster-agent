@@ -46,9 +46,9 @@ export const USAGE_TELEMETRY_CONFIG_SCHEMA: readonly PluginConfigField[] = [
   },
   {
     default: DEFAULT_USAGE_TELEMETRY_CONFIG.showSpeed,
-    description: "在遥测胶囊中直接展示服务端吐字速度（tok/s）。",
+    description: "显示本次请求的平均输出速度（tok/s），包含首字等待时间。",
     key: "showSpeed",
-    label: "行内显示吐字速度",
+    label: "行内显示平均输出速度",
     type: "boolean",
   },
   {

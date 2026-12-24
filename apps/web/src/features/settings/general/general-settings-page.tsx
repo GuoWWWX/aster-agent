@@ -26,6 +26,8 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
   );
   const sendShortcut = useApplicationSettingsStore((state) => state.sendShortcut);
   const setSendShortcut = useApplicationSettingsStore((state) => state.setSendShortcut);
+  const autoPreviewInChat = useApplicationSettingsStore(state => state.autoPreviewInChat);
+  const setAutoPreviewInChat = useApplicationSettingsStore(state => state.setAutoPreviewInChat);
   const showRawToolCalls = useApplicationSettingsStore(state => state.showRawToolCalls);
   const setShowRawToolCalls = useApplicationSettingsStore(state => state.setShowRawToolCalls);
   const showContextUsage = useApplicationSettingsStore((state) => state.showContextUsage);
@@ -258,6 +260,17 @@ export function GeneralSettings({ agentClient }: { agentClient: AgentClient }): 
             </label>
           </article>
 
+          <article className="settings-general-row">
+            <div>
+              <h4>自动运行对话预览</h4>
+              <p>同时播放可见的预览，滚出视野时暂停。关闭后，点击播放才加载对话预览。</p>
+            </div>
+            <label className="settings-switch">
+              <input aria-label="自动运行对话预览" type="checkbox" checked={autoPreviewInChat}
+                onChange={event => setAutoPreviewInChat(event.target.checked)} />
+              <span aria-hidden="true" />
+            </label>
+          </article>
           <article className="settings-general-row">
             <div>
               <h4>右侧工作区</h4>

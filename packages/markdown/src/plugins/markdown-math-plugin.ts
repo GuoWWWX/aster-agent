@@ -29,7 +29,7 @@ export function markdownMathPlugin(md: MarkdownIt): void {
     state.line = startLine + source.slice(0, range.to).split(/\r?\n/u).length;
     token.map = [startLine, state.line];
     return true;
-  });
+  }, { alt: ["paragraph"] });
   for (const type of ["math_inline", "math_block"]) md.renderer.rules[type] = (tokens, index) => {
     const source = normalizeMathSource(tokens[index]?.content ?? "");
     const html = katex.renderToString(source, { displayMode: type === "math_block", throwOnError: false, strict: "ignore", trust: false });

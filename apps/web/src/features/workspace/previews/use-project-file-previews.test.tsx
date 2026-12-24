@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProjectFile } from "@agent/protocol";
 import { MockAgentClient } from "@agent/client";
 import type { ProjectFileTab } from "../sidebar/sidebar-workspace-types.js";
+import { planHasChanges } from "../sidebar/plan-file.js";
 import { useProjectFilePreviews } from "./use-project-file-previews.js";
 
 const tab: ProjectFileTab = {
@@ -147,4 +148,29 @@ it("ignores stale directory responses after a new request for the same tab", asy
   await act(async () => f.current().loadFile(folder));
   await act(async () => { finish(); await pending; });
   expect(f.current().filePreviews[tab.id]?.directory).toEqual(listing);
+});
+
+it("opens a plan revision in the file sidebar and saves edits outside the project and Git", async () => {
+  const client = new MockAgentClient();
+  const conversationId = "00000000-0000-4000-8000-000000000001";
+  const planId = "00000000-0000-4000-8000-000000000002";
+  const planTab = { ...tab, path: `@aster-plans/${conversationId}/${planId}/v1/测试计划.md`, name: "测试计划.md" };
+  const plan = { conversationId, planId, revision: 1, latestRevision: 1, markdown: "# 测试计划\n第一步",
+    completed: 0, total: 0, title: "测试计划", status: "draft" as const };
+  const changed = "# 测试计划\n第一步\n第二步";
+  const request = vi.spyOn(client, "conversationPlan").mockResolvedValueOnce(plan)
+    .mockResolvedValueOnce({ ...plan, revision: 2, latestRevision: 2, markdown: changed });
+  const read = vi.spyOn(client, "readProjectFile");
+  const write = vi.spyOn(client, "writeProjectFile");
+  const f = await fixture(client);
+  await act(async () => f.current().loadFile(planTab));
+  expect(f.current().filePreviews[tab.id]?.draft).toBe(plan.markdown);
+  act(() => f.current().markFileDirty(tab.id, changed));
+  expect(planHasChanges(plan)).toBe(true);
+  await act(async () => { expect(await f.current().flushFileSave(planTab)).toBe(true); });
+  expect(request).toHaveBeenLastCalledWith({ action: "save", conversationId, planId, expectedRevision: 1, markdown: changed });
+  expect(planHasChanges(plan)).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(f.reloadDirectory).not.toHaveBeenCalled();
 });

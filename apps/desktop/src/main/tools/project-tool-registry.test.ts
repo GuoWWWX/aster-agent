@@ -1133,6 +1133,72 @@ describe("ProjectToolRegistry", () => {
     );
   });
 
+  it("pinpoints the failed SVG hunk without exposing source or proposing a partial change", async () => {
+    const { project, tools } = await createFixture();
+    const file = "src/ride.html";
+    const real = '<path d="M0-59V59M-59 0H59m-31.9-77.1-45.2 109" stroke="#e2ddbc" opacity=".85"/>';
+    const original = "heading\n" + "\n".repeat(100) + real + "\nfooter\n";
+    await writeFile(path.join(project.rootPath, file), original);
+    const patch = ["*** Begin Patch", "*** Update File: " + file, "@@", "-heading", "+start", "@@",
+      "-" + real.replace("77.1", "31.9"), "+new path", "@@", "-footer", "+end", "*** End Patch"].join("\n");
+    const run = (text: string) => tools.execute("apply_patch", JSON.stringify({ patch: text }), project.id, new AbortController().signal);
+    const failed = await run(patch);
+    expect(failed).toMatchObject({ isError: true, kind: "completed" });
+    expect(failed.content).toContain("第 2/3 块");
+    expect(failed.content).toContain("第 102 行");
+    expect(failed.content).not.toContain("e2ddbc");
+    expect(JSON.parse(failed.content)).toMatchObject({ recovery: { issues: [{ path: ["patch"] }] } });
+    expect(await run(patch.replace("-31.9-31.9", "-31.9-77.1"))).toMatchObject({ kind: "change", change: { expectedContent: original } });
+    expect(await readFile(path.join(project.rootPath, file), "utf8")).toBe(original);
+  });
+
+  it("limits short replacements to original lines across a batch and treats JS tokens literally", async () => {
+    const { project, tools } = await createFixture();
+    const run = (edits: unknown) => tools.execute("replace_in_file", JSON.stringify({ path: "src/index.ts", edits }), project.id, new AbortController().signal);
+    const change = await run([{ line: 1, oldText: "alpha", newText: "new\nalpha" },
+      { line: 2, oldText: "alpha", newText: "$& $$ $' $`" }]);
+    expect(change).toMatchObject({ kind: "change", change: { content: "new\nalpha\nbeta $& $$ $' $`\n" } });
+    const wrong = await run([{ line: 1, oldText: "beta", newText: "bad" }]);
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content).toContain("限定第 1 行");
+    expect(wrong.content).toContain("2:1");
+    const duplicate = await run([{ oldText: "alpha", newText: "gamma" }]);
+    expect(duplicate.content).toContain("1:1、2:6");
+    const overlap = await run([{ line: 1, oldText: "alpha", newText: "m" }, { line: 1, oldText: "al", newText: "n" }]);
+    expect(overlap.isError).toBe(true);
+    expect(overlap.content).toContain("重叠");
+    expect(await readFile(path.join(project.rootPath, "src/index.ts"), "utf8")).toBe("alpha\nbeta alpha\n");
+  });
+
+  it("keeps existing ordered replacements literal and preserves CRLF when adding lines", async () => {
+    const { project, tools } = await createFixture();
+    await writeFile(path.join(project.rootPath, "src/index.ts"), "a\r\nb\r\n");
+    const proposal = await tools.execute("replace_in_file", JSON.stringify({ path: "src/index.ts",
+      edits: [{ oldText: "a", newText: "$&\nc" }, { oldText: "c", newText: "$$" }] }), project.id, new AbortController().signal);
+    expect(proposal).toMatchObject({ kind: "change", change: { content: "$&\r\n$$\r\nb\r\n" } });
+  });
+
+  it("accepts exact counts within one line and rejects invalid scopes or ambiguous edits", async () => {
+    const { project, tools } = await createFixture();
+    const file = "src/index.ts";
+    const text = "xy xy\r\nxy\r\nlone\nlast\n";
+    await writeFile(path.join(project.rootPath, file), text);
+    const run = (input: object) => tools.execute("replace_in_file", JSON.stringify({
+      path: file, oldText: "xy", newText: "z", ...input,
+    }), project.id, new AbortController().signal);
+    expect((await run({ line: 1 })).content).toContain("1:1、1:4");
+    expect(await run({ line: 1, expectedReplacements: 2 })).toMatchObject({
+      kind: "change", change: { content: "z z\r\nxy\r\nlone\nlast\n", expectedContent: text },
+    });
+    for (const input of [{ line: 0 }, { line: 99 }, { line: 1, oldText: "xy\nxy" }, { replaceAll: true }]) {
+      expect((await run(input)).isError).toBe(true);
+    }
+    expect(await run({ oldText: "lone\nlast", newText: "new\nlast" })).toMatchObject({
+      kind: "change", change: { content: "xy xy\r\nxy\r\nnew\nlast\n" },
+    });
+    expect(await readFile(path.join(project.rootPath, file), "utf8")).toBe(text);
+  });
+
   it("prepares a Codex Update patch without writing before approval", async () => {
     const { project, tools } = await createFixture();
     const result = await tools.execute(
@@ -1190,6 +1256,7 @@ describe("ProjectToolRegistry", () => {
     expect(result.kind).toBe("completed");
     expect(result.isError).toBe(true);
     expect(result.content).toContain("@@ 块的行数声明或上下文");
+    expect(result.content).toContain("第 1/1 块");
     expect(result.content).not.toContain("文件头开头");
   });
 

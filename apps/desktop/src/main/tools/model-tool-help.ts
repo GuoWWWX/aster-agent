@@ -71,7 +71,7 @@ const nativeHelp = new Map<string, ToolHelp>([
     summary: "Propose a complete UTF-8 file. Creates missing parents on approval. For existing files read first and set overwrite=true.",
   }],
   ["apply_patch", {
-    summary: "Edit one existing file after reading it. Use ---/+++ unified diff or *** Begin Patch / *** Update File: path / @@ / *** End Patch. Prefix context with space, deletions -, additions +. Require unique exact context. No add, delete or move.",
+    summary: "Edit one existing file after reading it. Use ---/+++ unified diff or *** Begin Patch / *** Update File: path / @@ / *** End Patch. Prefix context with space, deletions -, additions +. Require unique exact whole lines in source order. For fragments use replace_in_file. No add, delete or move.",
   }],
   ["request_user_input", {
     summary: "Ask 1–3 short questions asynchronously. Omit options for free text or offer 2–6 distinct complete choices in the user's language. Each needs text and recommended, exactly one true. Continue independent work. Wait only if blocked.",

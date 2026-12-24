@@ -353,7 +353,7 @@ export function useConversationComposerSubmit(options: ComposerSubmitOptions) {
     }
   };
 
-  const handleForceContextCompaction = async (): Promise<void> => {
+  const submitCommand = async (content: string): Promise<void> => {
     if (
       activeRunId !== null
       || isSending
@@ -374,7 +374,7 @@ export function useConversationComposerSubmit(options: ComposerSubmitOptions) {
         ...(selectedAgent === undefined
           ? {}
           : { agent: toConversationAgentBinding(selectedAgent) }),
-        content: "/compact",
+        content,
         conversationId: sessionId,
         deliveryMode: messageDeliveryMode,
         ...(activeModel === undefined
@@ -408,7 +408,8 @@ export function useConversationComposerSubmit(options: ComposerSubmitOptions) {
     } catch (error) {
       discardPendingRunProgress(setRunProgresses);
       setModelActivity(null);
-      setOperationError(getUserErrorMessage(error, "无法强制压缩上下文"));
+      setOperationError(getUserErrorMessage(error, content === "/compact" ? "无法强制压缩上下文" : "无法启动计划"));
+      if (content !== "/compact") throw error;
     } finally {
       setIsSending(false);
       refocusComposer();
@@ -433,7 +434,8 @@ export function useConversationComposerSubmit(options: ComposerSubmitOptions) {
 
   return {
     handleCancel,
-    handleForceContextCompaction,
+    handleForceContextCompaction: () => submitCommand("/compact"),
+    executePlan: submitCommand,
     handleSubmit,
   };
 }

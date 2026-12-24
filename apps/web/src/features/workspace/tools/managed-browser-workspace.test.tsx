@@ -11,13 +11,14 @@ import {
   emitSidebarTransition,
   emitWindowResize,
 } from "../../../components/layout/live-panel-resize.js";
-import { TooltipProvider } from "@agent/ui";
+import { clearMessages, MessageViewport, TooltipProvider } from "@agent/ui";
 import { MockAgentClient, type AgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import {
   hasVisibleNativeBrowserSurface,
   resetNativeBrowserSurfacesForTest,
 } from "../../../shared/ui/native-browser-surface.js";
+import shellStyles from "../../../styles/shell.css?inline";
 import { createManagedBrowserBoundsDispatcher } from "./managed-browser-bounds-dispatcher.js";
 import {
   ManagedBrowserWorkspace,
@@ -55,6 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  clearMessages();
   resetNativeBrowserSurfacesForTest();
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -65,6 +67,7 @@ function renderBrowser(
   client: MockAgentClient,
   menuRequest: ManagedBrowserWorkspaceMenuRequest | null = null,
   active = true,
+  session: ManagedBrowserSession | null = SESSION,
 ): HTMLDivElement {
   vi.spyOn(client, "commandManagedBrowser").mockResolvedValue();
   const container = document.createElement("div");
@@ -73,13 +76,14 @@ function renderBrowser(
   act(() => root?.render(
     <TooltipProvider>
       <StrictMode>
+        <MessageViewport />
         <ManagedBrowserWorkspace
           active={active}
           agentClient={client}
           colorScheme="light"
           initialUrl={SESSION.url}
           menuRequest={menuRequest}
-          session={SESSION}
+          session={session}
           onSessionChanged={vi.fn()}
           onWorkspaceAddMenuAction={vi.fn()}
           onWorkspaceTabMenuAction={vi.fn()}
@@ -91,6 +95,128 @@ function renderBrowser(
 }
 
 describe("ManagedBrowserWorkspace", () => {
+  it("coalesces repeated Enter while a search is pending and allows a later retry", async () => {
+    const client = new MockAgentClient();
+    const loading = Promise.withResolvers<void>();
+    const navigate = vi.spyOn(client as AgentClient, "navigateManagedBrowser").mockReturnValue(loading.promise);
+    const panel = renderBrowser(client);
+    const submit = () => { panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); };
+    act(() => { submit(); submit(); });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    await act(async () => { loading.resolve(); await loading.promise; });
+    act(submit);
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends only the latest submitted search while a new tab is still opening", async () => {
+    const client = new MockAgentClient();
+    const opening = Promise.withResolvers<ManagedBrowserSession>();
+    vi.spyOn(client, "openManagedBrowser").mockReturnValue(opening.promise);
+    const navigate = vi.spyOn(client as AgentClient, "navigateManagedBrowser").mockResolvedValue();
+    const panel = renderBrowser(client, null, true, null);
+    const address = panel.querySelector<HTMLInputElement>('[aria-label="网址或搜索内容"]')!;
+    for (const query of ["a", "百度", "百度"]) {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, query);
+        address.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => { panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    }
+    expect(navigate).not.toHaveBeenCalled();
+    await act(async () => { opening.resolve(SESSION); await opening.promise; });
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION.sessionId, url: "百度" });
+  });
+
+  it("reports failures once at the top without moving the browser or exposing query strings", async () => {
+    const client: AgentClient = new MockAgentClient();
+    let emit!: Parameters<AgentClient["onManagedBrowserEvent"]>[0];
+    vi.spyOn(client, "onManagedBrowserEvent").mockImplementation(listener => {
+      emit = listener;
+      return () => undefined;
+    });
+    vi.spyOn(client, "navigateManagedBrowser").mockRejectedValue(new Error("ERR_NAME_NOT_RESOLVED (-105) loading 'https://example.com/?q=private'"));
+    const panel = renderBrowser(client as MockAgentClient, null, true, { ...SESSION, embedded: true });
+    const surface = panel.querySelector("[data-managed-browser-surface]");
+    await act(async () => {
+      panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      emit({ type: "error", sessionId: SESSION.sessionId, message: "ERR_NAME_NOT_RESOLVED（https://example.com/?q=private）" });
+      await Promise.resolve();
+    });
+    expect(document.querySelectorAll(".ui-message-title")).toHaveLength(1);
+    expect(document.querySelector(".ui-message-title")?.textContent).toContain("ERR_NAME_NOT_RESOLVED");
+    expect(document.body.textContent).not.toContain("private");
+    expect(panel.querySelector('[data-managed-browser-workspace] [role="alert"]')).toBeNull();
+    expect(panel.querySelector("[data-managed-browser-surface]")).toBe(surface);
+  });
+
+  it("keeps an unexpected cancellation visible only as a concise message and permits a new search", async () => {
+    const client = new MockAgentClient();
+    const navigate = vi.spyOn(client as AgentClient, "navigateManagedBrowser")
+      .mockRejectedValueOnce(new Error("软件内部发生错误。内部错误详情：ERR_ABORTED (-3) loading 'https://example.com/?q=private'"))
+      .mockResolvedValue();
+    const panel = renderBrowser(client, null, true, { ...SESSION, embedded: true });
+    const submit = () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => { submit(); await Promise.resolve(); });
+    expect(document.querySelector(".ui-message-title")?.textContent).toBe("网页加载已取消，请重试。");
+    expect(panel.querySelector('[data-managed-browser-workspace] [role="alert"]')).toBeNull();
+    await act(async () => { submit(); await Promise.resolve(); });
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["new request", "stop"])("ignores late navigation failures after %s", async action => {
+    const client = new MockAgentClient();
+    let fail!: (error: Error) => void;
+    const navigate = vi.spyOn(client as AgentClient, "navigateManagedBrowser").mockResolvedValue()
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
+    const panel = renderBrowser(client, null, true, { ...SESSION, embedded: true, isLoading: true });
+    const submit = () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    act(() => { submit(); });
+    if (action === "new request") {
+      const address = panel.querySelector<HTMLInputElement>('[aria-label="网址或搜索内容"]')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, "another query");
+        address.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await act(async () => {
+      if (action === "stop") panel.querySelector<HTMLButtonElement>('[aria-label="停止"]')!.click();
+      else submit();
+      fail(new Error(action === "stop" ? "ERR_FAILED (-2)" : "ERR_ABORTED (-3)"));
+      await Promise.resolve();
+    });
+    expect(navigate).toHaveBeenCalledTimes(action === "stop" ? 1 : 2);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it.each([true, false])("anchors embedded pages only when active (%s), without native bounds IPC or screenshots", async active => {
+    const client = new MockAgentClient();
+    const send = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    const capture = vi.spyOn(client, "captureManagedBrowser");
+    const style = document.createElement("style");
+    style.textContent = shellStyles;
+    const column = document.createElement("div");
+    column.className = "workbench-column";
+    const guest = document.createElement("webview");
+    guest.id = "aster-browser-" + SESSION.sessionId;
+    document.body.append(style, column, guest);
+    const panel = renderBrowser(client, null, active, { ...SESSION, embedded: true });
+    const surface = panel.querySelector<HTMLElement>("[data-managed-browser-surface]")!;
+    const name = active ? `--aster-browser-${SESSION.sessionId}` : "";
+    expect(surface.style.anchorName || "").toBe(name);
+    expect(guest.style.getPropertyValue("position-anchor")).toBe(name);
+    const layer = Number(getComputedStyle(column).zIndex);
+    expect(layer).toBeGreaterThan(0);
+    expect(getComputedStyle(guest).zIndex).toBe(String(layer));
+    expect(getComputedStyle(guest).visibility).toBe(active ? "visible" : "hidden");
+    expect(getComputedStyle(guest).pointerEvents).toBe(active ? "auto" : "none");
+    for (const phase of ["start", "move", "end"] as const) {
+      emitLivePanelResize({ id: "right-workspace", phase, size: 640 });
+    }
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    expect(send).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+  });
+
   it("closes its native page after unmount without closing it during StrictMode effect replay", async () => {
     const client = new MockAgentClient();
     const close = vi.spyOn(client, "closeManagedBrowser").mockResolvedValue();
@@ -191,6 +317,37 @@ describe("ManagedBrowserWorkspace", () => {
     await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ x: 640, width: 760 }));
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ width: 619 }));
+  });
+
+  it("anchors a mouse drag to the real browser, including the panel inset, and commits exact final bounds", async () => {
+    const client = new MockAgentClient();
+    const send = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
+    const panel = renderBrowser(client);
+    panel.className = "workbench-sidebar--right";
+    const grid = document.createElement("div");
+    grid.className = "workbench-grid";
+    document.body.append(grid);
+    grid.append(panel);
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    const surface = panel.querySelector<HTMLElement>("[data-managed-browser-surface]")!;
+    let x = 600;
+    const measure = vi.fn(() => new DOMRect(x + 0.000061, 100, 1400 - x - 0.000061, 600));
+    Object.defineProperty(surface, "getBoundingClientRect", { value: measure });
+    Object.defineProperty(panel, "getBoundingClientRect", { value: () => new DOMRect(599, 0, 801, 700) });
+    emitLivePanelResize({ id: "right-workspace", phase: "start", size: 801, mouse: { originX: 597, min: 320, max: 960 } });
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      x, width: 800, divider: { originX: 597, minWidth: 319, maxWidth: 959 },
+    })));
+    measure.mockClear();
+    x = 640;
+    emitLivePanelResize({ id: "right-workspace", phase: "move", size: 761 });
+    expect(measure).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ divider: "move", x, width: 760 })));
+    emitLivePanelResize({ id: "right-workspace", phase: "end", size: 761 });
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith({
+      sessionId: SESSION.sessionId, visible: true, x, y: 100, width: 760, height: 600,
+    }));
+    expect(panel.querySelector("[data-managed-browser-proxy]")).toBeNull();
   });
 
   it("coalesces rapid divider moves before layout and never replays a stale width on release", async () => {

@@ -39,6 +39,84 @@ function runtimeFor(database: AgentDatabase, projects: ProjectRegistry, model: M
 }
 
 describe("quick coordination request queue", () => {
+  it("provides the latest ID and revision to a follow-up turn without a discovery tool call", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "goal-reuse-"));
+    const db = new AgentDatabase(":memory:");
+    const projects = new ProjectRegistry(db);
+    const project = await projects.registerDirectory(directory);
+    const parent = db.createConversation(project.id);
+    db.setConversationPermissionMode(parent.id, "full_access", "parallel_queue");
+    const received: string[] = [];
+    let turn = 0;
+    const runtime = runtimeFor(db, projects, { completeTurn: input => {
+      const snapshot = input.messages.findLast(m => m.content.startsWith("[Persistent task directory"))?.content ?? "";
+      received.push(snapshot);
+      switch (++turn) {
+        case 1: return Promise.resolve(tool("update_task_context", { updates: [{ title: "设备图表", goal: "显示趋势", summary: "初版" }] }));
+        case 3: {
+          const task = z.array(z.object({ id: z.string(), revision: z.number() })).parse(JSON.parse(snapshot.split("\n")[2]!))[0]!;
+          return Promise.resolve(tool("update_task_context", { updates: [{ id: task.id, expectedRevision: task.revision, summary: "已增加缩放" }] }));
+        }
+        default: return Promise.resolve({ content: "收到", finishReason: "stop", toolCalls: [] });
+      }
+    } });
+    try {
+      for (const content of ["显示趋势", "给原来的图表增加缩放"]) {
+        runtime.sendMessage({ conversationId: parent.id, content, permissionMode: "full_access" }, () => undefined);
+        await vi.waitFor(() => expect(db.getConversation(parent.id).activeRunId).toBeNull(), { timeout: 5000 });
+      }
+      const tasks = db.collaboration.listTasks({ conversationId: parent.id });
+      expect(tasks.items).toHaveLength(1);
+      expect(tasks.items[0]).toMatchObject({ revision: 2, summary: "已增加缩放" });
+      expect(received[2]).toContain(tasks.items[0]!.id);
+      expect(received[3]).toContain("已增加缩放");
+      expect(db.listTimeline(parent.id).filter(item => item.kind === "tool").map(item => item.name))
+        .toEqual(["update_task_context", "update_task_context"]);
+    } finally {
+      await runtime.stopAllRuns(); db.close(); await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("isolates two child assignments and avoids guessing the first task for shared tool evidence", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "quick-goals-"));
+    const db = new AgentDatabase(":memory:");
+    const projects = new ProjectRegistry(db);
+    const project = await projects.registerDirectory(directory);
+    const parent = db.createConversation(project.id);
+    db.setConversationPermissionMode(parent.id, "full_access", "parallel_queue");
+    let step = 0;
+    const selected = new Map<string, string>();
+    const runtime = runtimeFor(db, projects, { completeTurn: input => {
+      if (input.messages.some(message => message.content.includes("You are a reusable Subagent"))) return hold(input);
+      if (++step === 1) return Promise.resolve(tool("update_task_context", { updates: [
+        { title: "修复页面", goal: "处理布局" }, { title: "编写文档", goal: "补充安装说明" },
+      ] }));
+      if (step === 2 || step === 3) {
+        const title = step === 2 ? "修复页面" : "编写文档";
+        const task = db.collaboration.listTasks({ conversationId: parent.id }).items.find(t => t.title === title)!;
+        selected.set(title, task.id);
+        return Promise.resolve(tool("spawn_subagent", { task: title, name: title, taskContextId: task.id }));
+      }
+      return hold(input);
+    } });
+    try {
+      runtime.sendMessage({ conversationId: parent.id, content: "修复页面，另写一份安装说明", permissionMode: "full_access" }, () => undefined);
+      await vi.waitFor(() => expect(step).toBe(4), { timeout: 5000 });
+      const children = db.listSubagentTasks(parent.id);
+      expect(children).toHaveLength(2);
+      for (const child of children) {
+        const runId = db.getConversation(child.childConversationId).activeRunId!;
+        const goals = db.collaboration.runTasks(runId);
+        expect(goals.map(task => task.id)).toEqual([selected.get(child.task)]);
+        expect(db.collaboration.getTask(goals[0]!.id).sources.some(source =>
+          source.containerId === parent.id && source.purpose === "verification")).toBe(false);
+      }
+    } finally {
+      void runtime.cancelConversation(parent.id);
+      await runtime.stopAllRuns(); db.close(); await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("retains two parent-owned task records and their exact inputs after a reused child closes its local checklist", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "quick-task-directory-"));
     const db = new AgentDatabase(":memory:");

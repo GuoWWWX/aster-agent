@@ -12,6 +12,7 @@ import { useApplicationSettingsStore } from "../../../stores/application-setting
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockAgentClient } from "@agent/client";
+import officeLogo from "./brand-assets/office.svg";
 import {
   ExtensionRegistryProvider,
   useFileViewerExtension,
@@ -54,7 +55,11 @@ function findPluginCard(rootNode: ParentNode, pluginName: string): HTMLElement {
 
 function OfficeViewerProbe(): ReactElement {
   const viewer = useFileViewerExtension("quarterly-report.docx");
-  return <div data-testid="office-viewer-probe">{viewer ? viewer.title : "DISABLED"}</div>;
+  const pdf = useFileViewerExtension("quarterly-report.PDF");
+  return <>
+    <div data-testid="office-viewer-probe">{viewer ? viewer.title : "DISABLED"}</div>
+    <div data-testid="pdf-viewer-probe">{pdf?.id ?? "DISABLED"}</div>
+  </>;
 }
 
 function createSampleSkillPlugin(): PluginCatalogEntry {
@@ -134,12 +139,18 @@ describe("PluginSettings & ExternalControl relocation", () => {
     }
     act(() => clickButtonByText(container, "已安装").click());
     expect(container.textContent).toContain("已安装 (7)");
+    const logos = [...container.querySelectorAll<HTMLImageElement>(".plugin-installed-row .plugin-brand-icon img")];
+    expect(new Set(logos.map(image => image.getAttribute("src"))).size).toBe(7);
+    expect(container.querySelector('[data-plugin-id="builtin.office"] .plugin-brand-icon img')?.getAttribute("src")).toBe(officeLogo);
     expect(container.textContent).toContain("预览组件库");
     expect(container.textContent).toContain("用量与性能监控");
-    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
+    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT / PDF）");
     expect(container.textContent).toContain("Word .docx");
     expect(container.textContent).toContain("Excel .xlsx");
     expect(container.textContent).toContain("PPT .pptx");
+    const badges = [...container.querySelectorAll(".plugin-format-pill")].map(item => item.textContent);
+    expect(badges).toEqual(["Word .docx", "Excel .xlsx", "PPT .pptx", "PDF .pdf"]);
+    expect(container.querySelector('[data-testid="pdf-viewer-probe"]')?.textContent).toBe("builtin.office.pdf");
     expect(container.textContent).toContain("托管浏览器控制");
     expect(container.textContent).toContain("桌面控制");
     expect(container.textContent).toContain("交互式侧边终端");
@@ -155,7 +166,10 @@ describe("PluginSettings & ExternalControl relocation", () => {
       await flushPromises();
     });
     expect(container.textContent).toContain("builtin.office");
+    expect(container.querySelector(".plugin-detail-hero .plugin-brand-icon img")?.getAttribute("src")).toBe(officeLogo);
     expect(container.textContent).toContain("office_read_document");
+    expect(container.textContent).toContain("PDF .pdf");
+    expect(container.textContent).toContain("按页提取");
     expect(container.textContent).toContain("office_write_document");
     expect(container.querySelector("#plugin-detail-config")).toBeNull();
     expect(container.textContent).not.toContain("无需额外参数或密钥配置");
@@ -166,7 +180,7 @@ describe("PluginSettings & ExternalControl relocation", () => {
     });
 
     const officeSwitch = container.querySelector<HTMLElement>(
-      '[aria-label="启用插件 Office 文档套件（Word / Excel / PPT）"]',
+      '[aria-label="启用插件 Office 文档套件（Word / Excel / PPT / PDF）"]',
     );
     expect(officeSwitch).not.toBeNull();
     await act(async () => {
@@ -176,6 +190,7 @@ describe("PluginSettings & ExternalControl relocation", () => {
     });
 
     expect(toggleSpy).toHaveBeenCalledWith({ enabled: false, pluginId: "builtin.office" });
+    expect(container.querySelector('[data-testid="pdf-viewer-probe"]')?.textContent).toBe("DISABLED");
     expect(container.querySelector('[data-testid="office-viewer-probe"]')?.textContent).toBe(
       "DISABLED",
     );
@@ -304,19 +319,20 @@ describe("PluginSettings & ExternalControl relocation", () => {
     });
 
     // Marketplace shows built-ins, installed third-party plugins, and marketplace items together
-    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
+    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT / PDF）");
     expect(container.textContent).toContain("托管浏览器控制");
     expect(container.textContent).toContain("桌面控制");
     expect(container.textContent).toContain("交互式侧边终端");
     expect(container.textContent).toContain("应用使用手册");
     expect(container.textContent).toContain("代码规范助手");
+    expect(container.querySelector('.plugin-market-card[data-plugin-id="builtin.office"] .plugin-brand-icon img')?.getAttribute("src")).toBe(officeLogo);
     expect(container.textContent).toContain("Nord Frost 极地蓝主题");
     expect(container.textContent).toContain("Git 变更与发布检查");
 
     act(() => {
       clickButtonByText(container, "系统内置").click();
     });
-    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
+    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT / PDF）");
     expect(container.textContent).toContain("交互式侧边终端");
     expect(container.textContent).not.toContain("Nord Frost 极地蓝主题");
 
@@ -325,7 +341,7 @@ describe("PluginSettings & ExternalControl relocation", () => {
       clickButtonByText(container, "仅看已安装").click();
     });
     expect(container.textContent).toContain("代码规范助手");
-    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT）");
+    expect(container.textContent).toContain("Office 文档套件（Word / Excel / PPT / PDF）");
     expect(container.textContent).not.toContain("Git 变更与发布检查");
 
     act(() => {

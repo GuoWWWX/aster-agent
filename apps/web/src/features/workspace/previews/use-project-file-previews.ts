@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { filePlan, markPlanDirty, parsePlanTab, readPlanTab, savePlanTab } from "../sidebar/plan-file.js";
 import type { ProjectFile } from "@agent/protocol";
 import { setImageSourceResolver } from "../../../components/editor/cm/image-source-resolver.js";
 import { resolveBrowserPreviewImage } from "../../../lib/browser-preview-images.js";
@@ -129,7 +130,8 @@ export function useProjectFilePreviews({
           }));
           return;
         }
-        const file = await agentClient.readProjectFile({
+        const ref = parsePlanTab(tab.path);
+        const file = ref ? await readPlanTab(agentClient, tab, ref) : await agentClient.readProjectFile({
           path: tab.path,
           projectId: tab.projectId,
         });
@@ -152,7 +154,7 @@ export function useProjectFilePreviews({
         }));
       } catch (reason) {
         if (fileLoadRequestIdsRef.current.get(tab.id) !== requestId) return;
-        if (!tab.isDirectory) {
+        if (!tab.isDirectory && !parsePlanTab(tab.path)) {
           try {
             await loadDirectory();
             return;
@@ -261,7 +263,8 @@ export function useProjectFilePreviews({
             const expectedContent = expectedContentOverride
               ?? currentPreview?.savedContent
               ?? preview.savedContent;
-            const saved = await agentClient.writeProjectFile({
+            const plan = filePlan(currentPreview?.file ?? preview.file);
+            const saved = plan ? await savePlanTab(agentClient, tab, plan, content) : await agentClient.writeProjectFile({
               content,
               expectedContent,
               path: tab.path,
@@ -285,7 +288,8 @@ export function useProjectFilePreviews({
                 },
               };
             });
-            refreshFileChangeTargets(tab.projectId, tab.path, saved);
+            if (plan) markPlanDirty(plan, filePreviewsRef.current[tab.id]?.draft !== content);
+            else refreshFileChangeTargets(tab.projectId, tab.path, saved);
             return true;
           } catch (reason) {
             const conflict = saveConflictFor(reason);
@@ -398,6 +402,8 @@ export function useProjectFilePreviews({
   const markFileDirty = useCallback((tabId: string, content: string): void => {
     const currentPreview = filePreviewsRef.current[tabId];
     if (currentPreview === undefined) return;
+    const plan = filePlan(currentPreview.file);
+    if (plan) markPlanDirty(plan, content !== currentPreview.savedContent);
     const nextPreview: FilePreviewState = {
       ...currentPreview,
       draft: content,
@@ -424,7 +430,7 @@ export function useProjectFilePreviews({
   }, []);
   const overwriteFile = useCallback(async (tab: ProjectFileTab): Promise<void> => {
     const preview = filePreviewsRef.current[tab.id];
-    if (preview?.file === null || preview?.file === undefined) return;
+    if (preview?.file === null || preview?.file === undefined || parsePlanTab(tab.path)) return;
     try {
       const latest = await agentClient.readProjectFile({
         path: tab.path,

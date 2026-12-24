@@ -1008,6 +1008,11 @@
   gap: 7px;
 }
 
+/* Balance the CJK baseline only for text without a fold control. */
+.chat-message[data-role="user"]:has(> .user-message-content > .user-message-content__markdown:only-child) {
+  padding-bottom: 7px;
+}
+
 .conversation-attachments {
   display: flex;
   min-width: 0;
@@ -2356,9 +2361,9 @@ button.tool-file-change__path:hover {
   width: fit-content;
   max-width: calc(100% - 20px);
   flex: 0 0 auto;
-  align-items: flex-end;
+  align-items: center;
   gap: 5px;
-  margin: 0 auto 5px;
+  margin: 0 auto 3px;
 }
 
 .conversation-task-list__body {
@@ -2463,17 +2468,18 @@ button.tool-file-change__path:hover {
   border-radius: var(--app-radius-large);
   background: var(--app-card, var(--app-panel));
   box-shadow: var(--app-shadow-popup);
-  padding: 5px;
+  padding: 3px 5px;
 }
 
 .conversation-task-list__task {
   display: flex;
   min-width: 0;
-  align-items: flex-start;
+  flex-shrink: 0;
+  align-items: center;
   gap: 8px;
   border-radius: var(--app-radius);
   color: #475569;
-  padding: 6px 8px;
+  padding: 3px 8px;
   font-size: var(--app-font-size-body);
   line-height: 20px;
   transition: background-color 120ms ease, color 120ms ease;
@@ -2498,7 +2504,7 @@ button.tool-file-change__path:hover {
   display: flex;
   width: 100%;
   min-width: 0;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   border: 0;
@@ -2584,11 +2590,11 @@ button.tool-file-change__path:hover {
 .conversation-task-list__detail-header {
   display: flex;
   min-width: 0;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   border-bottom: 1px solid var(--app-border);
-  padding: 10px 8px 8px 10px;
+  padding: 6px 8px 6px 10px;
 }
 
 .conversation-task-list__detail-title {
@@ -2616,11 +2622,19 @@ button.tool-file-change__path:hover {
   gap: 6px;
   overflow-y: auto;
   scrollbar-gutter: auto;
-  padding: 9px 11px 11px;
+  padding: 8px 11px;
   color: var(--app-muted-foreground);
   font-size: var(--app-font-size-control);
   line-height: 1.55;
   user-select: text;
+}
+
+div.conversation-task-list__task-description {
+  white-space: normal;
+}
+
+.conversation-task-list__task-description .agent-markdown p {
+  white-space: pre-line;
 }
 
 .conversation-task-list__task-description,
@@ -3729,7 +3743,8 @@ button.tool-file-change__path:hover {
   --reasoning-blue-violet: #6366f1;
   --reasoning-maximum: #6d28d9;
   --reasoning-maximum-text: #7c3aed;
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
   height: 28px;
   width: max-content;
   min-width: 0;
@@ -3788,9 +3803,23 @@ button.tool-file-change__path:hover {
 }
 
 .conversation-workspace__reasoning-trigger > span {
+  grid-area: 1 / 1;
   min-width: 0;
+  text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Measure all localized labels in the same grid cell. Changing the active
+   label must not move the popover anchor while the pointer is dragging. */
+.conversation-workspace__reasoning-trigger > [data-measure-label] {
+  visibility: hidden;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.conversation-workspace__reasoning-trigger > [data-measure-label]::before {
+  content: attr(data-measure-label);
 }
 
 .conversation-workspace__reasoning-popover {
@@ -3805,18 +3834,18 @@ button.tool-file-change__path:hover {
   overflow: hidden;
   border: 1px solid var(--app-popover-border, var(--app-border));
   border-radius: var(--app-radius-xl, var(--app-radius-large));
-  background: var(--app-popover, var(--app-panel));
+  background: linear-gradient(150deg, color-mix(in srgb, var(--reasoning-fill, var(--app-accent)) 5%, transparent), transparent 60%), var(--app-popover, var(--app-panel));
   color: var(--app-foreground);
   padding: 0;
   box-shadow: var(--app-shadow-popup, 0 16px 34px rgba(15, 23, 42, 0.18));
-  transition: border-color 180ms ease, box-shadow 200ms ease;
+  transition: border-color 160ms ease, box-shadow 180ms ease;
 }
 
 .conversation-workspace__reasoning-popover[data-energy-active="true"] {
-  border-color: color-mix(in srgb, var(--reasoning-maximum) 40%, var(--app-popover-border, var(--app-border)));
+  border-color: color-mix(in srgb, var(--reasoning-maximum) 30%, var(--app-popover-border, var(--app-border)));
   box-shadow:
     var(--app-shadow-popup, 0 16px 34px rgba(15, 23, 42, 0.18)),
-    0 0 24px color-mix(in srgb, var(--reasoning-maximum) 16%, transparent);
+    0 2px 16px color-mix(in srgb, var(--reasoning-maximum) 10%, transparent);
 }
 
 .conversation-workspace__reasoning-popover-header {
@@ -3841,24 +3870,28 @@ button.tool-file-change__path:hover {
 }
 
 .conversation-workspace__reasoning-popover-header strong {
-  color: var(--app-muted-foreground);
+  flex-shrink: 0;
+  color: var(--app-foreground);
   font-size: var(--app-font-size-caption);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 .conversation-workspace__reasoning-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
+  display: block;
+  min-width: calc(2em + 16px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
   padding: 0 7px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--app-border) 75%, transparent);
   background: color-mix(in srgb, var(--app-hover) 70%, transparent);
   color: var(--app-muted-foreground);
-  font-size: 11px;
+  font-size: var(--app-font-size-caption);
   font-weight: 600;
-  line-height: 1;
+  line-height: 18px;
   transition:
     color 160ms ease,
     background-color 160ms ease,
@@ -3935,7 +3968,7 @@ button.tool-file-change__path:hover {
 .conversation-workspace__reasoning-slider[data-energy-active="true"] .conversation-workspace__reasoning-track {
   box-shadow:
     inset 0 1px 2px color-mix(in srgb, var(--app-foreground) 10%, transparent),
-    0 0 18px color-mix(in srgb, var(--reasoning-maximum) 42%, transparent);
+    0 0 12px color-mix(in srgb, var(--reasoning-maximum) 24%, transparent);
 }
 
 .conversation-workspace__reasoning-ticks {

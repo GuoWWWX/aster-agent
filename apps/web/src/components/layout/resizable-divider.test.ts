@@ -66,6 +66,23 @@ function renderDivider(max = 600): { divider: HTMLDivElement; releasePointerCapt
 }
 
 describe("ResizableDivider pointer updates", () => {
+  it("tracks raw right-divider mouse positions and ends on lost capture", () => {
+    vi.stubGlobal("onpointerrawupdate", null);
+    try {
+      const { divider, snapshots } = renderDivider();
+      const down = pointer("pointerdown", 500);
+      Object.defineProperty(down, "pointerType", { value: "mouse" });
+      act(() => { divider.dispatchEvent(down); });
+      act(() => { window.dispatchEvent(pointer("pointerrawupdate", 460)); });
+      act(() => { window.dispatchEvent(pointer("pointermove", 465)); });
+      expect(snapshots.at(-1)?.size).toBe(340);
+      act(() => { divider.dispatchEvent(pointer("lostpointercapture", 460)); });
+      act(() => { window.dispatchEvent(pointer("pointerrawupdate", 410)); });
+      expect(snapshots.map(item => item.phase)).toEqual(["start", "move", "end"]);
+      expect(document.body.dataset.resizingPanel).toBeUndefined();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("starts from the visible limit when a saved panel is wider than the resized window", () => {
     const { divider, snapshots } = renderDivider(260);
     act(() => { divider.dispatchEvent(pointer("pointerdown", 500)); });

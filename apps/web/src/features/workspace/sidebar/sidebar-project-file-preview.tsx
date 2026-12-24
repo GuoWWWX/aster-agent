@@ -39,6 +39,8 @@ import {
 } from "./sidebar-file-model.js";
 import type { FilePreviewState, ProjectFileTab, SidebarFileRevealRequest } from "./sidebar-workspace-types.js";
 
+import { filePlan, parsePlanTab } from "./plan-file.js";
+
 type FileMode = "source" | "preview" | "split";
 
 export function FilePreview({
@@ -85,6 +87,8 @@ export function FilePreview({
   onToggleTree: () => void;
 }): ReactElement {
   const file = state?.file ?? null;
+  const plan = filePlan(file);
+  const planRef = parsePlanTab(tab.path);
   const viewer = useFileViewerExtension(tab.path);
   const [sourceTab, setSourceTab] = useState<string | null>(null);
   const canShowSource = !!viewer && !!file && !file.isBinary && file.content !== null;
@@ -109,7 +113,7 @@ export function FilePreview({
     y: number;
   } | null>(null);
   const editors = useSystemEditors(agentClient, pathContextMenu?.kind === "file");
-  const canEdit = file !== null
+  const canEdit = (!plan || plan.revision === plan.latestRevision) && file !== null
     && file.content !== null
     && !file.isBinary
     && !file.truncated;
@@ -267,6 +271,7 @@ export function FilePreview({
         <IconButton label="定位文件，右键打开路径菜单" tooltip={joinProjectAbsolutePath(projectRootPath, tab.path) ?? tab.path} size="toolbar" onClick={onLocateFile} onContextMenu={event => openPathMenu("file", tab.path, event)}><Folder size={14} /></IconButton>
       </>}
       <div ref={setHeaderActionsSlot} className="right-sidebar-file__ext-actions" />
+      {plan && canEdit && state?.isDirty && !state.isSaving && <button type="button" className="rounded-md px-2 py-1 hover:bg-[var(--app-hover)]" onClick={() => onRequestSave(draft)}>保存</button>}
       {state?.isSaving ? (
         <span title="保存中" className="text-[var(--app-muted-foreground)] text-[var(--app-font-size-caption)]" role="status">
           保存中
@@ -292,7 +297,16 @@ export function FilePreview({
   );
   return (
     <section className="right-sidebar-file" aria-label={tab.name}>
-      {canPreview && fileActionsHost ? createPortal(actions, fileActionsHost) : (
+      {planRef ? (
+        <header className="right-sidebar-file__header">
+          <div className="right-sidebar-file__path">
+            <FileTypeIcon path={tab.path} size={14}/>
+            <span className="truncate">{plan?.title ?? tab.name}</span>
+            <span className="shrink-0 text-[var(--app-muted-foreground)]">v{plan?.revision ?? planRef.revision}{plan && !canEdit ? " · 历史版本" : ""}</span>
+          </div>
+          {actions}
+        </header>
+      ) : canPreview && fileActionsHost ? createPortal(actions, fileActionsHost) : (
         <header className="right-sidebar-file__header">
           <div
             className="right-sidebar-file__path"
@@ -497,7 +511,7 @@ export function FilePreview({
               </div>
               {mode !== "source" && agentClient && conversationId && (
                 <HtmlPreviewScope client={agentClient} conversationId={conversationId}>
-                  <HtmlPreviewCard key={`${tab.id}:${refresh}`} panel source={{ kind: "file", path: tab.path }} savedContent={state.savedContent} />
+                  <HtmlPreviewCard key={`${tab.id}:${refresh}`} panel actionsHost={headerActionsSlot} source={{ kind: "file", path: tab.path }} savedContent={state.savedContent} />
                 </HtmlPreviewScope>
               )}
             </div>

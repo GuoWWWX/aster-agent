@@ -8,6 +8,7 @@ import { MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import type { ProjectSession } from "../projects/sessions/project-session-model.js";
 import { ConversationPendingMessageQueue } from "./composer/conversation-pending-queue.js";
+import { AgentMarkdownWorkspaceScope } from "../../components/markdown/markdown-workspace.js";
 import { ConversationTaskListPanel } from "./session/conversation-task-list-panel.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
@@ -71,6 +72,28 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const summary = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".conversation-task-list__summary")!;
+
+it("opens a plan reference from a checklist note at the requested line range without delegating the step", async () => {
+  const onOpenFile = vi.fn();
+  const handoff = vi.fn();
+  const list = { ...taskList, tasks: [{ ...taskList.tasks[0]!, status: "pending" as const,
+    description: "检查 [验收要求](docs/plan.md#L12-L26) 中每项约束。" }] };
+  act(() => root.render(<TooltipProvider>
+    <AgentMarkdownWorkspaceScope onOpenFile={onOpenFile} projectRootPath="D:/demo">
+      <ConversationTaskListPanel active fileChanges={undefined} isActioning={false} isRunActive
+        lastRunStatus="running" taskList={list} onClose={() => {}} onOpenReview={() => {}} onHandoff={handoff} />
+    </AgentMarkdownWorkspaceScope>
+  </TooltipProvider>));
+  act(() => summary().click());
+  const toggle = document.querySelector<HTMLButtonElement>(".conversation-task-list__task-toggle")!;
+  expect(toggle.textContent).toContain("计划");
+  await act(async () => { toggle.click(); await Promise.resolve(); });
+  const link = document.querySelector<HTMLAnchorElement>(".conversation-task-list__detail-body .agent-markdown__file-link")!;
+  expect(link.textContent).toContain("plan.md");
+  act(() => link.click());
+  expect(onOpenFile).toHaveBeenCalledWith("docs/plan.md", expect.objectContaining({ startLine: 12, endLine: 26 }));
+  expect(handoff).not.toHaveBeenCalled();
+});
 
 it("offers handoff only for available tasks and includes the observed list revision", () => {
   const handoff = vi.fn();

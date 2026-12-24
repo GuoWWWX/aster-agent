@@ -248,6 +248,7 @@ export function BrowserSettings({
               </SelectTrigger>
               <SelectContent align="end">
                 <SelectItem value="google">Google</SelectItem>
+                <SelectItem value="baidu">百度</SelectItem>
                 <SelectItem value="bing">Bing</SelectItem>
                 <SelectItem value="duckduckgo">DuckDuckGo</SelectItem>
               </SelectContent>

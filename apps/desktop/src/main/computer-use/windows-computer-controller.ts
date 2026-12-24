@@ -20,6 +20,7 @@ import type {
 import { ComputerCursorRegistry, type CursorDescriptor } from "./computer-cursor-registry.js";
 import { createWindowsParsecVddProvider } from "./virtual-display-driver.js";
 import driverSource from "./windows-driver.ps1";
+import { LiveWindowFrames } from "./live-window-frames.js";
 import virtualDisplaySource from "./windows-virtual-display.cs";
 
 export type { ComputerControlPort, ComputerResponse };
@@ -180,6 +181,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   private annotationAnimationAbort: AbortController | null = null;
   private virtualDisplaySession: ActiveVirtualDisplaySession | null = null;
   private readonly cursors: ComputerCursorRegistry;
+  private readonly liveFrames = new LiveWindowFrames();
   public constructor(
     private readonly configuration: { getConfiguration(): ComputerUseConfiguration },
     private readonly permissions: Pick<ComputerApplicationPermissions, "describe" | "state" | "authorize" | "grants" | "clearSession"> | null = null,
@@ -227,6 +229,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     return this.starting;
   }
   public stop(): void {
+    this.liveFrames.stop();
     this.generation++;
     this.virtualDisplaySession = null;
     this.annotationOwner = null;
@@ -287,7 +290,9 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     return this.driverProvider.install();
   }
   /** Release ownership for this Run; tears down only this Run's cursor when other Runs continue. */
+  public takeLiveFrame(signal: AbortSignal) { return this.liveFrames.take(signal); }
   public releaseRun(signal: AbortSignal): void {
+    this.liveFrames.stop(signal);
     void this.detachRun(signal, false);
   }
   public execute(input: ComputerUseArguments, signal: AbortSignal, context?: ComputerUseExecutionContext): Promise<ComputerResponse> {
@@ -300,6 +305,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       const configuration = this.configuration.getConfiguration();
       if (!configuration.enabled) return { ok: false as const, code: "COMPUTER_USE_DISABLED" };
       if (command.action === "status") return { ok: true as const, value: { ...this.getStatus() } };
+      this.liveFrames.stop(signal);
       const previous = this.participants.get(signal);
       if (this.stoppedRuns.has(signal) || (previous !== undefined && previous !== this.generation)) {
         return { ok: false as const, code: "COMPUTER_CONTROL_STOPPED" };
@@ -533,6 +539,19 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       if (generation !== this.generation) throw controlError("PROCESS_CANCELLED", "电脑控制已停止。");
       this.catalog.set(application.id, { ...application, enabled: true });
       const response = await this.request(prepareDriverCommand(command), this.configuration.getConfiguration(), signal, expectedExecutablePath, resolvedCursor);
+      if (response.ok && configuration.liveWindowVision && "windowId" in command && command.action !== "screenshot"
+        && !("screenshotAfter" in command && command.screenshotAfter !== undefined) && expectedExecutablePath) {
+        const target = application;
+        const windowId = command.windowId;
+        const permitted = (): boolean => {
+          const current = this.configuration.getConfiguration();
+          return generation === this.generation && this.activeRuns.has(signal) && current.enabled && current.liveWindowVision
+            && this.access(target, current) === "allowed";
+        };
+        this.liveFrames.watch({ signal, windowId, fps: configuration.liveWindowFps, permitted,
+          read: previousFrame => this.request({ action: "sample_window", windowId, previousFrame }, this.configuration.getConfiguration(),
+            signal, expectedExecutablePath, resolvedCursor) });
+      }
       if (response.ok && this.virtualDisplaySession !== null && typeof response.value.relocatedWindowCount === "number") {
         this.virtualDisplaySession.relocatedWindowCount = response.value.relocatedWindowCount;
         this.syncPreviewState();
@@ -1005,6 +1024,10 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         else this.handleRunAborted(signal);
       };
       const timeout = setTimeout(() => {
+        if (command.action === "sample_window") {
+          fail(controlError("PROCESS_TIMEOUT", "窗口采样超时。"));
+          return;
+        }
         fail(controlError("PROCESS_TIMEOUT", "电脑操作超时；控制进程已断开，不会自动重放。"));
         this.stop();
       }, 25_000);

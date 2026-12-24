@@ -1,3 +1,4 @@
+import { ToolArgumentsError } from "@agent/core";
 import type { WebContents } from "electron";
 
 // Evaluated in a separate world with no application bridge. Wait for mounted
@@ -33,9 +34,37 @@ export function previewPaintReady(timeoutMs: number): Promise<boolean> {
   });
 }
 
-export async function waitForPreviewPaint(contents: WebContents): Promise<void> {
+// Only surface a bounded diagnosis. Console messages can contain source,
+// secrets or arbitrary instructions from an untrusted page.
+export async function loadPreviewForCapture(contents: WebContents, load: () => Promise<void>): Promise<void> {
+  let hint: string | undefined;
+  const collect = ({ message, level, lineNumber }: Electron.WebContentsConsoleMessageEventParams): void => {
+    if (level !== "error") return;
+    if (/Content Security Policy|script-src/iu.test(message)) {
+      hint = /blob:/iu.test(message)
+        ? "预览沙箱禁止动态导入 blob: 脚本。请直接加载未压缩的构建产物，或改用同目录 JS 文件。"
+        : "预览沙箱阻止了资源。请检查脚本、网络请求及资源路径，使用本地构建产物。";
+    } else if (!hint && /Uncaught|SyntaxError|ReferenceError|TypeError/iu.test(message)) {
+      hint = `页面脚本执行失败${lineNumber > 0 ? "（渲染文档第 " + lineNumber + " 行）" : ""}，请检查语法、导入和挂载逻辑。`;
+    } else if (!hint && /Failed to load resource|Failed to fetch dynamically imported module/iu.test(message)) {
+      hint = "页面资源未加载，请检查相对路径、文件大小及构建输出是否完整。";
+    }
+  };
+  contents.on("console-message", collect);
+  try {
+    await load();
+    const ready = await previewHasPainted(contents);
+    if (ready) return;
+    const message = "页面尚未渲染完成，未取图。" + (hint ?? "请确认组件已挂载、资源可用后重试。");
+    throw new ToolArgumentsError(message, [{ code: "preview_not_ready", path: ["action"], message }]);
+  } finally {
+    contents.off("console-message", collect);
+  }
+}
+
+async function previewHasPainted(contents: WebContents): Promise<boolean> {
   const ready: unknown = await contents.executeJavaScriptInIsolatedWorld(1001, [
     { code: `(${previewPaintReady.toString()})(5000)` },
   ]);
-  if (ready !== true) throw new Error("页面尚未渲染完成，未取图。请确认组件已挂载、资源可用后重试。");
+  return ready === true;
 }

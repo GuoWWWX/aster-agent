@@ -11,6 +11,7 @@ import { viewportCodeHighlighting } from "./viewport-code-highlighting.js";
 import { documentCodeHighlighting, documentCodeHighlightStyle } from "../editor/document-code-editor-theme.js";
 import { useResolvedThemeMode } from "../../shared/theme/use-resolved-theme.js";
 import { mermaidLanguageDescription } from "../editor/cm/mermaid-language.js";
+import "./agent-markdown.css";
 
 // CodeMirror's viewport and long-line gaps bound DOM size without truncating source.
 const sourceTheme = EditorView.theme({
@@ -27,7 +28,7 @@ export const CodeSourceView = memo(function CodeSourceView({ source, language }:
   const htmlSource = language.toLowerCase() === "html" || language.toLowerCase() === "htm";
   const highlighted = useMemo(() => large || htmlSource ? "" : highlightCode(source, language), [large, htmlSource, source, language]);
   return large || htmlSource ? <VirtualCodeSource source={source} language={language} /> : (
-    <pre className="m-0 max-h-[var(--app-code-block-max-height)] overflow-auto bg-[var(--app-muted)] p-2 font-mono text-[length:var(--app-font-size-control)]">
+    <pre className="agent-code-source m-0 max-h-[var(--app-code-block-max-height)] overflow-auto bg-[var(--app-muted)] p-2 font-mono text-[length:var(--app-font-size-control)]">
       <code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }} />
     </pre>
   );

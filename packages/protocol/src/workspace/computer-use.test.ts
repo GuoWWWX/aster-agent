@@ -19,7 +19,9 @@ describe("computer use boundary", () => {
     expect(computerUseConfigurationSchema.safeParse({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, applications: [application, { ...application, executablePath: application.executablePath.toUpperCase() }] }).success).toBe(false);
   });
   it("reads existing configurations as per-software authorization and validates blacklist and local icons", () => {
-    expect(computerUseConfigurationSchema.parse({ version: 1, enabled: true, administrator: false, applications: [] })).toMatchObject({ accessMode: "ask", blockedApplications: [] });
+    expect(computerUseConfigurationSchema.parse({ version: 1, enabled: true, administrator: false, applications: [] }))
+      .toMatchObject({ accessMode: "ask", blockedApplications: [], liveWindowVision: false, liveWindowFps: 2 });
+    expect(computerUseConfigurationSchema.safeParse({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, liveWindowFps: 60 }).success).toBe(false);
     expect(computerUseConfigurationSchema.safeParse({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, blockedApplications: [application, application] }).success).toBe(false);
     expect(computerUseConfigurationSchema.safeParse({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, accessMode: "unrestricted" }).success).toBe(false);
     expect(computerApplicationIconsSchema.safeParse({ [application.id]: "https://example.test/icon.png" }).success).toBe(false);

@@ -193,6 +193,7 @@ export const managedBrowserOpenInputSchema = z.object({
 }).strict();
 
 export const managedBrowserSessionSchema = z.object({
+  embedded: z.literal(true).optional(),
   canGoBack: z.boolean(),
   canGoForward: z.boolean(),
   isLoading: z.boolean(),
@@ -270,6 +271,11 @@ export const managedBrowserCommandInputSchema = z.discriminatedUnion("command", 
 ]);
 
 export const managedBrowserBoundsInputSchema = z.object({
+  divider: z.union([z.literal("move"), z.object({
+    originX: z.number().finite().min(0).max(16_384),
+    minWidth: z.number().int().positive().max(16_384),
+    maxWidth: z.number().int().positive().max(16_384),
+  }).strict()]).optional(),
   height: z.number().int().min(0).max(16_384),
   sessionId: sessionIdSchema,
   visible: z.boolean(),
@@ -355,6 +361,10 @@ export const managedBrowserEventSchema = z.discriminatedUnion("type", [
   z.object({
     sessionId: sessionIdSchema,
     type: z.literal("openGlobalSearch"),
+  }).strict(),
+  z.object({
+    sessionId: sessionIdSchema,
+    type: z.literal("requestFind"),
   }).strict(),
   z.object({
     action: managedBrowserWorkspaceAddActionSchema,

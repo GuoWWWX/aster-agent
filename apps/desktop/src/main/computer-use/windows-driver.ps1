@@ -1517,6 +1517,7 @@ public static class AsterComputer {
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr p);
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr p);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
@@ -2319,12 +2320,31 @@ public static class AsterComputer {
   }
   public static object Capture(IntPtr h,AsterCursorInfo cursor) {
     ShowCursorForWindow(h,cursor,false,"截图中","后台截图");
+    return CapturePixels(h);
+  }
+  static object CapturePixels(IntPtr h,string previousFrame=null) {
+    if(previousFrame!=null && (!IsWindowVisible(h) || IsIconic(h) || IsHungAppWindow(h))) throw new Exception("WINDOW_UNAVAILABLE");
     Rect r=Bounds(h); int w=r.Right-r.Left, height=r.Bottom-r.Top;
     if(w>4096||height>4096) throw new Exception("WINDOW_TOO_LARGE");
     using(Bitmap image=new Bitmap(w,height)) using(Graphics graphics=Graphics.FromImage(image)) {
       IntPtr dc=graphics.GetHdc(); bool captured; try { captured=PrintWindow(h,dc,2); } finally { graphics.ReleaseHdc(dc); }
       if(!captured) throw new Exception("CAPTURE_UNAVAILABLE");
-      using(MemoryStream stream=new MemoryStream()) { image.Save(stream,ImageFormat.Png); return new { x=r.Left,y=r.Top,width=w,height=height,state=WindowStateOf(h),data=Convert.ToBase64String(stream.ToArray()) }; }
+      using(MemoryStream stream=new MemoryStream()) {
+        image.Save(stream,ImageFormat.Png);
+        byte[] bytes=stream.GetBuffer();
+        int size=(int)stream.Length;
+        string state=WindowStateOf(h);
+        if(previousFrame!=null) {
+          // Skip base64, pipe transfer and JSON parsing for identical passive frames.
+          string frameId;
+          using(var hash=System.Security.Cryptography.SHA256.Create()) {
+            frameId=r.Left+","+r.Top+","+state+","+Convert.ToBase64String(hash.ComputeHash(bytes,0,size));
+          }
+          if(frameId==previousFrame) return new { unchanged=true };
+          return new { x=r.Left,y=r.Top,width=w,height=height,state,frameId,data=Convert.ToBase64String(bytes,0,size) };
+        }
+        return new { x=r.Left,y=r.Top,width=w,height=height,state,data=Convert.ToBase64String(bytes,0,size) };
+      }
     }
   }
   static ushort ResolveKeyCode(string key) {
@@ -2454,6 +2474,7 @@ public static class AsterComputer {
     AsterInputStep singleStep,
     AsterInputStep[] sequenceSteps,
     int relocatedWindowCount,
+    string previousFrame,
     bool screenshotAfter
   ) {
     ThreadPool.QueueUserWorkItem(delegate(object _) {
@@ -2471,6 +2492,8 @@ public static class AsterComputer {
           object value;
           if(action=="observe") {
             value=Observe(window,interactiveOnly,query,maxElements,cursor);
+          } else if(action=="sample_window") {
+            value=CapturePixels(window,previousFrame ?? "");
           } else if(action=="screenshot") {
             value=Capture(window,cursor);
           } else if(action=="act_element") {
@@ -2510,7 +2533,7 @@ public static class AsterComputer {
             value=okVal;
           }
           Dictionary<string,object> outVal=ToDictionary(value,relocatedWindowCount);
-          if(action!="observe" && action!="screenshot") {
+          if(action!="observe" && action!="screenshot" && action!="sample_window") {
             object wb=BoundsDict(window);
             if(wb!=null) outVal["windowBounds"]=wb;
             if(IsWindow(window)) outVal["windowState"]=WindowStateOf(window);
@@ -2776,7 +2799,7 @@ try {
         if ($blocked | Where-Object { [String]::Equals($_.executablePath,$path,[StringComparison]::OrdinalIgnoreCase) -or [String]::Equals($_.executablePath,$ownerPath,[StringComparison]::OrdinalIgnoreCase) }) { throw 'APPLICATION_BLOCKED' }
         if ($request.accessMode -ne 'all' -and -not ($allowed | Where-Object { [String]::Equals($_.executablePath,$path,[StringComparison]::OrdinalIgnoreCase) })) { throw 'APPLICATION_NOT_ALLOWED' }
         $relocatedCount = -1
-        if ($virtualDisplayActive) {
+        if ($virtualDisplayActive -and $command.action -ne 'sample_window') {
           [void][AsterVirtualDisplay]::EnsureWindowOnAiDisplay($window, [uint32]$HostPid)
           $relocatedCount = [AsterVirtualDisplay]::GetRelocatedCount()
         }
@@ -2789,7 +2812,7 @@ try {
         $screenshotAfter = $null -ne $command.PSObject.Properties['screenshotAfter'] -and [bool]$command.screenshotAfter
         if ($command.action -eq 'sequence') {
           $sequenceSteps = [AsterInputStep[]]@($command.steps | ForEach-Object { ConvertTo-AsterInputStep $_ })
-        } elseif ($command.action -ne 'observe' -and $command.action -ne 'screenshot') {
+        } elseif ($command.action -ne 'observe' -and $command.action -ne 'screenshot' -and $command.action -ne 'sample_window') {
           $singleStep = ConvertTo-AsterInputStep $command
         }
         [AsterComputer]::DispatchWindowWork(
@@ -2805,6 +2828,7 @@ try {
           $singleStep,
           $sequenceSteps,
           $relocatedCount,
+          [string]$command.previousFrame,
           $screenshotAfter
         )
         $dispatched = $true

@@ -213,6 +213,9 @@ export class MockAgentClient implements AgentClient, MockClientHost {
     this.state = new MockClientState(runtimeInfo, windowState);
   }
 
+  public conversationPlan(): Promise<import("@agent/protocol").ConversationPlan> {
+    return Promise.reject(new Error("计划文档需要桌面客户端"));
+  }
   public htmlPreview(input: HtmlPreviewRequest): Promise<HtmlPreview | null> { return workspaceOps.htmlPreview(input); }
   public addProject(): Promise<ProjectSummary | null> { return workspaceOps.addProject(); }
   public createProjectEntry(input: CreateProjectEntryInput): Promise<ProjectEntry> { return workspaceOps.createProjectEntry(this.state, input); }

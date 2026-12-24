@@ -4,6 +4,7 @@ import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION } from "@agent/protocol";
 import { z } from "zod";
 import { AgentDatabase } from "../storage/agent-database.js";
 import { CollaborationTool } from "./collaboration-tool.js";
+import { buildCollaborationContext } from "./runtime/collaboration-context.js";
 
 const opened: AgentDatabase[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const database of opened.splice(0)) database.close(); });
@@ -170,7 +171,11 @@ it("rolls back all task changes and bindings when a later batch entry fails", as
     { id: task.id, expectedRevision: task.revision + 1, title: task.title, goal: task.goal, summary: "不能部分更新" }];
   const execute = () => tool.execute({ name: "update_task_context", arguments: JSON.stringify({ updates }),
     conversationId: lead.id, runId, toolCallId, changed, post: vi.fn() });
-  expect(await execute()).toMatchObject({ isError: true });
+  const conflict = await execute();
+  expect(conflict).toMatchObject({ isError: true });
+  expect(conflict.content).toContain("get_task_context");
+  expect(conflict.content).toContain(task.id);
+  expect(conflict.content).toContain("updates[1]");
   expect(database.collaboration.listTasks({ conversationId: lead.id }).total).toBe(1);
   expect(database.collaboration.getTask(task.id).task.revision).toBe(1);
   expect(database.collaboration.runTasks(runId)).toHaveLength(0);
@@ -347,6 +352,64 @@ it("bounds task discovery by default, preserves paging and keeps full records av
   const detail = await execute("get_task_context", { id: task.id });
   if (detail.kind !== "completed") throw new Error("Expected detail");
   expect(z.object({ value: z.object({ task: z.object({ decisions: z.string() }) }) }).parse(JSON.parse(detail.content)).value.task.decisions).toBe("d".repeat(4000));
+});
+
+it("reuses the receipt for repeated edits and reads only one task without source bodies by default", async () => {
+  const { database, tool } = fixture();
+  const conversation = database.createConversation(null);
+  const run = database.createRunWithUserMessage(conversation.id, "source-only-".repeat(500), "fixture");
+  const call = async (name: string, args: unknown) => {
+    const result = await tool.execute({ name, arguments: JSON.stringify(args), conversationId: conversation.id,
+      runId: run.runId, toolCallId: randomUUID(), changed: vi.fn(), post: vi.fn() });
+    if (result.kind !== "completed" || result.isError) throw new Error("Task tool failed");
+    return result.content;
+  };
+  const receipt = z.object({ value: z.object({ id: z.string(), revision: z.number() }) });
+  let current = receipt.parse(JSON.parse(await call("update_task_context", { title: "图表", goal: "改图表", decisions: "保留筛选器" }))).value;
+  const list = vi.spyOn(database.collaboration, "listTasks");
+  const get = vi.spyOn(database.collaboration, "getTask");
+  for (const summary of ["完成布局", "修复缩放", "验证通过"]) {
+    current = receipt.parse(JSON.parse(await call("update_task_context", {
+      id: current.id, expectedRevision: current.revision, summary,
+    }))).value;
+  }
+  expect(current.revision).toBe(4);
+  expect(list).not.toHaveBeenCalled();
+  expect(get).not.toHaveBeenCalled();
+  const one = await call("get_task_context", { id: current.id });
+  expect(one).toContain("保留筛选器");
+  expect(one).toContain("验证通过");
+  expect(one).not.toContain("source-only-");
+  const evidence = await call("get_task_context", { id: current.id, includeSources: true });
+  expect(evidence).toContain("source-only-");
+  expect(evidence.length - one.length).toBeGreaterThan(5000);
+});
+
+it("keeps all 20 goal identities in the model directory while bounding detail and updating one task", async () => {
+  const { database, tool } = fixture();
+  const conversation = database.createConversation(null);
+  const run = database.createRunWithUserMessage(conversation.id, "处理 20 项独立任务", "fixture");
+  const execute = (updates: unknown[]) => tool.execute({ name: "update_task_context", arguments: JSON.stringify({ updates }),
+    conversationId: conversation.id, runId: run.runId, toolCallId: randomUUID(), changed: vi.fn(), post: vi.fn() });
+  const created = await execute(Array.from({ length: 20 }, (_, i) => ({
+    title: "goal-" + i, goal: "g".repeat(4000), decisions: "d".repeat(4000), summary: "s".repeat(4000), nextStep: "n".repeat(2000),
+  })));
+  expect(created.isError).toBe(false);
+  const tasks = database.collaboration.runTasks(run.runId);
+  const target = tasks.at(-1)!;
+  expect((await execute([{ id: target.id, expectedRevision: target.revision, summary: "new-result" }])).isError).toBe(false);
+  const directory = buildCollaborationContext({
+    database, agentDirectory: null, agentInputsForSummaryByRun: new Map(), isTeamWorkItemEnabledForConversation: () => false,
+    teamDispatchContext: () => [], teamWorkItemAvailable: () => false,
+  }, conversation.id, run.runId)!.content;
+  expect(directory.length).toBeLessThan(10_000);
+  const records = z.array(z.object({ id: z.string(), revision: z.number(), currentRun: z.boolean() }))
+    .parse(JSON.parse(directory.split("\n")[2]!));
+  expect(records).toHaveLength(20);
+  expect(records.every(task => task.currentRun)).toBe(true);
+  expect(records.find(task => task.id === target.id)?.revision).toBe(2);
+  expect(records.filter(task => task.revision === 1)).toHaveLength(19);
+  expect(directory).toContain("new-result");
 });
 
 it("acknowledges batched updates without echoing full submitted task descriptions", async () => {

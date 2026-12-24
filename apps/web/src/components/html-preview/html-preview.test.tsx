@@ -8,14 +8,54 @@ import { TooltipProvider } from "@agent/ui";
 import { emitWindowResize } from "../layout/live-panel-resize.js";
 import { AgentMarkdown, AgentMarkdownWorkspaceScope, renderAgentMarkdown } from "../markdown/agent-markdown.js";
 import * as highlighter from "../markdown/code-highlighter.js";
+import markdownStyles from "../markdown/agent-markdown.css?inline";
 import { HtmlPreviewCard, HtmlPreviewScope } from "./html-preview-card.js";
 import { MarkdownArtifactScope } from "../markdown/artifact-references.js";
 import { HtmlPreviewGallery } from "./html-preview-gallery.js";
+import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
 import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 
 const conversationId = "00000000-0000-4000-8000-000000000001";
 const result: HtmlPreview = { id: conversationId, title: "demo.html", url: "http://127.0.0.1:1234/token/demo.html", source: "<h1>页面</h1>" };
 describe("conversation HTML previews", () => {
+  it("fetches the matching large snapshot only on source view or copy", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const { id, url, title } = result;
+    request.mockImplementation(input => Promise.resolve(
+      input.kind === "source" ? result : input.kind === "file" ? { id, url, title } : null,
+    ));
+    await render(<HtmlPreviewCard source={{ kind: "file", path: "dist/index.html" }} />);
+    expect(request.mock.calls.map(([input]) => input.kind)).toEqual(["file"]);
+    await click("复制代码");
+    expect(writeText).toHaveBeenCalledWith(result.source);
+    expect(node.querySelector("iframe")).not.toBeNull();
+    await click("显示源码");
+    expect(request).toHaveBeenLastCalledWith({ kind: "source", id, conversationId });
+    expect(node.querySelector(".cm-content")?.textContent).toContain("页面");
+  });
+
+  it("styles JSX tokens in a file preview outside a fenced Markdown block", async () => {
+    const style = document.createElement("style");
+    style.textContent = markdownStyles;
+    document.head.append(style);
+    try {
+      const source = "const icon = <svg><path fill='red' d='M0 0'/></svg>;";
+      request.mockResolvedValue({ ...result, source });
+      await render(<HtmlPreviewCard source={{ kind: "file", path: "Pelican.jsx" }} />);
+      await click("显示源码");
+      const code = node.querySelector("code.hljs")!;
+      expect(code.textContent).toBe(source);
+      for (const [token, color] of [["name", "keyword"], ["attr", "function"], ["string", "string"]]) {
+        const span = code.querySelector(".hljs-" + token)!;
+        const rules = Array.from(style.sheet!.cssRules).filter((rule): rule is CSSStyleRule =>
+          rule instanceof CSSStyleRule && span.matches(rule.selectorText));
+        expect(rules.some(rule => rule.style.color === "var(--agent-md-code-" + color + ")")).toBe(true);
+      }
+    } finally {
+      style.remove();
+    }
+  });
   it("loads and copies the original code fence through a reference-only IPC request", async () => {
     const sourceRef = `codeblock:${conversationId}:1`;
     await render(<HtmlPreviewCard source={{ kind: "reference", sourceRef, language: "react" }} />);
@@ -47,7 +87,32 @@ describe("conversation HTML previews", () => {
     await act(async () => { button!.click(); await Promise.resolve(); });
   }
 
-  it("opens file source and preview in the same sidebar tab without resending component code", async () => {
+  it("waits for a click in manual mode and launches a browser without mounting an inline copy", async () => {
+    useApplicationSettingsStore.getState().setAutoPreviewInChat(false);
+    try {
+      await render(<HtmlPreviewCard source={{ kind: "file", path: "demo.jsx" }} />);
+      expect(node.querySelector("iframe")).toBeNull();
+      expect(request).not.toHaveBeenCalled();
+      await click("在侧边浏览器打开 REACT");
+      expect(request.mock.calls.map(([input]) => input.kind)).toEqual(["file", "browser", "release"]);
+      expect(node.querySelector("iframe")).toBeNull();
+      await click("在对话中运行预览");
+      expect(node.querySelector("iframe")).not.toBeNull();
+      await render(<HtmlPreviewCard key="panel" panel source={{ kind: "file", path: "demo.jsx" }} />);
+      expect(node.querySelector("iframe")).not.toBeNull();
+      await render(<HtmlPreviewCard key="snippet" source={{ kind: "code", html: "<p>hello</p>" }} />);
+      expect(node.querySelector("iframe")).toBeNull();
+      await click("显示源码");
+      expect(node.querySelector("iframe")).toBeNull();
+      expect(request.mock.calls.some(([input]) => input.kind === "code")).toBe(false);
+      await click("预览 HTML");
+      expect(node.querySelector("iframe")).not.toBeNull();
+    } finally {
+      act(() => useApplicationSettingsStore.getState().setAutoPreviewInChat(true));
+    }
+  });
+
+  it("opens file source from the filename without a redundant file preview button", async () => {
     const onOpenFile = vi.fn();
     const path = "art/demo.jsx";
     await render(<HtmlPreviewScope client={client} conversationId={conversationId} projectRootPath="/work" onOpenFile={onOpenFile}>
@@ -71,9 +136,17 @@ describe("conversation HTML previews", () => {
     await hover(name);
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("/work/art/demo.jsx");
     await click("打开源码 demo.jsx");
-    await click("在右侧预览 demo.jsx");
-    expect(onOpenFile.mock.calls).toEqual([[path], [path, { preview: true }]]);
+    expect(node.querySelector('[aria-label="在右侧预览 demo.jsx"]')).toBeNull();
+    expect(onOpenFile.mock.calls).toEqual([[path]]);
     expect(request.mock.calls).toEqual([[{ kind: "file", conversationId, path }]]);
+    await click("在侧边浏览器打开 REACT");
+    expect(request).toHaveBeenLastCalledWith({ kind: "browser", id: result.id, conversationId });
+    const globe = node.querySelector<HTMLButtonElement>('button[aria-label="在侧边浏览器打开 REACT"]')!;
+    await act(async () => {
+      globe.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+      await Promise.resolve();
+    });
+    expect(request).toHaveBeenLastCalledWith({ kind: "browser", external: true, id: result.id, conversationId });
   });
 
   it("uses a full-height panel without a second header and reloads only a new saved version", async () => {
@@ -126,6 +199,9 @@ describe("conversation HTML previews", () => {
       </MarkdownArtifactScope>
     </AgentMarkdownWorkspaceScope>);
     expect(request.mock.calls).toEqual([[{ kind: "file", conversationId, path }]]);
+    const globe = node.querySelector<HTMLButtonElement>('button[aria-label^="在侧边浏览器打开"]')!;
+    await act(async () => { globe.click(); await Promise.resolve(); });
+    expect(request).toHaveBeenLastCalledWith({ kind: "browser", id: result.id, conversationId });
     expect(node.querySelectorAll("iframe")).toHaveLength(1);
     expect(node.querySelector("img")).toBeNull();
     act(() => node.querySelector<HTMLAnchorElement>("a[data-file-ref-href]")!.click());
@@ -172,6 +248,7 @@ describe("conversation HTML previews", () => {
     expect(node.querySelector('.cm-content')?.textContent).toBe("<h1>页面</h1>");
     expect(node.querySelector('section h1')).toBeNull();
     expect(node.querySelector("iframe")).toBeNull();
+    expect(block?.querySelectorAll('button[aria-label^="在侧边浏览器打开"]')).toHaveLength(1);
     await click("在侧边浏览器打开 HTML");
     expect(request).toHaveBeenCalledWith({ kind: "browser", conversationId, id: result.id });
     expect(block?.querySelector('[aria-label="预览 HTML"] .lucide-play')).not.toBeNull();
@@ -359,18 +436,22 @@ describe("conversation HTML previews", () => {
     expect(frame.style.height).toBe("80px");
     resize(24);
     expect(frame.style.height).toBe("24px");
+    resize(1);
+    expect(frame.style.height).toBe("24px");
     resize(360);
     expect(frame.style.height).toBe("360px");
     resize(361);
     expect(frame.style.height).toBe("360px");
-    for (const height of [520, 600, 693]) {
+    for (const height of [520, 600, 675]) {
       resize(height);
       expect(frame.style.height).toBe(`${height}px`);
     }
-    resize(694);
-    expect(frame.style.height).toBe("693px");
-    resize(20_000);
-    expect(frame.style.height).toBe("693px");
+    for (const height of [676, 677, 900, 20_000]) {
+      resize(height);
+      expect(frame.style.height).toBe("520px");
+    }
+    resize(675);
+    expect(frame.style.height).toBe("675px");
     resize(360);
     bounds.mockReturnValue(new DOMRect());
     resize(1);

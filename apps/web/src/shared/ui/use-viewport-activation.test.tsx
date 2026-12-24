@@ -4,9 +4,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { scheduleViewportWork, useViewportActivation } from "./use-viewport-activation.js";
 
-function Message({ stream = false }: { stream?: boolean }) {
+function Message({ stream = false, history = false }: { stream?: boolean; history?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const ready = useViewportActivation(ref, stream);
+  const ready = useViewportActivation(ref, stream, history);
   return <div ref={ref}>{ready ? "ready" : "pending"}</div>;
 }
 
@@ -31,6 +31,22 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("only prewarms a nearby history preview for upward scrolling", () => {
+  act(() => root.render(<section data-deferred-scroll-root=""><Message history /></section>));
+  const stage = document.querySelector("section")!;
+  act(() => {
+    callbacks[1]!(true);
+    stage.dispatchEvent(new WheelEvent("wheel", { deltaY: 60 }));
+    vi.advanceTimersByTime(200);
+  });
+  expect(stage.textContent).toBe("pending");
+  act(() => {
+    stage.dispatchEvent(new WheelEvent("wheel", { deltaY: -60 }));
+    vi.advanceTimersByTime(210);
+  });
+  expect(stage.textContent).toBe("ready");
 });
 
 it("mounts one intersecting message per frame and cancels hidden or stale work", () => {

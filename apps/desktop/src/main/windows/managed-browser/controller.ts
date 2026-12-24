@@ -37,6 +37,7 @@ import {
   type ManagedBrowserMenuSurface,
 } from "../managed-browser-menu.js";
 import {
+  externalBrowserAddress,
   isCancelledBrowserAction,
   MANAGED_BROWSER_PARTITION,
   managedBrowserObservationSchema,
@@ -56,6 +57,8 @@ import {
   type ManagedBrowserObservation,
   type ManagedBrowserPage,
 } from "./contracts.js";
+import { createBrowserGuest } from "./guest-host.js";
+import { followBrowserDivider } from "./native-divider.js";
 import { createElectronBrowserPage } from "./electron-browser-page.js";
 
 export class ManagedBrowserController {
@@ -63,6 +66,7 @@ export class ManagedBrowserController {
   private colorScheme: "light" | "dark" = nativeTheme.shouldUseDarkColors ? "dark" : "light";
   private readonly listeners = new Set<BrowserEventListener>();
   private readonly sessions = new Map<string, ActiveBrowserSession>();
+  private divider: (ReturnType<typeof followBrowserDivider> & { sessionId: string }) | undefined;
 
   public constructor(
     private readonly getMainWindow: () => BrowserWindow | undefined,
@@ -75,6 +79,7 @@ export class ManagedBrowserController {
   public attachRenderer(window: BrowserWindow, onError: (error: unknown) => void): () => void {
     const contents = window.webContents;
     const release = (): void => {
+      this.stopDivider();
       for (const [sessionId, session] of this.sessions) {
         if (session.background) continue;
         try { this.close({ sessionId }); } catch (error) { onError(error); }
@@ -84,6 +89,7 @@ export class ManagedBrowserController {
       if (event.isMainFrame && !event.isSameDocument) release();
     };
     const syncVisibleBoundsOnWindowResize = (): void => {
+      this.stopDivider();
       if (window.isDestroyed()) return;
       const [contentWidth = 1, contentHeight = 1] = window.getContentSize();
       for (const session of this.sessions.values()) {
@@ -116,6 +122,7 @@ export class ManagedBrowserController {
     contents.on("render-process-gone", release);
     if (typeof window.on === "function") window.on("resize", syncVisibleBoundsOnWindowResize);
     return () => {
+      this.stopDivider();
       contents.removeListener("did-start-navigation", navigate);
       contents.removeListener("render-process-gone", release);
       if (typeof window.removeListener === "function") window.removeListener("resize", syncVisibleBoundsOnWindowResize);
@@ -129,6 +136,9 @@ export class ManagedBrowserController {
     options.signal?.throwIfAborted();
     const window = this.requireWindow();
     const sessionId = randomUUID();
+    const pending = options.background === undefined
+      ? createBrowserGuest(window.webContents, sessionId, options.isolated === true, options.signal) : undefined;
+    const guest = pending ? await pending : undefined;
     const page = this.createPage(window, {
       onFind: () => this.showFindForSession(sessionId),
       onGlobalSearch: () => {
@@ -145,7 +155,7 @@ export class ManagedBrowserController {
           type: "quoteSelection",
         });
       },
-    }, options.isolated || options.background !== undefined ? undefined : this.passwords, options.isolated, options.background);
+    }, options.isolated || options.background !== undefined ? undefined : this.passwords, options.isolated, options.background, guest);
     const configuration = this.browserConfiguration.getConfiguration();
     page.setAskForDownloadLocation(configuration.askForDownloadLocation);
     page.setDownloadDirectory(configuration.downloadDirectory);
@@ -161,6 +171,7 @@ export class ManagedBrowserController {
       conversationId: input.conversationId ?? null,
       ...(options.onClose === undefined ? {} : { onClose: options.onClose }),
       background: options.background !== undefined,
+      embedded: guest !== undefined,
       disposeAbort: () => options.signal?.removeEventListener("abort", onAbort),
       bounds: null,
       layoutAnchor: null,
@@ -171,7 +182,9 @@ export class ManagedBrowserController {
       page,
     });
     options.signal?.addEventListener("abort", onAbort, { once: true });
+    guest?.contents.once("destroyed", onAbort);
     try {
+      options.signal?.throwIfAborted();
       await page.showStartPage();
       await page.setColorScheme(this.colorScheme);
       if (input.url !== undefined) {
@@ -220,7 +233,7 @@ export class ManagedBrowserController {
         if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username.length > 0 || parsed.password.length > 0) {
           throw new Error("当前页面不支持在本地默认浏览器中打开。");
         }
-        await shell.openExternal(parsed.toString());
+        await shell.openExternal(externalBrowserAddress(parsed));
         return;
       }
       case "print":
@@ -305,12 +318,24 @@ export class ManagedBrowserController {
     await page.interact(input);
   }
 
+  private stopDivider(): void {
+    this.divider?.stop();
+    this.divider = undefined;
+  }
+
   public setBounds(input: ManagedBrowserBoundsInput): void {
     const window = this.requireWindow();
     const session = this.sessions.get(input.sessionId);
     if (session === undefined) return;
+    if (session.embedded) return;
     const page = session.page;
-    if (!input.visible || input.width === 0 || input.height === 0) {
+    const hide = !input.visible || input.width === 0 || input.height === 0;
+    if (this.divider?.sessionId === input.sessionId) {
+      // A late host layout must never move the native page back to an older pointer position.
+      if (hide || input.divider !== "move") this.stopDivider();
+      else if (this.divider.hasNativeInput()) return;
+    }
+    if (hide) {
       session.visible = false;
       page.setVisible(false);
       return;
@@ -334,9 +359,19 @@ export class ManagedBrowserController {
       width: bounds.width,
     };
     page.setVisible(true);
+    if (input.divider && input.divider !== "move" && window.webContents.getZoomFactor() === 1) {
+      this.stopDivider();
+      const follow = followBrowserDivider(window, bounds, input.divider, (next) => {
+        page.setBounds(next);
+        session.bounds = next;
+        if (session.layoutAnchor) session.layoutAnchor.width = next.width;
+      });
+      this.divider = { sessionId: input.sessionId, ...follow };
+    }
   }
 
   public close(input: ManagedBrowserReferenceInput): void {
+    if (this.divider?.sessionId === input.sessionId) this.stopDivider();
     const session = this.sessions.get(input.sessionId);
     if (session === undefined) return;
     if (this.browserMenuOverlay?.sessionId === input.sessionId) this.closeBrowserMenuOverlay();
@@ -408,6 +443,10 @@ export class ManagedBrowserController {
   private showFindForSession(sessionId: string): void {
     const session = this.sessions.get(sessionId);
     if (session === undefined) return;
+    if (session.embedded) {
+      this.emit({ sessionId, type: "requestFind" });
+      return;
+    }
     const bounds = session.bounds;
     this.showBrowserMenuOverlay({
       command: "showFind",
@@ -732,8 +771,9 @@ export class ManagedBrowserController {
   }
 
   private sessionState(sessionId: string): ManagedBrowserSession {
-    const state = this.requireSession(sessionId).page.getState();
-    return managedBrowserSessionSchema.parse({ ...state, sessionId });
+    const session = this.requireSession(sessionId);
+    return managedBrowserSessionSchema.parse({ ...session.page.getState(), sessionId,
+      ...(session.embedded ? { embedded: true } : {}) });
   }
 
   private requireSession(sessionId: string): ActiveBrowserSession {

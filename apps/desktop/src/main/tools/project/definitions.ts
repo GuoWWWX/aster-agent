@@ -95,19 +95,19 @@ export function getProjectToolDefinitions(commandEnvironment: string): ModelTool
     },
     {
       description:
-        "Preferred editor for one exact change (or multi-edit edits[] batch) in an existing UTF-8 project file. Read first, then pass oldText+newText (matching expectedReplacements times) or edits[] for multiple disjoint edits.",
+        "Preferred editor for one exact change or ordered edits[] in an existing UTF-8 file. Read first. Use short unique oldText+newText for long lines or SVG. Optional line limits a match to that original line. Use expectedReplacements (default 1), never replaceAll.",
       name: "replace_in_file",
       parameters: modelToolParameters(replaceInFileArgumentsSchema),
     },
     {
       description:
-        "Edit exactly one existing UTF-8 file. Accepts standard ---/+++ unified diff or *** Begin Patch / *** Update File: path / @@ hunks / *** End Patch. Prefix unchanged lines with a space, removals with -, additions with +. Update hunks require exact, unique source context on complete lines. For partial lines use replace_in_file with exact text. No multiple files, Move, Add or Delete directives. Read before editing. Prefer replace_in_file for one exact replacement; use write_file for new files and delete_file for deletion. All changes require normal approval and stale-content checks.",
+        "Edit exactly one existing UTF-8 file. Accepts standard ---/+++ unified diff or *** Begin Patch / *** Update File: path / @@ hunks / *** End Patch. Prefix unchanged lines with a space, removals with -, additions with +. Update hunks require exact, unique source context on complete lines in source order. For partial lines use replace_in_file with short exact text. No multiple files, Move, Add or Delete directives. Read before editing. Prefer replace_in_file for one exact replacement; use write_file for new files and delete_file for deletion. All changes require normal approval and stale-content checks.",
       name: "apply_patch",
       parameters: modelToolParameters(applyPatchArgumentsSchema),
     },
     {
       description:
-        `Run one non-interactive ${commandEnvironment} command as the default choice for ordinary commands; does not open a visible terminal tab (use terminal_control for SSH/REPL/interactive prompts; prefer search_text/find_files for simple searches). mode=batch runs finite commands (default 30m limit, waits up to yieldTimeMs=10s; use read_command_output with commandId while running instead of rerunning; nonzero final exit code marks the command failed). mode=service keeps dev servers/watchers alive under serviceName. Runs in the active workspace (or temporary ${APPLICATION_DISPLAY_NAME} dir) with bundled rg.`,
+        `Run one non-interactive ${commandEnvironment} command as the default choice for ordinary commands; does not open a visible terminal tab (use terminal_control for SSH/REPL/interactive prompts; prefer search_text/find_files for simple searches). mode=batch runs finite commands (default 30m limit, waits up to yieldTimeMs=10s; use read_command_output with commandId while running instead of rerunning; nonzero final exit code marks the command failed). mode=service keeps dev servers/watchers alive under serviceName. Runs in the active workspace (or temporary ${APPLICATION_DISPLAY_NAME} dir) with bundled rg.${/powershell|pwsh/iu.test(commandEnvironment) ? " Use concrete paths and one spelling per parameter (-EA is -ErrorAction)." : ""}`,
       name: "run_command",
       parameters: modelToolParameters(runCommandArgumentsSchema),
     },

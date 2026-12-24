@@ -30,6 +30,7 @@ export const RIGHT_SIDEBAR_MAIN_RESERVED_WIDTH = 360;
 export const MANAGED_BROWSER_ZOOM_BASE_FACTOR = 0.8;
 export const ZOOM_PERCENT_STEPS = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500] as const;
 export const SEARCH_ENGINE_URLS: Record<BrowserConfiguration["searchEngine"], string> = {
+  baidu: "https://www.baidu.com/s",
   bing: "https://www.bing.com/search",
   duckduckgo: "https://duckduckgo.com/",
   google: "https://www.google.com/search",
@@ -205,6 +206,7 @@ export type BrowserPageFactory = (
   passwords?: BrowserPasswordStore,
   isolated?: boolean,
   background?: BrowserViewport,
+  guest?: import("./guest-host.js").BrowserGuest,
 ) => ManagedBrowserPage;
 
 export type BrowserLayoutAnchor = {
@@ -219,6 +221,7 @@ export type ActiveBrowserSession = {
   onClose?: () => void;
   background: boolean;
   disposeAbort: () => void;
+  embedded?: boolean;
   bounds: Rectangle | null;
   layoutAnchor: BrowserLayoutAnchor | null;
   visible: boolean;
@@ -264,8 +267,25 @@ export function resolveManagedBrowserAddress(
     return normalizeManagedBrowserUrl(trimmed);
   }
   const searchUrl = new URL(SEARCH_ENGINE_URLS[searchEngine]);
-  searchUrl.searchParams.set("q", trimmed);
+  searchUrl.searchParams.set(searchEngine === "baidu" ? "wd" : "q", trimmed);
   return searchUrl.href;
+}
+
+export function isGoogleVerificationPage(url: URL): boolean {
+  return url.origin === "https://www.google.com" && url.pathname === "/sorry/index";
+}
+
+/** Only forward the search terms, never verification tokens or an arbitrary redirect. */
+export function externalBrowserAddress(page: URL): string {
+  if (!isGoogleVerificationPage(page)) return page.href;
+  const next = URL.parse(page.searchParams.get("continue") ?? "");
+  const query = next?.searchParams.get("q");
+  if (!next || next.origin !== page.origin || next.pathname !== "/search" || !query) {
+    return "https://www.google.com/";
+  }
+  const search = new URL(SEARCH_ENGINE_URLS.google);
+  search.searchParams.set("q", query);
+  return search.href;
 }
 
 export async function reloadManagedBrowserPage(

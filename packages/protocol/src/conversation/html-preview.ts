@@ -72,19 +72,24 @@ export const codeBlockPreviewReferenceSchema = z.object({ ok: z.literal(true), v
 }).passthrough().refine(value => value.displayRef === value.sourceRef, "A code fence display must reference its original source.") }).strict();
 export type HtmlPresentationPage = z.infer<typeof htmlPresentationPageSchema>;
 
+// Files stay in the preview server. Only an explicit source request can
+// carry a large workspace document back to the renderer.
+export const HTML_PREVIEW_FILE_BYTES = 32 * 1024 * 1024;
+export const COMPONENT_PREVIEW_FILE_BYTES = 8 * 1024 * 1024;
 const owner = { conversationId: z.string().uuid() };
 export const htmlPreviewRequestSchema = z.discriminatedUnion("kind", [
   z.object({ ...owner, kind: z.literal("reference"), sourceRef: codeBlockReferenceSchema }).strict(),
   z.object({ ...owner, kind: z.literal("file"), path: z.string().trim().min(1).max(4096) }).strict(),
   z.object({ ...owner, kind: z.literal("code"), html: z.string().min(1).max(1_000_000), language: codePreviewLanguageSchema.optional() }).strict(),
+  z.object({ ...owner, kind: z.literal("source"), id: z.string().uuid() }).strict(),
   z.object({ ...owner, kind: z.literal("release"), id: z.string().uuid() }).strict(),
-  z.object({ ...owner, kind: z.literal("browser"), id: z.string().uuid() }).strict(),
+  z.object({ ...owner, kind: z.literal("browser"), id: z.string().uuid(), external: z.boolean().optional() }).strict(),
 ]);
 export const htmlPreviewSchema = z.object({
   id: z.string().uuid(),
   title: z.string().min(1).max(4096),
   url: z.string().url().refine(value => { const url = new URL(value); return url.protocol === "http:" && url.hostname === "127.0.0.1" && !url.username && !url.password; }),
-  source: z.string().max(1_000_000),
+  source: z.string().max(HTML_PREVIEW_FILE_BYTES).optional(),
 }).strict();
 export const htmlPreviewResponseSchema = htmlPreviewSchema.nullable();
 export const HTML_PREVIEW_MAX_HEIGHT = 20_000;

@@ -637,6 +637,47 @@ it("keeps a continuation request placeholder in the same outer work process befo
   expect(container.textContent?.match(/自动续跑总结。/gu)).toHaveLength(1);
 });
 
+it("opens a completed run downwards and follows new output again after collapsing at the bottom", async () => {
+  const resizes = new Map<Element, () => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element): void { resizes.set(target, () => this.callback([], this)); }
+    unobserve(target: Element): void { resizes.delete(target); }
+    disconnect(): void {}
+  });
+  const client = new MockAgentClient();
+  vi.spyOn(client, "listConversationTimeline").mockResolvedValue([tool, { ...answer, status: "completed", durationMs: 259_000 }]);
+  await render(client, null);
+  const messages = container.querySelector<HTMLElement>(".conversation-workspace__messages")!;
+  const resize = resizes.get(messages.querySelector(".conversation-workspace__messages-stage")!)!;
+  let height = 1200;
+  let top = 600;
+  Object.defineProperties(messages, {
+    clientHeight: { configurable: true, value: 600 },
+    scrollHeight: { configurable: true, get: () => height },
+    scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.min(value, height - 600); } },
+  });
+  act(() => { messages.dispatchEvent(new Event("scroll")); });
+  act(() => header().querySelector("span")!.click());
+  expect(header().getAttribute("aria-expanded")).toBe("true");
+  for (height of [1210, 1517, 1700]) {
+    act(() => resize());
+    expect(messages.scrollTop).toBe(600);
+  }
+  await act(async () => { await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
+  expect(messages.scrollTop).toBe(600);
+  expect(container.querySelector(".conversation-scroll-bottom-button")).not.toBeNull();
+  act(() => header().click());
+  for (height of [1420, 1215, 1200]) {
+    act(() => resize());
+    expect(messages.scrollTop).toBe(600);
+  }
+  expect(container.querySelector(".conversation-scroll-bottom-button")).toBeNull();
+  height = 1300;
+  act(() => resize());
+  expect(messages.scrollTop).toBe(700);
+});
+
 it.each(["batch", "detail"] as const)("keeps the bottom when expanding a %s and preserves the position while reading history", async (target) => {
   const client = new MockAgentClient();
   vi.spyOn(client, "listConversationTimeline").mockResolvedValue([tool, { ...tool, id: "00000000-0000-4000-8000-000000000009" }, { ...answer, status: "completed", durationMs: 12_000 }]);

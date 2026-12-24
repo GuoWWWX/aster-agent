@@ -41,7 +41,7 @@ describe("side conversation handoff", () => {
 
   it("persists the selected task, observes completion and rejects stale or repeated clicks", () => {
     const list = db.createTaskList(parent, [
-      { status: "pending", title: "检查地图", description: "对照路口" },
+      { status: "pending", title: "检查地图", description: "对照路口 [计划](plan.md#L9-L19)" },
       { status: "pending", title: "另外一件事" },
     ]);
     const source = { kind: "task" as const, taskId: list.tasks[0]!.id, updatedAt: list.updatedAt };
@@ -49,6 +49,8 @@ describe("side conversation handoff", () => {
     const { input, child, finish } = dispatch(source);
     expect(child.parentConversationId).toBe(parent);
     expect(input?.content).toContain("对照路口");
+    expect(input?.content).toContain("plan.md#L9-L19");
+    expect(input?.content).toContain("核对验收条件");
     expect(input?.content).not.toContain("另外一件事");
     expect(db.getTaskList(parent)?.tasks[0]?.delegatedConversationId).toBe(child.id);
     expect(activeTaskListContextMessage(db.getTaskList(parent))?.content).toContain(child.id);

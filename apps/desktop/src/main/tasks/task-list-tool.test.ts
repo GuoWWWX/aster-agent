@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { activeTaskListContextMessage } from "../agent/task-list-context.js";
 import { AgentDatabase } from "../storage/agent-database.js";
 import {
   CLOSE_TASK_LIST_TOOL_NAME,
@@ -170,6 +171,31 @@ describe("TaskListTool", () => {
     expect(created.isError).toBe(false);
     expect(database.getTaskList(conversation.id)?.tasks.map((task) => task.status))
       .toEqual(["running", "running", "pending"]);
+  });
+
+  it("keeps a late plan citation visible to the model and preserves it only on the same step", () => {
+    const database = new AgentDatabase(":memory:");
+    databases.push(database);
+    const conversation = database.createConversation(null);
+    const tool = new TaskListTool(database);
+    const update = (status: string, title: string, description?: string | null) => tool.execute(
+      UPDATE_TASK_LIST_TOOL_NAME, JSON.stringify({ tasks: [{ title, status, description }] }), conversation.id,
+    ).taskList;
+    const link = "[验收条件](docs/plan.md#L12-L26)";
+    const note = "核对按钮和表格布局。".repeat(72) + link;
+    expect(update("pending", "实现图表", note)?.tasks[0]?.description).toBe(note);
+    const running = update("running", "实现图表");
+    expect(running?.tasks[0]?.description).toBe(note);
+    const context = activeTaskListContextMessage(running);
+    expect(context?.content).toContain(link);
+    expect(context?.content).toContain("read_file");
+    expect(context?.content).not.toContain(note);
+    const completed = update("completed", "实现图表");
+    expect(completed?.tasks[0]?.description).toBe(note);
+    expect(activeTaskListContextMessage(completed)?.content).not.toContain(link);
+    expect(update("running", "新工作")?.tasks[0]?.description).toBeNull();
+    update("running", "新工作", link);
+    expect(update("running", "新工作", null)?.tasks[0]?.description).toBeNull();
   });
 
   it("supports mixing concise tasks and detailed description notes, detecting description changes", () => {

@@ -39,6 +39,7 @@ type PersistedInputs = {
   sendShortcut: ApplicationSettings["general"]["sendShortcut"];
   fileViewerDefaults: Record<string, string>;
   showRawToolCalls: boolean;
+  autoPreviewInChat: boolean;
   showContextUsage: boolean;
   soundEffects: ApplicationSettings["general"]["soundEffects"];
   permissionPolicies: ReturnType<typeof useApplicationSettingsStore.getState>["permissionPolicies"];
@@ -73,6 +74,7 @@ function readPersistedInputs(): PersistedInputs {
     sendShortcut: applicationSettings.sendShortcut,
     fileViewerDefaults: applicationSettings.fileViewerDefaults,
     showRawToolCalls: applicationSettings.showRawToolCalls,
+    autoPreviewInChat: applicationSettings.autoPreviewInChat,
     showContextUsage: applicationSettings.showContextUsage,
     soundEffects: applicationSettings.soundEffects,
     permissionPolicies: applicationSettings.permissionPolicies,
@@ -111,6 +113,7 @@ function samePersistedInputs(left: PersistedInputs, right: PersistedInputs): boo
     && left.sendShortcut === right.sendShortcut
     && shallow(left.fileViewerDefaults, right.fileViewerDefaults)
     && left.showRawToolCalls === right.showRawToolCalls
+    && left.autoPreviewInChat === right.autoPreviewInChat
     && left.showContextUsage === right.showContextUsage
     && left.soundEffects.approvalRequired === right.soundEffects.approvalRequired
     && left.soundEffects.enabled === right.soundEffects.enabled
@@ -177,6 +180,7 @@ function applicationSettingsSnapshot(): ApplicationSettings {
       sendShortcut: applicationSettings.sendShortcut,
       fileViewerDefaults: applicationSettings.fileViewerDefaults,
       showRawToolCalls: applicationSettings.showRawToolCalls,
+      autoPreviewInChat: applicationSettings.autoPreviewInChat,
       showContextUsage: applicationSettings.showContextUsage,
       soundEffects: structuredClone(applicationSettings.soundEffects),
     },

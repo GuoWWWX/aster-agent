@@ -71,7 +71,7 @@ function cancelActivation(activate: () => void): void {
 }
 
 /** Activate heavy content near the viewport once; retain it to preserve local state. */
-export function useViewportActivation(host: RefObject<HTMLElement | null>, immediate = false): boolean {
+export function useViewportActivation(host: RefObject<HTMLElement | null>, immediate = false, warmHistory = false): boolean {
   const [activated, setActivated] = useState(() => immediate || typeof IntersectionObserver === "undefined");
   if (immediate && !activated) setActivated(true);
   useEffect(() => {
@@ -86,20 +86,40 @@ export function useViewportActivation(host: RefObject<HTMLElement | null>, immed
       observer.disconnect();
       setActivated(true);
     };
+    const ahead = warmHistory && root !== null;
+    let visible = false;
     const observer = new IntersectionObserver(entries => {
       if (disposed) return;
-      if (!entries.at(-1)?.isIntersecting) cancelActivation(activate);
+      visible = !!entries.at(-1)?.isIntersecting;
+      if (!visible) cancelActivation(activate);
       else if (root === null) activate();
-      else {
-        scheduleViewportWork(activate, null, !!target.closest('[data-viewport-priority="high"]'));
-      }
-    }, { root, rootMargin: "400px 0px" });
+      else scheduleViewportWork(activate, null, !!target.closest('[data-viewport-priority="high"]'));
+    }, { root, rootMargin: ahead ? "0px" : "400px 0px" });
     observer.observe(target);
+    // Only previews just above the scrollport need this passive listener.
+    // Share the existing one-mount-per-frame queue with visible messages.
+    const onWheel = (event: Event): void => {
+      if (disposed || visible || !(event instanceof WheelEvent)) return;
+      if (event.deltaY >= 0) { cancelActivation(activate); return; }
+      noteWheel(event);
+      scheduleViewportWork(activate, root);
+    };
+    const near = ahead ? new IntersectionObserver(entries => {
+      if (disposed) return;
+      if (entries.at(-1)?.isIntersecting) root.addEventListener("wheel", onWheel, { passive: true });
+      else {
+        root.removeEventListener("wheel", onWheel);
+        if (!visible) cancelActivation(activate);
+      }
+    }, { root, rootMargin: "360px 0px 0px" }) : null;
+    near?.observe(target);
     return () => {
       disposed = true;
       cancelActivation(activate);
+      root?.removeEventListener("wheel", onWheel);
+      near?.disconnect();
       observer.disconnect();
     };
-  }, [activated, host, immediate]);
+  }, [activated, host, immediate, warmHistory]);
   return activated || immediate;
 }

@@ -52,7 +52,7 @@ export const EMPTY_PROJECT_SESSIONS: readonly ProjectSession[] = [];
 
 export const SLASH_COMMANDS = [
   { description: "立即压缩较早的对话上下文", name: "compact", title: "压缩上下文" },
-  { description: "先制定方案，再按带备注的待办清单执行", name: "plan", title: "规划任务" },
+  { description: "生成可编辑的 Markdown 计划，确认后再执行", name: "plan", title: "计划模式" },
   { description: "审查实现中的缺陷、风险和回归", name: "review", title: "审查代码" },
   { description: "运行相关测试并根据结果修复", name: "test", title: "运行测试" },
 ] as const;
