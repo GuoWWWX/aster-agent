@@ -537,6 +537,12 @@ public static class AsterVirtualDisplay {
 
   public static int GetRelocatedCount() {
     lock (stateGate) {
+      // Packaged applications can replace their splash HWND with a new top-level window.
+      foreach (IntPtr hwnd in new List<IntPtr>(relocatedWindows.Keys)) {
+        uint owner;
+        if (!IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != relocatedWindows[hwnd].ProcessId)
+          relocatedWindows.Remove(hwnd);
+      }
       return relocatedWindows.Count;
     }
   }
@@ -644,6 +650,14 @@ public static class AsterVirtualDisplay {
         Bounds = new Rectangle(0, 0, actual.Right - actual.Left, actual.Bottom - actual.Top), ProcessId = owner
       };
       return true;
+    }
+  }
+
+  public static bool IsOnAiDisplay(IntPtr hwnd) {
+    lock (stateGate) {
+      RECT r;
+      return active && IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetWindowRect(hwnd, out r)
+        && activeBounds.Contains(r.Left + (r.Right-r.Left)/2, r.Top + (r.Bottom-r.Top)/2);
     }
   }
 

@@ -498,6 +498,40 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     }), owner)).toEqual({ ok: false, code: "COMPUTER_CONTROL_STOPPED" });
   });
 
+  it("keeps a manually connected display across tool stop and abort until user disconnects", async () => {
+    const f = fixture();
+    f.set({ workspaceMode: "virtual_display" });
+    const connecting = f.controller.start();
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const bounds = { x: 3072, y: 1069, width: 1920, height: 1080 };
+    f.reply(0, { virtualDisplay: { active: true, source: "virtual_driver", driverIndex: 0, bounds,
+      workArea: bounds, relocatedWindowCount: 0 } });
+    await connecting;
+    const context = { conversationId: "11111111-1111-4111-8111-111111111111" };
+    const first = new AbortController();
+    await f.controller.execute({ action: "start" }, first.signal, context);
+    const pending = f.controller.execute({ action: "list" }, first.signal, context);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    f.reply(1, { windows: [1353, 3180].map((x, i) => ({
+      windowId: String(i + 1), title: "文档", executablePath: "C:\\Editor.exe",
+      bounds: { x, y: 1210, width: 480, height: 380 }, state: "normal",
+    })) });
+    expect(await pending).toMatchObject({ ok: true, value: { windows: [
+      { isOnAiDisplay: false }, { isOnAiDisplay: true },
+    ] } });
+    await f.controller.execute({ action: "stop" }, first.signal, context);
+    expect(f.controller.getStatus()).toMatchObject({ running: true, virtualDisplay: { active: true } });
+    expect(await f.controller.getDisplayFrame({ full: false, conversationIds: [context.conversationId] }))
+      .toMatchObject({ idleConversationId: context.conversationId, conversationIds: [] });
+    const next = new AbortController();
+    await f.controller.execute({ action: "start" }, next.signal, context);
+    next.abort();
+    expect(f.controller.getStatus().virtualDisplay?.active).toBe(true);
+    expect(f.requests.map((r) => r.command)).toMatchObject([{ action: "configure_session" }, { action: "list" }]);
+    f.controller.stop();
+    expect(f.controller.getStatus().virtualDisplay?.active).toBe(false);
+  });
+
   it("forwards ai_cursor telemetry, configures virtual display mode, routes capture_screen, and handles returnWindows/missing driver", async () => {
     const displays = [
       { displayIndex: 0, displayId: "1", primary: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 }, scaleFactor: 1 },

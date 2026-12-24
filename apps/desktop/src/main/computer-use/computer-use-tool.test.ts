@@ -55,6 +55,14 @@ describe("computer use tool", () => {
     expect(prepared.action.permissionTool).toBe("computer_use");
     await prepared.action.execute(); expect(f.execute).toHaveBeenCalledOnce();
   });
+  it("documents placement and the user-owned connection only for virtual displays", () => {
+    const f = fixture();
+    f.set({ workspaceMode: "virtual_display" });
+    const description = f.tool.getDefinitions()[0]!.description;
+    expect(description).toContain("isOnAiDisplay");
+    expect(description).toContain("applicationId");
+    expect(description).not.toContain("run_command");
+  });
   it("offers startup and reuses run_command for opening software", async () => {
     const f = fixture(); const description = f.tool.getDefinitions()[0]!.description;
     expect(description).toContain("run_command"); expect(description).not.toContain("only be started by the user");

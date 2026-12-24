@@ -185,6 +185,11 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   private virtualDisplaySession: ActiveVirtualDisplaySession | null = null;
   private readonly cursors: ComputerCursorRegistry;
   private readonly displayFrames: DisplayFrames;
+  private lastDisplayConversation: string | undefined;
+
+  private get keepDisplayConnected(): boolean {
+    return this.virtualDisplaySession !== null && this.configuration.getConfiguration().workspaceMode === "virtual_display";
+  }
   private readonly liveFrames = new LiveWindowFrames();
   public constructor(
     private readonly configuration: { getConfiguration(): ComputerUseConfiguration },
@@ -200,6 +205,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       () => this.activeRuns.values(),
       () => this.configuration.getConfiguration().showAiCursor ? this.cursors.listActiveCursors() : [],
       preview,
+      () => this.lastDisplayConversation,
     );
   }
   public getDisplayFrame(input: DisplayFrameRequest) { return this.displayFrames.read(input); }
@@ -225,6 +231,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         height: running ? (this.virtualDisplaySession?.physicalBounds.height ?? null) : null,
         relocatedWindowCount: running ? (this.virtualDisplaySession?.relocatedWindowCount ?? 0) : 0,
         previewOpen: this.preview?.isOpen() ?? false,
+        frameStats: this.preview?.frameStats?.(),
         backendId: this.driverProvider.backendId,
         backendLabel: this.driverProvider.backendLabel,
         installActionLabel: this.driverProvider.installActionLabel,
@@ -243,6 +250,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   public stop(): void {
     this.liveFrames.stop();
     this.displayFrames.clear();
+    this.lastDisplayConversation = undefined;
     this.generation++;
     this.virtualDisplaySession = null;
     this.annotationOwner = null;
@@ -306,7 +314,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   public takeLiveFrame(signal: AbortSignal) { return this.liveFrames.take(signal); }
   public releaseRun(signal: AbortSignal): void {
     this.liveFrames.stop(signal);
-    void this.detachRun(signal, false);
+    void this.detachRun(signal, this.keepDisplayConnected);
   }
   public execute(input: ComputerUseArguments, signal: AbortSignal, context?: ComputerUseExecutionContext): Promise<ComputerResponse> {
     const command = computerUseArgumentsSchema.parse(input);
@@ -329,7 +337,8 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         }
         this.stoppedRuns.add(signal);
         this.participants.set(signal, this.generation);
-        if (this.activeRuns.size > 1 && this.activeRuns.has(signal)) {
+        // The user owns the connected display. A tool can release only its own run.
+        if (this.keepDisplayConnected || (this.activeRuns.size > 1 && this.activeRuns.has(signal))) {
           await this.detachRun(signal, true);
           return { ok: true as const, value: { ...this.getStatus() } };
         }
@@ -643,7 +652,9 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   }
   private handleRunAborted(signal: AbortSignal): void {
     if (!this.activeRuns.has(signal)) return;
-    if (this.activeRuns.size <= 1) {
+    // A native sequence already dispatched to the driver can only be interrupted by closing the socket.
+    const inFlight = [...this.pendingResponses.values()].some((pending) => pending.ownerSignal === signal);
+    if (this.activeRuns.size <= 1 && (!this.keepDisplayConnected || inFlight)) {
       this.stop();
       return;
     }
@@ -660,6 +671,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     const entry = this.activeRuns.get(signal);
     if (entry === undefined) return Promise.resolve();
     this.activeRuns.delete(signal);
+    if (this.keepDisplayConnected && entry.conversationId) this.lastDisplayConversation = entry.conversationId;
     signal.removeEventListener("abort", entry.onAbort);
     if (this.annotationOwner === signal) {
       this.annotationOwner = null;
@@ -704,6 +716,8 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       const access = this.access(application, this.configuration.getConfiguration());
       if (access === "blocked") continue;
       const authorized = access === "allowed";
+      const bounds = window.bounds;
+      const screen = this.virtualDisplaySession?.physicalBounds;
       windows.push({
         windowId: window.windowId,
         applicationId: application.id,
@@ -711,6 +725,11 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         title: authorized ? window.title : "",
         authorized,
         ...(authorized && window.bounds !== undefined ? { bounds: window.bounds } : {}),
+        ...(authorized && bounds && screen ? {
+          isOnAiDisplay: window.state !== "minimized"
+            && bounds.x + bounds.width / 2 >= screen.x && bounds.x + bounds.width / 2 < screen.x + screen.width
+            && bounds.y + bounds.height / 2 >= screen.y && bounds.y + bounds.height / 2 < screen.y + screen.height,
+        } : {}),
         ...(authorized && window.state !== undefined ? { state: window.state } : {}),
         ...(authorized && window.isForeground !== undefined ? { isForeground: window.isForeground } : {}),
       });
@@ -1047,7 +1066,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       };
       const fail = (error: Error): void => { cleanup(); reject(error); };
       const abort = (): void => {
-        const shouldStopSession = signal === this.sessionAbort.signal || this.activeRuns.size <= 1;
+        const shouldStopSession = signal === this.sessionAbort.signal || (!this.keepDisplayConnected && this.activeRuns.size <= 1);
         fail(controlError("PROCESS_CANCELLED", "电脑操作已取消；不会自动重放。"));
         if (shouldStopSession) this.stop();
         else this.handleRunAborted(signal);

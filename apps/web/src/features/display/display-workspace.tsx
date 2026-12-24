@@ -25,20 +25,27 @@ function Screen({ frame, mini = false }: { frame: NonNullable<DisplayFrame>; min
 
 type Props = { agentClient: AgentClient };
 
-export function ConversationDisplayPreview({ agentClient, conversationId }: Props & { conversationId: string }) {
+export function ConversationDisplayPreview({ agentClient, conversationId, onLayout }: Props & {
+  conversationId: string;
+  onLayout?: () => void;
+}) {
   const frame = useDisplayFrame(agentClient, conversationId);
+  const visible = Boolean(frame);
+  useEffect(() => { onLayout?.(); }, [visible, onLayout]);
   if (!frame) return null;
+  const watching = frame.conversationIds.length;
   return (
     <button type="button" className="display-mini" aria-label="查看副屏桌面"
       onClick={() => useWorkbenchUiStore.getState().setActiveActivity("display")}>
-      <Screen frame={frame} mini />
-      <span className="grid min-w-0 gap-1 text-left">
+      <span className="display-mini-heading">
+        <MonitorPlay aria-hidden="true" size={16} className="shrink-0" />
         <span className="truncate font-medium">副屏桌面</span>
-        <span className="truncate text-[var(--app-muted-foreground)]">
-          {!frame.image ? "等待画面" : frame.conversationIds.length > 1 ? `${frame.conversationIds.length} 个对话参与` : "正在操作"}
+        <span className="ml-auto truncate text-[var(--app-muted-foreground)]">
+          {!frame.image ? "等待画面" : watching === 0 ? "已连接" : watching === 1 ? "正在操作" : String(watching) + " 个对话参与"}
         </span>
+        <ArrowUpRight aria-hidden="true" size={16} className="shrink-0" />
       </span>
-      <ArrowUpRight aria-hidden="true" size={16} className="shrink-0" />
+      <Screen frame={frame} mini />
     </button>
   );
 }
@@ -73,7 +80,7 @@ function Disconnected({ agentClient }: Props) {
       <MonitorPlay size={32} className="text-[var(--app-muted-foreground)]" />
       <strong>{mode === "checking" ? "正在连接…" : mode === "waiting" ? "等待后台任务" : "副屏未连接"}</strong>
       <p className="text-[var(--app-muted-foreground)]">{error || (mode === "waiting" ? "后台任务需要副屏时，画面会自动出现在这里。"
-        : mode === "settings" ? "请先启用电脑控制并选择虚拟副屏模式。" : mode === "connect" ? "连接后，各对话共用这块副屏。" : "")}</p>
+        : mode === "settings" ? "请先启用电脑控制并选择虚拟副屏模式。" : mode === "connect" ? "提前连接，多个对话可共用。任务结束后保持连接。" : "")}</p>
       {mode !== "checking" && <div className="flex flex-wrap justify-center gap-2">
         {mode === "connect" && <Button size="sm" onClick={() => void connect()}>连接副屏</Button>}
         <Button size="sm" variant="outline" onClick={() => {
@@ -112,8 +119,8 @@ export function DisplayWorkspace({ agentClient }: Props) {
           <IconButton label="弹出预览小窗" size="toolbar" variant="quiet" disabled={busy || !frame.image} onClick={() => void perform(false)}>
             <PictureInPicture2 size={16} />
           </IconButton>
-          <IconButton label="停止所有对话的电脑控制并释放副屏" size="toolbar" variant="quiet" disabled={busy} onClick={() => void perform(true)}>
-            <Square size={16} />
+          <IconButton label="断开副屏并停止所有对话的电脑控制" size="toolbar" variant="quiet" disabled={busy} onClick={() => void perform(true)}>
+            <Square size={16} fill="currentColor" />
           </IconButton>
         </>}
       </header>

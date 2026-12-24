@@ -46,11 +46,15 @@ it("shares a single read loop across the display tab and participating conversat
     expect(host.textContent).toContain("文档核对");
     const before = read.mock.calls.length;
     read.mockResolvedValue({ ...frame, conversationIds: ["two"] });
-    await act(async () => vi.advanceTimersByTimeAsync(350).then(() => undefined));
+    await act(async () => vi.advanceTimersByTimeAsync(66).then(() => undefined));
     expect(read).toHaveBeenCalledTimes(before + 1);
     expect(host.querySelectorAll(".display-mini")).toHaveLength(1);
     act(() => host.querySelector<HTMLButtonElement>(".display-mini")!.click());
     expect(useWorkbenchUiStore.getState().activeActivity).toBe("display");
+    read.mockResolvedValue({ ...frame, conversationIds: [], idleConversationId: "two" });
+    await act(async () => vi.advanceTimersByTimeAsync(80).then(() => undefined));
+    expect(host.querySelectorAll(".display-mini")).toHaveLength(1);
+    expect(host.querySelector(".display-mini")?.textContent).toContain("已连接");
     read.mockResolvedValue(null);
     await act(async () => vi.advanceTimersByTimeAsync(350).then(() => undefined));
     expect(host.querySelectorAll("img")).toHaveLength(0);

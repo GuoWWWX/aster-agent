@@ -15,7 +15,8 @@ export class DisplayFrames {
     private readonly display: () => Display | null,
     private readonly participants: () => Iterable<Participant>,
     private readonly cursors: () => ComputerUseActiveCursor[],
-    private readonly preview: Pick<VirtualDisplayPreviewPort, "captureFrame"> | null,
+    private readonly preview: Pick<VirtualDisplayPreviewPort, "captureFrame" | "frameStats"> | null,
+    private readonly lastConversation: () => string | undefined = () => undefined,
   ) {}
 
   public clear(): void { this.positions.clear(); }
@@ -34,14 +35,20 @@ export class DisplayFrames {
     const display = this.display();
     if (!display) return null;
     const participants = () => [...this.participants()];
-    const watching = (runs: Participant[]) => input.full || runs.some((run) =>
+    // Before the first run, allow one visible, computer-use transcript to watch a manual connection.
+    const idleViewer = () => this.lastConversation() ?? input.conversationIds[0];
+    const watching = (runs: Participant[]) => input.full
+      || (runs.length === 0 && input.conversationIds.includes(idleViewer() ?? ""))
+      || runs.some((run) =>
       run.conversationId !== undefined && input.conversationIds.includes(run.conversationId));
-    if (!watching(participants())) return null;
+    const before = participants();
+    if (!watching(before)) return null;
     const image = display.displayId
       ? await this.preview?.captureFrame?.(display.displayId, input.full).catch(() => null)
       : null;
     const runs = participants();
-    if (this.display() !== display || !watching(runs)) return null;
+    if (this.display() !== display || !watching(runs)
+      || (!input.full && before.length > 0 && runs.length === 0)) return null;
     const owners = new Set(runs.map((entry) => entry.ownerId));
     const cursors = this.cursors().filter((cursor) => owners.has(cursor.ownerId));
     const active = new Set(cursors.map((cursor) => cursor.cursorId));
@@ -50,6 +57,8 @@ export class DisplayFrames {
       width: display.physicalBounds.width,
       height: display.physicalBounds.height,
       image: image ?? null,
+      thumbnail: this.preview?.frameStats?.()?.mode === "thumbnail",
+      idleConversationId: runs.length === 0 ? idleViewer() : undefined,
       conversationIds: [...new Set(runs.flatMap((run) => run.conversationId ? [run.conversationId] : []))],
       cursors: cursors.map(({ cursorId, label, color }) => ({ label, color, ...this.positions.get(cursorId) })),
     };

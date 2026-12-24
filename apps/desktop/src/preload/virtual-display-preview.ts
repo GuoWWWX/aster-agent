@@ -5,6 +5,8 @@ const PREVIEW_CURSOR_CHANNEL = "virtual_display.preview.cursor";
 const PREVIEW_FRAME_CHANNEL = "virtual_display.preview.frame";
 const PREVIEW_ACTION_CHANNEL = "virtual_display.preview.action";
 const PREVIEW_STREAM_STATUS_CHANNEL = "virtual_display.preview.stream_status";
+const READ_FRAME = "virtual_display.preview.read_frame";
+const FRAME_READY = "virtual_display.preview.frame_ready";
 
 function subscribe(channel: string, listener: (payload: unknown) => void): () => void {
   const handle = (_event: IpcRendererEvent, value: unknown): void => {
@@ -23,6 +25,12 @@ contextBridge.exposeInMainWorld("virtualDisplayPreviewBridge", {
   },
   onFallbackFrame(listener: (frame: unknown) => void): () => void {
     return subscribe(PREVIEW_FRAME_CHANNEL, listener);
+  },
+  onReadFrame(listener: (request: unknown) => void): () => void {
+    return subscribe(READ_FRAME, listener);
+  },
+  frameReady(id: number, image: string | null): void {
+    ipcRenderer.send(FRAME_READY, id, image);
   },
   sendAction(action: string): void {
     ipcRenderer.send(PREVIEW_ACTION_CHANNEL, action);

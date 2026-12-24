@@ -33,6 +33,7 @@ export const computerUseVirtualDisplayStatusSchema = z.object({
   height: z.number().int().positive().nullable(),
   relocatedWindowCount: z.number().int().nonnegative(),
   previewOpen: z.boolean(),
+  frameStats: z.object({ mode: z.enum(["stream", "thumbnail"]), frames: z.number().int().nonnegative() }).optional(),
   backendId: z.string().min(1).max(64).nullable().optional(),
   backendLabel: z.string().min(1).max(120).nullable().optional(),
   installActionLabel: z.string().min(1).max(80).nullable().optional(),
@@ -168,6 +169,8 @@ export const displayFrameSchema = z.object({
   width: z.number().positive(),
   height: z.number().positive(),
   image: z.string().startsWith("data:image/jpeg;base64,").nullable(),
+  idleConversationId: z.string().optional(),
+  thumbnail: z.boolean().optional(),
   conversationIds: z.array(z.string()),
   cursors: z.array(z.object({
     color: computerUseActiveCursorSchema.shape.color,

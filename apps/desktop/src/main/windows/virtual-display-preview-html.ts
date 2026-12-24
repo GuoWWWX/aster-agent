@@ -220,16 +220,51 @@ export function renderVirtualDisplayPreviewHtml(): string {
           }
         }
       });
+      if (currentSourceId !== sourceId) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       activeStream = stream;
+      stream.getVideoTracks()[0].addEventListener("ended", () => {
+        if (stream === activeStream) { currentSourceId = null; stopStream(); bridge.reportStreamStatus(false); }
+      });
       video.srcObject = stream;
       video.style.display = "block";
       fallbackImg.style.display = "none";
       placeholder.style.display = "none";
       bridge.reportStreamStatus(true);
     } catch {
-      bridge.reportStreamStatus(false);
+      if (sourceId === currentSourceId) {
+        currentSourceId = null;
+        bridge.reportStreamStatus(false);
+      }
     }
   }
+
+  // Reuse the isolated preview video. Only encode on demand, with at most one frame in flight.
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d", { alpha: false });
+  bridge.onReadFrame(async ({ id, sourceId, full }) => {
+    try {
+      await startCapture(sourceId);
+      if (!context || currentSourceId !== sourceId || !activeStream || video.readyState < 2
+          || !video.videoWidth || !video.videoHeight) return bridge.frameReady(id, null);
+      const scale = Math.min(1, (full ? 1920 : 880) / video.videoWidth);
+      const width = Math.round(video.videoWidth * scale);
+      const height = Math.round(video.videoHeight * scale);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      context.drawImage(video, 0, 0, width, height);
+      canvas.toBlob(blob => {
+        if (!blob) return bridge.frameReady(id, null);
+        const reader = new FileReader();
+        reader.onloadend = () => bridge.frameReady(id, sourceId === currentSourceId ? reader.result : null);
+        reader.readAsDataURL(blob);
+      }, "image/jpeg", full ? 0.9 : 0.82);
+    } catch { bridge.frameReady(id, null); }
+  });
 
   function updateCursorPosition(cursor) {
     if (!cursor) return;

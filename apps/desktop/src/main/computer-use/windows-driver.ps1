@@ -2684,7 +2684,49 @@ function Start-AsterBackgroundApplication([string]$executablePath, $session) {
   $result.relocatedWindowCount = [AsterVirtualDisplay]::GetRelocatedCount()
   return $result
 }
+function Wait-AsterDisplayWindow($result, [string]$executablePath, $session, $existing) {
+  # Wait out the splash HWND. Only move a unique NEW window belonging to the authorized application.
+  $deadline = [Diagnostics.Stopwatch]::StartNew()
+  $candidate = $null
+  $stableSince = 0
+  $onDisplaySince = -1
+  $result.placement = 'unconfirmed'
+  while ($deadline.ElapsedMilliseconds -lt 6500) {
+    if ($null -ne $session) { $session.CheckActive() }
+    $windows = @([AsterComputer]::Windows() | Where-Object {
+      $existing -notcontains $_.windowId -and
+      [String]::Equals($_.executablePath, $executablePath, [StringComparison]::OrdinalIgnoreCase)
+    })
+    $now = $deadline.ElapsedMilliseconds
+    $id = if ($windows.Count -eq 1) { $windows[0].windowId } else { $null }
+    if ($id -ne $candidate) {
+      $candidate = $id
+      $stableSince = $now
+      $onDisplaySince = -1
+    }
+    if ($null -ne $id -and $now - $stableSince -ge 350) {
+      $hwnd = [IntPtr]::new([long]$id)
+      if ([AsterVirtualDisplay]::IsOnAiDisplay($hwnd)) {
+        if ($onDisplaySince -lt 0) { $onDisplaySince = $now }
+        if ($now - $onDisplaySince -ge 650) {
+          $result.windowId = $id
+          $result.placement = 'secondary'
+          break
+        }
+      } else {
+        $onDisplaySince = -1
+        if ([String]::Equals([AsterComputer]::PathOf($hwnd), $executablePath, [StringComparison]::OrdinalIgnoreCase)) {
+          [void][AsterVirtualDisplay]::EnsureWindowOnAiDisplay($hwnd, [uint32]$HostPid)
+        }
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  $result.relocatedWindowCount = [AsterVirtualDisplay]::GetRelocatedCount()
+  return $result
+}
 function Start-AsterApplication([string]$executablePath, $session, [bool]$waitForWindow = $false) {
+  if ($waitForWindow) { $existing = @([AsterComputer]::Windows() | ForEach-Object { $_.windowId }) }
   if ($executablePath -match '^(?<root>[a-zA-Z]:\\.+?\\WindowsApps\\(?<pkg>[^\\]+))\\(?<rel>.+)$') {
     $manifestPath = Join-Path $Matches['root'] 'AppxManifest.xml'
     $familyName = [AsterComputer]::PackageFamilyName($Matches['pkg'])
@@ -2704,6 +2746,10 @@ function Start-AsterApplication([string]$executablePath, $session, [bool]$waitFo
           $start = [Diagnostics.ProcessStartInfo]::new('explorer.exe', "shell:AppsFolder\$aumid")
           $start.UseShellExecute = $false
           $process = [Diagnostics.Process]::Start($start)
+          $result = @{ launched=$true; processId=$process.Id; aumid=$aumid }
+          if ($waitForWindow) {
+            return Wait-AsterDisplayWindow $result $executablePath $session $existing
+          }
           $deadline = [Diagnostics.Stopwatch]::StartNew()
           $matchedWindow = $null
           while ($deadline.ElapsedMilliseconds -lt 2000) {
@@ -2723,17 +2769,7 @@ function Start-AsterApplication([string]$executablePath, $session, [bool]$waitFo
   $start = [Diagnostics.ProcessStartInfo]::new($executablePath); $start.UseShellExecute=$false
   $process = [Diagnostics.Process]::Start($start)
   if ($waitForWindow) {
-    $deadline = [Diagnostics.Stopwatch]::StartNew()
-    $matchedWindow = $null
-    while ($deadline.ElapsedMilliseconds -lt 2000) {
-      if ($null -ne $session) { $session.CheckActive() }
-      $matchedWindow = [AsterComputer]::Windows() | Where-Object { [String]::Equals($_.executablePath, $executablePath, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
-      if ($null -ne $matchedWindow) { break }
-      Start-Sleep -Milliseconds 100
-    }
-    if ($null -ne $matchedWindow) {
-      return @{ launched=$true; processId=$process.Id; windowId=$matchedWindow.windowId }
-    }
+    return Wait-AsterDisplayWindow @{ launched=$true; processId=$process.Id } $executablePath $session $existing
   }
   return @{ launched=$true; processId=$process.Id }
 }
@@ -2862,10 +2898,6 @@ try {
           $value = Start-AsterBackgroundApplication $application.executablePath $session
         } else {
           $value = Start-AsterApplication $application.executablePath $session $virtualDisplayActive
-        }
-        if (!$backgroundOnly -and $virtualDisplayActive -and $null -ne $value.windowId) {
-          [void][AsterVirtualDisplay]::EnsureWindowOnAiDisplay([IntPtr]::new([long]$value.windowId), [uint32]$HostPid)
-          $value.relocatedWindowCount = [AsterVirtualDisplay]::GetRelocatedCount()
         }
       } else {
         $window = [IntPtr]::new([long]$command.windowId)

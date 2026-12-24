@@ -1,3 +1,4 @@
+import { ConversationDisplayPreview } from "../../display/display-workspace.js";
 import { useChatCallback } from "../session/use-chat-callback.js";
 import { LiveToolOutputContext } from "./live-tool-outputs.js";
 import { subscribeLiveReply, type LiveReplyStore } from "./live-reply.js";
@@ -147,6 +148,10 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
     ? progressiveWindow.hiddenTopCount : null;
   const previousHistory = useRef<number | null>(null);
   const followTail = scrollAnchor.handleHtmlGalleryResize;
+  const latestTurnAction = active && !paging.timelineHasNewer
+    ? paging.timeline.findLast((entry) => (entry.kind === "message" && entry.role === "user")
+      || (entry.kind === "tool" && entry.name === "computer_use"))
+    : undefined;
   useLayoutEffect(() => {
     const previous = previousHistory.current;
     previousHistory.current = remainingHistory;
@@ -521,6 +526,14 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                       </div>
                     )
                   ) : null}
+                  {latestTurnAction?.kind === "tool" && (
+                    <ConversationDisplayPreview
+                      key={session.id}
+                      agentClient={agentClient}
+                      conversationId={session.id}
+                      onLayout={followTail}
+                    />
+                  )}
                 </ToolRevealContext.Provider>
               </ToolDisclosureContext.Provider>
               </LiveToolOutputContext.Provider>

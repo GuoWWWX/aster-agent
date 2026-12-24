@@ -11,7 +11,7 @@
 
 .display-workspace > header,
 .display-workspace > footer,
-.display-mini {
+.display-mini-heading {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -62,16 +62,24 @@
 }
 
 .display-mini {
+  display: flex;
+  flex-direction: column;
   align-self: flex-start;
-  width: fit-content;
-  max-width: 100%;
-  margin-bottom: 6px;
-  padding: 5px 10px 5px 5px;
+  width: min(100%, 440px);
+  padding: 0;
+  overflow: hidden;
+  flex: none;
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
   color: var(--app-foreground);
   font-size: var(--app-font-size-control);
   cursor: pointer;
 }
+.display-mini-heading { width: 100%; padding: 8px 12px; min-width: 0; }
 .display-mini:hover { border-color: var(--app-accent); }
-.display-mini .display-stage { width: 112px; height: 63px; flex: 0 1 112px; border-radius: 4px; background: var(--app-canvas); }
+.display-mini .display-stage {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  flex: none;
+  background: #111318;
+}

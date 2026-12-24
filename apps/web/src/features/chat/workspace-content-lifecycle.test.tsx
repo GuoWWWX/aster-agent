@@ -42,6 +42,25 @@ async function flush(): Promise<void> { for (let i = 0; i < 10; i += 1) await Pr
 async function render(client: MockAgentClient, activeRunId: string | null): Promise<void> {
   await act(async () => { root?.render(<TooltipProvider><ConversationWorkspace agentClient={client} project={null} session={{ ...session, activeRunId }} /></TooltipProvider>); await flush(); });
 }
+it("keeps an idle display below the reply in the scrollable transcript, outside the composer", async () => {
+  const client = new MockAgentClient();
+  vi.spyOn(client, "listConversationTimeline").mockResolvedValue([
+    { ...tool, name: "computer_use", arguments: '{"action":"status"}' }, { ...answer, status: "completed" },
+  ]);
+  vi.spyOn(client as AgentClient, "getDisplayFrame").mockResolvedValue({
+    conversationIds: [], idleConversationId: conversationId, width: 1920, height: 1080,
+    image: "data:image/jpeg;base64,AA==", cursors: [],
+  });
+  await render(client, null);
+  await act(async () => { await flush(); });
+  const stage = container.querySelector(".conversation-workspace__messages-stage");
+  const preview = stage?.querySelector(".display-mini");
+  expect(preview?.textContent).toContain("已连接");
+  expect(preview?.closest("form")).toBeNull();
+  expect(stage?.textContent?.indexOf(answer.content)).toBeGreaterThanOrEqual(0);
+  expect(stage?.textContent?.endsWith("已连接")).toBe(true);
+});
+
 const header = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".conversation-run-activity > button")!;
 
 // Model the bridge's listener set. A hidden tab no longer owns the last

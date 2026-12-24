@@ -4,7 +4,7 @@ import { VirtualDisplayPreviewController } from "./virtual-display-preview.js";
 const electron = vi.hoisted(() => ({
   ipcMain: { on: vi.fn(), removeListener: vi.fn() },
   desktopCapturer: { getSources: vi.fn() },
-  screen: { getPrimaryDisplay: vi.fn(() => ({ id: 1 })) },
+  screen: { getAllDisplays: () => [{ id: 1 }, { id: 2 }], getPrimaryDisplay: vi.fn(() => ({ id: 1 })) },
 }));
 vi.mock("electron", () => electron);
 

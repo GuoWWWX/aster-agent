@@ -21,6 +21,7 @@ function createFeed(client: AgentClient) {
     if (pending || document.hidden || !listeners.size) return;
     pending = true;
     const current = revision;
+    const started = Date.now();
     const ids = new Set(listeners.values());
     const full = ids.delete(null);
     let next: DisplayFrame = null;
@@ -33,7 +34,8 @@ function createFeed(client: AgentClient) {
     }
     if (!listeners.size || document.hidden) return;
     if (revision === current) publish(next);
-    timer = setTimeout(() => void refresh(), revision !== current ? 0 : next ? 350 : 1200);
+    const interval = !next ? 1000 : !next.image || next.thumbnail ? 320 : full ? 66 : 100;
+    timer = setTimeout(() => void refresh(), revision !== current ? 0 : Math.max(10, interval - (Date.now() - started)));
   }
 
   function changeVisibility() {
@@ -73,5 +75,6 @@ export function useDisplayFrame(client: AgentClient, conversationId: string | nu
   }
   const subscribe = useCallback((notify: () => void) => feed.subscribe(conversationId, notify), [feed, conversationId]);
   const frame = useSyncExternalStore(subscribe, feed.snapshot);
-  return conversationId === null || frame?.conversationIds.includes(conversationId) ? frame : null;
+  return conversationId === null || frame?.idleConversationId === conversationId
+    || frame?.conversationIds.includes(conversationId) ? frame : null;
 }

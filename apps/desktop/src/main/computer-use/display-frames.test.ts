@@ -29,6 +29,16 @@ describe("shared display frames", () => {
     expect(captureFrame).toHaveBeenLastCalledWith("7", true);
   });
 
+  it("shows manual connections in one watching transcript and switches to the actual participant", async () => {
+    const { feed, users } = setup();
+    const first = users.shift()!;
+    users.pop();
+    const input = { conversationIds: ["乙", "甲"], full: false };
+    expect(await feed.read(input)).toMatchObject({ idleConversationId: "乙", conversationIds: [] });
+    users.push(first);
+    expect(await feed.read(input)).toMatchObject({ idleConversationId: undefined, conversationIds: ["甲"] });
+  });
+
   it("discards a capture if the last watching run leaves or the display detaches", async () => {
     const { feed, users } = setup();
     const result = feed.read({ full: false, conversationIds: ["甲"] });
