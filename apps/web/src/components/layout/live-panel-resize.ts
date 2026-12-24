@@ -37,7 +37,7 @@ export type LivePanelResizeSessionOptions = {
   liveResizeId?: string | undefined;
   pointerId: number;
   onMove: (event: PointerEvent) => number | null | undefined;
-  onEnd?: ((finalSize: number) => void) | undefined;
+  onEnd?: ((finalSize: number, released: boolean) => void) | undefined;
 };
 
 /**
@@ -76,8 +76,8 @@ export function beginLivePanelResizeSession(options: LivePanelResizeSessionOptio
     }
   };
 
-  const stop = (): void => {
-    if (!active) return;
+  const stop = (event?: Event): void => {
+    if (!active || (event && "pointerId" in event && event.pointerId !== options.pointerId)) return;
     active = false;
     delete options.divider.dataset.resizing;
     delete document.body.dataset.resizingPanel;
@@ -91,7 +91,7 @@ export function beginLivePanelResizeSession(options: LivePanelResizeSessionOptio
     if (options.divider.hasPointerCapture?.(options.pointerId)) {
       options.divider.releasePointerCapture?.(options.pointerId);
     }
-    options.onEnd?.(latestSize);
+    options.onEnd?.(latestSize, event?.type === "pointerup");
     if (options.liveResizeId !== undefined) {
       emitLivePanelResize({ id: options.liveResizeId, phase: "end", size: latestSize });
     }

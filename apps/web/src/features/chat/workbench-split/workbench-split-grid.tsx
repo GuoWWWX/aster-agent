@@ -50,10 +50,20 @@ import { WorkbenchSplitPaneBar } from "./workbench-split-pane-bar.js";
 import {
   clearRowOneTitlebarSplitGroupAlignment,
   startSplitChildrenResizeSession,
+  type FoldSide,
   syncTopEdgeTitlebarSplitGroups,
 } from "./workbench-split-resize.js";
 import { WorkspaceContent } from "../workspace-content.js";
 import "./workbench-split-grid.css";
+
+type FoldedPair = {
+  layoutKey: string;
+  firstId: string;
+  secondId: string;
+  side: FoldSide;
+  hiddenPanes: string[];
+  combinedWeight: number;
+};
 
 type DropPreview =
   | {
@@ -208,6 +218,18 @@ export function WorkbenchSplitGrid({
   const topPanes = topEdgePanes(layout);
   const topEdgePaneIdSet = new Set(topPanes.map((pane) => pane.id));
   const layoutSyncKey = serializeSplitStructureKey(layout.root);
+  // Preserve the mounted workspaces and original ratio so drafts survive both
+  // directions. Selecting a hidden tab or changing the layout reveals it again.
+  const [fold, setFold] = useState<FoldedPair | null>(null);
+  const hiddenId = fold?.side === "first" ? fold.firstId : fold?.secondId;
+  const expandedId = fold?.side === "first" ? fold.secondId : fold?.firstId;
+  const visualWeight = (id: string, weight: number) => {
+    if (id === hiddenId) return 0;
+    return fold && id === expandedId ? fold.combinedWeight : weight;
+  };
+  if (fold && (fold.layoutKey !== layoutSyncKey || fold.hiddenPanes.includes(layout.focusedPaneId))) {
+    setFold(null);
+  }
 
   useLayoutEffect(() => {
     const rootElement = rootRef.current;
@@ -262,7 +284,7 @@ export function WorkbenchSplitGrid({
       unsubscribeEnd();
       clearRowOneTitlebarSplitGroupAlignment();
     };
-  }, [isSplitMode, layoutSyncKey]);
+  }, [isSplitMode, layoutSyncKey, hiddenId]);
 
   const orderedPanes = allPanes(layout);
   const totalPanes = orderedPanes.length;
@@ -466,9 +488,23 @@ export function WorkbenchSplitGrid({
       secondChildWeight: splitNodeWeight(secondChild),
       siblingWeights,
       topEdgePaneIdsForChildren: isFullTopEdgeHorizontalSplit ? branchTopIds : undefined,
-      onCommit: (deltaRatio) => {
+      folded: fold?.firstId === firstChildId && fold.secondId === secondChildId ? fold.side : null,
+      onCommit: (deltaRatio, side) => {
         resizeCleanupRef.current = null;
-        onResizeSplitChildren(branch.id, firstChildId, secondChildId, deltaRatio);
+        if (side === null) {
+          setFold(null);
+          if (deltaRatio !== 0) onResizeSplitChildren(branch.id, firstChildId, secondChildId, deltaRatio);
+          return;
+        }
+        const hidden = side === "first" ? firstChild : secondChild;
+        const kept = side === "first" ? secondChild : firstChild;
+        const hiddenPanes = allPanes({ ...layout, root: hidden }).map(pane => pane.id);
+        setFold({
+          layoutKey: layoutSyncKey, firstId: firstChildId, secondId: secondChildId, side, hiddenPanes,
+          combinedWeight: splitNodeWeight(firstChild) + splitNodeWeight(secondChild),
+        });
+        const next = collectTopEdgePanes(kept)[0];
+        if (next && hiddenPanes.includes(layout.focusedPaneId)) onFocusPane(next.id);
       },
     });
   };
@@ -538,7 +574,8 @@ export function WorkbenchSplitGrid({
           data-split-node-id={pane.id}
           data-top-edge={String(isTopEdge)}
           key={pane.id}
-          style={{ flex: `${pane.weight} 1 0px` }}
+          inert={pane.id === hiddenId}
+          style={{ flex: `${visualWeight(pane.id, pane.weight)} 1 0px` }}
           onPointerDownCapture={() => {
             if (!isFocused) onFocusPane(pane.id);
           }}
@@ -588,15 +625,20 @@ export function WorkbenchSplitGrid({
         data-split-id={node.id}
         data-split-node-id={node.id}
         key={node.id}
-        style={{ flex: `${node.weight} 1 0px` }}
+        inert={node.id === hiddenId}
+        style={{ flex: `${visualWeight(node.id, node.weight)} 1 0px` }}
       >
         {node.children.map((child, childIndex) => {
           const previousChild = childIndex > 0 ? node.children[childIndex - 1]! : null;
+          const folded = previousChild && fold?.firstId === splitNodeId(previousChild) && fold.secondId === splitNodeId(child)
+            ? fold.side : undefined;
           return (
             <Fragment key={splitNodeId(child)}>
               {previousChild !== null ? (
                 <div
-                  aria-label={isHorizontal ? "调整左右分屏宽度" : "调整上下分屏高度"}
+                  aria-label={folded ? "展开收起的分屏" : isHorizontal ? "调整左右分屏宽度" : "调整上下分屏高度"}
+                  data-folded={folded}
+                  title={folded ? "点击恢复原比例，或拖动展开" : undefined}
                   aria-orientation={isHorizontal ? "vertical" : "horizontal"}
                   className={`workbench-split-divider ${
                     isHorizontal
@@ -619,6 +661,11 @@ export function WorkbenchSplitGrid({
                     }
                   }}
                   onKeyDown={(event) => {
+                    if (folded && (event.key === "Enter" || event.key === " ")) {
+                      event.preventDefault();
+                      setFold(null);
+                      return;
+                    }
                     const decKey = isHorizontal ? "ArrowLeft" : "ArrowUp";
                     const incKey = isHorizontal ? "ArrowRight" : "ArrowDown";
                     if (event.key === decKey) {

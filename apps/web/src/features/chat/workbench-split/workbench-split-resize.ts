@@ -179,6 +179,20 @@ function computeRowDividerPositions(options: {
   return dividerPositions;
 }
 
+export type FoldSide = "first" | "second";
+
+// Overshoot the existing 12% limit deliberately. For tiny panes keep the
+// threshold reachable even if the divider is already near the window edge.
+const FOLD_OVERSHOOT_PX = 32;
+
+function foldSide(raw: number, total: number, pxPerWeight: number, wasFolded: FoldSide | null): FoldSide | null {
+  const limit = Math.min(MIN_PANE_WEIGHT, total / 2) * pxPerWeight;
+  const threshold = limit - Math.min(FOLD_OVERSHOOT_PX, limit / 2);
+  if (raw * pxPerWeight <= threshold + (wasFolded === "first" ? 8 : 0)) return "first";
+  if ((total - raw) * pxPerWeight <= threshold + (wasFolded === "second" ? 8 : 0)) return "second";
+  return null;
+}
+
 /** Runs live pointer resizing between two adjacent children of any horizontal or vertical split branch. */
 export function startSplitChildrenResizeSession(options: {
   axis: SplitAxis;
@@ -196,7 +210,8 @@ export function startSplitChildrenResizeSession(options: {
   secondChildWeight: number;
   siblingWeights: readonly number[];
   topEdgePaneIdsForChildren?: readonly string[] | undefined;
-  onCommit: (deltaRatio: number) => void;
+  folded: FoldSide | null;
+  onCommit: (deltaRatio: number, folded: FoldSide | null) => void;
 }): (() => void) | null {
   const isHorizontal = options.axis === "horizontal";
   const branchRect = options.branchElement.getBoundingClientRect();
@@ -229,6 +244,14 @@ export function startSplitChildrenResizeSession(options: {
     : null;
 
   const originCoord = isHorizontal ? options.event.clientX : options.event.clientY;
+  const total = options.firstChildWeight + options.secondChildWeight;
+  const start = options.folded === "first" ? 0 : options.folded === "second" ? total : options.firstChildWeight;
+  const pxPerWeight = branchSpan / options.branchWeightSum;
+  const initialFlex = [firstChildEl, secondChildEl, firstTitlebarEl, secondTitlebarEl]
+    .map(element => ({ element, flex: element?.style.flex ?? "" }));
+  const titlebarFlex = initialFlex.slice(2);
+  let folded = options.folded;
+  let moved = false;
   let appliedDelta = 0;
 
   options.rootElement.dataset.splitResizing = "true";
@@ -236,23 +259,30 @@ export function startSplitChildrenResizeSession(options: {
   return beginLivePanelResizeSession({
     axis: isHorizontal ? "x" : "y",
     divider: options.divider,
-    initialSize: options.firstChildWeight,
+    initialSize: start,
     liveResizeId: isHorizontal ? "workbench-split-cols" : "workbench-split-rows",
     pointerId: options.event.pointerId,
     onMove: (moveEvent) => {
       const currentCoord = isHorizontal ? moveEvent.clientX : moveEvent.clientY;
-      const deltaRatio = ((currentCoord - originCoord) / branchSpan) * options.branchWeightSum;
-      const next = computeAdjacentWeightPair(
-        options.firstChildWeight,
-        options.secondChildWeight,
-        deltaRatio,
-      );
+      const distance = currentCoord - originCoord;
+      if (!moved && Math.abs(distance) < 3) return;
+      moved = true;
+      const raw = start + distance / pxPerWeight;
+      folded = foldSide(raw, total, pxPerWeight, folded);
+      const next = folded === null
+        ? computeAdjacentWeightPair(options.firstChildWeight, options.secondChildWeight, raw - options.firstChildWeight)
+        : { left: folded === "first" ? 0 : total, right: folded === "second" ? 0 : total, appliedDelta: 0 };
       appliedDelta = next.appliedDelta;
       const firstFlex = `${next.left} 1 0px`;
       const secondFlex = `${next.right} 1 0px`;
       if (firstChildEl !== null) firstChildEl.style.flex = firstFlex;
       if (secondChildEl !== null) secondChildEl.style.flex = secondFlex;
 
+      if (folded !== null) {
+        // Leave tab groups accessible while a pane is folded.
+        for (const { element, flex } of titlebarFlex) if (element) element.style.flex = flex;
+        return next.left;
+      }
       if (isHorizontal) {
         if (firstTitlebarEl !== null) firstTitlebarEl.style.flex = firstFlex;
         if (secondTitlebarEl !== null) secondTitlebarEl.style.flex = secondFlex;
@@ -291,10 +321,14 @@ export function startSplitChildrenResizeSession(options: {
       }
       return next.left;
     },
-    onEnd: () => {
+    onEnd: (_size, released) => {
       delete options.rootElement.dataset.splitResizing;
-      if (appliedDelta !== 0) options.onCommit(appliedDelta);
-      else if (isHorizontal && options.hasAnyTopEdgePane) {
+      if (!released || folded !== null || options.folded !== null) {
+        for (const { element, flex } of initialFlex) if (element) element.style.flex = flex;
+      }
+      if (released && (options.folded !== null || folded !== null || appliedDelta !== 0)) {
+        options.onCommit(appliedDelta, moved ? folded : null);
+      } else if (isHorizontal && options.hasAnyTopEdgePane) {
         syncTopEdgeTitlebarSplitGroups(options.rootElement);
       }
     },

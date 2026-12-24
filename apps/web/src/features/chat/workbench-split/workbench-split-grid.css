@@ -373,6 +373,54 @@ body[data-resizing-panel="true"] .workbench-split-divider:not([data-resizing="tr
   inset: -4px 0;
 }
 
+/* The divider stays at the edge while folded. Keep its grip inside the visible pane. */
+.workbench-split-divider[data-folded] {
+  --grip-offset: 8px;
+  flex-basis: 0;
+  background: transparent;
+}
+
+.workbench-split-divider[data-folded="second"] {
+  --grip-offset: -8px;
+}
+
+.workbench-split-divider[data-folded]::before {
+  inset: auto;
+  border-radius: 4px;
+  opacity: 1;
+  background: var(--app-muted-foreground);
+}
+
+.workbench-split-divider[data-folded]:is(:hover, :focus-visible, [data-resizing])::before {
+  background: var(--app-accent);
+}
+
+.workbench-split-divider--vertical[data-folded]::before {
+  top: calc(50% - 18px);
+  left: calc(var(--grip-offset) - 2px);
+  width: 4px;
+  height: 36px;
+}
+
+.workbench-split-divider--horizontal[data-folded]::before {
+  left: calc(50% - 18px);
+  top: calc(var(--grip-offset) - 2px);
+  height: 4px;
+  width: 36px;
+}
+
+.workbench-split-divider--vertical[data-folded]::after {
+  inset: calc(50% - 26px) auto auto calc(var(--grip-offset) - 8px);
+  width: 16px;
+  height: 52px;
+}
+
+.workbench-split-divider--horizontal[data-folded]::after {
+  inset: calc(var(--grip-offset) - 8px) auto auto calc(50% - 26px);
+  width: 52px;
+  height: 16px;
+}
+
 .workbench-split-drop-preview {
   pointer-events: none;
   position: absolute;

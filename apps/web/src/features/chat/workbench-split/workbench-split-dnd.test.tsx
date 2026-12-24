@@ -547,6 +547,7 @@ describe("conversation drag @mention and split-screen DnD", () => {
     const row0FirstPane = row0Branch.children[0]!.kind === "pane" ? row0Branch.children[0]!.pane : null;
     const row0SecondPane = row0Branch.children[1]!.kind === "pane" ? row0Branch.children[1]!.pane : null;
     if (row0FirstPane === null || row0SecondPane === null) return;
+    layout.focusedPaneId = row0SecondPane.id;
 
     const sessions = [makeSession("s1", "会话一")];
     const onResizeSplitChildren = vi.fn();
@@ -685,6 +686,47 @@ describe("conversation drag @mention and split-screen DnD", () => {
         Object.defineProperty(event, "pointerId", { value: 1 });
         return event;
       };
+
+      // Collapse is reversible, never a request to close the pane or lose its composer.
+      const drag = (el: HTMLElement, type: string, x: number, y = 0) => {
+        act(() => { (type === "pointerdown" ? el : window).dispatchEvent(pointerEvent(type, { clientX: x, clientY: y })); });
+      };
+      drag(colDivider, "pointerdown", 400);
+      drag(colDivider, "pointermove", 26);
+      expect(row0Panes[0]!.style.flex).toBe("0 1 0px");
+      expect(row0Panes[1]!.style.flex).toBe("1 1 0px");
+      drag(colDivider, "pointermove", 400);
+      expect(row0Panes[0]!.style.flex).toBe("0.5 1 0px");
+      drag(colDivider, "pointerup", 400);
+      expect(colDivider.hasAttribute("data-folded")).toBe(false);
+
+      drag(colDivider, "pointerdown", 400);
+      drag(colDivider, "pointermove", 26);
+      drag(colDivider, "pointerup", 26);
+      expect(row0Panes[0]!.hasAttribute("inert")).toBe(true);
+      expect(colDivider.dataset.folded).toBe("first");
+      expect(row0Panes[0]!.isConnected).toBe(true);
+      expect(rows[1]!.hasAttribute("inert")).toBe(false);
+      drag(colDivider, "pointerdown", 0);
+      drag(colDivider, "pointerup", 0);
+      expect(row0Panes[0]!.style.flex).toBe("0.5 1 0px");
+      expect(row0Panes[0]!.hasAttribute("inert")).toBe(false);
+
+      drag(colDivider, "pointerdown", 400);
+      drag(colDivider, "pointermove", 798);
+      drag(colDivider, "pointercancel", 798);
+      expect(row0Panes[1]!.style.flex).toBe("0.5 1 0px");
+      expect(colDivider.hasAttribute("data-folded")).toBe(false);
+
+      drag(rowDivider, "pointerdown", 0, 300);
+      drag(rowDivider, "pointermove", 0, 590);
+      drag(rowDivider, "pointerup", 0, 590);
+      expect(rowDivider.dataset.folded).toBe("second");
+      expect(rows[0]!.style.flex).toBe("1 1 0px");
+      expect(rows[1]!.hasAttribute("inert")).toBe(true);
+      act(() => { rowDivider.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      expect(rowDivider.hasAttribute("data-folded")).toBe(false);
+      expect(onResizeSplitChildren).not.toHaveBeenCalled();
 
       act(() => { colDivider.dispatchEvent(pointerEvent("pointerdown", { clientX: 400 })); });
       expect(document.body.dataset.resizingPanel).toBe("true");
