@@ -80,3 +80,28 @@ it("does not request screenshots for unrelated edits, rejected writes or deleted
   review.observeTool(edit, applied, { ...change, operation: "delete_file" });
   expect(review.nextNotice()).toBeNull();
 });
+
+const selectorFence = '~~~html\n<div role="radiogroup"><button role="radio">日</button><button role="radio">月</button></div>\n~~~';
+
+it("reminds once for an explicit selector preview missing an interaction, even without a skill call", () => {
+  const review = new PreviewReview("做两种三选一切换控件，HTML 代码块预览");
+  const id = randomUUID();
+  review.observeReply(id, selectorFence);
+  review.observeTool(call, capture(id));
+  expect(review.nextNotice()).toContain("ArrowRight");
+  expect(review.nextNotice()).toBeNull();
+});
+
+it("accepts the matching interaction and leaves ordinary examples and opt-outs alone", () => {
+  for (const input of ["解释这段代码", "HTML 预览，不要截图", "只输出代码，不用工具，手工预览", "静态预览"]) {
+    const review = new PreviewReview(input);
+    review.observeReply(randomUUID(), selectorFence);
+    expect(review.nextNotice()).toBeNull();
+  }
+  const id = randomUUID();
+  const review = new PreviewReview("给我预览");
+  review.observeReply(id, selectorFence);
+  review.observeTool({ ...call, arguments: JSON.stringify({ action: "capture", sourceRef: "latest",
+    actions: [{ action: "key", key: "ArrowRight" }], frames: 3, intervalMs: 100 }) }, capture(id));
+  expect(review.nextNotice()).toBeNull();
+});

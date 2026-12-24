@@ -1,4 +1,17 @@
 import { isRecord, type ConversationTimelineItem, type ConversationTimelinePage, type ConversationToolItem } from "@agent/protocol";
+import { toProjectRelativePatchPath } from "../tools/project/diff-utils.js";
+
+function failedPatchPath(patch: unknown): string | undefined {
+  if (typeof patch !== "string") return undefined;
+  const target = patch.match(/^\*\*\* Begin Patch\r?\n\*\*\* Update File: ([^\r\n]+)/u)?.[1]
+    ?? patch.match(/^--- [^\r\n]+\r?\n\+\+\+ ([^\t\r\n]+)/mu)?.[1];
+  if (!target) return undefined;
+  try {
+    return toProjectRelativePatchPath(target);
+  } catch {
+    return undefined;
+  }
+}
 
 function objectPayload(raw: string) {
   try {
@@ -41,6 +54,7 @@ function rowArguments(item: ConversationToolItem): string {
       return JSON.stringify({ ...select(args, "action", "path", "language", "frames", "sourceRef"),
         ...(Array.isArray(args.pages) ? { pages: args.pages.map(() => null) } : {}) });
     case "apply_patch":
+      if (item.status === "failed") return JSON.stringify({ path: failedPatchPath(args.patch) });
       return JSON.stringify(select(args, "path", ...(item.diff === null ? ["patch"] : [])));
     case "spawn_subagent": return JSON.stringify(select(args, "name", "icon"));
     case "send_agent_message":
@@ -101,8 +115,10 @@ function rowResult(item: ConversationToolItem): string | null {
     case "delete_file": return receipt("operation", "status", "path");
     case "present_html":
       if (value.presentation !== undefined) return item.result;
-      // A captured preview has the same inline gallery as a browser screenshot.
-      return receipt("image", "images", "coordinateSpace", "width", "height", "mimeType", "language", "frames", "path");
+      // "latest" is resolved during capture. Final Markdown needs that exact
+      // pair of IDs, even after another revision or a history reload.
+      return receipt("image", "images", "coordinateSpace", "width", "height", "mimeType", "language", "frames", "path",
+        "sourceRef", "displayRef");
     case "browser_control":
     case "computer_use":
     case "annotate_image": return receipt("image", "images", "coordinateSpace", "width", "height", "mimeType");

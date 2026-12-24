@@ -90,6 +90,8 @@ export function ManagedBrowserWorkspace({
   const onWorkspaceTabMenuActionRef = useRef(onWorkspaceTabMenuAction);
   const sessionRef = useRef(session);
   const openingRef = useRef(false);
+  const pendingAddress = useRef<string | null>(null);
+  const submitting = useRef<{ sessionId: string; url: string; request: number } | null>(null);
   const handledMenuRequestIdRef = useRef<number | null>(null);
   const [address, setAddress] = useState(session?.url ?? initialUrl);
   const addressRef = useRef(address);
@@ -126,7 +128,11 @@ export function ManagedBrowserWorkspace({
     const guest = document.getElementById(guestId);
     if (!guest) return;
     guest.style.setProperty("position-anchor", "--" + guestId);
-    return () => { guest.style.removeProperty("position-anchor"); };
+    guest.setAttribute("data-surface-active", "");
+    return () => {
+      guest.removeAttribute("data-surface-active");
+      guest.style.removeProperty("position-anchor");
+    };
   }, [guestId]);
   const { isProxyVisible, previewProxy } = useManagedBrowserBounds({
     active,
@@ -211,6 +217,20 @@ export function ManagedBrowserWorkspace({
     };
   }, [agentClient, reportError, showFind]);
 
+  const navigateTo = useCallback((sessionId: string, url: string): void => {
+    editingAddress.current = false;
+    if (submitting.current?.sessionId === sessionId && submitting.current.url === url
+      && submitting.current.request === navigation.current) return;
+    const request = ++navigation.current;
+    submitting.current = { sessionId, url, request };
+    void agentClient.navigateManagedBrowser({ sessionId, url }).catch((reason: unknown) => {
+      if (request !== navigation.current || sessionId !== sessionRef.current?.sessionId) return;
+      reportError(reason, "网页加载失败，请重试。");
+    }).finally(() => {
+      if (submitting.current?.request === request) submitting.current = null;
+    });
+  }, [agentClient, reportError]);
+
   const openBrowser = useCallback((initialAddress: string): void => {
     if (sessionRef.current !== null || openingRef.current) return;
     openingRef.current = true;
@@ -222,15 +242,19 @@ export function ManagedBrowserWorkspace({
         return agentClient.closeManagedBrowser({ sessionId: opened.sessionId });
       }
       sessionRef.current = opened;
-      if (!editingAddress.current) setAddress(opened.url);
+      const pending = pendingAddress.current;
+      pendingAddress.current = null;
+      if (!editingAddress.current && !pending) setAddress(opened.url);
       onSessionChangedRef.current(opened);
+      if (pending && pending !== initialAddress) navigateTo(opened.sessionId, pending);
     }).catch((reason: unknown) => {
+      pendingAddress.current = null;
       if (mountedRef.current) setOpenFailed(true);
       reportError(reason, "内置浏览器启动失败。");
     }).finally(() => {
       openingRef.current = false;
     });
-  }, [agentClient, conversationId, reportError]);
+  }, [agentClient, conversationId, navigateTo, reportError]);
 
   useEffect(() => {
     if (active && session === null) openBrowser(addressRef.current.trim());
@@ -302,16 +326,12 @@ export function ManagedBrowserWorkspace({
   };
   const navigate = (event: FormEvent): void => {
     event.preventDefault();
-    const current = sessionRef.current;
     const url = address.trim();
-    if (current === null) { openBrowser(url); return; }
     if (!url) return;
-    editingAddress.current = false;
-    const request = ++navigation.current;
-    void agentClient.navigateManagedBrowser({ sessionId: current.sessionId, url }).catch((reason: unknown) => {
-      if (request !== navigation.current || current.sessionId !== sessionRef.current?.sessionId) return;
-      reportError(reason, "网页加载失败，请重试。");
-    });
+    const current = sessionRef.current;
+    if (current) navigateTo(current.sessionId, url);
+    else if (openingRef.current) pendingAddress.current = url;
+    else openBrowser(url);
   };
   const handleFindShortcut = (event: KeyboardEvent<HTMLElement>): void => {
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;

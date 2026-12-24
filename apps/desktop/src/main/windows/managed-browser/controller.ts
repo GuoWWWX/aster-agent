@@ -37,6 +37,7 @@ import {
   type ManagedBrowserMenuSurface,
 } from "../managed-browser-menu.js";
 import {
+  externalBrowserAddress,
   isCancelledBrowserAction,
   MANAGED_BROWSER_PARTITION,
   managedBrowserObservationSchema,
@@ -232,7 +233,7 @@ export class ManagedBrowserController {
         if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username.length > 0 || parsed.password.length > 0) {
           throw new Error("当前页面不支持在本地默认浏览器中打开。");
         }
-        await shell.openExternal(parsed.toString());
+        await shell.openExternal(externalBrowserAddress(parsed));
         return;
       }
       case "print":

@@ -10,9 +10,18 @@ function fixture() {
   const releaseRun = vi.fn();
   const controller: ComputerControlPort = { supported: true, getStatus: () => { throw new Error("Unexpected device probe"); }, start: vi.fn(), stop: vi.fn(), releaseRun, execute };
   const tool = new ComputerUseTool(controller, { getConfiguration: () => configuration });
-  return { tool, execute, releaseRun, set: (next: Partial<ComputerUseConfiguration>) => { configuration = { ...configuration, ...next }; } };
+  return { tool, controller, execute, releaseRun, set: (next: Partial<ComputerUseConfiguration>) => { configuration = { ...configuration, ...next }; } };
 }
 describe("computer use tool", () => {
+  it("makes an authorized live frame a transient image only", async () => {
+    const f = fixture();
+    f.set({ liveWindowVision: true });
+    f.controller.takeLiveFrame = vi.fn().mockResolvedValue({ windowId: "123", value: { data: "QUJDRA==", width: 300, height: 200 } });
+    const message = await f.tool.liveWindowMessage(new AbortController().signal);
+    expect(message?.content).toContain("300x200");
+    expect(message?.content).not.toContain("QUJDRA==");
+    expect(message?.attachments).toMatchObject([{ kind: "image", source: "computer", data: "QUJDRA==" }]);
+  });
   it("is absent by default and excluded from coordinator/lead roles", async () => {
     const f = fixture(); f.set({ enabled: false });
     expect(f.tool.getDefinitions()).toEqual([]);

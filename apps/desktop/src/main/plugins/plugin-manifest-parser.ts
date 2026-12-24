@@ -40,10 +40,10 @@ export interface BuiltinPluginDefinition {
 export const BUILTIN_CAPABILITY_PLUGINS: readonly BuiltinPluginDefinition[] = [
   {
     author: "Aster 官方",
-    description: "预览 Word、Excel、PowerPoint、CSV 和 PDF，支持 Office 结构化读写与局部编辑、CSV 表格读取和 PDF 文字提取。",
+    description: "预览 Word、Excel、PPT 和 PDF，支持 Office 文档读写与局部编辑、表格读取和 PDF 文字提取。",
     id: "builtin.office",
     keywords: ["office", "word", "docx", "excel", "xlsx", "ppt", "pptx", "csv", "pdf", "文档", "侧边预览", "读写编辑"],
-    name: "Office 文档套件（Word / Excel / PPT）",
+    name: "Office 文档套件（Word / Excel / PPT / PDF）",
     requestedPermissions: ["skills", "ui:file-viewer", "ui:tool-renderer"],
     version: "1.0.0",
   },
@@ -52,8 +52,8 @@ export const BUILTIN_CAPABILITY_PLUGINS: readonly BuiltinPluginDefinition[] = [
     id: "builtin.preview-libraries",
     name: "预览组件库",
     enabledByDefault: false,
-    description: "为 React 和 Vue 预览提供 Ant Design、Element Plus、ECharts、Day.js。首次使用从 jsDelivr 下载固定版本并校验，之后跨项目复用。无需安装 Node.js。",
-    keywords: ["预览", "组件库", "react", "vue", "npm", "antd", "element-plus", "echarts", "dayjs"],
+    description: "为 React 和 Vue 预览提供 Ant Design、Antdv Next 及图标、Element Plus、ECharts、Day.js。首次使用从 jsDelivr 下载固定版本并校验，之后跨项目复用。无需安装 Node.js。",
+    keywords: ["预览", "组件库", "react", "vue", "npm", "antd", "antdv-next", "element-plus", "echarts", "dayjs"],
     requestedPermissions: [],
     version: "1.0.0",
   },

@@ -215,6 +215,7 @@ export interface DesktopBridge {
   pauseAppUpdate(): Promise<AppUpdateState>;
   installAppUpdate(): Promise<AppUpdateState>;
   onAppUpdateChanged(listener: (state: AppUpdateState) => void): () => void;
+  conversationPlan(input: import("../conversation/plan.js").ConversationPlanRequest): Promise<import("../conversation/plan.js").ConversationPlan>;
   htmlPreview(input: HtmlPreviewRequest): Promise<HtmlPreview | null>;
   listUserQuestions(input: ConversationReferenceInput): Promise<UserQuestion[]>;
   answerUserQuestion(input: AnswerUserQuestionInput): Promise<UserQuestion>;

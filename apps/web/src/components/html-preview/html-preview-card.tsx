@@ -1,6 +1,8 @@
-import { IconButton, LoadingState, Spinner, TooltipAnchor } from "@agent/ui";
+import { useApplicationSettingsStore } from "../../stores/application-settings-store.js";
+import { createPortal } from "react-dom";
+import { IconButton, LoadingState, showMessage, Spinner, TooltipAnchor } from "@agent/ui";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { CircleAlert, CodeXml, Copy, ExternalLink, Play, RefreshCw } from "lucide-react";
+import { CircleAlert, CodeXml, Copy, Globe, Play, RefreshCw } from "lucide-react";
 import { htmlPreviewResizeMessageSchema, previewFileLanguage, type HtmlPreview, type CodePreviewLanguage } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import {
@@ -9,6 +11,7 @@ import {
   subscribeWorkbenchPanelResizeStart,
 } from "../layout/live-panel-resize.js";
 import { animatePreviewHeight, initialPreviewHeight, previewHeightKey, rememberPreviewHeight } from "./preview-height.js";
+import { trackPreviewPlayback } from "./preview-playback.js";
 import { retainScrollSurface } from "./preview-scroll-surface.js";
 import "./preview-scroll-surface.css";
 import { WorkspaceFileName } from "../markdown/workspace-file-name.js";
@@ -20,6 +23,7 @@ import { FileTypeIcon } from "@/shared/ui/file-type-icon.js";
 import type { RefObject } from "react";
 
 const HTML_PREVIEW_BASE_HEIGHT = 520;
+const HTML_PREVIEW_SCROLL_THRESHOLD = Math.ceil(HTML_PREVIEW_BASE_HEIGHT * 1.3);
 
 type PreviewScope = {
   client: AgentClient;
@@ -36,24 +40,27 @@ export function HtmlPreviewScope({ client, conversationId, projectRootPath, onOp
   return <HtmlPreviewContext.Provider value={value}>{children}</HtmlPreviewContext.Provider>;
 }
 
-export function HtmlPreviewCard({ source, panel = false, savedContent, embedded = false, initialMode = "preview", suspended = false, initialHeight, onPreviewHeight }: {
-  source: HtmlPreviewSource; panel?: boolean; savedContent?: string; embedded?: boolean; initialMode?: "preview" | "source";
+export function HtmlPreviewCard({ source, panel = false, actionsHost, savedContent, embedded = false, initialMode = "preview", suspended = false, initialHeight, onPreviewHeight }: {
+  source: HtmlPreviewSource; panel?: boolean; actionsHost?: HTMLElement | null | undefined; savedContent?: string; embedded?: boolean; initialMode?: "preview" | "source";
   suspended?: boolean; initialHeight?: number | undefined; onPreviewHeight?: (height: number) => void;
 }): ReactElement {
   const context = useContext(HtmlPreviewContext);
   const [revision, setRevision] = useState(0);
-  const [mode, setMode] = useState(initialMode);
-  const [requested, setRequested] = useState(initialMode === "preview" || source.kind === "file");
+  const automatic = useApplicationSettingsStore(state => state.autoPreviewInChat);
+  const [chosenMode, setMode] = useState<"preview" | "source" | null>(null);
+  const mode = chosenMode ?? (!panel && !automatic && initialMode === "preview" ? "idle" : initialMode);
+  const hasPreview = revision > 0 || (automatic && initialMode === "preview");
+  const requested = mode !== "idle" && (mode === "preview" || source.kind !== "code" || hasPreview);
   const viewportHostRef = useRef<HTMLElement>(null);
-  const activated = useViewportActivation(viewportHostRef);
+  const activated = useViewportActivation(viewportHostRef, mode === "idle", !panel && !embedded);
   const value = sourceValue(source);
-  return <HtmlPreviewContent panel={panel} savedContent={savedContent} key={`${context?.conversationId}:${source.kind}:${source.kind !== "file" ? source.language : "html"}:${value}:${revision}:${requested}:${suspended}`} source={source} embedded={embedded} mode={mode} requested={requested && !suspended && activated} initialHeight={initialHeight} onPreviewHeight={onPreviewHeight} viewportHostRef={viewportHostRef}
-    onModeChange={next => { setMode(next); if (next === "preview") { setRequested(true); setRevision(current => current + 1); } }} />;
+  return <HtmlPreviewContent panel={panel} actionsHost={actionsHost} savedContent={savedContent} key={`${context?.conversationId}:${source.kind}:${source.kind !== "file" ? source.language : "html"}:${value}:${revision}:${requested}:${suspended}`} source={source} embedded={embedded} mode={mode} requested={requested && !suspended && activated} initialHeight={initialHeight} onPreviewHeight={onPreviewHeight} viewportHostRef={viewportHostRef}
+    onModeChange={next => { setMode(next); if (next === "preview") setRevision(current => current + 1); }} />;
 }
 
-function HtmlPreviewContent({ source, panel, savedContent, embedded, mode, requested, onModeChange, initialHeight, onPreviewHeight, viewportHostRef }: {
-  source: HtmlPreviewSource; panel: boolean; savedContent: string | undefined; embedded: boolean;
-  mode: "preview" | "source"; requested: boolean; onModeChange: (mode: "preview" | "source") => void;
+function HtmlPreviewContent({ source, panel, actionsHost, savedContent, embedded, mode, requested, onModeChange, initialHeight, onPreviewHeight, viewportHostRef }: {
+  source: HtmlPreviewSource; panel: boolean; actionsHost: HTMLElement | null | undefined; savedContent: string | undefined; embedded: boolean;
+  mode: "preview" | "source" | "idle"; requested: boolean; onModeChange: (mode: "preview" | "source") => void;
   initialHeight: number | undefined; onPreviewHeight: ((height: number) => void) | undefined;
   viewportHostRef: RefObject<HTMLElement | null>;
 }): ReactElement {
@@ -61,15 +68,12 @@ function HtmlPreviewContent({ source, panel, savedContent, embedded, mode, reque
   const themeMode = useResolvedThemeMode();
   const [preview, setPreview] = useState<HtmlPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [openingBrowser, setOpeningBrowser] = useState(false);
+  const [openingBrowser, setOpeningBrowser] = useState<"side" | "external" | null>(null);
   const [loadingFrame, setLoadingFrame] = useState(true);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const kind = source.kind;
   const language = source.kind !== "file" ? source.language ?? "html" : "html";
   const languageLabel = (source.kind === "file" ? previewFileLanguage(source.path) ?? language : language).toUpperCase();
-  const openFile = source.kind === "file" && context?.onOpenFile
-    ? () => context.onOpenFile?.(source.path, { preview: true })
-    : null;
   const value = sourceValue(source);
   const heightKey = useMemo(() => previewHeightKey(context?.conversationId ?? "", kind, language, value),
     [context?.conversationId, kind, language, value]);
@@ -86,19 +90,21 @@ function HtmlPreviewContent({ source, panel, savedContent, embedded, mode, reque
   // Only source identity and its owner determine the lifetime of a live iframe.
   const client = context?.client;
   const conversationId = context?.conversationId;
+  const createPreview = useCallback((agent: AgentClient, owner: string) =>
+    agent.htmlPreview({ conversationId: owner, ...(kind === "code" ? { kind, html: value, ...(language === "html" ? {} : { language }) }
+      : kind === "reference" ? { kind, sourceRef: value } : { kind, path: value }) }), [kind, language, value]);
   useEffect(() => {
     if (!client || !conversationId || !requested) return;
     let alive = true;
     let owned: string | undefined;
     const release = (id: string): void => { void client.htmlPreview({ kind: "release", id, conversationId }).catch(() => undefined); };
-    void client.htmlPreview({ conversationId, ...(kind === "code" ? { kind, html: value, ...(language === "html" ? {} : { language }) }
-      : kind === "reference" ? { kind, sourceRef: value } : { kind, path: value }) }).then(result => {
+    void createPreview(client, conversationId).then(result => {
       if (result === null) throw new Error("无法创建代码预览。");
       if (!alive) { release(result.id); return; }
       owned = result.id; setError(null); setLoadingFrame(true); setPreview(result);
     }).catch(reason => { if (alive) { setPreview(null); setError(reason instanceof Error ? reason.message : "代码预览加载失败。"); } });
     return () => { alive = false; if (owned !== undefined) release(owned); };
-  }, [client, conversationId, kind, language, value, requested, savedContent]);
+  }, [client, conversationId, createPreview, requested, savedContent]);
   useEffect(() => {
     if (preview === null || mode !== "preview") return;
     const frame = frameRef.current;
@@ -162,7 +168,9 @@ function HtmlPreviewContent({ source, panel, savedContent, embedded, mode, reque
       if (message.success && message.data.id === preview.id) {
         const bounds = frame.getBoundingClientRect();
         if (!bounds.width) return;
-        const measured = Math.min(message.data.height, Math.floor(HTML_PREVIEW_BASE_HEIGHT * 4 / 3));
+        if (message.data.height <= 1) return;
+        const measured = message.data.height >= HTML_PREVIEW_SCROLL_THRESHOLD
+          ? HTML_PREVIEW_BASE_HEIGHT : message.data.height;
         rememberPreviewHeight(heightKey, measured);
         // Font fallback and fractional layout can alternate by one pixel during interaction.
         if (Math.abs(measured - heightRef.current) > 1) {
@@ -182,10 +190,30 @@ function HtmlPreviewContent({ source, panel, savedContent, embedded, mode, reque
   }, [preview, mode, onPreviewHeight, panel, heightKey]);
   useEffect(() => {
     const frame = frameRef.current;
+    if (!frame || loadingFrame || !preview || mode !== "preview") return;
+    return trackPreviewPlayback(frame, preview);
+  }, [loadingFrame, mode, preview]);
+  useEffect(() => {
+    const frame = frameRef.current;
     if (!frame || panel || embedded || loadingFrame || !preview || mode !== "preview") return;
     return retainScrollSurface(frame);
   }, [embedded, loadingFrame, mode, panel, preview]);
   const sourceText = source.kind === "code" ? source.html : preview?.source;
+  const readSource = useCallback(async (): Promise<string> => {
+    if (sourceText !== undefined) return sourceText;
+    if (!client || !conversationId || !preview) throw new Error("预览尚未就绪。");
+    const page = await client.htmlPreview({ kind: "source", conversationId, id: preview.id });
+    if (page?.id !== preview.id || page.source === undefined) throw new Error("预览源码已失效，请刷新。");
+    return page.source;
+  }, [client, conversationId, preview, sourceText]);
+  useEffect(() => {
+    if (mode !== "source" || !preview || sourceText !== undefined) return;
+    let alive = true;
+    void readSource().then(text => {
+      if (alive) setPreview(current => current?.id === preview.id ? { ...current, source: text } : current);
+    }).catch(() => { if (alive) setError("读取预览源码失败，请刷新。"); });
+    return () => { alive = false; };
+  }, [mode, preview, readSource, sourceText]);
   const title = source.kind === "file" ? source.path.split(/[\\/]/u).at(-1) : languageLabel;
   const iconPath = source.kind === "file"
     ? source.path
@@ -195,9 +223,40 @@ function HtmlPreviewContent({ source, panel, savedContent, embedded, mode, reque
         ? "preview.vue"
         : "preview.html";
   const loading = mode === "preview" && error === null && (preview === null || loadingFrame);
+  const openBrowser = (target: "side" | "external"): void => {
+    if (!context || openingBrowser || (!preview && mode !== "idle")) return;
+    setOpeningBrowser(target);
+    const { client: agent, conversationId: owner } = context;
+    const open = async (): Promise<void> => {
+      // A browser-only launch must not start a second iframe in the transcript.
+      const page = preview ?? await createPreview(agent, owner);
+      if (!page) throw new Error("无法创建代码预览。");
+      try {
+        await agent.htmlPreview({ kind: "browser", id: page.id, conversationId: owner,
+          ...(target === "external" ? { external: true } : {}) });
+      } finally {
+        if (!preview) await agent.htmlPreview({ kind: "release", id: page.id, conversationId: owner }).catch(() => undefined);
+      }
+    };
+    void open().then(() => setError(null)).catch(reason => {
+      const message = reason instanceof Error ? reason.message : "浏览器打开失败。";
+      if (panel || mode === "idle" || target === "external") showMessage({ title: message, type: "error" });
+      else setError(message);
+    }).finally(() => setOpeningBrowser(null));
+  };
+  const browserButton = (
+    <IconButton label={`在侧边浏览器打开 ${languageLabel}`} size={panel ? "toolbar" : "compact"}
+      tooltip={openingBrowser ? (openingBrowser === "side" ? "正在打开侧边浏览器…" : "正在打开系统浏览器…")
+        : "在侧边浏览器打开，Shift + 点击在系统浏览器打开"}
+      disabled={(!preview && mode !== "idle") || !!openingBrowser} aria-busy={!!openingBrowser}
+      onClick={event => openBrowser(event.shiftKey ? "external" : "side")}>
+      {openingBrowser ? <Spinner size={14} /> : <Globe size={14} />}
+    </IconButton>
+  );
   return <section ref={viewportHostRef} aria-label={`${languageLabel} 页面预览`} className={panel ? "h-full min-h-0 min-w-0 overflow-hidden" : embedded
     ? "min-w-0 overflow-hidden bg-[var(--app-panel)] text-[var(--app-foreground)]"
     : "my-[5px] min-w-0 overflow-hidden rounded-[var(--app-radius)] border border-[var(--app-border)] bg-[var(--app-panel)] text-[var(--app-foreground)]"}>
+    {panel && actionsHost ? createPortal(browserButton, actionsHost) : null}
     {!panel && <header className="flex min-w-0 flex-nowrap items-center gap-[5px] border-b border-[var(--app-border)] px-2 py-1">
       <FileTypeIcon className="shrink-0" path={iconPath} size={15} />
       {source.kind === "file"
@@ -211,24 +270,20 @@ function HtmlPreviewContent({ source, panel, savedContent, embedded, mode, reque
       <IconButton iconMotion={loading ? "none" : "pulse"} label={mode === "source" ? `预览 ${languageLabel}` : "显示源码"} aria-busy={loading} size="compact" onClick={() => onModeChange(mode === "source" ? "preview" : "source")}>
         {mode === "source" ? <Play size={14} /> : loading ? <Spinner size={14} /> : <CodeXml size={14} />}
       </IconButton>
+      {mode === "idle" && <IconButton label="在对话中运行预览" size="compact" onClick={() => onModeChange("preview")}>
+        <Play size={14} />
+      </IconButton>}
       {source.kind === "file" && mode === "preview" &&
         <IconButton label="刷新文件预览" size="compact" onClick={() => onModeChange("preview")}><RefreshCw size={14} /></IconButton>}
-      {openFile !== null
-        ? <IconButton label={`在右侧预览 ${title}`} size="compact" onClick={openFile}><ExternalLink size={14} /></IconButton>
-        : <IconButton iconMotion={openingBrowser ? "none" : "lift"} label={`在侧边浏览器打开 ${languageLabel}`} tooltip={openingBrowser ? "正在打开侧边浏览器…" : `在侧边浏览器打开 ${languageLabel}`} size="compact" disabled={preview === null || openingBrowser} aria-busy={openingBrowser} onClick={() => {
-        if (preview === null || context === null || openingBrowser) return;
-        setOpeningBrowser(true);
-        void context.client.htmlPreview({ kind: "browser", id: preview.id, conversationId: context.conversationId }).then(() => setError(null))
-          .catch(reason => setError(reason instanceof Error ? reason.message : "浏览器打开失败。")).finally(() => setOpeningBrowser(false));
-      }}>{openingBrowser ? <Spinner size={14} /> : <ExternalLink size={14} />}</IconButton>}
-      <IconButton iconMotion="pulse" label="复制代码" size="compact" disabled={sourceText === undefined} onClick={() => {
-        if (sourceText !== undefined) void navigator.clipboard.writeText(sourceText).catch(() => setError("复制失败，请重试。"));
+      {browserButton}
+      <IconButton iconMotion="pulse" label="复制代码" size="compact" disabled={sourceText === undefined && !preview} onClick={() => {
+        void readSource().then(text => navigator.clipboard.writeText(text)).catch(() => setError("复制失败，请重试。"));
       }}><Copy size={14} /></IconButton>
     </header>}
     {panel && error !== null && <div role="alert" className="whitespace-pre-wrap break-words p-3">{error}</div>}
-    {mode === "source" && sourceText !== undefined
+    {mode === "idle" ? null : mode === "source" && sourceText !== undefined
       ? <CodeSourceView source={sourceText} language={languageLabel === "REACT" ? "tsx" : languageLabel.toLowerCase()} />
-      : preview === null ? error === null ? <div style={{ height }}><LoadingState label="正在加载页面…" className="h-full" /></div>
+      : preview === null || mode === "source" ? error === null ? <div style={{ height }}><LoadingState label={mode === "source" ? "正在读取源码…" : "正在加载页面…"} className="h-full" /></div>
         : null
       : <div className={panel ? "relative h-full" : "relative"} style={panel ? undefined : {
         "--preview-height": height + "px",

@@ -226,6 +226,7 @@ export const applicationGeneralConfigurationSchema = z.object({
   sendShortcut: conversationSendShortcutSchema.default("enter"),
   fileViewerDefaults: z.record(z.string().regex(/^\.[a-z0-9][a-z0-9._-]{0,31}$/u), z.string().min(1).max(256)).optional(),
   showRawToolCalls: z.boolean().default(false),
+  autoPreviewInChat: z.boolean().default(true),
   showContextUsage: z.boolean().default(true),
   soundEffects: applicationSoundEffectsConfigurationSchema.default(DEFAULT_APPLICATION_SOUND_EFFECTS),
 }).strict();
@@ -242,6 +243,7 @@ export const applicationSettingsSchema = z.object({
     localControlEnabled: false,
     sendShortcut: "enter",
     showRawToolCalls: false,
+    autoPreviewInChat: true,
     showContextUsage: true,
     soundEffects: DEFAULT_APPLICATION_SOUND_EFFECTS,
   }),
@@ -532,6 +534,7 @@ export const DEFAULT_APPLICATION_SETTINGS: ApplicationSettings = {
     localControlEnabled: false,
     sendShortcut: "enter",
     showRawToolCalls: false,
+    autoPreviewInChat: true,
     showContextUsage: true,
     soundEffects: structuredClone(DEFAULT_APPLICATION_SOUND_EFFECTS),
   },

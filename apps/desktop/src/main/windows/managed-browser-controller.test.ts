@@ -546,6 +546,13 @@ describe("ManagedBrowserController", () => {
     expect(() => normalizeManagedBrowserUrl("https://user:secret@example.com")).toThrow("不含凭据");
   });
 
+  it("uses Baidu wd for plain text and preserves explicit addresses", () => {
+    expect(resolveManagedBrowserAddress(" 百度 ", "baidu")).toBe("https://www.baidu.com/s?wd=%E7%99%BE%E5%BA%A6");
+    expect(resolveManagedBrowserAddress("A+B & C", "baidu")).toBe("https://www.baidu.com/s?wd=A%2BB+%26+C");
+    expect(resolveManagedBrowserAddress("www.baidu.com", "baidu")).toBe("https://www.baidu.com/");
+    expect(resolveManagedBrowserAddress("https://example.org/?a=1", "baidu")).toBe("https://example.org/?a=1");
+  });
+
   it("opens host-like input as an address and plain text with Google Search", () => {
     expect(resolveManagedBrowserAddress("example.com/docs")).toBe("https://example.com/docs");
     expect(resolveManagedBrowserAddress("localhost:5173")).toBe("https://localhost:5173/");
@@ -1113,6 +1120,14 @@ describe("ManagedBrowserController", () => {
 
     await controller.command({ command: "openExternal", sessionId: session.sessionId });
     expect(electronMocks.openExternal).toHaveBeenCalledWith("https://example.com/guide?tab=1");
+
+    const challenge = "https://www.google.com/sorry/index?token=private&continue=";
+    currentUrl = challenge + encodeURIComponent("https://www.google.com/search?q=百度&sei=sensitive");
+    await controller.command({ command: "openExternal", sessionId: session.sessionId });
+    expect(electronMocks.openExternal).toHaveBeenLastCalledWith("https://www.google.com/search?q=%E7%99%BE%E5%BA%A6");
+    currentUrl = challenge + encodeURIComponent("https://example.org/search?q=private");
+    await controller.command({ command: "openExternal", sessionId: session.sessionId });
+    expect(electronMocks.openExternal).toHaveBeenLastCalledWith("https://www.google.com/");
 
     currentUrl = "about:blank";
     await expect(controller.command({ command: "openExternal", sessionId: session.sessionId })).rejects.toThrow("本地默认浏览器");

@@ -1,3 +1,8 @@
+import planAuthoringSource from "./skills/plan-authoring/SKILL.md";
+import writingSource from "./skills/writing/SKILL.md";
+import documentauthoringSource from "./skills/document-authoring/SKILL.md";
+import softwaredevelopmentSource from "./skills/software-development/SKILL.md";
+import testingSource from "./skills/testing/SKILL.md";
 import baseSystemPromptSource from "./base-system.md";
 import browserUseSkillSource from "./browser-use-skill.md";
 import contextCompactionPromptSource from "./context-compaction.md";
@@ -44,6 +49,6 @@ export function baseSystemPromptForTools(names: ReadonlySet<string>): string {
   }).join("").trim();
 }
 export const BROWSER_USE_SKILL = normalizePrompt(browserUseSkillSource);
-export const SYSTEM_SKILLS = [BROWSER_USE_SKILL, imageViewSkillSource, codeReviewSkillSource, debuggingSkillSource, terminalUseSkillSource, uiVerificationSkillSource, skillCreatorSource, imagegenSource, computerUseSource, officeDocumentsSource].map(normalizePrompt);
+export const SYSTEM_SKILLS = [BROWSER_USE_SKILL, imageViewSkillSource, codeReviewSkillSource, debuggingSkillSource, terminalUseSkillSource, uiVerificationSkillSource, skillCreatorSource, imagegenSource, computerUseSource, officeDocumentsSource, writingSource, documentauthoringSource, softwaredevelopmentSource, testingSource, planAuthoringSource].map(normalizePrompt);
 export const CONTEXT_COMPACTION_PROMPT = normalizePrompt(contextCompactionPromptSource);
 export const TEAM_CHAT_COORDINATOR_PROMPT = normalizePrompt(teamChatCoordinatorSource);

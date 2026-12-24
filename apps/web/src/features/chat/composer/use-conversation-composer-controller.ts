@@ -310,6 +310,7 @@ export function useConversationComposerController(options: ComposerControllerOpt
     handleEditGroupMessage,
     handleEditMessage,
     handleEditPendingMessage,
+    executePlan: submit.executePlan,
     handleForceContextCompaction: submit.handleForceContextCompaction,
     handleReplyGroupMessage,
     handleSubmit: submit.handleSubmit,

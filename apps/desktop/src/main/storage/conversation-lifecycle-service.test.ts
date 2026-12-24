@@ -92,8 +92,8 @@ describe("conversation startup state", () => {
     const runId = crypto.randomUUID();
     const taskList = first.database.createTaskList(id, [
       { title: "review", status: "completed" },
-      { title: "edit", status: "running" },
-      { title: "verify", status: "pending" },
+      { title: "edit", status: "running", description: "保留既有筛选项" },
+      { title: "verify", status: "pending", description: "对照 [验收](docs/plan.md#L12-L26) 检查" },
     ]);
     try {
       first.log.journal.append(id, { type: "run_queued", payload: {

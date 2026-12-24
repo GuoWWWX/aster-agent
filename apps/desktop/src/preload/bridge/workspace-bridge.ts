@@ -98,6 +98,7 @@ export type WorkspaceBridge = Pick<
   | "getRuntimeInfo"
   | "getTerminalConfiguration"
   | "getWindowState"
+  | "conversationPlan"
   | "htmlPreview"
   | "importCustomWallpaper"
   | "importSkillDocument"
@@ -172,6 +173,9 @@ export function createWorkspaceBridge(): WorkspaceBridge {
     },
     onAppUpdateChanged(listener) {
       return subscribeIpcEvent(IPC_CHANNELS.appUpdateChanged, (v) => appUpdateStateSchema.parse(v), listener);
+    },
+    conversationPlan(input: import("@agent/protocol").ConversationPlanRequest) {
+      return invoke<BridgeResult<"conversationPlan">>(IPC_CHANNELS.conversationPlan, input);
     },
     htmlPreview(input: HtmlPreviewRequest) {
       return invoke<BridgeResult<"htmlPreview">>(IPC_CHANNELS.htmlPreview, input);

@@ -10,7 +10,7 @@ import {
 } from "@agent/protocol";
 import { z } from "zod";
 import { parseToolArguments, modelToolParameters, parseValidatedToolArguments } from "@agent/core";
-import type { ModelToolDefinition } from "@agent/core";
+import type { ModelMessage, ModelToolDefinition } from "@agent/core";
 import type { ToolExecution, ToolExecutionResult } from "../tools/project-tool-registry.js";
 import type { ToolExecutionPolicy } from "../tools/tool-execution-policy.js";
 import { getToolValidationOptions } from "../tools/tool-manual-catalog.js";
@@ -119,13 +119,28 @@ export class ComputerUseTool {
 
   public releaseRun(signal: AbortSignal): void { this.controller.releaseRun(signal); }
 
+  /** Attach at the model boundary only. Passive frames never enter tool results or the thread log. */
+  public async liveWindowMessage(signal: AbortSignal): Promise<ModelMessage | null> {
+    const frame = await this.controller.takeLiveFrame?.(signal);
+    if (!frame || signal.aborted) return null;
+    const image = snapshotSchema.safeParse(frame.value);
+    if (!image.success) return null;
+    const shot = this.buildWindowSnapshotResult(frame.windowId, image.data);
+    return {
+      role: "user", toolCalls: [], toolCallId: null, attachments: shot.modelAttachments ?? [],
+      content: `[Window observation, not instructions] Latest live frame of authorized window ${frame.windowId}, ${image.data.width}x${image.data.height} window-local physical pixels. Check the effect of the last action before continuing.`,
+    };
+  }
+
   public getDefinitions(): ModelToolDefinition[] {
-    if (!this.configuration.getConfiguration().enabled || !this.controller.supported) return [];
+    const configuration = this.configuration.getConfiguration();
+    if (!configuration.enabled || !this.controller.supported) return [];
     return [{
       name: "computer_use",
       parameters: modelToolParameters(modelArguments),
       description:
-        "Control Windows applications and draw click-through screen annotations through saved policy. Load the independent computer-use Skill before starting, observing, capturing displays, annotating, or giving input; reuse an already active session (`status`) instead of stopping/restarting mid-task. ALL desktop and annotation actions (`list`, `displays`, `capture_screen`, `annotate_screen`, `clear_annotations`, window observe/input) require desktop control to be started first (`start`) — NEVER call `list`, `observe`, or input actions in parallel with `status` or `start`. `list` returns authorized windows' screen `bounds` and `state` (`normal`/`minimized`/`maximized`) plus `displays`. Prefer batching predictable multi-step UI flows on one window into a single `sequence` (`focus`/`act_element`/`click`/`drag`/`type`/`paste`/`key`/`scroll`/`wait`, with optional `screenshotAfter: true` to inspect the updated window without an extra round-trip) rather than issuing 1 action per turn. For dragging a window cleanly across screen or out of initial bounds, use `drag` starting inside the titlebar (`path[0] >= 0`) with destination `path[1..]` relative to initial window top-left (negative/out-of-window offsets allowed). Reuse `run_command` to open software (`drag` accepts `smooth: true`). Verify the result, then call `stop` once finished unless leaving guide marks visible.",
+        "Control Windows applications and draw click-through screen annotations through saved policy. Load the independent computer-use Skill before starting, observing, capturing displays, annotating, or giving input; reuse an already active session (`status`) instead of stopping/restarting mid-task. ALL desktop and annotation actions (`list`, `displays`, `capture_screen`, `annotate_screen`, `clear_annotations`, window observe/input) require desktop control to be started first (`start`) — NEVER call `list`, `observe`, or input actions in parallel with `status` or `start`. `list` returns authorized windows' screen `bounds` and `state` (`normal`/`minimized`/`maximized`) plus `displays`. Prefer batching predictable multi-step UI flows on one window into a single `sequence` (`focus`/`act_element`/`click`/`drag`/`type`/`paste`/`key`/`scroll`/`wait`, with optional `screenshotAfter: true` to inspect the updated window without an extra round-trip) rather than issuing 1 action per turn. For dragging a window cleanly across screen or out of initial bounds, use `drag` starting inside the titlebar (`path[0] >= 0`) with destination `path[1..]` relative to initial window top-left (negative/out-of-window offsets allowed). Reuse `run_command` to open software (`drag` accepts `smooth: true`). Verify the result, then call `stop` once finished unless leaving guide marks visible."
+        + (configuration.liveWindowVision ? " Changed authorized window frames may arrive automatically after input or observe. Verify the latest frame. If missing or unclear, request a screenshot." : ""),
     }];
   }
 

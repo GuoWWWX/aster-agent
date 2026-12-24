@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,7 +88,10 @@ describe("HTML presentation tool", () => {
     const presenter = new HtmlPresentationTool(() => Promise.resolve(root), { inspect });
     const run = (actions: unknown[]) => presenter.execute(conversationId,
       JSON.stringify({ action: "capture", path: "pages/demo.html", actions, width: 900, height: 700 }), signal());
-    expect((await run([{ type: "click", x: 710, y: 610 }, { type: "key", key: "Enter" }])).isError).toBe(false);
+    const interacted = await run([{ type: "click", x: 710, y: 610 }, { type: "key", key: "Enter" }]);
+    expect(interacted.isError).toBe(false);
+    expect(interacted.content).toContain("visible effect of the input");
+    expect(interacted.content).not.toContain("across frames");
     expect(inspect.mock.calls[0]?.[0]).toMatchObject({ actions: [{ action: "click", x: 710, y: 610 }, { action: "key", key: "Enter" }] });
     for (const action of [{ type: "eval" }, { type: "key", key: "F12" }, { type: "click", x: 900, y: 1 },
       { type: "click", action: "click", x: 1, y: 1 }, { type: "click", x: 1, y: 1, extra: true }]) {
@@ -97,7 +100,9 @@ describe("HTML presentation tool", () => {
     expect(inspect).toHaveBeenCalledTimes(1);
     const sample = (intervalMs: number) => presenter.execute(conversationId,
       JSON.stringify({ action: "capture", path: "pages/demo.html", frames: 3, intervalMs }), signal());
-    expect(JSON.parse((await sample(90)).content)).toMatchObject({ ok: true, value: { intervalMs: 100 } });
+    const animation = await sample(90);
+    expect(animation.content).toContain("contacts across frames");
+    expect(JSON.parse(animation.content)).toMatchObject({ ok: true, value: { intervalMs: 100 } });
     expect(inspect.mock.calls[1]?.[0]).toMatchObject({ frames: 3, intervalMs: 100 });
     for (const invalid of [-1, 0, 1.5, 2001]) expect((await sample(invalid)).isError).toBe(true);
     expect(inspect).toHaveBeenCalledTimes(2);
@@ -112,6 +117,8 @@ describe("HTML presentation tool", () => {
     expect(JSON.parse(result.content)).toMatchObject({ value: { path: "ride.jsx", language: "react", captured: true } });
     expect(result.content).toContain("replace_in_file");
     expect(result.content).toContain("![Preview](ride.jsx)");
+    expect(result.content).toContain("test the main action");
+    expect(result.content).not.toContain("linked motion");
     expect(result.content).not.toContain("action=present");
     expect(result.content).not.toContain("private-preview-body");
     expect(result.content).not.toContain('"displayRef":');
@@ -192,7 +199,11 @@ describe("HTML presentation tool", () => {
       await mkdir(path.join(root, ".private"));
       await writeFile(path.join(root, ".private/demo.html"), "hidden");
       await writeFile(path.join(root, "binary.html"), "a\0b");
-      await writeFile(path.join(root, "large.html"), "x".repeat(1_000_001));
+      await writeFile(path.join(root, "large.html"), "x".repeat(1_770_200));
+      expect((await tool.execute(conversationId, '{"path":"large.html"}', signal())).isError).toBe(false);
+      await truncate(path.join(root, "large.html"), 32 * 1024 * 1024 + 1);
+      const failed = await tool.execute(conversationId, '{"action":"capture","path":"large.html"}', signal());
+      expect(JSON.parse(failed.content)).toMatchObject({ recovery: { issues: [{ code: "preview_file_size", path: ["path"] }] } });
       for (const entry of ["missing.html", ".private/demo.html", "binary.html", "large.html", "linked/demo.html"]) {
         expect((await tool.execute(conversationId, JSON.stringify({ path: entry }), signal())).isError).toBe(true);
       }

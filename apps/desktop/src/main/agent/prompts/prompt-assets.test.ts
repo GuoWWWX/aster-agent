@@ -69,7 +69,7 @@ describe("prompt assets", () => {
   it("bundles distinct, valid system skills", () => {
     const names = SYSTEM_SKILLS.map((content) => parseSkillMarkdown(content).metadata.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toEqual(["browser-use", "image-view", "code-review", "debugging", "terminal-use", "ui-verification", "skill-creator", "imagegen", "computer-use", "office-documents"]);
+    expect(names).toEqual(["browser-use", "image-view", "code-review", "debugging", "terminal-use", "ui-verification", "skill-creator", "imagegen", "computer-use", "office-documents", "writing", "document-authoring", "software-development", "testing", "plan-authoring"]);
   });
   it("keeps concise core safety and execution contracts without duplicating specialist manuals", () => {
     for (const text of ["You are a local coding Agent.", "# Response Language", "# Work Progress", "# Quality and Verification",
@@ -117,6 +117,28 @@ describe("prompt assets", () => {
     expect(terminalSkill).toContain("expectedContext=ssh");
     expect(terminalSkill).toContain("NOT completion");
   });
+  it("keeps visual scope before preview tools are disclosed and details in the optional skill", () => {
+    const early = baseSystemPromptForTools(new Set(["write_file", "view_attachments"]));
+    expect(early).not.toContain("# HTML Presentations");
+    expect(early).toContain("Distinguish revisions from new tasks");
+    expect(early).toContain("Preserve requested styles and visual references");
+    expect(early).toContain("Default business UI to neutrals");
+    expect(early).toContain("Short headings can distinguish variants");
+    expect(early).toContain("redundant instructions");
+    expect(early).toContain("on the first pass unless explicitly asked");
+    expect(early).toContain("nearest existing flow");
+    expect(early).toContain("vertically center them with text");
+    expect(early).toContain("Slide selection indicators");
+    expect(early).toContain("smooth interruptible transitions");
+    expect(early).not.toContain("prevent duplicate submits");
+    expect(early).toContain("compare it with the rendered result");
+    expect(CONTEXT_COMPACTION_PROMPT).toContain("scoped to their deliverable");
+    const skill = SYSTEM_SKILLS.find(source => parseSkillMarkdown(source).metadata.name === "ui-verification")!;
+    for (const check of ["numbering are optional", "Preserve useful existing titles", "file sidebar", "icon centers", "each moving indicator", "focus return", "prevent duplicate submits", "rapid reversal", "prefers-reduced-motion", "intermediate and settled positions", "keyboard focus", "Tab then ArrowRight", "native radio inputs", "stable geometry", "Compare the rendered result with the original", "unrelated product names"]) {
+      expect(skill).toContain(check);
+    }
+  });
+
   it("loads the bundled browser Skill", () => {
     expect(BROWSER_USE_SKILL).toContain("name: browser-use");
     expect(BROWSER_USE_SKILL).toContain("single `browser_control` tool");

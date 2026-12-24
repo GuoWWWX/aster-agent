@@ -22,6 +22,11 @@ describe("Codex single-file updates", () => {
     expect(update?.apply(".wheel{color:red}\r\n")).toBe(".wheel{color:blue}\r\n");
     expect(() => update?.apply(".wheel{color:green}")).toThrow("重新读取");
   });
+  it("identifies ambiguous locations, reversed hunks and misplaced EOF", () => {
+    expect(() => parseCodexUpdatePatch(patch("@@\n-a\n+A"))?.apply("a\nb\na")).toThrow("第 1、3 行");
+    expect(() => parseCodexUpdatePatch(patch("@@\n-b\n+B\n@@\n-a\n+A"))?.apply("a\nb")).toThrow("顺序相反");
+    expect(() => parseCodexUpdatePatch(patch("@@\n-a\n+A\n*** End of File"))?.apply("a\nb")).toThrow("不在文件末尾");
+  });
   it("uses an explicit end-of-file constraint", () => {
     expect(parseCodexUpdatePatch(patch("@@\n-a\n+b\n*** End of File"))?.apply("a\na\n"))
       .toBe("a\nb\n");

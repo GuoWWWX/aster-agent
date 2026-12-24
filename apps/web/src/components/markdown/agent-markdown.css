@@ -30,16 +30,6 @@
   --agent-md-quote-text: #475569;
   --agent-md-code-border: rgba(226, 232, 240, 0.95);
   --agent-md-code-bg: #f8fafc;
-  --agent-md-code-text: #111827;
-  --agent-md-code-label: #64748b;
-  --agent-md-code-keyword: #be123c;
-  --agent-md-code-literal: #7c3aed;
-  --agent-md-code-type: #0f766e;
-  --agent-md-code-string: #047857;
-  --agent-md-code-comment: #64748b;
-  --agent-md-code-number: #b45309;
-  --agent-md-code-function: #1d4ed8;
-  --agent-md-code-operator: #475569;
   --agent-md-table-border: #e2e8f0;
   --agent-md-table-text: #1e293b;
   --agent-md-table-heading-bg: #f1f5f9;
@@ -88,16 +78,6 @@
   --agent-md-quote-text: #cbd5e1;
   --agent-md-code-border: rgba(212, 212, 216, 0.18);
   --agent-md-code-bg: rgba(24, 24, 27, 0.72);
-  --agent-md-code-text: #e2e8f0;
-  --agent-md-code-label: #a1a1aa;
-  --agent-md-code-keyword: #fda4af;
-  --agent-md-code-literal: #c4b5fd;
-  --agent-md-code-type: #5eead4;
-  --agent-md-code-string: #86efac;
-  --agent-md-code-comment: #a1a1aa;
-  --agent-md-code-number: #fbbf24;
-  --agent-md-code-function: #93c5fd;
-  --agent-md-code-operator: #d4d4d8;
   --agent-md-table-border: rgba(212, 212, 216, 0.22);
   --agent-md-table-text: #d4d4d8;
   --agent-md-table-heading-bg: rgba(39, 39, 42, 0.8);
@@ -366,6 +346,35 @@
   font: inherit;
 }
 
+/* File previews can render source without a Markdown ancestor. */
+.agent-markdown,
+.agent-code-source {
+  --agent-md-code-text: #111827;
+  --agent-md-code-label: #64748b;
+  --agent-md-code-keyword: #be123c;
+  --agent-md-code-literal: #7c3aed;
+  --agent-md-code-type: #0f766e;
+  --agent-md-code-string: #047857;
+  --agent-md-code-comment: #64748b;
+  --agent-md-code-number: #b45309;
+  --agent-md-code-function: #1d4ed8;
+  --agent-md-code-operator: #475569;
+}
+
+[data-theme="dark"] .agent-markdown,
+[data-theme="dark"] .agent-code-source {
+  --agent-md-code-text: #e2e8f0;
+  --agent-md-code-label: #a1a1aa;
+  --agent-md-code-keyword: #fda4af;
+  --agent-md-code-literal: #c4b5fd;
+  --agent-md-code-type: #5eead4;
+  --agent-md-code-string: #86efac;
+  --agent-md-code-comment: #a1a1aa;
+  --agent-md-code-number: #fbbf24;
+  --agent-md-code-function: #93c5fd;
+  --agent-md-code-operator: #d4d4d8;
+}
+
 .agent-markdown__shell-command { color: var(--app-accent); }
 .agent-markdown__shell-parameter { color: var(--agent-md-code-keyword); }
 .agent-markdown__shell-string,
@@ -376,67 +385,67 @@
 .agent-markdown__shell-comment,
 .agent-markdown__shell-operator { color: var(--app-muted-foreground); }
 
-.agent-markdown__code-block .hljs-comment,
-.agent-markdown__code-block .hljs-quote {
+.agent-code-source .hljs-comment,
+.agent-code-source .hljs-quote {
   color: var(--agent-md-code-comment);
 }
 
-.agent-markdown__code-block .hljs-addition,
-.agent-markdown__code-block .hljs-deletion {
+.agent-code-source .hljs-addition,
+.agent-code-source .hljs-deletion {
   color: var(--app-status-success-fg);
   background: var(--app-status-success-bg);
   box-decoration-break: clone;
 }
 
-.agent-markdown__code-block .hljs-deletion {
+.agent-code-source .hljs-deletion {
   color: var(--app-status-danger-fg);
   background: var(--app-status-danger-bg);
 }
 
-.agent-markdown__code-block .hljs-literal {
+.agent-code-source .hljs-literal {
   color: var(--agent-md-code-literal);
 }
 
-.agent-markdown__code-block .hljs-name,
-.agent-markdown__code-block .hljs-keyword,
-.agent-markdown__code-block .hljs-meta,
-.agent-markdown__code-block .hljs-selector-tag {
+.agent-code-source .hljs-name,
+.agent-code-source .hljs-keyword,
+.agent-code-source .hljs-meta,
+.agent-code-source .hljs-selector-tag {
   color: var(--agent-md-code-keyword);
 }
 
-.agent-markdown__code-block .hljs-string,
-.agent-markdown__code-block .hljs-doctag,
-.agent-markdown__code-block .hljs-meta .hljs-string {
+.agent-code-source .hljs-string,
+.agent-code-source .hljs-doctag,
+.agent-code-source .hljs-meta .hljs-string {
   color: var(--agent-md-code-string);
 }
 
-.agent-markdown__code-block .hljs-number,
-.agent-markdown__code-block .hljs-symbol {
+.agent-code-source .hljs-number,
+.agent-code-source .hljs-symbol {
   color: var(--agent-md-code-number);
 }
 
-.agent-markdown__code-block .hljs-title.class_,
-.agent-markdown__code-block .hljs-type,
-.agent-markdown__code-block .hljs-variable,
-.agent-markdown__code-block .hljs-template-variable {
+.agent-code-source .hljs-title.class_,
+.agent-code-source .hljs-type,
+.agent-code-source .hljs-variable,
+.agent-code-source .hljs-template-variable {
   color: var(--agent-md-code-type);
 }
 
-.agent-markdown__code-block .hljs-title,
-.agent-markdown__code-block .hljs-title.function_,
-.agent-markdown__code-block .hljs-attribute,
-.agent-markdown__code-block .hljs-attr,
-.agent-markdown__code-block .hljs-property {
+.agent-code-source .hljs-title,
+.agent-code-source .hljs-title.function_,
+.agent-code-source .hljs-attribute,
+.agent-code-source .hljs-attr,
+.agent-code-source .hljs-property {
   color: var(--agent-md-code-function);
 }
 
-.agent-markdown__code-block .hljs-params,
-.agent-markdown__code-block .hljs-subst {
+.agent-code-source .hljs-params,
+.agent-code-source .hljs-subst {
   color: var(--agent-md-code-text);
 }
 
-.agent-markdown__code-block .hljs-punctuation,
-.agent-markdown__code-block .hljs-operator {
+.agent-code-source .hljs-punctuation,
+.agent-code-source .hljs-operator {
   color: var(--agent-md-code-operator);
 }
 

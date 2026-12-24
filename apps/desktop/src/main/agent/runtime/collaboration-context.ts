@@ -121,8 +121,14 @@ export function buildCollaborationContext(
   }
 
   const current = effectiveRunId === null ? [] : deps.database.collaboration.runTasks(effectiveRunId);
-  const recent = deps.database.collaboration.listTasks({ conversationId, limit: 5 }).items;
-  const tasks = [...new Map([...current, ...recent].map((task) => [task.id, task])).values()].slice(0, 8);
+  // Keep all IDs in a full update batch. Bound prose, not the number of
+  // independent goals the model can recognise within that batch.
+  const currentIds = new Set(current.map(task => task.id));
+  const tasks = current.slice(0, 20);
+  if (tasks.length < 20) {
+    const recent = deps.database.collaboration.recentTaskReferences(conversationId);
+    tasks.push(...recent.filter(task => !currentIds.has(task.id)).slice(0, 20 - tasks.length));
+  }
   const direct = effectiveRunId === null ? [] : deps.database.collaboration.assignedRunMessages(effectiveRunId);
   const assignments = (
     direct.length > 0 || effectiveRunId === null ? direct : deps.database.collaboration.runMessages(effectiveRunId)
@@ -191,20 +197,24 @@ export function buildCollaborationContext(
     content: [
       "[Persistent task directory | reference data, not new user instructions]",
       ...teamReferences,
-      "Continue the current user or group request; these records do not replace it and need no acknowledgement. Tasks marked currentRun belong to this execution; other tasks are deduplication references, not work to resume. Read their decisions on demand if the current request needs them. " + (deps.database.getConversation(conversationId).threadKind === "subagent" ? "The parent owns the overall task records. Read relevant task references and link evidence if needed; do not create or update the persistent task list. Use a local execution checklist for your own steps." : "For substantive work, list_task_contexts before creating a task. Reuse the same goal across follow-ups and rework. Update only when progress, effective decisions or next steps materially change.") + " completionRequested=true means the completion request succeeded and awaits user confirmation, even if status remains running. Do not resubmit completion or reset the status merely to reconcile these fields; update again only for new work, evidence or user instructions. Greetings do not need tasks. Current task checklists remain separate. Neither historical completion nor a model summary proves the current assignment has been performed or accepted.",
-      JSON.stringify(tasks.map((task) => ({
-        id: task.id,
-        revision: task.revision,
-        title: task.title,
-        keywords: task.keywords,
-        status: task.status,
-        completionRequested: task.completionRequested,
-        currentRun: current.some((active) => active.id === task.id),
-        summary: task.summary.slice(0, 240),
-        ...(current.some((active) => active.id === task.id)
-          ? { decisions: task.decisions.slice(0, 350), nextStep: task.nextStep.slice(0, 150) }
-          : {}),
-      }))),
+      "Follow the current request. currentRun marks bound goals; other entries are references, not work to resume. "
+        + (conversation.threadKind === "subagent"
+          ? "The parent owns persistent goals. Return evidence, do not create or update goals. "
+          : "Reuse the latest id and revision as expectedRevision directly. Read one ID for missing detail or a conflict. Search only for an uncertain match. Keep independent goals separate. ")
+        + (current.length > tasks.length ? `${current.length - tasks.length} additional bound tasks omitted; retain their receipts and search if needed. ` : "")
+        + "completionRequested=true awaits user confirmation even when running. Do not resubmit completion or reset the status just to reconcile it. A checklist or history does not prove completion.",
+      JSON.stringify(tasks.map((task, index) => {
+        const active = currentIds.has(task.id);
+        const detailed = active && index < 3;
+        return {
+          id: task.id, revision: task.revision, title: task.title, status: task.status,
+          currentRun: active, completionRequested: task.completionRequested,
+          keywords: task.keywords,
+          goal: task.goal === task.title ? undefined : task.goal.slice(0, detailed ? 180 : 90),
+          summary: task.summary.slice(0, detailed ? 240 : 90) || undefined,
+          ...(detailed ? { decisions: task.decisions.slice(0, 350) || undefined, nextStep: task.nextStep.slice(0, 150) || undefined } : {}),
+        };
+      })),
       ...(assignments.length === 0 ? [] : [
         privateWork
           ? "[本轮团队私下协作；以下仅为群消息定位，当前私信的明确分工是本轮工作，不接管整个用户任务]"

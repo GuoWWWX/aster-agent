@@ -85,6 +85,7 @@ describe("HTML preview contracts", () => {
       { kind: "code", conversationId: id, html: "" },
       { kind: "code", conversationId: "invalid", html: "<p>test</p>" },
       { kind: "browser", conversationId: id, id: "invalid" },
+      { kind: "browser", conversationId: id, id, external: true, url: "https://example.org" },
     ]) expect(htmlPreviewRequestSchema.safeParse(input).success).toBe(false);
   });
   it("accepts named comparison pages from files or inline fragments without changing single-page inputs", () => {

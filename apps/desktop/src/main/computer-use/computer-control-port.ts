@@ -23,6 +23,7 @@ export interface ComputerControlPort {
   start(): Promise<ComputerUseStatus>;
   stop(): void;
   releaseRun(signal: AbortSignal): void;
+  takeLiveFrame?(signal: AbortSignal): Promise<{ windowId: string; value: Record<string, unknown> } | null>;
   execute(
     command: ComputerUseArguments,
     signal: AbortSignal,

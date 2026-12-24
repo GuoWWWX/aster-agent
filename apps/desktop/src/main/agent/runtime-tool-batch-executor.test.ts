@@ -242,7 +242,26 @@ describe("Runtime Tool Call batch execution", () => {
     expect(output.messages.at(-1)?.attachments).toEqual([image]);
   });
 
-  it("keeps screenshot captions and the latest four returned images in one transient message", async () => {
+  it("orders references before cached previews and labels the actual pixels", async () => {
+    const f = fixture([toolCall("original", "view_attachments"), toolCall("check", "present_html")]);
+    const image: ModelMessageAttachment = { contextTokens: 1, data: "reference", id: "input", kind: "image",
+      mimeType: "image/png", name: "input.png", projectPath: null, readState: "preview", source: "upload", truncated: false };
+    const preview = { ...image, data: "rendered", id: "render", source: "browser" as const };
+    f.ledger.rememberCompleted({ runId: "run", callId: "check" }, {
+      envelope: { ...result("ok"), modelAttachments: [preview] },
+      message: { attachments: [], content: "ok", role: "tool", toolCallId: "check", toolCalls: [] },
+    });
+    f.executeWindow.mockResolvedValue(new Map([["original", { ...result("ok"), modelAttachments: [image] }]]));
+    const evidence = (await f.execute()).messages.at(-1)!;
+    expect(evidence.attachments).toEqual([image, preview]);
+    expect(evidence.content).toContain("1.1 upload, 2.1 preview");
+    expect(evidence.content).toContain("original reference");
+    expect(evidence.content).toContain("Keep useful headings unless asked otherwise");
+    expect(evidence.content).toContain("no reason to revise or recapture");
+    expect(evidence.content).not.toContain("across frames");
+  });
+
+  it("keeps the latest four images and excludes captions for omitted images", async () => {
     const sources: ModelMessageAttachment["source"][] = ["browser", "computer", "generated", "upload", "project", "upload"];
     const images: Extract<ModelMessageAttachment, { kind: "image" }>[] = sources.map((source, index) => ({
       contextTokens: 1, data: "image-data", id: `image-${index}`, kind: "image", mimeType: "image/png",
@@ -254,8 +273,9 @@ describe("Runtime Tool Call batch execution", () => {
     const output = await f.execute();
     expect(output.messages).toHaveLength(3);
     expect(output.messages[2]?.attachments).toEqual(images.slice(-4));
-    expect(output.messages[2]?.content).toContain("Rendered page screenshots");
-    expect(output.messages[2]?.content).toContain("Screenshots returned by computer_use");
+    expect(output.messages[2]?.content).toContain("last 4 of 6");
+    expect(output.messages[2]?.content).not.toContain("Rendered page screenshots");
+    expect(output.messages[2]?.content).not.toContain("Screenshots returned by computer_use");
     expect(output.messages[2]?.content).toContain("Images returned by view_attachments");
   });
 

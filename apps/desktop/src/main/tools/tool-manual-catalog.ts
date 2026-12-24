@@ -43,15 +43,15 @@ const MANUAL_SPECS: Readonly<Record<string, ToolManualSpec>> = {
     summary: "对已有工作区文件做精确文本替换，支持单处 (oldText+newText) 或同文件多处批量 (edits[])。",
     defaultExample: '{"path":"src/app.ts","oldText":"const a = 1;","newText":"const a = 2;"}',
     examples: [
-      '{"path":"src/app.ts","oldText":"foo()","newText":"bar()"}',
+      '{"path":"src/app.ts","line":12,"oldText":"foo()","newText":"bar()"}',
       '{"path":"src/app.ts","edits":[{"oldText":"a = 1","newText":"a = 2"},{"oldText":"b = 1","newText":"b = 3"}]}',
     ],
-    notes: ["先用 read_file 确认精确原文；多段独立修改优先传 edits[]，省去手写 unified diff 行号。"],
+    notes: ["长行优先截取唯一原文。重复时可用 line 指定从 1 开始的原行号。默认匹配一次，确需全部替换才填 expectedReplacements。", "edits[] 默认依次执行。任一项指定 line 时，全部按修改前的原文定位，范围不能重叠。"],
   },
   apply_patch: {
     summary: "对单个已存在工作区文件应用标准 unified diff 或 Begin Patch 补丁。",
     defaultExample: '{"patch":"*** Begin Patch\\n*** Update File: src/app.ts\\n@@\\n-old\\n+new\\n*** End Patch"}',
-    notes: ["仅用于单个已存在文件；新建用 write_file，简单局部修改优先用 replace_in_file。"],
+    notes: ["按原文顺序提供唯一的完整行。失败时根据块序号和候选行核对原文。新建用 write_file，长行局部修改用 replace_in_file。"],
   },
   search_text: {
     summary: "使用内置 ripgrep 在工作区内搜索字面量或正则表达式。",

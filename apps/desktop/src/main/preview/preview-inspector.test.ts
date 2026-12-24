@@ -32,6 +32,20 @@ describe("preview inspection", () => {
     expect(f.browser.capture).toHaveBeenCalledTimes(2);
     expect(f.browser.observe.mock.invocationCallOrder[0]).toBeLessThan(f.browser.capture.mock.invocationCallOrder[1]!);
   });
+  it("samples a short transition around the last action, after keyboard setup", async () => {
+    const f = fixture();
+    const result = await f.inspector.inspect({ ...input(), actions: [{ action: "key", key: "Tab" }, { action: "key", key: "ArrowRight" }] });
+    const [setup, change] = f.browser.interact.mock.invocationCallOrder;
+    const [before, during, after] = f.browser.capture.mock.invocationCallOrder;
+    expect(setup).toBeLessThan(before!);
+    expect(before).toBeLessThan(change!);
+    expect(change).toBeLessThan(during!);
+    expect(during).toBeLessThan(f.browser.observe.mock.invocationCallOrder[0]!);
+    expect(after).toBeGreaterThan(f.browser.observe.mock.invocationCallOrder[0]!);
+    expect(result.modelAttachments).toHaveLength(3);
+    expect(JSON.parse(result.content)).toMatchObject({ value: { frameOrder: ["before last input", "after ~100 ms", "after settling"] } });
+  });
+
   it("releases the browser and preview on capture failure", async () => {
     const f = fixture(); f.browser.capture.mockRejectedValue(new Error("capture failed"));
     await expect(f.inspector.inspect(input())).rejects.toThrow("capture failed");

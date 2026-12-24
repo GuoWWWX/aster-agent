@@ -26,6 +26,7 @@ type ApplicationSettingsState = {
   fileViewerDefaults: Record<string, string>;
   setFileViewerDefault: (suffix: string, viewerId: string) => void;
   showRawToolCalls: boolean;
+  autoPreviewInChat: boolean;
   showContextUsage: boolean;
   soundEffects: ApplicationSoundEffectsConfiguration;
   hydrateGeneralConfiguration: (configuration: ApplicationGeneralConfiguration) => void;
@@ -38,6 +39,7 @@ type ApplicationSettingsState = {
   setLocalControlEnabled: (enabled: boolean) => void;
   setSendShortcut: (shortcut: ConversationSendShortcut) => void;
   setShowRawToolCalls: (showRawToolCalls: boolean) => void;
+  setAutoPreviewInChat: (autoPreviewInChat: boolean) => void;
   setShowContextUsage: (showContextUsage: boolean) => void;
   updateSoundEffects: (patch: Partial<ApplicationSoundEffectsConfiguration>) => void;
   resetSoundEffects: () => void;
@@ -60,6 +62,7 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
   sendShortcut: DEFAULT_APPLICATION_SETTINGS.general.sendShortcut,
   fileViewerDefaults: {},
   showRawToolCalls: DEFAULT_APPLICATION_SETTINGS.general.showRawToolCalls,
+  autoPreviewInChat: DEFAULT_APPLICATION_SETTINGS.general.autoPreviewInChat,
   showContextUsage: DEFAULT_APPLICATION_SETTINGS.general.showContextUsage,
   soundEffects: structuredClone(DEFAULT_APPLICATION_SETTINGS.general.soundEffects),
   hydrateGeneralConfiguration: (configuration) => set({
@@ -73,6 +76,7 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
     sendShortcut: configuration.sendShortcut,
     fileViewerDefaults: configuration.fileViewerDefaults ?? {},
     showRawToolCalls: configuration.showRawToolCalls,
+    autoPreviewInChat: configuration.autoPreviewInChat,
     showContextUsage: configuration.showContextUsage,
     soundEffects: structuredClone(configuration.soundEffects),
   }),
@@ -96,6 +100,7 @@ export const useApplicationSettingsStore = create<ApplicationSettingsState>()((s
     return { fileViewerDefaults };
   }),
   setShowRawToolCalls: (showRawToolCalls) => set({ showRawToolCalls }),
+  setAutoPreviewInChat: (autoPreviewInChat) => set({ autoPreviewInChat }),
   setShowContextUsage: (showContextUsage) => set({ showContextUsage }),
   updateSoundEffects: (patch) => set((state) => {
     const nextVolume = patch.volume === undefined

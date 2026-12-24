@@ -18,6 +18,15 @@ function preview(source: string): HTMLDivElement {
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe("MDKing features in conversation Markdown", () => {
+  it("renders display math directly after text inside a list, without swallowing the following item", () => {
+    const node = preview("- **个数**：\\(119 ÷ 7 = 17\\) 个。\n- **总和**：代入公式：\n  \\[\n  (7+119)\\times17÷2=1071\n  \\]\n- **复核**：\\(126\\times8+63=1071\\)。");
+    expect(node.querySelectorAll("li")).toHaveLength(3);
+    expect(node.querySelectorAll("li .agent-markdown__math-block .katex-display")).toHaveLength(1);
+    expect(node.querySelectorAll(".katex")).toHaveLength(3);
+    expect(node.querySelector(".katex-error")).toBeNull();
+    expect(preview("段落\n\\[\n未闭合").querySelector(".katex")).toBeNull();
+    expect(preview("公式\n$$\nx^2\n$$\n结尾").querySelectorAll(".katex-display")).toHaveLength(1);
+  });
   it("uses the shared grammar for math in text, quotes, short-divided tables and escaped delimiters", () => {
     const node = preview("**延迟：**20 $\\text{\\mu s}$\n\n> $$\n> x^2 + y^2 = z^2\n> $$\n\n| 公式 | 值 |\n| - | -- |\n| $|x|$ | \\(a+b\\) |\n\n\\$5 and \\$10\n\n```text\n$x$\n```");
     expect(node.querySelectorAll(".katex")).toHaveLength(4);

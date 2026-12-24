@@ -215,6 +215,33 @@ export function ComputerUseSettings({
             <IconButton label="停止电脑控制" disabled={busy || !status?.running} onClick={() => void control(false)}><Square size={15} /></IconButton>
           </div></div>
       </SettingsConfigurationGroup>
+      <SettingsConfigurationGroup title="实时窗口感知" icon={AppWindow} cardClassName="p-0">
+        <div className="settings-general-row">
+          <div><h4>实时窗口感知</h4><p>操作已授权窗口后，最多连续采样 8 秒。仅随下一次模型请求发送有变化的窗口画面，可能增加图片用量。关闭后恢复按需截图。</p></div>
+          <label className="settings-switch">
+            <input aria-label="启用实时窗口感知" type="checkbox" checked={draft.liveWindowVision}
+              disabled={busy || status?.supported === false}
+              onChange={(event) => update({ ...draft, liveWindowVision: event.target.checked })} />
+            <span aria-hidden="true" />
+          </label>
+        </div>
+        {draft.liveWindowVision ? <div className="settings-general-row">
+          <div><h4>采样频率</h4><p>频率越高，CPU 占用越高。仅在电脑控制开启时生效，不开启麦克风。</p></div>
+          <Select value={String(draft.liveWindowFps)} disabled={busy || status?.supported === false}
+            onValueChange={(value) => {
+              if (value === "1" || value === "2" || value === "4") {
+                update({ ...draft, liveWindowFps: value === "1" ? 1 : value === "4" ? 4 : 2 });
+              }
+            }}>
+            <SelectTrigger aria-label="采样频率" className="settings-general-select w-[170px] max-w-full"><SelectValue /></SelectTrigger>
+            <SelectContent align="end">
+              <SelectItem value="1">1 帧/秒</SelectItem>
+              <SelectItem value="2">2 帧/秒</SelectItem>
+              <SelectItem value="4">4 帧/秒</SelectItem>
+            </SelectContent>
+          </Select>
+        </div> : null}
+      </SettingsConfigurationGroup>
       <ComputerUseVirtualDisplayCard
         draft={draft}
         status={status}

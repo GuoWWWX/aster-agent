@@ -17,7 +17,7 @@ function taskListContextHeader(hasActiveNotes: boolean): string {
     "This list is progress metadata, not authorization to resume work. It may contain unfinished steps from a different request. Follow the current message and its assigned scope; do not add casual discussion or acknowledgements to an unrelated list, or update/close that list just to finish the current turn. Pending steps can remain while you await input or another member.",
     "Before completing a check, compare expected and observed behavior. Fix in-scope defects, recheck and deliver the corrected result. Otherwise explain each unresolved issue and why. A successful tool call alone is not verification.",
     "Update only when a step actually changes; repeating an identical list does not advance work. A completed public answer or internal receipt can end this turn without touching unrelated steps.",
-    `Call update_task_list once with the complete list and all currently known step changes, including completing one step and starting the next. Multiple tasks may be running at once. Default to title-only steps: omit description for routine or straightforward steps and never restate the title in description; add description only in /plan execution or for genuinely complex steps carrying non-obvious constraints or multi-item acceptance criteria (mixing title-only and detailed steps is supported).${hasActiveNotes ? " Before marking a step with Notes completed, verify every requirement in its Notes." : ""} For steps you created or started for the current request, complete the actual work and close the checklist (or mark blocked/failed with a reason) before stopping with a text-only answer, unless genuinely waiting on external input or another member. A blocked or failed task requires a short reason. In the final update set close=true with every step completed, avoiding a separate close_task_list call.`,
+    `Call update_task_list once with the complete list and all currently known step changes, including completing one step and starting the next. Multiple tasks may be running at once. Default to title-only steps. For complex steps add acceptance criteria in description; when following a saved plan cite its relevant lines, e.g. [plan](docs/plan.md#L12-L26).${hasActiveNotes ? " Before marking a step with Notes completed, verify every requirement in its Notes against actual results. Use read_file with path, startLine and endLine for missing or stale excerpts. If the plan moved, locate the requirement and correct the link. Never infer success from a link alone." : ""} For steps you created or started for the current request, complete the actual work and close the checklist (or mark blocked/failed with a reason) before stopping with a text-only answer, unless genuinely waiting on external input or another member. A blocked or failed task requires a short reason. In the final update set close=true with every step completed, avoiding a separate close_task_list call.`,
   ].join("\n");
 }
 
@@ -34,7 +34,12 @@ function contextTaskReason(reason: string): string {
 function formatContextTaskDescription(description: string): string {
   const normalized = description.replace(/\s+/g, " ").trim();
   if (normalized.length <= MAX_CONTEXT_TASK_DESCRIPTION_CHARACTERS) return normalized;
-  return `${normalized.slice(0, MAX_CONTEXT_TASK_DESCRIPTION_CHARACTERS - 3).trimEnd()}...`;
+  // Keep references even when the author placed them after a long note.
+  const links = normalized.match(/\[[^\]]{0,160}\]\([^)]{1,350}#L\d+(?:-L?\d+)?\)/giu) ?? [];
+  const references = [...new Set(links)].join(" ");
+  const text = references ? references + " " + links.reduce((rest, link) => rest.replace(link, ""), normalized).trim() : normalized;
+  return text.length <= MAX_CONTEXT_TASK_DESCRIPTION_CHARACTERS ? text
+    : `${text.slice(0, MAX_CONTEXT_TASK_DESCRIPTION_CHARACTERS - 3).trimEnd()}...`;
 }
 
 function taskListContextContent(taskList: ConversationTaskList): string {

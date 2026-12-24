@@ -9,6 +9,7 @@ export const IPC_CHANNELS = {
   appUpdatePause: "app_update.pause",
   appUpdateInstall: "app_update.install",
   appUpdateChanged: "app_update.changed",
+  conversationPlan: "conversation.plan",
   htmlPreview: "html.preview",
   modelSaveCatalog: "model.save_catalog",
   userQuestionList: "user_question.list",

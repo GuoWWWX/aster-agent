@@ -1,4 +1,4 @@
-# Office 文档（Word / Excel / PPT）读写、排版与编辑规范
+# Office 文档读写、排版与 PDF 文字提取规范
 
 `builtin.office` 为 Agent 提供纯后端 OOXML（`.docx` / `.xlsx` / `.pptx`）结构化读取、富样式创作与非破坏性局部编辑能力，并与前端右侧栏高保真文档预览、底部交付卡片及时间线卡片实时联动。
 

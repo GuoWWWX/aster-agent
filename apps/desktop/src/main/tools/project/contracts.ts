@@ -152,19 +152,23 @@ export const deleteFileArgumentsSchema = z
   })
   .strict();
 
+const editLine = z.number().int().positive().max(MAX_EDITABLE_FILE_BYTES + 1).optional();
+
 export const replaceInFileArgumentsSchema = z
   .object({
+    line: editLine.describe("Optional 1-based original line for an exact single-line oldText. No fallback outside it."),
     expectedReplacements: z.number().int().min(1).max(100).default(1)
       .describe("Exact number of oldText occurrences required before preparing the change."),
     newText: z.string().max(MAX_EDIT_FILE_BYTES).optional().describe("Replacement UTF-8 text for single replacement."),
     oldText: z.string().min(1).max(MAX_EDIT_FILE_BYTES).optional()
       .describe("Exact UTF-8 text expected in the current file for single replacement."),
     edits: z.array(z.object({
+      line: editLine,
       expectedReplacements: z.number().int().min(1).max(100).default(1),
       newText: z.string().max(MAX_EDIT_FILE_BYTES),
       oldText: z.string().min(1).max(MAX_EDIT_FILE_BYTES),
     }).strict()).min(1).max(20).optional()
-      .describe("Optional ordered batch of replacements in the same file; provide either oldText+newText or edits[]."),
+      .describe("Ordered edits in one file. If any edit sets line, match all on original content without overlaps."),
     path: relativeProjectPathSchema.refine((value) => value.length > 0, {
       message: "A file path is required."
     }).describe("Project-relative POSIX file path.")
@@ -188,6 +192,15 @@ export const replaceInFileArgumentsSchema = z
         path: [value.oldText === undefined ? "oldText" : "newText"],
       });
       return;
+    }
+    if (hasEdits && value.line !== undefined) {
+      context.addIssue({ code: "custom", path: ["line"], message: "Set line on the individual edits, not the batch." });
+    }
+    for (const [index, edit] of (value.edits ?? [value]).entries()) {
+      if (edit.line !== undefined && /[\r\n]/u.test(edit.oldText ?? "")) {
+        context.addIssue({ code: "custom", path: hasEdits ? ["edits", index, "line"] : ["line"],
+          message: "Omit line for multi-line oldText." });
+      }
     }
     const totalBytes = hasEdits
       ? value.edits!.reduce((sum, edit) => sum + edit.oldText.length + edit.newText.length, 0)

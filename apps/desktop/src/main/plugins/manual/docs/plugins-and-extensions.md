@@ -12,7 +12,7 @@ Aster 将工具能力按定位拆分为 **Skill**、**MCP** 与 **Plugin（全�
 
 - **`builtin.browser`**（`browser_control`）：内置受控浏览器交互，需配合 `browser-use` Skill。
 - **`builtin.computer-use`**（`computer_use`）：桌面控制能力插件，受应用权限与进程黑名单保护，Run 结束自动通过 `onRunFinished` 释放控制权，需配合 `computer-use` Skill。
-- **`builtin.office`**（`office_read_document`、`office_write_document`）：Word/Excel/PPT 结构化读写 + 右侧栏预览渲染与工具卡片联动。
+- **`builtin.office`**（`office_read_document`、`office_write_document`）：Word/Excel/PPT 结构化读写、表格读取和 PDF 文字提取，支持侧边栏预览与工具卡片联动。
 - **`builtin.themes`**：官方内置浅色/深色主题包（可在「设置 → 外观与主题」一键切换）。
 - **`builtin.mcp`**（`mcp_list_tools`、`mcp_call_tool`、`mcp__<server>__<tool>`）：动态挂载已启用的用户/项目/插件 MCP 服务。
 - **`builtin.app-manual`**（`read_app_manual`）：提供本软件内置手册按需查阅与已启用外部插件清单查询。

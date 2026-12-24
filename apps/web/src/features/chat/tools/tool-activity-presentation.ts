@@ -287,9 +287,6 @@ function fileChangeActionLabel(item: ConversationToolItem, locale: UiLanguage): 
     }
     case "delete_file":
       return locale === "en-US" ? (completed ? "Deleted" : "Delete") : (completed ? "已删除" : "删除文件");
-    case "apply_patch":
-    case "replace_in_file":
-      return locale === "en-US" ? (completed ? "Edited" : "Edit") : (completed ? "已编辑" : "编辑文件");
     default:
       return toolActivityLabel(item, false, locale);
   }

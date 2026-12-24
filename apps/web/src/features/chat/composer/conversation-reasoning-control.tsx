@@ -328,6 +328,9 @@ export function ConversationReasoningControl({
           title={`推理强度：${displayName}`}
           type="button"
         >
+          {labels.map((label, index) => (
+            <span aria-hidden="true" data-measure-label={label} key={index} />
+          ))}
           <span>{displayName}</span>
         </button>} />
       <PopoverContent

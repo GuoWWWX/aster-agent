@@ -5,6 +5,11 @@ import path from "node:path";
 // Only prebuilt browser artifacts checked against the npm tarballs. Never pass
 // an import specifier to a package manager, host require(), or arbitrary URL.
 const artifacts = new Map<string, readonly [string, string]>([
+  ["antdv-next", ["antdv-next@1.8.6/dist/antd-with-locales.esm.js", "9b6883ca8801d5b91774bc690d8dd6208f2a6484f03b31b6425ad63667213c36"]],
+  ["antdv-next/dist/antd.css", ["antdv-next@1.8.6/dist/antd.css", "9e0e32b96cc84bbc81c268c0160dde372e255854dd4dc8fffdfa9bf6e5243228"]],
+  ["antdv-next/dist/reset.css", ["antdv-next@1.8.6/dist/reset.css", "89ff6ee11a65c95b146579ba0168836d5b0e4e781ab88c0914da8e7628a3f023"]],
+  ["@antdv-next/icons", ["@antdv-next/icons@1.1.2/dist/antd-icons.esm.js", "3dabd7a58e28b2e81a741bc0e0734f1fa08563e9fb5f9ba1f5952abe9f391df8"]],
+  ["dayjs/locale/zh-cn.js", ["dayjs@1.11.19/locale/zh-cn.js", "d93b074de4a1f0b5b7de810b1b4a7d180c6af6011b1f31a4455ca34e3411947b"]],
   ["dayjs", ["dayjs@1.11.19/dayjs.min.js", "9cfdb93f38afcf2d076abecd66d32bfd3383cdf1967654ebc26a26605daf4173"]],
   ["antd", ["antd@6.7.4/dist/antd.min.js", "416daff25ad474d664cb3fbf2dcf7ddd74e1ab9b5da633f2955b117f894e1176"]],
   ["antd/dist/reset.css", ["antd@6.7.4/dist/reset.css", "89ff6ee11a65c95b146579ba0168836d5b0e4e781ab88c0914da8e7628a3f023"]],
@@ -14,7 +19,7 @@ const artifacts = new Map<string, readonly [string, string]>([
 ] as const);
 
 export const isPreviewLibrary = (name: string): boolean => artifacts.has(name);
-const maxBytes = 2 * 1024 * 1024;
+const maxBytes = 8 * 1024 * 1024;
 const valid = (bytes: Buffer, digest: string): boolean =>
   createHash("sha256").update(bytes).digest("hex") === digest;
 

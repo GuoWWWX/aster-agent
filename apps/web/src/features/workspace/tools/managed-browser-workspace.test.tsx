@@ -18,6 +18,7 @@ import {
   hasVisibleNativeBrowserSurface,
   resetNativeBrowserSurfacesForTest,
 } from "../../../shared/ui/native-browser-surface.js";
+import shellStyles from "../../../styles/shell.css?inline";
 import { createManagedBrowserBoundsDispatcher } from "./managed-browser-bounds-dispatcher.js";
 import {
   ManagedBrowserWorkspace,
@@ -66,7 +67,7 @@ function renderBrowser(
   client: MockAgentClient,
   menuRequest: ManagedBrowserWorkspaceMenuRequest | null = null,
   active = true,
-  session: ManagedBrowserSession = SESSION,
+  session: ManagedBrowserSession | null = SESSION,
 ): HTMLDivElement {
   vi.spyOn(client, "commandManagedBrowser").mockResolvedValue();
   const container = document.createElement("div");
@@ -94,6 +95,38 @@ function renderBrowser(
 }
 
 describe("ManagedBrowserWorkspace", () => {
+  it("coalesces repeated Enter while a search is pending and allows a later retry", async () => {
+    const client = new MockAgentClient();
+    const loading = Promise.withResolvers<void>();
+    const navigate = vi.spyOn(client as AgentClient, "navigateManagedBrowser").mockReturnValue(loading.promise);
+    const panel = renderBrowser(client);
+    const submit = () => { panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); };
+    act(() => { submit(); submit(); });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    await act(async () => { loading.resolve(); await loading.promise; });
+    act(submit);
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends only the latest submitted search while a new tab is still opening", async () => {
+    const client = new MockAgentClient();
+    const opening = Promise.withResolvers<ManagedBrowserSession>();
+    vi.spyOn(client, "openManagedBrowser").mockReturnValue(opening.promise);
+    const navigate = vi.spyOn(client as AgentClient, "navigateManagedBrowser").mockResolvedValue();
+    const panel = renderBrowser(client, null, true, null);
+    const address = panel.querySelector<HTMLInputElement>('[aria-label="网址或搜索内容"]')!;
+    for (const query of ["a", "百度", "百度"]) {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, query);
+        address.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => { panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    }
+    expect(navigate).not.toHaveBeenCalled();
+    await act(async () => { opening.resolve(SESSION); await opening.promise; });
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION.sessionId, url: "百度" });
+  });
+
   it("reports failures once at the top without moving the browser or exposing query strings", async () => {
     const client: AgentClient = new MockAgentClient();
     let emit!: Parameters<AgentClient["onManagedBrowserEvent"]>[0];
@@ -137,8 +170,15 @@ describe("ManagedBrowserWorkspace", () => {
       .mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
     const panel = renderBrowser(client, null, true, { ...SESSION, embedded: true, isLoading: true });
     const submit = () => panel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    act(() => { submit(); });
+    if (action === "new request") {
+      const address = panel.querySelector<HTMLInputElement>('[aria-label="网址或搜索内容"]')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, "another query");
+        address.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
     await act(async () => {
-      submit();
       if (action === "stop") panel.querySelector<HTMLButtonElement>('[aria-label="停止"]')!.click();
       else submit();
       fail(new Error(action === "stop" ? "ERR_FAILED (-2)" : "ERR_ABORTED (-3)"));
@@ -152,14 +192,23 @@ describe("ManagedBrowserWorkspace", () => {
     const client = new MockAgentClient();
     const send = vi.spyOn(client, "setManagedBrowserBounds").mockResolvedValue();
     const capture = vi.spyOn(client, "captureManagedBrowser");
+    const style = document.createElement("style");
+    style.textContent = shellStyles;
+    const column = document.createElement("div");
+    column.className = "workbench-column";
     const guest = document.createElement("webview");
     guest.id = "aster-browser-" + SESSION.sessionId;
-    document.body.append(guest);
+    document.body.append(style, column, guest);
     const panel = renderBrowser(client, null, active, { ...SESSION, embedded: true });
     const surface = panel.querySelector<HTMLElement>("[data-managed-browser-surface]")!;
     const name = active ? `--aster-browser-${SESSION.sessionId}` : "";
     expect(surface.style.anchorName || "").toBe(name);
     expect(guest.style.getPropertyValue("position-anchor")).toBe(name);
+    const layer = Number(getComputedStyle(column).zIndex);
+    expect(layer).toBeGreaterThan(0);
+    expect(getComputedStyle(guest).zIndex).toBe(String(layer));
+    expect(getComputedStyle(guest).visibility).toBe(active ? "visible" : "hidden");
+    expect(getComputedStyle(guest).pointerEvents).toBe(active ? "auto" : "none");
     for (const phase of ["start", "move", "end"] as const) {
       emitLivePanelResize({ id: "right-workspace", phase, size: 640 });
     }

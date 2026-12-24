@@ -68,6 +68,9 @@ export async function compilePreviewSource(source: string, language: CodePreview
         const css = args.path === "element-plus" ? 'require("element-plus/dist/index.css");\n' : "";
         return { contents: css + source, loader: "js" };
       });
+      builder.onLoad({ filter: /.*/, namespace: "preview-zh" }, () => ({
+        contents: 'import { locales } from "antdv-next"; export default locales.zh_CN;', loader: "js",
+      }));
       // Ant Design's browser bundle expects client exports on its ReactDOM peer.
       builder.onLoad({ filter: /.*/, namespace: "antd-dom" }, () => ({
         contents: 'module.exports = { ...require("react-dom"), ...require("react-dom/client") };', loader: "js",
@@ -77,6 +80,7 @@ export async function compilePreviewSource(source: string, language: CodePreview
         if (args.namespace === "preview-library" && args.importer === "antd" && args.path === "react-dom") {
           return { path: args.path, namespace: "antd-dom" };
         }
+        if (/^antdv-next\/dist\/locale\/zh_CN(?:\.js)?$/u.test(args.path)) return { path: "zh_CN", namespace: "preview-zh" };
         if (isPreviewLibrary(args.path)) {
           if (!libraries?.enabled()) return { errors: [{ text: "请在设置 → 插件中启用“预览组件库”后再使用 " + args.path + "。无需安装 Node.js。" }] };
           return { path: args.path, namespace: "preview-library" };
