@@ -892,6 +892,26 @@ describe("AgentMarkdown", () => {
     }
   });
 
+  it("uses the card surface for light tables and preserves the dark panel surface", () => {
+    const style = document.createElement("style");
+    style.textContent = agentMarkdownStyles;
+    const scope = document.createElement("div");
+    scope.innerHTML = `<div class="agent-markdown">${renderAgentMarkdown("| A | B |\n| --- | --- |\n| 1 | 2 |")}</div>`;
+    document.head.append(style);
+    document.body.append(scope);
+    try {
+      const markdown = scope.querySelector(".agent-markdown")!;
+      const surface = () => getComputedStyle(markdown).getPropertyValue("--agent-md-table-bg").trim();
+      scope.dataset.theme = "light";
+      expect(surface()).toBe("var(--app-card)");
+      scope.dataset.theme = "dark";
+      expect(surface()).toBe("var(--app-panel)");
+    } finally {
+      scope.remove();
+      style.remove();
+    }
+  });
+
   it("renders centered table headers, Excel-ready table copy toolbar, and updated callouts", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const writeText = vi.fn().mockResolvedValue(undefined);

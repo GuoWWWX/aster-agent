@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import {
+  AIR_DEFAULT_LIGHT_TOKENS,
   APPLICATION_DISPLAY_NAME,
   resolveThemeTokensForAppearance,
   type PluginThemeContribution,
@@ -18,10 +19,10 @@ import { installBrowserGuestHost } from "./managed-browser/guest-host.js";
 import { installTextContextMenu } from "./text-context-menu.js";
 
 const WINDOW_DARK_BACKGROUND_COLOR = "#161618";
-const WINDOW_LIGHT_BACKGROUND_COLOR = "#f3f5f9";
+const WINDOW_LIGHT_BACKGROUND_COLOR = AIR_DEFAULT_LIGHT_TOKENS["--app-panel"]!;
 const TITLEBAR_OVERLAY_HEIGHT = 35;
 const TITLEBAR_DARK_SYMBOL_COLOR = "#a1a1aa";
-const TITLEBAR_LIGHT_SYMBOL_COLOR = "#5a6b85";
+const TITLEBAR_LIGHT_SYMBOL_COLOR = AIR_DEFAULT_LIGHT_TOKENS["--app-muted-foreground"]!;
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u;
 const WINDOW_MIN_HEIGHT = 720;
 const WINDOW_MIN_WIDTH = 960;

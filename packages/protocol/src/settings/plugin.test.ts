@@ -236,7 +236,7 @@ describe("pluginManifestSchema", () => {
   it("validates shared adaptive builtin themes, Air defaults, icon themes, and wallpaper presets", () => {
     expect(BUILTIN_THEMES_PLUGIN_ID).toBe("builtin.themes");
     expect(BUILTIN_THEME_CONTRIBUTIONS).toHaveLength(6);
-    expect(AIR_DEFAULT_LIGHT_TOKENS["--app-panel"]).toBe("#f3f5f9");
+    expect(AIR_DEFAULT_LIGHT_TOKENS["--app-panel"]).toBe("#f7f8fa");
     expect(AIR_DEFAULT_LIGHT_TOKENS["--app-canvas"]).toBe("#ffffff");
     expect(AIR_DEFAULT_LIGHT_TOKENS["--app-titlebar"]).toBe("#ffffff");
     expect(AIR_DEFAULT_DARK_TOKENS["--app-panel"]).toBe("#161618");
