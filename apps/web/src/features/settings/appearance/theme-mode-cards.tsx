@@ -39,7 +39,7 @@ function ColorModeThumbnail({ mode }: { mode: ThemeMode }): ReactElement {
         aria-hidden="true"
         className="grid h-16 w-full grid-cols-2 overflow-hidden rounded-[var(--app-radius)] border border-[var(--app-border)]"
       >
-        <div className="flex flex-col gap-1.5 bg-[#f3f5f9] p-2">
+        <div className="flex flex-col gap-1.5 bg-[#f7f8fa] p-2">
           <div className="h-2 w-full rounded-xs bg-[#ffffff]" />
           <div className="flex flex-1 gap-1">
             <div className="w-4 rounded-xs bg-[#ffffff]" />
@@ -62,7 +62,7 @@ function ColorModeThumbnail({ mode }: { mode: ThemeMode }): ReactElement {
     <div
       aria-hidden="true"
       className={`flex h-16 w-full flex-col gap-1.5 overflow-hidden rounded-[var(--app-radius)] border p-2 ${
-        isDark ? "border-[#2c2c31] bg-[#161618]" : "border-[#e1e7f0] bg-[#f3f5f9]"
+        isDark ? "border-[#2c2c31] bg-[#161618]" : "border-[#dce1e8] bg-[#f7f8fa]"
       }`}
     >
       <div
@@ -71,7 +71,7 @@ function ColorModeThumbnail({ mode }: { mode: ThemeMode }): ReactElement {
         }`}
       >
         <span className={`size-1.5 rounded-full ${isDark ? "bg-[#a3b8ff]" : "bg-[#2956d4]"}`} />
-        <span className={`h-1 w-6 rounded-full ${isDark ? "bg-[#2c2c31]" : "bg-[#e1e7f0]"}`} />
+        <span className={`h-1 w-6 rounded-full ${isDark ? "bg-[#2c2c31]" : "bg-[#dce1e8]"}`} />
       </div>
       <div className="flex flex-1 gap-1.5">
         <div className={`w-6 rounded-xs ${isDark ? "bg-[#121214]" : "bg-[#ffffff]"}`} />
@@ -82,7 +82,7 @@ function ColorModeThumbnail({ mode }: { mode: ThemeMode }): ReactElement {
         />
         <div
           className={`w-5 rounded-xs border ${
-            isDark ? "border-[#2c2c31] bg-[#161618]" : "border-[#e1e7f0] bg-[#ffffff]"
+            isDark ? "border-[#2c2c31] bg-[#161618]" : "border-[#dce1e8] bg-[#ffffff]"
           }`}
         />
       </div>

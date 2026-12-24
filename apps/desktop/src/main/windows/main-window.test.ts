@@ -85,7 +85,7 @@ describe("createMainWindow", () => {
   it("matches native window background color to the Air light and dark theme", () => {
     const lightWindow = createMainWindow({ isDark: false }) as unknown as { options: Record<string, unknown> };
     const darkWindow = createMainWindow({ isDark: true }) as unknown as { options: Record<string, unknown> };
-    expect(lightWindow.options.backgroundColor).toBe("#f3f5f9");
+    expect(lightWindow.options.backgroundColor).toBe("#f7f8fa");
     expect(darkWindow.options.backgroundColor).toBe("#161618");
   });
 
@@ -174,9 +174,9 @@ describe("createMainWindow", () => {
       },
     });
     expect(fallbackAppearance).toEqual({
-      backgroundColor: "#f3f5f9",
+      backgroundColor: "#f7f8fa",
       isDark: false,
-      symbolColor: "#5a6b85",
+      symbolColor: "#525e70",
     });
   });
 

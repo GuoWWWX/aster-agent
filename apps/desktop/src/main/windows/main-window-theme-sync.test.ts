@@ -32,9 +32,9 @@ describe("normalizeMainWindowThemeAppearance", () => {
       isDark: false,
     });
     expect(light).toEqual({
-      backgroundColor: "#f3f5f9",
+      backgroundColor: "#f7f8fa",
       isDark: false,
-      symbolColor: "#5a6b85",
+      symbolColor: "#525e70",
     });
   });
 

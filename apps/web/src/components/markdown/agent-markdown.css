@@ -8,12 +8,12 @@
   --agent-md-strike: #64748b;
   --agent-md-link: #1d4ed8;
   --agent-md-link-hover: #2563eb;
-  --agent-md-file-bg: rgba(15, 23, 42, 0.045);
-  --agent-md-file-bg-hover: rgba(37, 99, 235, 0.09);
-  --agent-md-file-border: rgba(15, 23, 42, 0.14);
-  --agent-md-file-border-hover: rgba(37, 99, 235, 0.34);
-  --agent-md-file-text: #0f172a;
-  --agent-md-file-range: #64748b;
+  --agent-md-file-bg: color-mix(in srgb, var(--app-accent) 5%, var(--app-card));
+  --agent-md-file-bg-hover: color-mix(in srgb, var(--app-accent) 10%, var(--app-card));
+  --agent-md-file-border: color-mix(in srgb, var(--app-accent) 19%, var(--app-card));
+  --agent-md-file-border-hover: color-mix(in srgb, var(--app-accent) 46%, var(--app-card));
+  --agent-md-file-text: color-mix(in srgb, var(--app-accent) 66%, var(--app-foreground));
+  --agent-md-file-range: var(--app-muted-foreground);
   --agent-md-ext-link-bg: rgba(37, 99, 235, 0.07);
   --agent-md-ext-link-bg-hover: rgba(37, 99, 235, 0.13);
   --agent-md-ext-link-border: rgba(37, 99, 235, 0.2);
@@ -22,20 +22,21 @@
   --agent-md-ext-link-text-hover: #1e40af;
   --agent-md-ext-link-icon-muted: #2563eb;
   --agent-md-marker: #2563eb;
-  --agent-md-inline-border: rgba(226, 232, 240, 0.9);
-  --agent-md-inline-bg: rgba(241, 245, 249, 0.85);
-  --agent-md-inline-text: #111827;
+  --agent-md-inline-border: var(--app-border);
+  --agent-md-inline-bg: var(--app-muted);
+  --agent-md-inline-text: var(--app-foreground);
   --agent-md-quote-border: rgba(148, 163, 184, 0.66);
   --agent-md-quote-bg: rgba(248, 250, 252, 0.7);
   --agent-md-quote-text: #475569;
   --agent-md-code-border: rgba(226, 232, 240, 0.95);
   --agent-md-code-bg: #f8fafc;
-  --agent-md-table-border: #e2e8f0;
-  --agent-md-table-text: #1e293b;
-  --agent-md-table-heading-bg: #f1f5f9;
-  --agent-md-table-heading-text: #0f172a;
-  --agent-md-table-stripe: #f8fafc;
-  --agent-md-table-hover: #eff6ff;
+  --agent-md-table-bg: var(--app-card);
+  --agent-md-table-border: color-mix(in srgb, var(--app-border) 90%, var(--app-muted-foreground));
+  --agent-md-table-text: var(--app-foreground);
+  --agent-md-table-heading-bg: color-mix(in srgb, var(--app-border) 60%, var(--app-card));
+  --agent-md-table-heading-text: var(--app-foreground);
+  --agent-md-table-stripe: color-mix(in srgb, var(--app-muted) 45%, var(--app-card));
+  --agent-md-table-hover: color-mix(in srgb, var(--app-accent) 8%, var(--app-card));
   --agent-md-divider: #cbd5e1;
   --agent-md-checkbox-border: #94a3b8;
   --agent-md-checkbox-bg: #ffffff;
@@ -78,6 +79,7 @@
   --agent-md-quote-text: #cbd5e1;
   --agent-md-code-border: rgba(212, 212, 216, 0.18);
   --agent-md-code-bg: rgba(24, 24, 27, 0.72);
+  --agent-md-table-bg: var(--app-panel);
   --agent-md-table-border: rgba(212, 212, 216, 0.22);
   --agent-md-table-text: #d4d4d8;
   --agent-md-table-heading-bg: rgba(39, 39, 42, 0.8);
@@ -528,7 +530,7 @@
   overflow: hidden;
   border: 1px solid var(--agent-md-table-border);
   border-radius: calc(var(--app-radius) + 2px);
-  background: var(--app-panel);
+  background: var(--agent-md-table-bg);
 }
 
 .agent-markdown__table-header {
@@ -539,7 +541,7 @@
   gap: 6px;
   padding: 0 6px 0 12px;
   border-bottom: 1px solid var(--agent-md-table-border);
-  background: color-mix(in srgb, var(--app-panel) 84%, var(--agent-md-table-heading-bg));
+  background: color-mix(in srgb, var(--agent-md-table-bg) 84%, var(--agent-md-table-heading-bg));
   color: var(--agent-md-code-label);
   font-family: var(--app-font, Geist, sans-serif);
   font-size: var(--app-font-size-caption);
@@ -559,7 +561,7 @@
   overflow-x: auto;
   border: 1px solid var(--agent-md-table-border);
   border-radius: var(--app-radius);
-  background: var(--app-panel);
+  background: var(--agent-md-table-bg);
 }
 
 .agent-markdown__table-block .agent-markdown__table-scroll {

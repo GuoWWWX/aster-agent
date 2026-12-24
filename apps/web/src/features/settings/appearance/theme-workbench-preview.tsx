@@ -32,11 +32,11 @@ export function resolveThemePalette(input: {
   const panel =
     input.tokens["--app-panel"]
     ?? input.preview?.panel
-    ?? (isDark ? "#161618" : "#f3f5f9");
+    ?? (isDark ? "#161618" : "#f7f8fa");
   const foreground =
     input.tokens["--app-foreground"]
     ?? input.preview?.foreground
-    ?? (isDark ? "#f4f4f5" : "#141d2e");
+    ?? (isDark ? "#f4f4f5" : "#1c222c");
   const rightPanel =
     input.tokens["--app-right-panel"]
     ?? input.preview?.rightPanel
@@ -51,11 +51,11 @@ export function resolveThemePalette(input: {
   return {
     accent,
     accentForeground: input.tokens["--app-accent-foreground"] ?? (isDark ? "#141824" : "#ffffff"),
-    border: input.tokens["--app-border"] ?? (isDark ? "#2c2c31" : "#e1e7f0"),
+    border: input.tokens["--app-border"] ?? (isDark ? "#2c2c31" : "#dce1e8"),
     canvas,
     card,
     foreground,
-    mutedForeground: input.tokens["--app-muted-foreground"] ?? (isDark ? "#a1a1aa" : "#5a6b85"),
+    mutedForeground: input.tokens["--app-muted-foreground"] ?? (isDark ? "#a1a1aa" : "#525e70"),
     panel,
     panelSubtle: input.tokens["--app-panel-subtle"] ?? canvas,
     rightPanel,

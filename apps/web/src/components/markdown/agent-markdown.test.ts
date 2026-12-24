@@ -486,6 +486,35 @@ describe("AgentMarkdown", () => {
     expect(insideFence).toContain('data-language="markdown"');
   });
 
+  it("trims user bubble margins around visible text when the file preview slot is empty", () => {
+    const style = document.createElement("style");
+    style.textContent = `${agentMarkdownStyles}\n${workspaceContentStyles}`;
+    const message = document.createElement("article");
+    message.className = "chat-message";
+    message.dataset.role = "user";
+    const preview = document.createElement("div");
+    preview.className = "agent-markdown";
+    message.append(preview);
+    document.head.append(style);
+    document.body.append(message);
+    try {
+      preview.innerHTML = renderAgentMarkdown("单行消息", true);
+      expect(getComputedStyle(preview.firstElementChild!).marginTop).toBe("0px");
+      expect(getComputedStyle(preview.firstElementChild!).marginBottom).toBe("0px");
+
+      preview.innerHTML = renderAgentMarkdown("第一段\n\n最后一段", true);
+      const [first, last] = preview.querySelectorAll("p");
+      const paragraphGap = getComputedStyle(first!).marginBottom;
+      expect(Number.parseFloat(paragraphGap)).toBeGreaterThan(0);
+      expect(getComputedStyle(last!).marginBottom).toBe("0px");
+      preview.querySelector("[data-html-file-preview-slot]")!.append(document.createElement("div"));
+      expect(getComputedStyle(last!).marginBottom).toBe(paragraphGap);
+    } finally {
+      message.remove();
+      style.remove();
+    }
+  });
+
   it("keeps symmetric margins for headings and block containers inside chat messages", () => {
     const style = document.createElement("style");
     style.setAttribute("data-test-markdown-style", "true");
@@ -889,6 +918,26 @@ describe("AgentMarkdown", () => {
       act(() => root.unmount());
       container.remove();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses the card surface for light tables and preserves the dark panel surface", () => {
+    const style = document.createElement("style");
+    style.textContent = agentMarkdownStyles;
+    const scope = document.createElement("div");
+    scope.innerHTML = `<div class="agent-markdown">${renderAgentMarkdown("| A | B |\n| --- | --- |\n| 1 | 2 |")}</div>`;
+    document.head.append(style);
+    document.body.append(scope);
+    try {
+      const markdown = scope.querySelector(".agent-markdown")!;
+      const surface = () => getComputedStyle(markdown).getPropertyValue("--agent-md-table-bg").trim();
+      scope.dataset.theme = "light";
+      expect(surface()).toBe("var(--app-card)");
+      scope.dataset.theme = "dark";
+      expect(surface()).toBe("var(--app-panel)");
+    } finally {
+      scope.remove();
+      style.remove();
     }
   });
 
