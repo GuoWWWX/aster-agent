@@ -22,6 +22,28 @@ async function nativeSession(script: string, driver = source) {
   }
 }
 describe("Windows native control boundary", () => {
+  it.runIf(process.platform === "win32")("uses per-monitor pixels when the Windows host starts system-aware", async () => {
+    const result = await nativeSession(`
+Add-Type -TypeDefinition '
+using System;
+using System.Runtime.InteropServices;
+public static class TestThreadDpi {
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
+  [DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr value);
+}
+'
+$previous = [TestThreadDpi]::SetThreadDpiAwarenessContext([IntPtr]::new(-2))
+try {
+  [AsterComputer]::Init()
+  [TestThreadDpi]::GetAwarenessFromDpiAwarenessContext([TestThreadDpi]::GetThreadDpiAwarenessContext())
+} finally {
+  [void][TestThreadDpi]::SetThreadDpiAwarenessContext($previous)
+}
+`);
+    expect(result.stdout.trim()).toBe("2");
+  }, 25_000);
+
   it.runIf(process.platform === "win32")("places only the new authorized process on a simulated display without touching real monitors", async () => {
     const fake = virtualDisplaySource.replace("public static LiveMonitor[] EnumerateMonitors() {", `
       public static LiveMonitor[] EnumerateMonitors() {

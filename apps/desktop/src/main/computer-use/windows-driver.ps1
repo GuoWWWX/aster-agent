@@ -537,6 +537,7 @@ public sealed class AsterControlSession : IDisposable {
   }
   void Run() {
     try {
+      AsterComputer.EnterPhysicalPixels();
       using(dispatcher=new Control()) using(System.Windows.Forms.Timer visibility=new System.Windows.Forms.Timer()) using(System.Windows.Forms.Timer cursorTimer=new System.Windows.Forms.Timer()) {
         dispatcher.CreateControl();callback=OnKeyboard;mouseCallback=OnMouse;
         hook=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
@@ -1539,6 +1540,7 @@ public static class AsterComputer {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] static extern uint SendInput(uint n, Input[] inputs, int size);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
@@ -1564,7 +1566,17 @@ public static class AsterComputer {
   static readonly LinkedList<string> elementCacheOrder=new LinkedList<string>();
   const int MaxElementCacheEntries=32;
   public static uint ClipboardVersion() { return GetClipboardSequenceNumber(); }
-  public static void Init() { SetProcessDPIAware(); }
+  // GetMonitorInfo and GetWindowRect otherwise inherit the primary display's
+  // scaling factor from the PowerShell host, even for a 100% secondary display.
+  internal static IntPtr EnterPhysicalPixels() {
+    try {
+      IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2
+      return previous!=IntPtr.Zero ? previous : SetThreadDpiAwarenessContext(new IntPtr(-3));
+    } catch(EntryPointNotFoundException) { return IntPtr.Zero; }
+  }
+  public static void Init() {
+    if(EnterPhysicalPixels()==IntPtr.Zero) SetProcessDPIAware();
+  }
   public static string OwnerPathOf(IntPtr h) {
     uint pid; GetWindowThreadProcessId(h, out pid);
     IntPtr p=OpenProcess(0x1000,false,pid); if(p==IntPtr.Zero) return "";
@@ -2497,6 +2509,7 @@ public static class AsterComputer {
     bool screenshotAfter
   ) {
     ThreadPool.QueueUserWorkItem(delegate(object _) {
+      IntPtr previousDpi=EnterPhysicalPixels();
       IDisposable workTimer=null;
       int completedSteps=0;
       Dictionary<string,object> payload=new Dictionary<string,object>(StringComparer.Ordinal);
@@ -2579,6 +2592,7 @@ public static class AsterComputer {
         }
       } finally {
         if(workTimer!=null) { try { workTimer.Dispose(); } catch {} }
+        if(previousDpi!=IntPtr.Zero) SetThreadDpiAwarenessContext(previousDpi);
       }
       try {
         JavaScriptSerializer js=new JavaScriptSerializer();
