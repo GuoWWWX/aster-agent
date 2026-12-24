@@ -115,6 +115,7 @@ export function renderVirtualDisplayPreviewHtml(): string {
   const cursors = new Map();
   let currentSourceId = null;
   let activeStream = null;
+  let previousFrame = null;
   let currentState = null;
 
   const ROUNDED_TRIANGLE_CURSOR_PATH = "M4.3 3.3 L14.3 11.1 C16.4 12.7 16.0 14.8 13.7 15.2 C10.8 14.9 8.3 15.9 6.5 18.3 C4.7 19.7 3.0 19.1 2.9 16.7 L2.2 4.5 C2.1 2.4 2.8 2.2 4.3 3.3 Z";
@@ -198,6 +199,7 @@ export function renderVirtualDisplayPreviewHtml(): string {
   }
 
   function stopStream() {
+    previousFrame = null;
     if (activeStream) {
       for (const t of activeStream.getTracks()) t.stop();
       activeStream = null;
@@ -216,7 +218,7 @@ export function renderVirtualDisplayPreviewHtml(): string {
           mandatory: {
             chromeMediaSource: "desktop",
             chromeMediaSourceId: sourceId,
-            maxFrameRate: 24
+            maxFrameRate: 30
           }
         }
       });
@@ -244,7 +246,13 @@ export function renderVirtualDisplayPreviewHtml(): string {
   // Reuse the isolated preview video. Only encode on demand, with at most one frame in flight.
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d", { alpha: false });
-  bridge.onReadFrame(async ({ id, sourceId, full }) => {
+  function equalBytes(left, right) {
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
+    return true;
+  }
+
+  bridge.onReadFrame(async ({ id, sourceId, full, lastFrameKey }) => {
     try {
       await startCapture(sourceId);
       if (!context || currentSourceId !== sourceId || !activeStream || video.readyState < 2
@@ -256,13 +264,25 @@ export function renderVirtualDisplayPreviewHtml(): string {
         canvas.width = width;
         canvas.height = height;
       }
+      const source = activeStream;
+      const sample = video.getVideoPlaybackQuality().totalVideoFrames;
+      const prior = previousFrame;
+      const canReuse = prior && prior.id === lastFrameKey && prior.width === width && prior.height === height;
+      // A stopped playback counter must never freeze the preview indefinitely.
+      if (canReuse && sample > 0 && sample === prior.sample && performance.now() - prior.time < 250) {
+        return bridge.frameReady(id, prior.id);
+      }
       context.drawImage(video, 0, 0, width, height);
-      canvas.toBlob(blob => {
-        if (!blob) return bridge.frameReady(id, null);
-        const reader = new FileReader();
-        reader.onloadend = () => bridge.frameReady(id, sourceId === currentSourceId ? reader.result : null);
-        reader.readAsDataURL(blob);
-      }, "image/jpeg", full ? 0.9 : 0.82);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", full ? 0.88 : 0.84));
+      const bytes = blob && new Uint8Array(await blob.arrayBuffer());
+      if (!bytes || source !== activeStream || sourceId !== currentSourceId) return bridge.frameReady(id, null);
+      if (canReuse && equalBytes(prior.bytes, bytes)) {
+        prior.sample = sample;
+        prior.time = performance.now();
+        return bridge.frameReady(id, prior.id);
+      }
+      previousFrame = { id, width, height, sample, bytes, time: performance.now() };
+      bridge.frameReady(id, bytes);
     } catch { bridge.frameReady(id, null); }
   });
 

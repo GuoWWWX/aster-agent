@@ -29,7 +29,7 @@ contextBridge.exposeInMainWorld("virtualDisplayPreviewBridge", {
   onReadFrame(listener: (request: unknown) => void): () => void {
     return subscribe(READ_FRAME, listener);
   },
-  frameReady(id: number, image: string | null): void {
+  frameReady(id: number, image: Uint8Array | number | null): void {
     ipcRenderer.send(FRAME_READY, id, image);
   },
   sendAction(action: string): void {

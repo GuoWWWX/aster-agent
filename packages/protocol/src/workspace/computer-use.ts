@@ -33,7 +33,7 @@ export const computerUseVirtualDisplayStatusSchema = z.object({
   height: z.number().int().positive().nullable(),
   relocatedWindowCount: z.number().int().nonnegative(),
   previewOpen: z.boolean(),
-  frameStats: z.object({ mode: z.enum(["stream", "thumbnail"]), frames: z.number().int().nonnegative() }).optional(),
+  frameStats: z.object({ mode: z.enum(["stream", "thumbnail"]), frames: z.number().int().nonnegative(), samples: z.number().int().nonnegative().optional() }).optional(),
   backendId: z.string().min(1).max(64).nullable().optional(),
   backendLabel: z.string().min(1).max(120).nullable().optional(),
   installActionLabel: z.string().min(1).max(80).nullable().optional(),
@@ -160,6 +160,7 @@ export const computerUseActiveCursorSchema = z.object({
 export type ComputerUseActiveCursor = z.infer<typeof computerUseActiveCursorSchema>;
 
 export const displayFrameRequestSchema = z.object({
+  lastFrameKey: z.number().int().positive().optional(),
   full: z.boolean(),
   conversationIds: z.array(z.string().min(1).max(128)).max(32),
 }).strict();
@@ -169,6 +170,9 @@ export const displayFrameSchema = z.object({
   width: z.number().positive(),
   height: z.number().positive(),
   image: z.string().startsWith("data:image/jpeg;base64,").nullable(),
+  frameKey: z.number().int().positive().optional(),
+  jpeg: z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength > 2 && bytes.byteLength <= 8_000_000
+    && bytes[0] === 0xff && bytes[1] === 0xd8).optional(),
   idleConversationId: z.string().optional(),
   thumbnail: z.boolean().optional(),
   conversationIds: z.array(z.string()),

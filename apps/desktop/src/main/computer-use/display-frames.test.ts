@@ -20,13 +20,13 @@ describe("shared display frames", () => {
     feed.track({ cursorId: "conv:甲", screenX: -800, screenY: 450, pulse: false, visible: true });
     feed.track({ cursorId: "conv:乙", screenX: 100, screenY: 40, pulse: false, visible: true });
     const frame = await feed.read(input);
-    expect(captureFrame).toHaveBeenCalledWith("7", false);
+    expect(captureFrame).toHaveBeenCalledWith("7", false, undefined);
     expect(frame?.cursors).toMatchObject([{ label: "甲", x: 0.5, y: 0.5 }, { label: "乙" }]);
     expect(frame?.cursors[1]).not.toHaveProperty("x");
     users.shift();
     expect(await feed.read(input)).toBeNull();
     expect((await feed.read({ full: true, conversationIds: [] }))?.conversationIds).toEqual(["乙"]);
-    expect(captureFrame).toHaveBeenLastCalledWith("7", true);
+    expect(captureFrame).toHaveBeenLastCalledWith("7", true, undefined);
   });
 
   it("shows manual connections in one watching transcript and switches to the actual participant", async () => {

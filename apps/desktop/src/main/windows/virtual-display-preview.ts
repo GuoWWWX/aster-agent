@@ -45,9 +45,12 @@ export type VirtualDisplayCursorEvent = {
   visible: boolean;
 };
 
+type DisplayFrameStats = { mode: "stream" | "thumbnail"; frames: number; samples: number };
+type VideoFramePacket = { frameKey: number; jpeg?: Uint8Array<ArrayBuffer> };
+
 export type VirtualDisplayPreviewPort = {
-  frameStats?(): { mode: "stream" | "thumbnail"; frames: number } | undefined;
-  captureFrame?(displayId: string, full: boolean): Promise<string | null>;
+  frameStats?(): DisplayFrameStats | undefined;
+  captureFrame?(displayId: string, full: boolean, lastFrameKey?: number): Promise<VideoFramePacket | string | null>;
   isOpen(): boolean;
   show(state: VirtualDisplayPreviewState): Promise<void>;
   updateState(state: VirtualDisplayPreviewState): void;
@@ -105,8 +108,8 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
   private idleTimer?: ReturnType<typeof setTimeout>;
   private input: { displayId: string; sourceId: string } | null = null;
   private sequence = 0;
-  private stats: { mode: "stream" | "thumbnail"; frames: number } | undefined;
-  private pending: { id: number; done: (value: string | null) => void } | null = null;
+  private stats: DisplayFrameStats | undefined;
+  private pending: { id: number; previous: number | undefined; done: (value: VideoFramePacket | null) => void } | null = null;
   private disposed = false;
   private permissionHooked = false;
   private fallbackTimer: ReturnType<typeof setInterval> | undefined;
@@ -124,11 +127,19 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
   private readonly handleFrame = (event: IpcMainEvent, id: unknown, data: unknown): void => {
     if (!this.pending || this.pending.id !== id || this.previewWindow?.isDestroyed()
       || event.sender !== this.previewWindow?.webContents) return;
-    this.pending.done(typeof data === "string" && data.length <= 8_000_000
-      && data.startsWith("data:image/jpeg;base64,") ? data : null);
+    if (typeof data === "number" && data === this.pending.previous) {
+      this.pending.done({ frameKey: data });
+      return;
+    }
+    const valid = data instanceof Uint8Array && data.byteLength <= 8_000_000
+      && data.byteLength > 2 && data[0] === 0xff && data[1] === 0xd8;
+    this.pending.done(valid && data.buffer instanceof ArrayBuffer ? {
+      frameKey: this.pending.id,
+      jpeg: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+    } : null);
   };
 
-  private async readVideoFrame(displayId: string, full: boolean): Promise<string | null> {
+  private async readVideoFrame(displayId: string, full: boolean, lastFrameKey?: number): Promise<VideoFramePacket | null> {
     const generation = this.generation;
     if (this.input?.displayId !== displayId) {
       const sourceId = await this.resolveScreenSourceId(displayId);
@@ -145,27 +156,31 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
     if (!this.ready || this.pending) return null;
     return new Promise((resolve) => {
       const id = ++this.sequence;
-      const done = (data: string | null) => {
+      const done = (data: VideoFramePacket | null) => {
         clearTimeout(timeout);
         if (this.pending?.id === id) this.pending = null;
         resolve(data);
       };
       const timeout = setTimeout(() => done(null), 1500);
-      this.pending = { id, done };
-      win.webContents.send(READ_FRAME, { id, sourceId, full });
+      this.pending = { id, previous: lastFrameKey, done };
+      win.webContents.send(READ_FRAME, { id, sourceId, full, lastFrameKey });
     });
   }
 
-  public async captureFrame(displayId: string, full: boolean): Promise<string | null> {
+  public async captureFrame(displayId: string, full: boolean, lastFrameKey?: number): Promise<VideoFramePacket | string | null> {
     const generation = this.generation;
     const valid = () => !this.disposed && generation === this.generation && displayId
       && displayId !== String(screen.getPrimaryDisplay().id)
       && screen.getAllDisplays().some((display) => String(display.id) === displayId);
     if (!valid()) return null;
-    const frame = await this.readVideoFrame(displayId, full).catch(() => null);
+    const frame = await this.readVideoFrame(displayId, full, lastFrameKey).catch(() => null);
     if (!valid()) return null;
     if (frame) {
-      this.stats = { mode: "stream", frames: (this.stats?.frames ?? 0) + 1 };
+      this.stats = {
+        mode: "stream",
+        frames: (this.stats?.frames ?? 0) + (frame.jpeg ? 1 : 0),
+        samples: (this.stats?.samples ?? 0) + 1,
+      };
       return frame;
     }
     const sources = await desktopCapturer.getSources({
@@ -175,7 +190,7 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
     if (!valid()) return null;
     const image = sources.find((source) => source.display_id === displayId)?.thumbnail;
     if (!image || image.isEmpty()) return null;
-    this.stats = { mode: "thumbnail", frames: (this.stats?.frames ?? 0) + 1 };
+    this.stats = { mode: "thumbnail", frames: (this.stats?.frames ?? 0) + 1, samples: (this.stats?.samples ?? 0) + 1 };
     return "data:image/jpeg;base64," + image.toJPEG(85).toString("base64");
   }
 

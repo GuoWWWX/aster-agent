@@ -11,6 +11,7 @@ import { ConversationDisplayPreview, DisplayWorkspace } from "./display-workspac
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   useWorkbenchUiStore.getState().setActiveActivity("conversations");
   document.body.replaceChildren();
 });
@@ -46,7 +47,7 @@ it("shares a single read loop across the display tab and participating conversat
     expect(host.textContent).toContain("文档核对");
     const before = read.mock.calls.length;
     read.mockResolvedValue({ ...frame, conversationIds: ["two"] });
-    await act(async () => vi.advanceTimersByTimeAsync(66).then(() => undefined));
+    await act(async () => vi.advanceTimersByTimeAsync(34).then(() => undefined));
     expect(read).toHaveBeenCalledTimes(before + 1);
     expect(host.querySelectorAll(".display-mini")).toHaveLength(1);
     act(() => host.querySelector<HTMLButtonElement>(".display-mini")!.click());
@@ -66,4 +67,42 @@ it("shares a single read loop across the display tab and participating conversat
   expect(read).toHaveBeenCalledTimes(count);
   expect(start).not.toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
+});
+
+it("acknowledges only received JPEGs and frees shared URLs on replacement and unsubscribe", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.useFakeTimers();
+  const create = vi.fn().mockReturnValueOnce("blob:first").mockReturnValueOnce("blob:second");
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static override createObjectURL = create;
+    static override revokeObjectURL = revoke;
+  });
+  const client: AgentClient = new MockAgentClient();
+  const frame = {
+    width: 1920, height: 1080, image: null, conversationIds: ["one"], cursors: [],
+    frameKey: 1, jpeg: new Uint8Array([255, 216, 255, 217]),
+  };
+  const read = vi.spyOn(client, "getDisplayFrame").mockResolvedValueOnce(frame)
+    .mockResolvedValueOnce({ ...frame, jpeg: undefined })
+    .mockResolvedValue({ ...frame, frameKey: 3 });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(<ConversationDisplayPreview agentClient={client} conversationId="one" />);
+      await Promise.resolve();
+    });
+    expect(host.querySelector("img")?.src).toBe("blob:first");
+    await act(async () => vi.advanceTimersByTimeAsync(34).then(() => undefined));
+    expect(read).toHaveBeenLastCalledWith({ full: false, conversationIds: ["one"], lastFrameKey: 1 });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(revoke).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(34).then(() => undefined));
+    expect(host.querySelector("img")?.src).toBe("blob:second");
+    expect(revoke).toHaveBeenCalledWith("blob:first");
+  } finally {
+    act(() => root.unmount());
+  }
+  expect(revoke).toHaveBeenCalledWith("blob:second");
 });

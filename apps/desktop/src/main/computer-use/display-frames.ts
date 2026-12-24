@@ -43,8 +43,8 @@ export class DisplayFrames {
       run.conversationId !== undefined && input.conversationIds.includes(run.conversationId));
     const before = participants();
     if (!watching(before)) return null;
-    const image = display.displayId
-      ? await this.preview?.captureFrame?.(display.displayId, input.full).catch(() => null)
+    const packet = display.displayId
+      ? await this.preview?.captureFrame?.(display.displayId, input.full, input.lastFrameKey).catch(() => null)
       : null;
     const runs = participants();
     if (this.display() !== display || !watching(runs)
@@ -56,7 +56,8 @@ export class DisplayFrames {
     return {
       width: display.physicalBounds.width,
       height: display.physicalBounds.height,
-      image: image ?? null,
+      image: typeof packet === "string" ? packet : null,
+      ...(packet && typeof packet !== "string" ? packet : {}),
       thumbnail: this.preview?.frameStats?.()?.mode === "thumbnail",
       idleConversationId: runs.length === 0 ? idleViewer() : undefined,
       conversationIds: [...new Set(runs.flatMap((run) => run.conversationId ? [run.conversationId] : []))],
