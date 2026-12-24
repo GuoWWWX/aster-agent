@@ -71,7 +71,7 @@ const TOOL_METADATA_LIST: readonly ToolDisplayMetadata[] = [
   entry("wait_for_project_operation", "command", "等待项目操作", "Wait for Project Operation"),
 
   // Terminal (current & legacy aliases)
-  entry("terminal_control", "terminal", "控制侧边终端", "Control Terminal"),
+  entry("terminal_control", "terminal", "控制终端", "Control Terminal"),
   entry("create_terminal", "terminal", "创建侧边终端", "Create Terminal"),
   entry("open_terminal", "terminal", "打开侧边终端", "Open Terminal"),
   entry("execute_terminal_command", "terminal", "向终端发送命令", "Run Terminal Command"),

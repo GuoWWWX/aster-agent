@@ -32,6 +32,7 @@ import type {
   ConfigurationFilePreviewState,
   ConfigurationFileTab,
   ConversationReviewTab,
+  ConversationTerminalTab,
   FilePreviewState,
   FileTab,
   GitReviewOpenRequest,
@@ -217,7 +218,7 @@ export function useRightSidebarRequests({
     initialUrl?: string,
   ) => string | null;
   openProjectFilePath: (path: string, reveal?: WorkspaceFileRevealTarget) => Promise<void>;
-  openTerminal: (requestedName?: string, session?: TerminalSession | null) => string | null;
+  openTerminal: (requestedName?: string, session?: TerminalSession | null, projectId?: string) => string | null;
   setActiveTabForCurrentSession: (tabId: string | null) => void;
   setFilePanelOpen: (isOpen: boolean) => void;
   setIsFileBrowserOpen: Dispatch<SetStateAction<boolean>>;
@@ -231,6 +232,7 @@ export function useRightSidebarRequests({
   workspaceId: string | null;
 }): void {
   const backgroundCommandViewRequest = useWorkbenchUiStore((state) => state.backgroundCommandViewRequest);
+  const conversationTerminalViewRequest = useWorkbenchUiStore((state) => state.conversationTerminalViewRequest);
   const conversationReviewViewRequest = useWorkbenchUiStore((state) => state.conversationReviewViewRequest);
   const taskListViewRequest = useWorkbenchUiStore((state) => state.taskListViewRequest);
   const detailsTarget = useWorkbenchUiStore((state) => state.teamChatDetailsTarget);
@@ -238,6 +240,7 @@ export function useRightSidebarRequests({
   const sideBrowserUrlRequest = useWorkbenchUiStore((state) => state.sideBrowserUrlRequest);
 
   const handledBackgroundCommandRequest = useRef<string | null>(null);
+  const handledConversationTerminalRequest = useRef<string | null>(null);
   const handledConversationReviewRequest = useRef<string | null>(null);
   const handledTaskListRequest = useRef<string | null>(null);
   const handledDetailsRequest = useRef<string | null>(null);
@@ -297,6 +300,39 @@ export function useRightSidebarRequests({
     setFilePanelOpen(true);
     setIsFileBrowserOpen(false);
   }, [activeSessionId, backgroundCommandViewRequest, openChatIds, setActiveTabForCurrentSession, setFilePanelOpen, setIsFileBrowserOpen, setToolTabs]);
+
+  useEffect(() => {
+    const request = conversationTerminalViewRequest;
+    if (request === null || handledConversationTerminalRequest.current === request.requestId
+      || (request.conversationId !== activeSessionId && !openChatIds.has(request.conversationId))) return;
+    handledConversationTerminalRequest.current = request.requestId;
+    const liveSidebarTab = toolTabs.find((tab) => tab.kind === "terminal" && tab.session?.sessionId === request.terminalId);
+    if (liveSidebarTab !== undefined) {
+      setActiveTabForCurrentSession(liveSidebarTab.id);
+      setFilePanelOpen(true);
+      setIsFileBrowserOpen(false);
+      return;
+    }
+    const id = `conversation-terminal:${request.terminalId}`;
+    const now = Date.now();
+    setToolTabs((current) => upsertSidebarToolTab<ConversationTerminalTab>(
+      current,
+      id,
+      (tab) => ({ ...tab, terminalName: request.name, name: `终端：${request.name}`, lastAccessedAt: now }),
+      () => ({
+        id,
+        kind: "conversation-terminal",
+        conversationId: request.conversationId,
+        terminalId: request.terminalId,
+        terminalName: request.name,
+        name: `终端：${request.name}`,
+        lastAccessedAt: now,
+      }),
+    ));
+    setActiveTabForCurrentSession(id);
+    setFilePanelOpen(true);
+    setIsFileBrowserOpen(false);
+  }, [activeSessionId, conversationTerminalViewRequest, openChatIds, setActiveTabForCurrentSession, setFilePanelOpen, setIsFileBrowserOpen, setToolTabs, toolTabs]);
 
   useEffect(() => {
     const request = sideChatQuoteRequest;
@@ -402,22 +438,32 @@ export function useRightSidebarRequests({
 
   useEffect(() => {
     return agentClient.onWorkspaceTerminalTabOpenRequested((request) => {
-      if ((request.conversationId !== activeSessionId && !openChatIds.has(request.conversationId))
-        || request.projectId !== activeProject?.id || !capabilities.pty) return;
-      const resolvedName = openTerminal(request.requestedName ?? undefined, request.session);
-      if (resolvedName === null) return;
-      void agentClient.confirmWorkspaceTerminalTabOpened({ requestId: request.requestId, resolvedName }).catch(() => undefined);
+      const conversation = request.conversationId === activeSessionId
+        ? activeSession
+        : sideSessions.find((session) => session.id === request.conversationId && openChatIds.has(session.id));
+      const reason = activeActivity !== "conversations" || conversation == null ? "conversation_not_visible"
+        : request.projectId !== (conversation.projectId ?? conversation.id) || request.session.projectId !== request.projectId ? "workspace_mismatch"
+        : !capabilities.pty ? "terminal_unavailable" : null;
+      if (reason !== null) {
+        void agentClient.confirmWorkspaceTerminalTabOpened({ requestId: request.requestId, reason }).catch(() => undefined);
+        return;
+      }
+      const existing = toolTabs.find((tab) => tab.kind === "terminal" && tab.session?.sessionId === request.session.sessionId);
+      const resolvedName = existing?.name ?? openTerminal(request.requestedName ?? undefined, request.session, request.projectId);
+      void agentClient.confirmWorkspaceTerminalTabOpened(resolvedName === null
+        ? { requestId: request.requestId, reason: "terminal_unavailable" }
+        : { requestId: request.requestId, resolvedName }).catch(() => undefined);
     });
-  }, [activeProject?.id, activeSessionId, agentClient, capabilities.pty, openChatIds, openTerminal]);
+  }, [activeActivity, activeSession, activeSessionId, agentClient, capabilities.pty, openChatIds, openTerminal, sideSessions, toolTabs]);
 
   useEffect(() => {
     return agentClient.onWorkspaceTerminalTabCloseRequested((request) => {
-      if ((request.conversationId !== activeSessionId && !openChatIds.has(request.conversationId)) || activeProject === null) return;
+      // Closing is keyed by the already-authorized PTY ID; the owner may have switched conversations meanwhile.
       closeExternalToolTabs(new Set(
         toolTabs.filter((tab) => tab.kind === "terminal" && tab.session?.sessionId === request.sessionId).map((tab) => tab.id),
       ));
     });
-  }, [activeProject, activeSessionId, agentClient, closeExternalToolTabs, openChatIds, toolTabs]);
+  }, [agentClient, closeExternalToolTabs, toolTabs]);
 
   useEffect(() => {
     return agentClient.onWorkspaceBrowserTabOpenRequested((request) => {

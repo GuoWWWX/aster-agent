@@ -83,7 +83,7 @@ export function adaptWorkspaceTerminalToolPlugin(
     allowedRoles: ["conversation", "team_member", "subagent"],
     disclosure: {
       mode: "deferred",
-      summary: "创建与读写持久化可见 PTY 终端（适用于 SSH、REPL 与交互式命令）",
+      summary: "创建与读写持久化 PTY 终端（SSH、REPL，默认对话内；按需侧栏）",
       title: "交互终端",
       toolkitId: "interactive-terminal",
     },

@@ -62,6 +62,12 @@ describe("ProjectNavigator", () => {
     dispatchDrag(allSection, "dragover");
     await act(async () => { dispatchDrag(allSection, "drop"); await Promise.resolve(); });
     expect(onSetSessionProject).toHaveBeenCalledTimes(1);
+
+    dispatchDrag(source, "dragstart");
+    const allHeader = container.querySelector<HTMLElement>('.project-navigator__all-conversations > .project-navigator__project-row')!;
+    dispatchDrag(allHeader, "dragover");
+    await act(async () => { dispatchDrag(allHeader, "drop"); await Promise.resolve(); });
+    expect(onSetSessionProject).toHaveBeenLastCalledWith(session.id, null);
   });
 
   it("moves a projectless conversation from all conversations into a project", async () => {
@@ -982,6 +988,7 @@ describe("ProjectNavigator", () => {
       "重命名",
       "创建子对话",
       "置顶",
+      "移动到项目",
       "归档",
       "向右分屏打开",
       "向下分屏打开",
@@ -1052,6 +1059,9 @@ function createTreeController(project: ProjectSummary): ProjectTreeController {
     rootEntries: [],
     selectedPath: null,
     addProject: () => Promise.resolve(null),
+    pickProjectDirectories: () => Promise.resolve([]),
+    createProject: () => Promise.reject(new Error("not implemented")),
+    updateProject: () => Promise.reject(new Error("not implemented")),
     clearOperationError: () => undefined,
     collapseAllDirectories: () => undefined,
     createEntry: () => Promise.resolve(null),

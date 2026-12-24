@@ -51,6 +51,7 @@ import {
 } from "../settings/plugin.js";
 import {
   createProjectEntryInputSchema,
+  createProjectInputSchema,
   listProjectEntriesInputSchema,
   openProjectFileWithEditorInputSchema,
   projectReferenceInputSchema,
@@ -62,6 +63,7 @@ import {
   renameProjectInputSchema,
   setProjectPinnedInputSchema,
   setProjectTeamsInNavigatorInputSchema,
+  updateProjectInputSchema,
   writeProjectFileInputSchema
 } from "../workspace/project.js";
 import { integrationConfigurationSchema } from "../settings/integration.js";
@@ -166,6 +168,14 @@ export const openProjectFileWithEditorIpcArgumentsSchema = z.tuple([
 
 export const projectReferenceIpcArgumentsSchema = z.tuple([
   projectReferenceInputSchema
+]);
+
+export const createProjectIpcArgumentsSchema = z.tuple([
+  createProjectInputSchema
+]);
+
+export const updateProjectIpcArgumentsSchema = z.tuple([
+  updateProjectInputSchema
 ]);
 
 export const renameProjectIpcArgumentsSchema = z.tuple([

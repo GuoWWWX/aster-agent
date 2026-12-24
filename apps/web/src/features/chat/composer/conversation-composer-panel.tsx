@@ -166,7 +166,8 @@ export function ConversationComposerPanel({
     activeConversationDragId !== null
     && activeConversationDragId !== session.id
     && canAcceptConversationMention;
-  const hasTopChrome =
+  const planMode = !groupChat && /^\/plan(?:\s|$)/iu.test(composerValue);
+  const hasTopChrome = planMode ||
     (groupChat !== null && composer.groupReply !== null)
     || composer.isEditingComposerMessage
     || isEndedSubagent
@@ -364,6 +365,10 @@ export function ConversationComposerPanel({
                 : undefined
           }
         >
+          {planMode && <button type="button" className="plan-chip" aria-label="退出计划模式"
+            onClick={() => { mentions.changeComposerValue(composerValue.replace(/^\/plan\s*/iu, ""), 0); composerRef.current?.focus(); }}>
+            计划模式 <X aria-hidden="true" size={16}/>
+          </button>}
           {mentionDropState !== null ? (
             <div aria-hidden="true" className="conversation-workspace__composer-drop-hint">
               <span className="conversation-workspace__composer-drop-pill">
@@ -432,7 +437,6 @@ export function ConversationComposerPanel({
           ) : null}
           {showProjectPicker ? (
             <div className="conversation-workspace__composer-project">
-              <span>项目</span>
               <ConversationProjectPicker
                 canAddProjects={canAddProjects}
                 disabled={isRunning || isSending || actions.isChangingProject}

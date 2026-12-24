@@ -60,6 +60,7 @@ describe("preview height instrumentation", () => {
         const properties = new Map<string, string>();
         return {
           style: { setProperty: (name: string, value: string) => properties.set(name, value), getPropertyValue: (name: string) => properties.get(name) ?? "", getPropertyPriority: () => "", removeProperty: (name: string) => properties.delete(name) },
+          toggleAttribute: vi.fn(),
           get scrollHeight() { return width === 0 ? 0 : 480 + extraHeight; },
           get offsetHeight() { return width === 0 ? 0 : 480 + extraHeight; },
           getBoundingClientRect: () => ({ top: 0, width, height: width === 0 ? 0 : bodyHeight + extraHeight }),
@@ -99,6 +100,15 @@ describe("preview height instrumentation", () => {
       await vi.advanceTimersByTimeAsync(60);
       expect(postMessage).not.toHaveBeenCalled();
 
+      if (rootMargin === 0 && bodyHeight === 480) {
+        width = 720;
+        extraHeight = -480;
+        events.get("load")?.();
+        await vi.advanceTimersByTimeAsync(60);
+        expect(postMessage).toHaveBeenLastCalledWith({ type: "html-preview.resize", id: "preview-id", height: 504 }, "*");
+        expect(root.toggleAttribute).toHaveBeenCalledWith("data-aster-viewport", true);
+        postMessage.mockClear();
+      }
       // Suppress internal 50ms measurements while host resize is active, then flush on end.
       width = 720;
       extraHeight = 40;

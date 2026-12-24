@@ -1396,7 +1396,7 @@ describe("tool batch summary", () => {
 
   it("keeps the persistent side-terminal tool separate from ordinary commands", () => {
     expect(toolBatchLabel([tool("terminal_control"), tool("run_command")]))
-      .toBe("操作 1 次侧边终端，运行 1 条命令");
+      .toBe("操作 1 次终端，运行 1 条命令");
     expect(representativeToolName([tool("terminal_control")])).toBe("terminal_control");
   });
 
@@ -1466,6 +1466,12 @@ describe("spawn Subagent activity", () => {
 });
 
 describe("file change summary", () => {
+  it("distinguishes patch failures from text replacements without needing the patch body", () => {
+    const failed = (name: string) => ({ ...tool(name, { arguments: '{"path":"ride.html"}' }), status: "failed" as const });
+    expect(fileChangeSummary(failed("apply_patch"))).toMatchObject({ action: "应用补丁", path: "ride.html" });
+    expect(fileChangeSummary(failed("replace_in_file"))).toMatchObject({ action: "替换文本", path: "ride.html" });
+  });
+
   it("extracts the file name and added/deleted line counts", () => {
     const summary = fileChangeSummary(tool("replace_in_file", {
       diff: [
@@ -1480,7 +1486,7 @@ describe("file change summary", () => {
     }));
 
     expect(summary).toEqual({
-      action: "已编辑",
+      action: "已替换文本",
       additions: 2,
       deletions: 1,
       path: "src/convert.rs",

@@ -53,7 +53,7 @@ export async function executeRuntimeToolBatch(
   // Resolve once per uncached call, before policy, batching, approval and execution.
   const calls = [...input.toolCalls];
   const messages = Array<ModelMessage | undefined>(calls.length);
-  const modelAttachments: ModelMessageAttachment[] = [];
+  const attachmentsByCall: (readonly ModelMessageAttachment[])[] = [];
   const policies = new Map<number, ToolExecutionPolicy>();
   let hasSuccessfulToolExecution = false;
   const batchCallIds = calls.map(toolCall => toolCall.id);
@@ -67,7 +67,7 @@ export async function executeRuntimeToolBatch(
     const cached = input.ledger.getCompleted(identity);
     if (cached !== undefined) {
       messages[index] = cached.message;
-      modelAttachments.push(...(cached.envelope.modelAttachments ?? []));
+      attachmentsByCall[index] = cached.envelope.modelAttachments ?? [];
       hasSuccessfulToolExecution ||= cached.envelope.successful;
       continue;
     }
@@ -131,7 +131,7 @@ export async function executeRuntimeToolBatch(
         toolCalls: [],
       };
       messages[index] = message;
-      modelAttachments.push(...(result.modelAttachments ?? []));
+      attachmentsByCall[index] = result.modelAttachments ?? [];
       hasSuccessfulToolExecution ||= result.successful;
       input.ledger.rememberCompleted(identity, { envelope: result, message });
       index += 1;
@@ -182,7 +182,7 @@ export async function executeRuntimeToolBatch(
         toolCalls: [],
       };
       messages[entry.resultIndex] = message;
-      modelAttachments.push(...(result.modelAttachments ?? []));
+      attachmentsByCall[entry.resultIndex] = result.modelAttachments ?? [];
       hasSuccessfulToolExecution ||= result.successful;
       input.ledger.rememberCompleted({ runId: input.runId, callId: entry.call.id }, { envelope: result, message });
     }
@@ -190,18 +190,32 @@ export async function executeRuntimeToolBatch(
   }
 
   input.ledger.releaseBatch(input.runId, batchCallIds);
+  // Cached calls can complete before earlier calls. Keep per-call ordering
+  // and describe only the pixels that survive the existing four-image cap.
+  const images = attachmentsByCall.flatMap((items, index) => items.map((attachment, offset) => ({
+    attachment, call: index + 1, position: offset + 1,
+    preview: attachment.source === "browser" && calls[index]?.name === "present_html",
+  })));
+  const visible = images.slice(-4);
+  const hasPreview = visible.some(image => image.preview);
+  const modelAttachments = visible.map(image => image.attachment);
   return {
     messages: [
       ...messages.filter((message): message is ModelMessage => message !== undefined),
       ...(modelAttachments.length === 0
         ? []
         : [{
-            attachments: modelAttachments.slice(-4),
+            attachments: modelAttachments,
             content: [
-              modelAttachments.some((attachment) => attachment.source === "browser")
-                ? calls.some(call => call.name === "present_html")
-                  ? "Inspect the pixels yourself against the request. Check all connections, alignment and motion across frames. Fix defects in the original file with targeted edits, then recapture and link ![Preview](relative/path.jsx) using the actual path. Do not repeat the file. Only rewrite a fence for inline snippets. For blocked or review-only work report defects. Never claim verification without visible evidence."
-                  : "Rendered page screenshots. Use screenshot pixel coordinates for pointer actions."
+              images.length > visible.length ? `Only the last ${visible.length} of ${images.length} images are attached. Do not infer omitted images.` : null,
+              hasPreview && visible.length > 1
+                ? "Image order (tool call.item): " + visible.map(image => `${image.call}.${image.position} ${image.preview ? "preview" : image.attachment.source}`).join(", ")
+                : null,
+              hasPreview
+                ? "Inspect the pixels yourself against the current brief and any original reference. Check fidelity, row alignment, icon sizing and state changes. For switching controls verify the indicator moves between labels. Keep useful headings unless asked otherwise. A title alone is no reason to revise or recapture. Fix authorized defects with targeted edits and recapture. Only rewrite a fence for inline snippets. Report review-only or blocked issues. Never claim verification without visible evidence."
+                : null,
+              visible.some(image => !image.preview && image.attachment.source === "browser")
+                ? "Rendered page screenshots. Use screenshot pixel coordinates for pointer actions."
                 : null,
               modelAttachments.some((attachment) => attachment.source === "computer")
                 ? "Screenshots returned by computer_use. Follow each tool result's coordinateSpace (window_physical_pixels for window screenshot/input, display_dip_pixels for capture_screen/annotate_screen); reobserve after UI changes."

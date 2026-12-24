@@ -6,6 +6,7 @@ import type {
   ConfigurationWorkspaceFile,
   CreateConfigurationWorkspaceEntryInput,
   CreateProjectEntryInput,
+  CreateProjectInput,
   CreateSkillDocumentInput,
   CustomWallpaperAsset,
   DeleteConfigurationWorkspaceEntryInput,
@@ -33,6 +34,7 @@ import type {
   SetProjectPinnedInput,
   SetProjectTeamsInNavigatorInput,
   SkillDiscoveryResult,
+  UpdateProjectInput,
   SkillDocumentReferenceInput,
   SkillDocumentSaveInput,
   TerminalConfiguration,
@@ -81,6 +83,7 @@ export type WorkspaceBridge = Pick<
   | "confirmWorkspaceBrowserTabOpened"
   | "confirmWorkspaceTerminalTabOpened"
   | "createConfigurationWorkspaceEntry"
+  | "createProject"
   | "createProjectEntry"
   | "createSkillDocument"
   | "deleteConfigurationWorkspaceEntry"
@@ -98,6 +101,7 @@ export type WorkspaceBridge = Pick<
   | "getRuntimeInfo"
   | "getTerminalConfiguration"
   | "getWindowState"
+  | "conversationPlan"
   | "htmlPreview"
   | "importCustomWallpaper"
   | "importSkillDocument"
@@ -124,6 +128,7 @@ export type WorkspaceBridge = Pick<
   | "openProjectFileWithEditor"
   | "openTerminalSession"
   | "pauseAppUpdate"
+  | "pickProjectDirectories"
   | "readConfigurationWorkspaceFile"
   | "readProjectDocumentBytes"
   | "readProjectFile"
@@ -145,6 +150,7 @@ export type WorkspaceBridge = Pick<
   | "setManagedBrowserBounds"
   | "setProjectPinned"
   | "setProjectTeamsInNavigator"
+  | "updateProject"
   | "syncWindowThemeAppearance"
   | "toggleMaximizeWindow"
   | "writeClipboardText"
@@ -173,11 +179,23 @@ export function createWorkspaceBridge(): WorkspaceBridge {
     onAppUpdateChanged(listener) {
       return subscribeIpcEvent(IPC_CHANNELS.appUpdateChanged, (v) => appUpdateStateSchema.parse(v), listener);
     },
+    conversationPlan(input: import("@agent/protocol").ConversationPlanRequest) {
+      return invoke<BridgeResult<"conversationPlan">>(IPC_CHANNELS.conversationPlan, input);
+    },
     htmlPreview(input: HtmlPreviewRequest) {
       return invoke<BridgeResult<"htmlPreview">>(IPC_CHANNELS.htmlPreview, input);
     },
     addProject() {
       return invoke<BridgeResult<"addProject">>(IPC_CHANNELS.projectAdd);
+    },
+    pickProjectDirectories() {
+      return invoke<BridgeResult<"pickProjectDirectories">>(IPC_CHANNELS.projectPickDirectories);
+    },
+    createProject(input: CreateProjectInput) {
+      return invoke<BridgeResult<"createProject">>(IPC_CHANNELS.projectCreate, input);
+    },
+    updateProject(input: UpdateProjectInput) {
+      return invoke<BridgeResult<"updateProject">>(IPC_CHANNELS.projectUpdate, input);
     },
     createProjectEntry(input: CreateProjectEntryInput) {
       return invoke<BridgeResult<"createProjectEntry">>(IPC_CHANNELS.projectCreateEntry, input);

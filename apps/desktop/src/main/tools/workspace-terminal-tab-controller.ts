@@ -13,6 +13,21 @@ import {
 
 const OPEN_REQUEST_TIMEOUT_MS = 10_000;
 
+export class WorkspaceTerminalTabOpenError extends Error {
+  public readonly code = "TERMINAL_TAB_UNAVAILABLE";
+
+  constructor(public readonly reason: "conversation_not_visible" | "workspace_mismatch" | "terminal_unavailable" | "confirmation_timeout" | "window_unavailable") {
+    super({
+      conversation_not_visible: "The terminal conversation is not visible in the workspace.",
+      workspace_mismatch: "The terminal request does not match the conversation workspace.",
+      terminal_unavailable: "The workspace terminal capability is unavailable.",
+      confirmation_timeout: "The workspace did not confirm that the terminal tab was opened in time.",
+      window_unavailable: "The workspace window is unavailable to open a terminal tab.",
+    }[reason]);
+    this.name = "WorkspaceTerminalTabOpenError";
+  }
+}
+
 export type OpenWorkspaceTerminalTabInput = {
   conversationId: string;
   projectId: string;
@@ -100,7 +115,7 @@ export class WorkspaceTerminalTabController {
       };
       const onAbort = (): void => settle(createAbortError(input.signal));
       const timeout = setTimeout(() => {
-        settle(new Error("The workspace did not confirm that the terminal tab was opened in time."));
+        settle(new WorkspaceTerminalTabOpenError("confirmation_timeout"));
       }, OPEN_REQUEST_TIMEOUT_MS);
 
       this.pending.set(request.requestId, {
@@ -118,7 +133,7 @@ export class WorkspaceTerminalTabController {
         delivered = listener(request) || delivered;
       }
       if (!delivered) {
-        settle(new Error("The workspace window is unavailable to open a terminal tab."));
+        settle(new WorkspaceTerminalTabOpenError("window_unavailable"));
       }
     });
   }
@@ -131,6 +146,10 @@ export class WorkspaceTerminalTabController {
     this.pending.delete(input.requestId);
     clearTimeout(pending.timeout);
     pending.signal.removeEventListener("abort", pending.onAbort);
+    if ("reason" in input) {
+      pending.reject(new WorkspaceTerminalTabOpenError(input.reason));
+      return true;
+    }
     pending.resolve({
       requestedName: pending.request.requestedName,
       resolvedName: input.resolvedName,

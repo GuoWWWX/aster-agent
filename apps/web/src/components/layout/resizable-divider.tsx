@@ -114,6 +114,8 @@ export function ResizableDivider({
       axis,
       divider,
       initialSize: baseWidth,
+      mouse: axis === "x" && direction === "from-end" && !collapsed && event.pointerType === "mouse"
+        ? { originX: origin, min, max: resolvedMax } : undefined,
       liveResizeId,
       pointerId: event.pointerId,
       onMove: (moveEvent) => {

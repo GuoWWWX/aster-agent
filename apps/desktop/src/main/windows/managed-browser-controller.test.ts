@@ -81,6 +81,7 @@ vi.mock("electron", () => ({
         }),
         navigationHistory: { canGoBack: () => false, canGoForward: () => false },
         on: vi.fn(),
+        off: vi.fn(),
         session: { on: vi.fn(), removeListener: vi.fn(() => {
           if (electronMocks.backgroundWebContentsDestroyed) throw new Error("WebContents destroyed");
         }), setPermissionRequestHandler: vi.fn() },
@@ -250,6 +251,52 @@ it("downloads into the configured directory and avoids overwriting reserved name
 });
 
 describe("ManagedBrowserController", () => {
+  it("resizes the live page before renderer IPC and rejects lagging rectangles until release", async () => {
+    const contents = Object.assign(new EventEmitter(), { getZoomFactor: () => 1 });
+    const window = Object.assign(new EventEmitter(), createFakeWindow(), { webContents: contents });
+    const page = createFakePage();
+    const controller = new ManagedBrowserController(() => window, { getConfiguration: () => browserConfiguration() }, () => page);
+    const { sessionId } = await controller.open({});
+    const bounds = { sessionId, visible: true, x: 500, y: 100, width: 700, height: 600 };
+    const start = { ...bounds, divider: { originX: 497, minWidth: 319, maxWidth: 839 } };
+    const move = (x: number) => contents.emit("before-mouse-event", {}, { type: "mouseMove", x });
+    vi.useFakeTimers();
+    try {
+      controller.setBounds(start);
+      move(457);
+      expect(page.setBounds).toHaveBeenLastCalledWith({ x: 460, width: 740, y: 100, height: 600 });
+      controller.setBounds({ ...bounds, divider: "move" });
+      expect(page.setBounds).toHaveBeenCalledTimes(2);
+      for (let x = 456; x >= 260; x--) move(x);
+      vi.advanceTimersByTime(9);
+      expect(page.setBounds).toHaveBeenCalledTimes(3);
+      expect(page.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: 361, width: 839 }));
+      move(1020);
+      contents.emit("before-mouse-event", {}, { type: "mouseUp" });
+      expect(page.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: 881, width: 319 }));
+      expect(contents.listenerCount("before-mouse-event")).toBe(0);
+      controller.setBounds({ ...bounds, divider: "move" });
+      expect(page.setBounds).toHaveBeenCalledTimes(4);
+      controller.setBounds(bounds);
+      move(770);
+      vi.advanceTimersByTime(100);
+      expect(page.setBounds).toHaveBeenLastCalledWith({ x: 500, width: 700, y: 100, height: 600 });
+      controller.setBounds(start);
+      controller.setBounds({ ...bounds, divider: "move", x: 480, width: 720 });
+      expect(page.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: 480, width: 720 }));
+      controller.setBounds({ ...bounds, visible: false });
+      expect(contents.listenerCount("before-mouse-event")).toBe(0);
+      controller.setBounds(start);
+      window.emit("blur");
+      expect(contents.listenerCount("before-mouse-event")).toBe(0);
+      controller.setBounds(start);
+      controller.close({ sessionId });
+      expect(contents.listenerCount("before-mouse-event")).toBe(0);
+      expect(window.listenerCount("blur")).toBe(0);
+      expect(page.capture).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(["reload", "crash"])("releases renderer-owned pages on %s and ignores their late bounds without stopping background work", async (cause) => {
     const contents = new EventEmitter();
     const window = Object.assign(createFakeWindow(), { webContents: contents });
@@ -500,6 +547,13 @@ describe("ManagedBrowserController", () => {
     expect(() => normalizeManagedBrowserUrl("https://user:secret@example.com")).toThrow("不含凭据");
   });
 
+  it("uses Baidu wd for plain text and preserves explicit addresses", () => {
+    expect(resolveManagedBrowserAddress(" 百度 ", "baidu")).toBe("https://www.baidu.com/s?wd=%E7%99%BE%E5%BA%A6");
+    expect(resolveManagedBrowserAddress("A+B & C", "baidu")).toBe("https://www.baidu.com/s?wd=A%2BB+%26+C");
+    expect(resolveManagedBrowserAddress("www.baidu.com", "baidu")).toBe("https://www.baidu.com/");
+    expect(resolveManagedBrowserAddress("https://example.org/?a=1", "baidu")).toBe("https://example.org/?a=1");
+  });
+
   it("opens host-like input as an address and plain text with Google Search", () => {
     expect(resolveManagedBrowserAddress("example.com/docs")).toBe("https://example.com/docs");
     expect(resolveManagedBrowserAddress("localhost:5173")).toBe("https://localhost:5173/");
@@ -519,7 +573,7 @@ describe("ManagedBrowserController", () => {
     const onClose = vi.fn();
     const controller = new ManagedBrowserController(() => window, { getConfiguration: () => browserConfiguration() }, factory);
     const session = await controller.open({ url: "http://127.0.0.1:1234/token/demo.html" }, { isolated: true, onClose });
-    expect(factory).toHaveBeenCalledWith(window, expect.any(Object), undefined, true, undefined);
+    expect(factory).toHaveBeenCalledWith(window, expect.any(Object), undefined, true, undefined, undefined);
     controller.close({ sessionId: session.sessionId });
     controller.dispose();
     expect(page.close).toHaveBeenCalledTimes(1);
@@ -1067,6 +1121,14 @@ describe("ManagedBrowserController", () => {
 
     await controller.command({ command: "openExternal", sessionId: session.sessionId });
     expect(electronMocks.openExternal).toHaveBeenCalledWith("https://example.com/guide?tab=1");
+
+    const challenge = "https://www.google.com/sorry/index?token=private&continue=";
+    currentUrl = challenge + encodeURIComponent("https://www.google.com/search?q=百度&sei=sensitive");
+    await controller.command({ command: "openExternal", sessionId: session.sessionId });
+    expect(electronMocks.openExternal).toHaveBeenLastCalledWith("https://www.google.com/search?q=%E7%99%BE%E5%BA%A6");
+    currentUrl = challenge + encodeURIComponent("https://example.org/search?q=private");
+    await controller.command({ command: "openExternal", sessionId: session.sessionId });
+    expect(electronMocks.openExternal).toHaveBeenLastCalledWith("https://www.google.com/");
 
     currentUrl = "about:blank";
     await expect(controller.command({ command: "openExternal", sessionId: session.sessionId })).rejects.toThrow("本地默认浏览器");

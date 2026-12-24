@@ -37,6 +37,7 @@ const toolNames = new Set([
 ]);
 
 const spawnArgumentsSchema = z.object({
+  taskContextId: z.string().uuid().optional().describe("Assign this child one persistent goal by ID when working on multiple goals or a follow-up. Omit for untracked work."),
   agentId: z.string().trim().min(1).max(80).optional()
     .describe("Optional configured Agent or current team-member ID."),
   icon: agentAvatarIconSchema.optional()
@@ -214,6 +215,7 @@ export class SubagentTool {
       agentId: string | undefined,
       modelOverride: DelegationModelOverride | undefined,
       projectId: string | undefined,
+      taskContextId?: string,
     ) => SubagentTask | Promise<SubagentTask>;
     toolName: string;
   }): Promise<SubagentToolExecution> {
@@ -230,6 +232,7 @@ export class SubagentTool {
               parsed.agentId,
               extractDelegationModelOverride(parsed),
               parsed.projectId,
+              parsed.taskContextId,
             )),
           });
         }

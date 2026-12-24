@@ -1,7 +1,8 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { COMPONENT_PREVIEW_FILE_BYTES, HTML_PREVIEW_FILE_BYTES } from "@agent/protocol";
 import { HtmlPreviewServer } from "./html-preview-server.js";
 
 const conversationId = "00000000-0000-4000-8000-000000000001";
@@ -20,6 +21,30 @@ describe("HTML preview server", () => {
       await expect(fetch(preview.url)).rejects.toThrow();
     } finally { instance.dispose(); }
   });
+  it("opens only an owned local preview and holds a single expiring browser reference", async () => {
+    const preview = await server.create({ kind: "code", html: "<p>preview</p>", conversationId });
+    const open = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
+    await expect(server.openExternal(preview.id, "another", open)).rejects.toThrow();
+    expect(open).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      await server.openExternal(preview.id, conversationId, open);
+      await server.openExternal(preview.id, conversationId, open);
+      expect(open).toHaveBeenCalledWith(preview.url);
+      server.release(preview.id, conversationId);
+      expect(server.get(preview.id, conversationId)).toEqual(preview);
+      vi.advanceTimersByTime(15 * 60_000);
+      expect(() => server.get(preview.id, conversationId)).toThrow();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not keep a failed external launch alive", async () => {
+    const preview = await server.create({ kind: "code", html: "test", conversationId });
+    await expect(server.openExternal(preview.id, conversationId, () => Promise.reject(new Error("failed")))).rejects.toThrow("failed");
+    server.release(preview.id, conversationId);
+    expect(() => server.get(preview.id, conversationId)).toThrow();
+  });
+
   let root: string;
   let server: HtmlPreviewServer;
   beforeEach(async () => {
@@ -111,10 +136,40 @@ describe("HTML preview server", () => {
     server.release(preview.id, conversationId);
   });
 
+  it("serves large HTML without copying it into the preview reply, preserving UTF-8 and the original revision", async () => {
+    const source = "<!doctype html><html><head>".padEnd(65_535) + "汉字</head><body>" + "预览".repeat(310_000) + "</body></html>";
+    const file = path.join(root, "full.html");
+    await writeFile(file, source);
+    const page = await server.create({ kind: "file", conversationId, path: "full.html" });
+    expect(page.source).toBeUndefined();
+    expect(JSON.stringify(page).length).toBeLessThan(600);
+    await writeFile(file, "changed");
+    const html = await (await fetch(page.url)).text();
+    expect(html.replace(/<script data-aster-preview-resize>[\s\S]*?<\/script>/u, "") === source).toBe(true);
+    expect(() => server.withSource(page.id, "other")).toThrow();
+    expect(server.withSource(page.id, conversationId).source === source).toBe(true);
+    server.release(page.id, conversationId);
+    expect(() => server.withSource(page.id, conversationId)).toThrow();
+  });
+
+  it("streams local assets up to the limit and rejects larger files before reading them", async () => {
+    const file = path.join(root, "pages/app.js");
+    await writeFile(file, "x");
+    const page = await server.create({ kind: "file", conversationId, path: "pages/demo.html" });
+    const url = new URL("./app.js", page.url);
+    await truncate(file, HTML_PREVIEW_FILE_BYTES);
+    expect((await fetch(url, { method: "HEAD" })).status).toBe(200);
+    await truncate(file, HTML_PREVIEW_FILE_BYTES + 1);
+    expect((await fetch(url)).status).toBe(413);
+  });
+
   it("bounds UTF-8 content and rejects binary HTML", async () => {
     await expect(server.create({ kind: "code", conversationId, html: "中".repeat(400_000) })).rejects.toThrow("过大");
-    await writeFile(path.join(root, "large.html"), "x".repeat(1_000_001));
-    await expect(server.create({ kind: "file", conversationId, path: "large.html" })).rejects.toThrow("1 MB");
+    for (const [name, limit] of [["large.html", HTML_PREVIEW_FILE_BYTES], ["large.vue", COMPONENT_PREVIEW_FILE_BYTES]] as const) {
+      await writeFile(path.join(root, name), "");
+      await truncate(path.join(root, name), limit + 1);
+      await expect(server.create({ kind: "file", conversationId, path: name })).rejects.toThrow("MiB");
+    }
     await writeFile(path.join(root, "binary.html"), "x\0y");
     await expect(server.create({ kind: "file", conversationId, path: "binary.html" })).rejects.toThrow("格式");
   });

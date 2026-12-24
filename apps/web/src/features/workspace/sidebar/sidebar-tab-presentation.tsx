@@ -35,6 +35,8 @@ export function sidebarTabCategoryTag(tab: SidebarTab): string {
       return "终端";
     case "background-command":
       return "后台命令";
+    case "conversation-terminal":
+      return "终端";
     case "git-review":
       return "Git";
     case "conversation-review":
@@ -65,6 +67,8 @@ export function sidebarTabSubtitle(tab: SidebarTab): string {
       return "终端";
     case "background-command":
       return "后台命令";
+    case "conversation-terminal":
+      return "终端详情";
     case "git-review":
       return "Git 审阅";
     case "conversation-review":
@@ -118,7 +122,7 @@ export function SidebarTabIcon({
   }
   if (tab.kind === "task-list") return <ListTodo aria-hidden="true" size={size} />;
   if (tab.kind === "git-review" || tab.kind === "conversation-review") return <SquareCheckBig aria-hidden="true" size={size} />;
-  if (tab.kind === "terminal" || tab.kind === "background-command") return <Terminal aria-hidden="true" size={size} />;
+  if (tab.kind === "terminal" || tab.kind === "background-command" || tab.kind === "conversation-terminal") return <Terminal aria-hidden="true" size={size} />;
   if (tab.kind === "managed-browser") return <BrowserTabIcon sessionId={tab.session?.sessionId} size={size} />;
   if (tab.kind === "group-details") return <UsersRound aria-hidden="true" size={size} />;
   if (tab.kind === "extension-tab") {

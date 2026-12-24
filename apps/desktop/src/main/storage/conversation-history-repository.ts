@@ -54,7 +54,12 @@ export class ConversationHistoryRepository {
   }
 
   public getLatestConversationRequestContent(conversationId: string): string | null {
-    const row = this.database
+    return this.listRecentConversationRequestContents(conversationId, 1)[0] ?? null;
+  }
+
+  public listRecentConversationRequestContents(conversationId: string, limit = 6): string[] {
+    const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)));
+    const rows = this.database
       .prepare(
         `SELECT payload_json
          FROM conversation_timeline
@@ -64,14 +69,18 @@ export class ConversationHistoryRepository {
              OR (kind = 'message' AND json_extract(payload_json, '$.role') = 'user')
            )
          ORDER BY sequence DESC
-         LIMIT 1`,
+         LIMIT ?`,
       )
-      .get(conversationId) as DatabaseRow | undefined;
-    if (row === undefined) return null;
-    const item = conversationTimelineItemSchema.parse(
-      parseJson(asString(row, "payload_json"), "latest conversation request"),
-    );
-    return item.kind === "message" || item.kind === "agent_message" ? item.content : null;
+      .all(conversationId, safeLimit) as DatabaseRow[];
+    return rows
+      .reverse()
+      .map((row) => {
+        const item = conversationTimelineItemSchema.parse(
+          parseJson(asString(row, "payload_json"), "recent conversation request"),
+        );
+        return item.kind === "message" || item.kind === "agent_message" ? item.content : null;
+      })
+      .filter((content): content is string => content !== null);
   }
 
   public getLatestCompletedAssistantContent(conversationId: string): string | null {

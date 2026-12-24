@@ -222,7 +222,7 @@ export function PluginInstalledView({
           <SearchField
             aria-label="搜索已安装插件"
             containerClassName="min-w-[200px] flex-1"
-            placeholder="搜索内置能力、Word/Excel/PPT、浏览器或扩展名称..."
+            placeholder="搜索内置能力、Word/Excel/PPT/PDF、浏览器或扩展名称..."
             value={query}
             onValueChange={setQuery}
           />

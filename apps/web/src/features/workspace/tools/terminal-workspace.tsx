@@ -5,6 +5,10 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import "./terminal-workspace.css";
+import { queueTerminalFontSizeSave } from "./terminal-font-zoom.js";
+import { highlightPlainTerminalOutput } from "./terminal-semantic-highlighter.js";
+import { resolveTerminalViewTheme } from "./terminal-theme.js";
 
 import type { TerminalSession, TerminalSessionEvent } from "@agent/protocol";
 
@@ -47,7 +51,11 @@ export function TerminalWorkspace({
   const terminalRef = useRef<Terminal | null>(null);
   const terminalConfigurationRef = useRef(terminalConfiguration);
   const [selectionMenu, setSelectionMenu] = useState<{ text: string; x: number; y: number } | null>(null);
-  const { fontFamily, fontSize, lineHeight } = terminalConfiguration;
+  const { fontFamily, fontSize, lineHeight, ctrlWheelZoom, colorTheme, colorOverrides, smartHighlight } = terminalConfiguration;
+  const resolvedSurfaceTheme = resolveTerminalViewTheme(
+    { colorTheme, colorOverrides, smartHighlight },
+    { background: "", foreground: "" },
+  );
 
   useEffect(() => {
     activeRef.current = active;
@@ -72,9 +80,23 @@ export function TerminalWorkspace({
       fontFamily,
       fontSize,
       lineHeight,
+      ctrlWheelZoom,
+      colorTheme,
+      colorOverrides,
+      smartHighlight,
     };
     const terminal = terminalRef.current;
     if (terminal === null) return;
+    const container = containerRef.current;
+    const colors = container === null ? null : getComputedStyle(container);
+    const resolvedTheme = resolveTerminalViewTheme(
+      { colorTheme, colorOverrides, smartHighlight },
+      {
+        background: colors?.getPropertyValue("--app-text-selection").trim() ?? "",
+        foreground: colors?.getPropertyValue("--app-text-selection-foreground").trim() ?? "",
+      },
+    );
+    terminal.options.theme = resolvedTheme.xtermTheme;
     terminal.options.fontFamily = fontFamily;
     terminal.options.fontSize = fontSize;
     terminal.options.lineHeight = lineHeight;
@@ -84,6 +106,10 @@ export function TerminalWorkspace({
     fontFamily,
     fontSize,
     lineHeight,
+    ctrlWheelZoom,
+    colorTheme,
+    colorOverrides,
+    smartHighlight,
   ]);
 
   useEffect(() => {
@@ -91,6 +117,10 @@ export function TerminalWorkspace({
     if (container === null) return undefined;
     const configuration = terminalConfigurationRef.current;
     const colors = getComputedStyle(container);
+    const initialTheme = resolveTerminalViewTheme(configuration, {
+      background: colors.getPropertyValue("--app-text-selection").trim(),
+      foreground: colors.getPropertyValue("--app-text-selection-foreground").trim(),
+    });
     const terminal = new Terminal({
       allowProposedApi: false,
       convertEol: false,
@@ -102,19 +132,41 @@ export function TerminalWorkspace({
       fontSize: configuration.fontSize,
       lineHeight: configuration.lineHeight,
       scrollback: 5_000,
-      theme: {
-        background: "#161618",
-        foreground: "#e6e6e6",
-        selectionBackground: colors.getPropertyValue("--app-text-selection").trim(),
-        selectionInactiveBackground: colors.getPropertyValue("--app-text-selection").trim(),
-        selectionForeground: colors.getPropertyValue("--app-text-selection-foreground").trim(),
-      },
+      overviewRuler: { width: 10 },
+      theme: initialTheme.xtermTheme,
     });
     terminal.attachCustomKeyEventHandler(shouldHandleTerminalKeyEvent);
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(container);
     terminalRef.current = terminal;
+    let wheelDelta = 0;
+    const zoomFont = (event: WheelEvent): void => {
+      const current = useWorkbenchUiStore.getState().terminalConfiguration;
+      if (!activeRef.current || !current.ctrlWheelZoom || !event.ctrlKey || event.altKey || event.deltaY === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Reset accumulator on direction reversal; accumulate sub-notch trackpad pinch deltas.
+      if (wheelDelta !== 0 && Math.sign(wheelDelta) !== Math.sign(event.deltaY)) wheelDelta = 0;
+      const stepDelta = event.deltaMode === 1 ? event.deltaY * 32 : event.deltaMode === 2 ? event.deltaY * 120 : event.deltaY;
+      const threshold = 40;
+      let direction: number;
+      if (Math.abs(stepDelta) >= threshold) {
+        wheelDelta = 0;
+        direction = stepDelta < 0 ? 1 : -1;
+      } else {
+        wheelDelta += stepDelta;
+        if (Math.abs(wheelDelta) < threshold) return;
+        direction = wheelDelta < 0 ? 1 : -1;
+        wheelDelta = 0;
+      }
+      const nextSize = Math.min(28, Math.max(10, current.fontSize + direction));
+      if (nextSize === current.fontSize) return;
+      // The shared configuration effect updates xterm options, refreshes and schedules fit once.
+      useWorkbenchUiStore.getState().setTerminalConfiguration({ ...current, fontSize: nextSize });
+      queueTerminalFontSizeSave(agentClient, (error) => onErrorRef.current(error));
+    };
+    container.addEventListener("wheel", zoomFont, { passive: false, capture: true });
     let webglAddon: WebglAddon | null = null;
     try {
       webglAddon = new WebglAddon();
@@ -137,7 +189,18 @@ export function TerminalWorkspace({
       outputFrame = null;
       const output = pendingOutput.join("");
       pendingOutput.length = 0;
-      if (output.length > 0) terminal.write(output);
+      if (output.length === 0) return;
+      if (terminal.buffer.active.type === "alternate") {
+        terminal.write(output);
+        return;
+      }
+      const currentTheme = resolveTerminalViewTheme(terminalConfigurationRef.current, {
+        background: "",
+        foreground: "",
+      });
+      terminal.write(
+        highlightPlainTerminalOutput(output, currentTheme.highlightPalette, { isLiveChunk: !replaying }),
+      );
     };
     const queueOutput = (data: string): void => {
       pendingOutput.push(data);
@@ -176,9 +239,9 @@ export function TerminalWorkspace({
         terminal.resize(current.initialSize.columns, current.initialSize.rows);
       }
       try {
-        // The Main transcript retains at most 512k characters. Replay before fitting
-        // so ConPTY cursor/erase commands use the dimensions they were produced for.
-        for (let page = 0; page < 8; page += 1) {
+        // Replay full persisted/buffered history before fitting so ConPTY cursor/erase
+        // commands use the dimensions they were produced for.
+        for (let page = 0; page < 32; page += 1) {
           const output = await agentClient.readTerminalSessionOutput({
             afterCursor: outputCursor,
             maxChars: 65_536,
@@ -301,6 +364,7 @@ export function TerminalWorkspace({
     return () => {
       disposed = true;
       observer.disconnect();
+      container.removeEventListener("wheel", zoomFont, { capture: true });
       unsubscribeResizeEnd();
       if (outputFrame !== null) window.cancelAnimationFrame(outputFrame);
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
@@ -324,7 +388,8 @@ export function TerminalWorkspace({
 
   return (
     <div
-      className="h-full min-h-0 w-full bg-[#161618] p-2"
+      className="aster-terminal-surface h-full min-h-0 w-full p-2"
+      style={{ background: resolvedSurfaceTheme.background }}
       aria-label="项目终端"
       onContextMenu={(event) => {
         const terminal = terminalRef.current;

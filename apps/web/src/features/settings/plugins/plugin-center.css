@@ -70,30 +70,34 @@
   box-shadow: var(--settings-card-shadow, var(--app-shadow-card));
 }
 
-.plugin-logo-squircle {
+.plugin-brand-icon {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 44px;
   height: 44px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--app-border) 85%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 35%, transparent),
-    0 2px 6px -2px rgba(0, 0, 0, 0.14);
+  border-radius: 10px;
+  color: var(--app-foreground);
 }
 
-.plugin-logo-squircle--sm {
+.plugin-brand-icon > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.plugin-brand-icon[data-size="sm"] {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: 8px;
 }
 
-.plugin-logo-squircle--md {
+.plugin-brand-icon[data-size="md"] {
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: 9px;
 }
 
 .plugin-format-pill {

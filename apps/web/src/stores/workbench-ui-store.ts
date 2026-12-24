@@ -158,6 +158,8 @@ type WorkbenchUiState = {
   openConversationReview: (input: Omit<ConversationReviewViewRequest, "requestId">) => void;
   backgroundCommandViewRequest: { requestId: string; conversationId: string; commandId: string; name: string } | null;
   openBackgroundCommandView: (input: { conversationId: string; commandId: string; name: string }) => void;
+  conversationTerminalViewRequest: { requestId: string; conversationId: string; terminalId: string; name: string } | null;
+  openConversationTerminalView: (input: { conversationId: string; terminalId: string; name: string }) => void;
   composerQuoteRequest: ComposerQuoteRequest | null;
   quoteTextToComposer: (input: Omit<ComposerQuoteRequest, "requestId">) => void;
   clearComposerQuoteRequest: (requestId: string) => void;
@@ -262,6 +264,11 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()((set) => ({
   backgroundCommandViewRequest: null,
   openBackgroundCommandView: (input) => set(state => ({
     backgroundCommandViewRequest: { ...input, requestId: crypto.randomUUID() },
+    filePanelOpenByConversationId: { ...state.filePanelOpenByConversationId, [input.conversationId]: true },
+  })),
+  conversationTerminalViewRequest: null,
+  openConversationTerminalView: (input) => set(state => ({
+    conversationTerminalViewRequest: { ...input, requestId: crypto.randomUUID() },
     filePanelOpenByConversationId: { ...state.filePanelOpenByConversationId, [input.conversationId]: true },
   })),
   composerQuoteRequest: null,

@@ -559,7 +559,7 @@ export function AppShell({
         onCollapsedChange={(isCollapsed) => setActiveFilePanelOpen(!isCollapsed)}
         onDraggingChange={setFilePanelResizing}
         onPreviewResize={(width) => {
-          if (width >= FILE_PANEL_WIDTH_RANGE.min + 36) rightTransition.cancelSnap();
+          if (rightTransition.isSnapping && width >= FILE_PANEL_WIDTH_RANGE.min + 36) rightTransition.cancelSnap();
           filePanelRef.current?.style.setProperty("--app-live-file-panel-width", `${width}px`);
         }}
         onCommitResize={saveFilePanelWidth}

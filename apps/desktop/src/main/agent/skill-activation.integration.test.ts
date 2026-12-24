@@ -170,3 +170,28 @@ it("rechecks Skill revocation after an operation approval is resumed", async () 
   expect(operation?.status).toBe("failed");
   expect(operation?.kind === "tool" ? operation.result : null).toContain("未启用");
 });
+
+it("keeps plan drafts read-only at dispatch even with full access, then delivers a versioned document", async () => {
+  const f = await fixture();
+  const log = new ThreadLog(path.join(f.root, "plans-history"));
+  const received: string[] = [];
+  const catalogs: string[] = [];
+  const runtime = f.createRuntime({ completeTurn: input => {
+    received.push(JSON.stringify(input.messages));
+    catalogs.push(JSON.stringify(input.tools));
+    if (received.length === 1) return Promise.resolve(calls({ id: "ignored", name: "run_command", arguments: '{"command":"echo 1"}' }));
+    return Promise.resolve({ ...final, content: "# 验收计划\n## 第一阶段\n核对效果" });
+  } }, log);
+  await send(runtime, f.conversation.id, "/plan 设计验收方案");
+  expect(received).toHaveLength(2);
+  expect(received[0]).toContain("PLAN ONLY");
+  expect(received[1]).toContain("计划阶段只可读取");
+  const tool = f.database.listTimeline(f.conversation.id).findLast(item => item.kind === "tool");
+  expect(tool?.status).toBe("failed");
+  const message = f.database.listTimeline(f.conversation.id).at(-1);
+  expect(message?.kind === "message" && message.content).toContain("[验收计划](@plans/");
+  await send(runtime, f.conversation.id, "说你好");
+  expect(catalogs).toHaveLength(3);
+  expect(new Set(catalogs).size).toBe(1);
+  expect(received.at(-1)).not.toContain("[Conversation plan]");
+});

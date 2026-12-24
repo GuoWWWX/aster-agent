@@ -1,5 +1,5 @@
 import type { StatementSync } from "node:sqlite";
-import { conversationThreadKindSchema, projectSummarySchema, type ConversationSummary, type ProjectSummary } from "@agent/protocol";
+import { conversationThreadKindSchema, getProjectRootPaths, projectSummarySchema, type ConversationSummary, type ProjectSummary } from "@agent/protocol";
 import { type DatabaseRow, asBoolean, asNullableString, asString } from "../database-row.js";
 import { toConversation, toProject } from "../conversation-row-mappers.js";
 import { teamWorkItemExecutionTreeCte, type AgentDatabaseContext } from "./context.js";
@@ -20,7 +20,7 @@ export class ProjectsAndConversationsReadStore {
   public listProjects(): ProjectSummary[] {
     const rows = this.ctx.database
       .prepare(
-        "SELECT id, name, root_path, is_pinned, show_teams_in_navigator FROM projects ORDER BY is_pinned DESC, sort_order ASC, created_at ASC"
+        "SELECT id, name, root_path, root_paths_json, is_pinned, show_teams_in_navigator FROM projects ORDER BY is_pinned DESC, sort_order ASC, created_at ASC"
       )
       .all() as DatabaseRow[];
     return rows.map(toProject);
@@ -28,21 +28,49 @@ export class ProjectsAndConversationsReadStore {
 
   public saveProject(project: ProjectSummary): void {
     const validated = projectSummarySchema.parse(project);
+    const rootPaths = getProjectRootPaths(validated);
+    const rootPathsJson = rootPaths.length > 1 ? JSON.stringify(rootPaths) : null;
+    const existingById = this.ctx.database
+      .prepare("SELECT id FROM projects WHERE id = ?")
+      .get(validated.id);
+    if (existingById !== undefined) {
+      this.ctx.database
+        .prepare(
+          `UPDATE projects SET
+             name = ?,
+             root_path = ?,
+             root_paths_json = ?,
+             is_pinned = ?,
+             show_teams_in_navigator = ?
+           WHERE id = ?`
+        )
+        .run(
+          validated.name,
+          rootPaths[0]!,
+          rootPathsJson,
+          Number(validated.isPinned ?? false),
+          Number(validated.showTeamsInNavigator ?? false),
+          validated.id
+        );
+      return;
+    }
     this.ctx.database
       .prepare(
         `INSERT INTO projects (
-           id, name, root_path, is_pinned, show_teams_in_navigator, sort_order, created_at
+           id, name, root_path, root_paths_json, is_pinned, show_teams_in_navigator, sort_order, created_at
          )
-         SELECT ?, ?, ?, ?, ?, COALESCE(MAX(sort_order), -1) + 1, ? FROM projects WHERE true
+         SELECT ?, ?, ?, ?, ?, ?, COALESCE(MAX(sort_order), -1) + 1, ? FROM projects WHERE true
          ON CONFLICT(root_path) DO UPDATE SET
            name = excluded.name,
+           root_paths_json = excluded.root_paths_json,
            is_pinned = excluded.is_pinned,
            show_teams_in_navigator = excluded.show_teams_in_navigator`
       )
       .run(
         validated.id,
         validated.name,
-        validated.rootPath,
+        rootPaths[0]!,
+        rootPathsJson,
         Number(validated.isPinned ?? false),
         Number(validated.showTeamsInNavigator ?? false),
         new Date().toISOString()

@@ -151,8 +151,8 @@ export function ProviderCacheStatus({
   const isHeader = placement === "header";
   const popoverSide = isHeader ? "bottom" : "top";
   const popoverAlign = isHeader ? "end" : "center";
-  const tooltipText = `速度 ${speedMetric.value} · 首字 ${latencyMetric.value} · 缓存 ${latestCacheMetric.value}`;
-  const ariaLabel = `吐字速度 ${speedMetric.value}，首字 ${latencyMetric.value}，本次命中率 ${latestCacheMetric.value}，平均命中率 ${averageCacheMetric.value}，发送 ${inputMetric.value}，返回 ${outputMetric.value}，点击查看明细`;
+  const tooltipText = `本次平均输出（含首字等待） ${speedMetric.value} · 首字 ${latencyMetric.value} · 缓存 ${latestCacheMetric.value}`;
+  const ariaLabel = `本次平均输出速度（含首字等待） ${speedMetric.value}，首字 ${latencyMetric.value}，本次命中率 ${latestCacheMetric.value}，平均命中率 ${averageCacheMetric.value}，发送 ${inputMetric.value}，返回 ${outputMetric.value}，点击查看明细`;
 
   return (
     <div
@@ -246,7 +246,7 @@ function TelemetryDashboard({
         </div>
         <div className="usage-telemetry-popover__head-actions">
           <span className="usage-telemetry-popover__badge">
-            {latest !== null ? "服务端实际" : "等待请求"}
+            {latest !== null ? "服务端用量" : "等待请求"}
           </span>
           <button
             aria-label="自定义显示项"
@@ -264,7 +264,7 @@ function TelemetryDashboard({
         <>
           <div className="usage-telemetry-kpi-grid">
             <div className="usage-telemetry-kpi-card">
-              <p className="usage-telemetry-kpi-card__label">吐字速度</p>
+              <p className="usage-telemetry-kpi-card__label">平均输出速度</p>
               <div className="usage-telemetry-kpi-card__value" data-cache-detail="速度">
                 {speedMetric.value}
               </div>
@@ -390,12 +390,12 @@ function TelemetryDashboard({
         </>
       ) : (
         <div className="usage-telemetry-empty">
-          完成一次模型请求后，将在此展示服务端真实速度、首字耗时与 Prompt 缓存命中详情。
+          完成一次模型请求后，将在此展示本次请求的平均输出速度、首字耗时与 Prompt 缓存命中详情。
         </div>
       )}
 
       <p className="usage-telemetry-footnote">
-        速度不含首字等待；平均命中率按已上报输入 Token 加权计算。
+        平均输出速度按本次请求的输出 Token 数除以总耗时计算，包含首字等待。平均命中率按已上报输入 Token 加权计算。
         {latest?.hitRate == null && cache?.lastReportedHitRate !== undefined
           ? ` 上次有效命中率为 ${formatCachePercentage(cache.lastReportedHitRate)}，不作为本次值。`
           : null}

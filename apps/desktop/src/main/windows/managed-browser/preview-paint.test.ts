@@ -1,7 +1,26 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { previewPaintReady } from "./preview-paint.js";
+import { EventEmitter } from "node:events";
+import type { WebContents } from "electron";
+import { loadPreviewForCapture, previewPaintReady } from "./preview-paint.js";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+it("diagnoses blocked blob imports without reflecting console contents or leaking a listener", async () => {
+  const contents = Object.assign(new EventEmitter(), { executeJavaScriptInIsolatedWorld: vi.fn().mockResolvedValue(false) });
+  const load = () => {
+    contents.emit("console-message", { level: "error", message: "Loading blob:private-token violates Content Security Policy script-src" });
+    return Promise.resolve();
+  };
+  const inspect = () => loadPreviewForCapture(contents as unknown as WebContents, load);
+  const blocked = inspect();
+  await expect(blocked).rejects.toMatchObject({ issues: [{ code: "preview_not_ready" }] });
+  await expect(blocked).rejects.toThrow("blob:");
+  await expect(blocked).rejects.not.toThrow("private-token");
+  expect(contents.listenerCount("console-message")).toBe(0);
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(true);
+  await expect(inspect()).resolves.toBeUndefined();
+  expect(contents.listenerCount("console-message")).toBe(0);
+});
+
 it("does not accept an empty app mount, pending resources or a single unstable frame", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("window", globalThis);

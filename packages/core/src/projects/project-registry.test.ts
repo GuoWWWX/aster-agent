@@ -317,4 +317,59 @@ describe("ProjectRegistry", () => {
       projectId: project.id,
     })).rejects.toThrow();
   });
+
+  it("creates and updates multi-root projects with default naming and isolated root boundaries", async () => {
+    const firstRoot = await createProjectFixture();
+    const secondRoot = await createProjectFixture();
+    await writeFile(path.join(secondRoot, "backend.txt"), "hello backend\n", "utf8");
+    const registry = new ProjectRegistry();
+
+    const created = await registry.createProject({ rootPaths: [firstRoot, secondRoot, firstRoot] });
+    expect(created.name).toBe(path.basename(firstRoot));
+    expect(created.rootPath).toBe(path.resolve(firstRoot));
+    expect(created.rootPaths).toEqual([path.resolve(firstRoot), path.resolve(secondRoot)]);
+
+    await expect(
+      registry.createProject({ rootPaths: [firstRoot] }),
+    ).rejects.toThrow("已被项目");
+
+    const topListing = await registry.listEntries({ directoryPath: "", projectId: created.id });
+    expect(topListing.entries.map((entry) => entry.path)).toEqual(["@roots/0", "@roots/1"]);
+
+    const secondListing = await registry.listEntries({ directoryPath: "@roots/1", projectId: created.id });
+    expect(secondListing.entries.map((entry) => entry.path)).toContain("@roots/1/backend.txt");
+
+    await expect(
+      registry.readFile({ path: "@roots/1/backend.txt", projectId: created.id }),
+    ).resolves.toMatchObject({ content: "hello backend\n", path: "@roots/1/backend.txt" });
+
+    await expect(
+      registry.readFile({ path: "README.md", projectId: created.id }),
+    ).resolves.toMatchObject({ content: "# fixture\n", path: "README.md" });
+
+    await expect(
+      registry.createEntry({ kind: "file", path: "@roots/1/new-file.txt", projectId: created.id }),
+    ).resolves.toMatchObject({ name: "new-file.txt", path: "@roots/1/new-file.txt" });
+
+    await expect(
+      registry.readFile({ path: "@roots/1/../outside.txt", projectId: created.id }),
+    ).rejects.toThrow();
+
+    const updated = await registry.updateProject({
+      name: "组合工作区",
+      projectId: created.id,
+      rootPaths: [secondRoot, firstRoot],
+    });
+    expect(updated.name).toBe("组合工作区");
+    expect(updated.rootPath).toBe(path.resolve(secondRoot));
+    expect(updated.rootPaths).toEqual([path.resolve(secondRoot), path.resolve(firstRoot)]);
+    expect(registry.getProjectRoots(created.id)).toEqual([path.resolve(secondRoot), path.resolve(firstRoot)]);
+
+    const narrowed = await registry.updateProject({
+      projectId: created.id,
+      rootPaths: [secondRoot],
+    });
+    expect(narrowed.name).toBe(path.basename(secondRoot));
+    expect(narrowed.rootPaths).toBeUndefined();
+  });
 });

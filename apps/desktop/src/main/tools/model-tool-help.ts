@@ -23,7 +23,7 @@ const nativeHelp = new Map<string, ToolHelp>([
     fields: { workItemId: "Submission ID. Omit to list recent IDs." },
   }],
   ["run_command", {
-    summary: "Run one non-interactive workspace command. When several jobs are independent, emit ALL their run_command calls in the SAME assistant turn before waiting. One call per job. A single call with parallel=true cannot overlap later turns. Set parallel=false for shared state. Use terminal_control for interactive SSH/REPL. Nonzero final exit means failure.",
+    summary: "Run one non-interactive workspace command. When several jobs are independent, emit ALL their run_command calls in the SAME assistant turn before waiting. One call per job. A single call with parallel=true cannot overlap later turns. Set parallel=false for shared state. Use terminal_control with presentation=inline for conversation-internal interactive SSH/REPL, or sidebar for a visible side terminal. Nonzero final exit means failure.",
     fields: {
       description: "Short purpose with action, target and key conditions, in the user's language. Omit for the command itself.",
       mode: "batch for finite jobs, service for persistent servers/watchers.",
@@ -71,7 +71,7 @@ const nativeHelp = new Map<string, ToolHelp>([
     summary: "Propose a complete UTF-8 file. Creates missing parents on approval. For existing files read first and set overwrite=true.",
   }],
   ["apply_patch", {
-    summary: "Edit one existing file after reading it. Use ---/+++ unified diff or *** Begin Patch / *** Update File: path / @@ / *** End Patch. Prefix context with space, deletions -, additions +. Require unique exact context. No add, delete or move.",
+    summary: "Edit one existing file after reading it. Use ---/+++ unified diff or *** Begin Patch / *** Update File: path / @@ / *** End Patch. Prefix context with space, deletions -, additions +. Require unique exact whole lines in source order. For fragments use replace_in_file. No add, delete or move.",
   }],
   ["request_user_input", {
     summary: "Ask 1–3 short questions asynchronously. Omit options for free text or offer 2–6 distinct complete choices in the user's language. Each needs text and recommended, exactly one true. Continue independent work. Wait only if blocked.",

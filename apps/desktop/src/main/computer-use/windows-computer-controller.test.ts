@@ -53,6 +53,24 @@ function fixture(
   };
 }
 describe.runIf(process.platform === "win32")("Windows computer transport", () => {
+  it("streams only an authorized window and stops on run release", async () => {
+    const f = fixture();
+    const signal = new AbortController().signal;
+    f.set({ liveWindowVision: true });
+    await f.controller.start();
+    const observe = f.controller.execute({ action: "observe", windowId: "123" }, signal);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    f.reply(0, { elements: [] });
+    await observe;
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    expect(f.requests[1]).toMatchObject({ command: { action: "sample_window", windowId: "123" }, expectedExecutablePath: "C:\\Editor.exe" });
+    const latest = f.controller.takeLiveFrame(signal);
+    f.reply(1, { data: "test", width: 120, height: 45 });
+    expect(await latest).toMatchObject({ windowId: "123", value: { data: "test" } });
+    f.controller.releaseRun(signal);
+    expect(await f.controller.takeLiveFrame(signal)).toBeNull();
+  });
+
   it("releases only Run ownership and never automatically stops control on completion", async () => {
     const f = fixture(); const signal = new AbortController().signal; const other = new AbortController().signal;
     await f.controller.start(); f.controller.releaseRun(signal);

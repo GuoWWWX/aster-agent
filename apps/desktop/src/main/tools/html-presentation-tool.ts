@@ -4,7 +4,7 @@ import { z } from "zod";
 import { toolErrorContent } from "@agent/core";
 import type { ModelToolDefinition } from "@agent/core";
 import { modelToolParameters, parseToolArguments, ToolArgumentsError } from "@agent/core";
-import { HTML_PREVIEW_MAX_BYTES, readHtmlPreviewFile } from "../preview/html-preview-file.js";
+import { HTML_PREVIEW_MAX_BYTES, readPreviewBytes, resolvePreviewFile } from "../preview/html-preview-file.js";
 import type { ToolExecution } from "./project-tool-registry.js";
 import type { PreviewInspector } from "../preview/preview-inspector.js";
 
@@ -59,10 +59,10 @@ export class HtmlPresentationTool {
 
   public getDefinitions(allowInspection = true): ModelToolDefinition[] {
     return [{ name: "present_html", parameters: modelToolParameters(allowInspection ? presentHtmlToolInputSchema : presentHtmlToolInputSchema.safeExtend({ action: z.literal("present").default("present") })),
-      description: "For UI save a self-contained .jsx/.tsx (React), .vue, HTML or SVG file first. Use bundled imports, no CDN. Wait for write success before capture. "
-        + (this.librariesEnabled() ? "Preview libraries enabled: antd (React), element-plus (Vue, styles included), echarts and dayjs. " : "")
-        + (allowInspection ? "Use action=capture with path for screenshots. For explicit inline snippets only, emit the complete code fence BEFORE capture with sourceRef=latest. Never send code arguments. Sample 1-3 frames at intervalMs=100-2000. Use actions like {action:\"click\",x,y} for interaction. Omit dimensions for the current viewport. " : "Have an execution member verify the file. ")
-        + "For one file, deliver ![Preview](App.jsx) alone using the actual relative path. No tool call or source copy for display. Use action=present for requested file comparisons only. For inline snippets use the exact returned displayRef. Load ui-verification for visual checks." }];
+      description: "For UI save a self-contained .jsx/.tsx (React), .vue, HTML or SVG file first. Use bundled imports, no CDN. Prefer one component over scaffolding a project for a page. Wait for write or build success before capture. Local HTML and assets up to 32 MiB each, components/SVG 8 MiB. No gzip loaders or blob: imports. "
+        + (this.librariesEnabled() ? "Preview imports auto-load and reuse antd (React), antdv-next and @antdv-next/icons or element-plus (Vue), echarts and dayjs. No npm install for these. " : "Optional preview libraries are disabled. ")
+        + (allowInspection ? "Use action=capture with path for screenshots. For explicit inline snippets only, emit the complete code fence BEFORE capture with sourceRef=latest. Never send code arguments. Sample 1-3 frames at intervalMs=100-2000. For transitions set frames=3, intervalMs=100 with actions to sample before, during and after the last input. Use actions like {action:\"click\",x,y} for interaction. Omit dimensions for the current viewport. " : "Have an execution member verify the file. ")
+        + "For one file, deliver ![Preview](App.jsx) alone using the actual relative path. No tool call or source copy for display. Use action=present for requested file comparisons only. For inline snippets use the exact returned displayRef. Use ui-verification before design. Check controls with actions." }];
   }
 
   public async execute(conversationId: string, rawArguments: string, signal: AbortSignal, allowInspection = true): Promise<ToolExecution> {
@@ -91,7 +91,9 @@ export class HtmlPresentationTool {
         const root = await this.workspaceRoot(conversationId);
         for (const path of paths) {
           signal.throwIfAborted();
-          await readHtmlPreviewFile(root, path);
+          const file = await resolvePreviewFile(root, path);
+          // Capture reads the validated snapshot in HtmlPreviewServer.
+          if (input.action !== "capture") await readPreviewBytes(file);
         }
       }
       const inlineBytes = Buffer.byteLength(input.code ?? "") + (input.pages?.reduce((bytes, page) => bytes + (page.kind === "code" ? Buffer.byteLength(page.html) : 0), 0) ?? 0);
@@ -104,12 +106,18 @@ export class HtmlPresentationTool {
           frames: input.frames, intervalMs: input.intervalMs, actions: input.actions, signal });
         if (inspected.isError) return inspected;
         const result = sourceResultSchema.parse(JSON.parse(inspected.content));
+        const evidence = [
+          "Screenshots only. Page closed.",
+          input.actions?.length ? "Verify the visible effect of the input." : "For interactive UI test the main action before claiming it works. Include keyboard input where relevant.",
+          result.value.frameOrder ? "Compare the indicator position across the three frames. A changed endpoint alone does not verify motion."
+            : input.frames > 1 ? "For animation compare contacts across frames and verify linked motion in code. Preserve requested motion." : "",
+        ].filter(Boolean).join(" ");
         return { ...inspected, content: JSON.stringify({ ...result, value: { ...result.value, intervalMs: input.intervalMs, sourceRef, language: input.path ? previewFileLanguage(input.path) : input.language,
           ...(input.path ? {
             path: input.path,
-            note: "Screenshots only. Compare the whole scene and each contact across frames. Verify linked motion against the code when unclear. For authorized fixes use replace_in_file edits on this path, then recapture. Keep the requested motion. Do not freeze a moving part to mask a defect. "
+            note: evidence + " For authorized fixes use replace_in_file edits on this path, then recapture. "
               + `Deliver ![Preview](${input.path.split("/").map(encodeURIComponent).join("/")}) on its own line. No display tool call or source copy.`,
-          } : codeReference ? { displayRef: sourceRef, note: "Headless browser screenshots only. For this unchanged version, reference displayRef directly without adding a URL prefix." } : {}) } }) };
+          } : codeReference ? { displayRef: sourceRef, note: evidence + " Deliver this unchanged version as [Preview](displayRef) in its own paragraph using the exact returned ID." } : {}) } }) };
       }
       if (codeReference) return { kind: "completed", isError: false, content: JSON.stringify({ ok: true, value: { displayRef: sourceRef, sourceRef, language: input.language } }) };
       const presentation = input.path !== undefined ? { kind: "html", path: input.path } : input.code !== undefined

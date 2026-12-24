@@ -1,0 +1,29 @@
+/* CSS trigger #5: xterm 6 renders its own scrollbar; use the same 10px heat zone and 6px thumb as base.css. */
+.aster-terminal-surface .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: 2px !important;
+  width: 6px !important;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--app-muted-foreground) 30%, transparent) !important;
+}
+.aster-terminal-surface .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover {
+  background: color-mix(in srgb, var(--app-muted-foreground) 58%, transparent) !important;
+}
+.aster-terminal-surface .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  background: color-mix(in srgb, var(--app-foreground) 68%, transparent) !important;
+}
+.aster-terminal-surface .xterm .xterm-scrollable-element > .scrollbar.horizontal > .slider {
+  top: 2px !important;
+  height: 6px !important;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--app-muted-foreground) 30%, transparent) !important;
+}
+.aster-terminal-surface .xterm .xterm-scrollable-element > .scrollbar.horizontal > .slider:hover {
+  background: color-mix(in srgb, var(--app-muted-foreground) 58%, transparent) !important;
+}
+.aster-terminal-surface .xterm .xterm-decoration-overview-ruler {
+  opacity: 0;
+  pointer-events: none;
+}
+.aster-terminal-surface .xterm .xterm-scrollable-element > .scrollbar.horizontal > .slider.active {
+  background: color-mix(in srgb, var(--app-foreground) 68%, transparent) !important;
+}

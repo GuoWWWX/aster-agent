@@ -162,7 +162,7 @@ export function RightSidebarWorkspace({
       request: {
         canCreateSideChat: activeSession !== null && !tabState.isCreatingChat,
         canOpenGitReview: tabState.capabilities.git && activeProject !== null,
-        canOpenTerminal: tabState.capabilities.pty && activeProject !== null,
+        canOpenTerminal: tabState.canOpenTerminal,
         id: managedBrowserMenuRequestIdRef.current,
         kind: "add",
         x: Math.max(0, Math.min(16_384, Math.round(bounds.left))),
@@ -213,7 +213,7 @@ export function RightSidebarWorkspace({
               hasActiveBrowser={activeManagedBrowserTab !== null}
               hasProject={activeProject !== null}
               canOpenGitReview={tabState.capabilities.git && activeProject !== null}
-              canOpenTerminal={tabState.capabilities.pty && activeProject !== null}
+              canOpenTerminal={tabState.canOpenTerminal}
               canOpenBrowser={tabState.capabilities.managedBrowser}
               canCreateSideChat={activeSession !== null}
               extensionTabs={tabState.workspaceTabExtensions}
@@ -291,7 +291,7 @@ export function RightSidebarWorkspace({
             canCreateSideChat={activeSession !== null}
             canOpenBrowser={tabState.capabilities.managedBrowser}
             canOpenGitReview={tabState.capabilities.git && activeProject !== null}
-            canOpenTerminal={tabState.capabilities.pty && activeProject !== null}
+            canOpenTerminal={tabState.canOpenTerminal}
             coordinationLocation={tabState.coordinationLocation}
             flushConfigurationFile={flushConfigurationFile}
             flushFileSave={flushFileSave}

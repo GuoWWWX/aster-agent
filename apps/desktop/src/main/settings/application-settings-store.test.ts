@@ -19,6 +19,17 @@ afterEach(async () => {
 });
 
 describe("ApplicationSettingsStore", () => {
+  it("defaults to live preview and retains click-to-run across restarts", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "aster-preview-setting-"));
+    temporaryDirectories.push(directory);
+    const reopen = () => new ApplicationSettingsStore(new SettingsJsoncFile(path.join(directory, "settings.jsonc")));
+    const store = reopen();
+    const current = store.getConfiguration();
+    expect(current.general.autoPreviewInChat).toBe(true);
+    store.saveConfiguration({ ...current, general: { ...current.general, autoPreviewInChat: false } });
+    expect(reopen().getConfiguration().general.autoPreviewInChat).toBe(false);
+  });
+
   it("persists and clears per-extension defaults without changing other settings", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "aster-viewer-preferences-"));
     temporaryDirectories.push(directory);

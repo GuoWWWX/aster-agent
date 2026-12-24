@@ -20,6 +20,7 @@ import {
   parseAgentMessageToolResult,
   parseSubagentToolResult,
 } from "./collaboration-tool-result-model.js";
+import { PersistentTerminalResult } from "./persistent-terminal-result.js";
 import { CommandLifecycleResult, CommandTerminal } from "./command-tool-result.js";
 import { parseCommandLifecycleResult } from "./command-tool-result-model.js";
 import { FileChangeResult } from "./file-change-result.js";
@@ -106,6 +107,7 @@ export function ToolDetail({
       {item.status === "failed" ? <ToolResultNotice result={item.result} status={item.status} /> : null}
     </div>;
   }
+  if (item.name === "terminal_control") return <PersistentTerminalResult agentClient={agentClient} item={item} />;
   if (item.name === "run_command") {
     return (
       <CommandTerminal
@@ -115,6 +117,7 @@ export function ToolDetail({
         resultPayload={item.result}
         status={item.status}
         toolId={item.id}
+        onStopCommand={(commandId) => agentClient.stopBackgroundCommand({ conversationId: item.conversationId, commandId })}
       />
     );
   }
@@ -126,6 +129,7 @@ export function ToolDetail({
         mode={item.name === "wait_for_commands" ? "wait" : "stop"}
         payload={item.result}
         status={item.status}
+        onStopCommand={(commandId) => agentClient.stopBackgroundCommand({ conversationId: item.conversationId, commandId })}
       />
     );
   }
@@ -242,6 +246,7 @@ export function ToolDetail({
 export function toolHasDisplayableDetails(item: ConversationToolItem): boolean {
   if (item.deferredPayload === "detail") return true;
   if (item.name === "run_command" || item.name === "generate_images" || item.name === "load_skill") return true;
+  if (item.name === "terminal_control" && item.result !== null) return true;
   if (item.status === "failed" || item.status === "awaiting_approval" || item.diff !== null
     || (item.result !== null && parseToolError(item.result) !== null)) return true;
   // File reads display their requested path and line range even before a result arrives.

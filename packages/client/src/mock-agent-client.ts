@@ -6,6 +6,9 @@ import type {
   ApplicationStorageLocation,
   ApproveToolChangeInput,
   BackgroundCommand,
+  ConversationTerminal,
+  RegisterConversationTerminalInput,
+  StopConversationTerminalInput,
   BackgroundCommandOutput,
   BrowserConfiguration,
   BrowserPasswordReference,
@@ -213,8 +216,14 @@ export class MockAgentClient implements AgentClient, MockClientHost {
     this.state = new MockClientState(runtimeInfo, windowState);
   }
 
+  public conversationPlan(): Promise<import("@agent/protocol").ConversationPlan> {
+    return Promise.reject(new Error("计划文档需要桌面客户端"));
+  }
   public htmlPreview(input: HtmlPreviewRequest): Promise<HtmlPreview | null> { return workspaceOps.htmlPreview(input); }
   public addProject(): Promise<ProjectSummary | null> { return workspaceOps.addProject(); }
+  public pickProjectDirectories(): Promise<string[]> { return workspaceOps.pickProjectDirectories(); }
+  public createProject(): Promise<ProjectSummary> { return workspaceOps.createProject(); }
+  public updateProject(): Promise<ProjectSummary> { return workspaceOps.updateProject(); }
   public createProjectEntry(input: CreateProjectEntryInput): Promise<ProjectEntry> { return workspaceOps.createProjectEntry(this.state, input); }
   public approveToolChange(input: ApproveToolChangeInput): Promise<void> { return conversationRunOps.approveToolChange(input); }
   public cancelRun(input: CancelRunInput): Promise<void> { return conversationRunOps.cancelRun(this.state, this, input); }
@@ -373,6 +382,24 @@ export class MockAgentClient implements AgentClient, MockClientHost {
   public listUserQuestions(input: ConversationReferenceInput): Promise<UserQuestion[]> { return conversationOps.listUserQuestions(input); }
   public answerUserQuestion(input: AnswerUserQuestionInput): Promise<UserQuestion> { return conversationOps.answerUserQuestion(input); }
   public markUserQuestionViewed(input: { questionId: string }): Promise<UserQuestion> { return conversationOps.markUserQuestionViewed(input); }
+  public listConversationTerminals(input: ConversationReferenceInput): Promise<ConversationTerminal[]> { void input; return Promise.resolve([]); }
+  public registerConversationTerminal(input: RegisterConversationTerminalInput): Promise<ConversationTerminal> {
+    return Promise.resolve({
+      connectionKind: input.connectionKind ?? "local",
+      context: input.sshTarget === undefined ? { kind: "local" } : { kind: "ssh_connecting", target: input.sshTarget },
+      conversationId: input.conversationId,
+      endedAt: null,
+      name: input.name,
+      presentation: input.presentation ?? "sidebar",
+      projectId: input.projectId,
+      shellLabel: input.shellLabel,
+      startedAt: new Date().toISOString(),
+      state: "active",
+      terminalId: input.sessionId,
+      ...(input.sshReconnectArgs === undefined ? {} : { sshReconnectArgs: input.sshReconnectArgs }),
+    });
+  }
+  public stopConversationTerminal(input: StopConversationTerminalInput): Promise<void> { void input; return Promise.resolve(); }
   public listBackgroundCommands(input: ConversationReferenceInput): Promise<BackgroundCommand[]> { return conversationOps.listBackgroundCommands(input); }
   public readBackgroundCommand(input: ReadBackgroundCommandInput): Promise<BackgroundCommandOutput> { return conversationOps.readBackgroundCommand(input); }
   public stopBackgroundCommand(input: StopBackgroundCommandInput): Promise<BackgroundCommand> { return conversationOps.stopBackgroundCommand(input); }

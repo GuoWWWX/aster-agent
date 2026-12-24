@@ -287,8 +287,14 @@ export class CollaborationStore {
     }) };
   }
 
-  public listTasks(raw: ListTaskContextsInput): TaskContextPage {
-    const page = this.taskPage(raw);
+  // Model requests need only the directory. Skip per-task message counts,
+  // unmatched-source discovery and total counts on this frequently used path.
+  public recentTaskReferences(conversationId: string): TaskContext[] {
+    return this.listTasks({ conversationId, limit: 5 }, true).items;
+  }
+
+  public listTasks(raw: ListTaskContextsInput, referencesOnly = false): TaskContextPage {
+    const page = this.taskPage(raw, referencesOnly);
     let step = page.next();
     while (!step.done) step = page.next();
     return step.value;
@@ -305,7 +311,7 @@ export class CollaborationStore {
 
   // Only the desktop list yields. Never suspend a SQLite transaction or
   // leave a statement open between slices; synchronous agent callers drain it.
-  private *taskPage(raw: ListTaskContextsInput): Generator<void, TaskContextPage> {
+  private *taskPage(raw: ListTaskContextsInput, referencesOnly = false): Generator<void, TaskContextPage> {
     let start = performance.now();
     const input = listTaskContextsInputSchema.parse(raw); const clauses = ["1 = 1"]; const params: SQLInputValue[] = [];
     if (input.conversationId !== undefined) {
@@ -344,7 +350,7 @@ export class CollaborationStore {
         OR (id || ':' || json_extract(payload_json, '$.revision')) IN (SELECT value FROM json_each(?)))`);
       params.push(input.query, JSON.stringify([...matched]), JSON.stringify(matchedRevisions));
     }
-    const total = Number(this.db.prepare(`SELECT count(*) AS count FROM current_tasks WHERE ${clauses.join(" AND ")}`).get(...params)?.count ?? 0);
+    const total = referencesOnly ? undefined : Number(this.db.prepare(`SELECT count(*) AS count FROM current_tasks WHERE ${clauses.join(" AND ")}`).get(...params)?.count ?? 0);
     if (input.beforeId !== undefined) {
       const before = this.db.prepare("SELECT updated_at FROM current_tasks WHERE id = ?").get(input.beforeId);
       if (typeof before?.updated_at !== "string") throw new CollaborationError("TASK_NOT_FOUND", "Task context is unavailable.");
@@ -356,9 +362,9 @@ export class CollaborationStore {
     for (const row of rows.slice(0, input.limit)) {
       if (performance.now() - start >= 4) { yield; start = performance.now(); }
       const task = this.revisions.forList(String(row.payload_json));
-      items.push({ ...task, userMessageCount: this.userMessageCount(task.id) });
+      items.push(referencesOnly ? task : { ...task, userMessageCount: this.userMessageCount(task.id) });
     }
-    const unclassified = input.conversationId === undefined ? [] : this.db.prepare(`SELECT t.id, t.run_id FROM conversation_timeline t
+    const unclassified = referencesOnly || input.conversationId === undefined ? [] : this.db.prepare(`SELECT t.id, t.run_id FROM conversation_timeline t
       WHERE t.conversation_id = ? AND t.kind = 'message' AND json_extract(t.payload_json, '$.role') = 'user'
       AND NOT EXISTS (SELECT 1 FROM task_context_sources s WHERE s.message_id = t.id AND s.container_id = t.conversation_id)
       AND t.run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM task_activity b WHERE b.kind = 'binding' AND b.run_id = t.run_id)
@@ -521,7 +527,9 @@ export class CollaborationStore {
       .run(runId, taskId, conversationId, new Date().toISOString());
   }
   public runTasks(runId: string): TaskContext[] {
-    return this.db.prepare("SELECT task_id FROM task_activity WHERE kind = 'binding' AND run_id = ? ORDER BY updated_at DESC, rowid DESC").all(runId).map(row => this.task(String(row.task_id)));
+    return this.db.prepare(`SELECT t.payload_json FROM task_activity b JOIN current_tasks t ON t.id = b.task_id
+      WHERE b.kind = 'binding' AND b.run_id = ? ORDER BY b.updated_at DESC, b.rowid DESC`)
+      .all(runId).map(row => this.revisions.forList(String(row.payload_json)));
   }
 
   public members(teamInstanceId: string): TeamChatMember[] {

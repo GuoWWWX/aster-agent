@@ -40,6 +40,7 @@ export function resolveHandoffSource(database: Store, parentId: string, source: 
   const content = [
     "请只处理以下转交给你的待办。主对话的历史仅供参考，不要接手其他待办。完成后说明结果和验证情况。",
     task.title, task.description, task.reason,
+    task.description?.includes("#L") ? "按引用的文件行段核对验收条件，缺少原文时读取对应范围，完成前逐项比对实际结果。" : null,
   ].filter(Boolean).join("\n");
   const input: SendConversationMessageInput = { conversationId: parentId, content };
   return { title: task.title, input, attachments: [], list };

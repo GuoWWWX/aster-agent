@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rename, stat, unlink, writ
 import os from "node:os";
 import path from "node:path";
 import {
+  formatMultiRootVirtualPath,
+  parseMultiRootPath,
   projectFileSchema,
   type ProjectFile,
   type WriteProjectFileInput,
@@ -72,6 +74,8 @@ import {
   getProjectToolExecutionPolicy,
   isCommandToolName,
 } from "./project/definitions.js";
+import { editProblem, mismatchHint } from "./project/edit-diagnostics.js";
+import { replaceFileText } from "./project/replace-file-text.js";
 import { normalizeModelUnifiedDiff, toProjectRelativePatchPath } from "./project/diff-utils.js";
 import { projectOperationWorkspaceKey, ProjectOperationTracker } from "./project/operation-tracker.js";
 
@@ -84,43 +88,6 @@ export type {
   ProjectOperationOwner,
   ToolExecution,
 };
-
-function resolveReplaceInFilePair(
-  content: string,
-  oldText: string,
-  newText: string,
-  expectedReplacements: number,
-): { matchText: string; replacementText: string; occurrences: number } {
-  const exactOccurrences = content.split(oldText).length - 1;
-  if (exactOccurrences === expectedReplacements) {
-    return { matchText: oldText, replacementText: newText, occurrences: exactOccurrences };
-  }
-  if (exactOccurrences === 0) {
-    // read_file normalizes \r\n to \n; align model-supplied LF text back to CRLF while preserving disk line endings.
-    if (content.includes("\r\n") && oldText.includes("\n") && !oldText.includes("\r\n")) {
-      const crlfOld = oldText.replaceAll("\n", "\r\n");
-      const crlfOccurrences = content.split(crlfOld).length - 1;
-      if (crlfOccurrences > 0) {
-        return {
-          matchText: crlfOld,
-          replacementText: newText.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n"),
-          occurrences: crlfOccurrences,
-        };
-      }
-    } else if (!content.includes("\r\n") && oldText.includes("\r\n")) {
-      const lfOld = oldText.replaceAll("\r\n", "\n");
-      const lfOccurrences = content.split(lfOld).length - 1;
-      if (lfOccurrences > 0) {
-        return {
-          matchText: lfOld,
-          replacementText: newText.replaceAll("\r\n", "\n"),
-          occurrences: lfOccurrences,
-        };
-      }
-    }
-  }
-  return { matchText: oldText, replacementText: newText, occurrences: exactOccurrences };
-}
 
 export class ProjectToolRegistry {
   private readonly operations = new ProjectOperationTracker();
@@ -276,9 +243,11 @@ export class ProjectToolRegistry {
 
   private async nearbyFileSuggestions(projectId: string, requestedRelativePath: string): Promise<string[]> {
     try {
-      const rootPath = this.projects.getProject(projectId).rootPath;
-      const requestedDir = path.posix.dirname(requestedRelativePath);
-      const targetName = path.posix.basename(requestedRelativePath);
+      const roots = this.projects.getProjectRoots(projectId);
+      const parsed = parseMultiRootPath(roots.length, requestedRelativePath);
+      const rootPath = roots[parsed.rootIndex]!;
+      const requestedDir = path.posix.dirname(parsed.innerPath);
+      const targetName = path.posix.basename(parsed.innerPath);
       let scanRelDir = requestedDir === "." ? "" : requestedDir;
       let scanAbsDir = path.resolve(rootPath, scanRelDir);
       let entries: string[];
@@ -289,15 +258,17 @@ export class ProjectToolRegistry {
         scanAbsDir = rootPath;
         entries = await readdir(scanAbsDir);
       }
+      const formatSuggestion = (candidate: string): string =>
+        parsed.isVirtualRoot ? formatMultiRootVirtualPath(parsed.rootIndex, candidate) : candidate;
       const bounded = entries.slice(0, 200);
       const suggestions: string[] = [];
       const closest = suggestClosestKey(targetName, bounded);
       if (closest !== null) {
-        suggestions.push(scanRelDir ? `${scanRelDir}/${closest}` : closest);
+        suggestions.push(formatSuggestion(scanRelDir ? `${scanRelDir}/${closest}` : closest));
       }
       const lowerTarget = targetName.toLowerCase();
       for (const entry of bounded) {
-        const candidate = scanRelDir ? `${scanRelDir}/${entry}` : entry;
+        const candidate = formatSuggestion(scanRelDir ? `${scanRelDir}/${entry}` : entry);
         if (suggestions.includes(candidate)) continue;
         if (entry.toLowerCase().includes(lowerTarget) || lowerTarget.includes(entry.toLowerCase())) {
           suggestions.push(candidate);
@@ -305,7 +276,7 @@ export class ProjectToolRegistry {
         if (suggestions.length >= 5) break;
       }
       if (suggestions.length === 0) {
-        return bounded.slice(0, 5).map((entry) => (scanRelDir ? `${scanRelDir}/${entry}` : entry));
+        return bounded.slice(0, 5).map((entry) => formatSuggestion(scanRelDir ? `${scanRelDir}/${entry}` : entry));
       }
       return suggestions;
     } catch {
@@ -404,7 +375,50 @@ export class ProjectToolRegistry {
     signal: AbortSignal,
   ): Promise<ToolExecutionResult> {
     const input = this.parseArguments(searchTextArgumentsSchema, "search_text", rawArguments);
-    const project = this.projects.getProject(projectId);
+    const roots = this.projects.getProjectRoots(projectId);
+    if (input.path.length === 0 && roots.length > 1) {
+      const matches: { line: number; path: string; text: string }[] = [];
+      let scannedFiles = 0;
+      let truncated = false;
+      for (const [rootIndex, projectRoot] of roots.entries()) {
+        const remaining = input.maxResults - matches.length;
+        if (remaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const rootResult = await searchTextWithRipgrep({
+          caseMode: input.caseMode,
+          excludeGlobs: input.excludeGlobs,
+          includeGlobs: input.includeGlobs,
+          maxResults: remaining,
+          mode: input.mode,
+          path: "",
+          projectRoot,
+          query: input.query,
+          signal,
+        });
+        scannedFiles += rootResult.scannedFiles;
+        truncated = truncated || rootResult.truncated;
+        for (const match of rootResult.matches) {
+          matches.push({
+            ...match,
+            path: rootIndex === 0 ? match.path : formatMultiRootVirtualPath(rootIndex, match.path),
+          });
+        }
+      }
+      return this.success({
+        caseMode: input.caseMode,
+        excludeGlobs: input.excludeGlobs,
+        includeGlobs: input.includeGlobs,
+        matches,
+        mode: input.mode,
+        query: input.query,
+        scannedFiles,
+        searchPath: input.path,
+        truncated,
+      });
+    }
+    const parsed = parseMultiRootPath(roots.length, input.path);
     const searchRoot = await this.projects.resolveProjectPath(projectId, input.path);
     const rootInfo = await stat(searchRoot);
     if (!rootInfo.isDirectory() && !rootInfo.isFile()) {
@@ -420,13 +434,19 @@ export class ProjectToolRegistry {
       includeGlobs: input.includeGlobs,
       maxResults: input.maxResults,
       mode: input.mode,
-      path: input.path,
-      projectRoot: project.rootPath,
+      path: parsed.innerPath,
+      projectRoot: roots[parsed.rootIndex]!,
       query: input.query,
       signal,
     });
     return this.success({
       ...result,
+      matches: parsed.isVirtualRoot
+        ? result.matches.map((match) => ({
+            ...match,
+            path: formatMultiRootVirtualPath(parsed.rootIndex, match.path),
+          }))
+        : result.matches,
       caseMode: input.caseMode,
       excludeGlobs: input.excludeGlobs,
       includeGlobs: input.includeGlobs,
@@ -442,7 +462,40 @@ export class ProjectToolRegistry {
     signal: AbortSignal,
   ): Promise<ToolExecutionResult> {
     const input = this.parseArguments(findFilesArgumentsSchema, "find_files", rawArguments);
-    const project = this.projects.getProject(projectId);
+    const roots = this.projects.getProjectRoots(projectId);
+    if (input.path.length === 0 && roots.length > 1) {
+      const matches: string[] = [];
+      let scannedEntries = 0;
+      let truncated = false;
+      for (const [rootIndex, projectRoot] of roots.entries()) {
+        const remaining = input.maxResults - matches.length;
+        if (remaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const rootResult = await findFilesWithRipgrep({
+          maxResults: remaining,
+          path: "",
+          pattern: input.pattern,
+          projectRoot,
+          signal,
+        });
+        scannedEntries += rootResult.scannedEntries;
+        truncated = truncated || rootResult.truncated;
+        for (const match of rootResult.matches) {
+          matches.push(rootIndex === 0 ? match : formatMultiRootVirtualPath(rootIndex, match));
+        }
+      }
+      matches.sort((left, right) => left.localeCompare(right));
+      return this.success({
+        matches,
+        pattern: input.pattern,
+        scannedEntries,
+        searchPath: input.path,
+        truncated,
+      });
+    }
+    const parsed = parseMultiRootPath(roots.length, input.path);
     const searchRoot = await this.projects.resolveProjectPath(projectId, input.path);
     const rootInfo = await stat(searchRoot);
     if (!rootInfo.isDirectory()) {
@@ -454,12 +507,19 @@ export class ProjectToolRegistry {
     }
     const result = await findFilesWithRipgrep({
       maxResults: input.maxResults,
-      path: input.path,
+      path: parsed.innerPath,
       pattern: input.pattern,
-      projectRoot: project.rootPath,
+      projectRoot: roots[parsed.rootIndex]!,
       signal,
     });
-    return this.success({ ...result, pattern: input.pattern, searchPath: input.path });
+    return this.success({
+      ...result,
+      matches: parsed.isVirtualRoot
+        ? result.matches.map((match) => formatMultiRootVirtualPath(parsed.rootIndex, match))
+        : result.matches,
+      pattern: input.pattern,
+      searchPath: input.path,
+    });
   }
 
   public async applyPreparedChange(
@@ -697,30 +757,7 @@ export class ProjectToolRegistry {
     const filePath = await this.projects.resolveProjectPath(projectId, input.path);
     const current = await this.readEditableFile(filePath, false);
     if (current === null) throw new Error("The target file does not exist.");
-    const edits = input.edits ?? [{
-      expectedReplacements: input.expectedReplacements,
-      newText: input.newText!,
-      oldText: input.oldText!,
-    }];
-    let nextContent = current;
-    for (const [index, edit] of edits.entries()) {
-      const { matchText, replacementText, occurrences } = resolveReplaceInFilePair(
-        nextContent,
-        edit.oldText,
-        edit.newText,
-        edit.expectedReplacements,
-      );
-      if (occurrences !== edit.expectedReplacements) {
-        const prefix = input.edits === undefined ? "" : `Edit #${index + 1}: `;
-        const detail = `${prefix}Expected ${edit.expectedReplacements} exact matches, found ${occurrences}. Read the file and retry.`;
-        throw new ToolArgumentsError(detail, [{
-          code: "custom",
-          path: input.edits === undefined ? ["oldText"] : ["edits", index, "oldText"],
-          message: detail,
-        }]);
-      }
-      nextContent = nextContent.replaceAll(matchText, replacementText);
-    }
+    const nextContent = replaceFileText(current, input);
     throwIfAborted(signal);
     return this.change({
       content: nextContent,
@@ -783,9 +820,15 @@ export class ProjectToolRegistry {
     if (current === null) throw new Error("补丁目标文件不存在；新建文件请使用 write_file。");
     const next = applyPatch(current, normalizedPatch);
     if (next === false) {
-      throw new Error(
-        "补丁无法应用：@@ 块的行数声明或上下文与当前文件不匹配；请重新读取文件后生成新补丁，整段替换可改用 replace_in_file。",
-      );
+      const normalized = "\n" + current.replaceAll("\r\n", "\n") + "\n";
+      for (const [index, hunk] of patch.hunks.entries()) {
+        const before = hunk.lines.filter(line => line.startsWith(" ") || line.startsWith("-"))
+          .map(line => line.slice(1).replace(/\r$/u, "")).join("\n");
+        if (!before || normalized.includes("\n" + before + "\n")) continue;
+        const hint = mismatchHint(current, before, true) || `请重新读取原文件第 ${hunk.oldStart} 行附近。`;
+        throw editProblem(["patch"], `补丁第 ${index + 1}/${patch.hunks.length} 块：@@ 块的行数声明或上下文不匹配。${hint}局部修改可用 replace_in_file。`);
+      }
+      throw editProblem(["patch"], "补丁无法应用：@@ 块的行数声明或上下文与当前文件不匹配，请核对块顺序和文件末尾换行。");
     }
     throwIfAborted(signal);
     return this.change({

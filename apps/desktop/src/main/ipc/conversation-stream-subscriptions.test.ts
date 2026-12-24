@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { conversationRunEventSchema, type ConversationRunEvent } from "@agent/protocol";
+import { codeBlockPreviewReferenceSchema, conversationRunEventSchema, type ConversationRunEvent } from "@agent/protocol";
 import { presentTimelinePage, presentTool } from "./tool-presentation.js";
 import { ConversationStreamSubscriptions } from "./conversation-stream-subscriptions.js";
 
@@ -14,6 +14,39 @@ afterEach(() => { streams.dispose(); vi.useRealTimers(); });
 const target = () => ({ send: vi.fn<(channel: string, event: ConversationRunEvent) => void>(), isDestroyed: () => false });
 
 describe("ConversationStreamSubscriptions", () => {
+  it.each(["html", "vue", "react"])("retains the %s delivery reference on both live and restored preview rows", language => {
+    const view = target();
+    streams.subscribe(view, [conversationId]);
+    const ref = `codeblock:${conversationId}:1`;
+    const tool = { arguments: '{"action":"capture","sourceRef":"latest"}', batchId: null, conversationId,
+      createdAt: "2026-12-08T12:00:00.000Z", diff: null, id: runId, kind: "tool" as const, name: "present_html",
+      runId, status: "completed" as const, result: JSON.stringify({ ok: true, value: { captured: true, language,
+        sourceRef: ref, displayRef: ref, observation: { text: "private body" }, note: "tool-only" } }) };
+    streams.publish(view, { type: "tool.completed", tool, conversationId, runId });
+    const restored = presentTimelinePage({ items: [tool], hasMore: false, nextBeforeSequence: null }).items[0];
+    expect(view.send.mock.calls.at(-1)?.[1]).toMatchObject({ tool: restored });
+    if (restored?.kind !== "tool") throw Error("missing preview");
+    expect(restored.result).not.toMatch(/private body|tool-only/u);
+    expect(codeBlockPreviewReferenceSchema.parse(JSON.parse(restored.result!)).value)
+      .toEqual({ displayRef: ref, sourceRef: ref, language });
+  });
+
+  it("keeps terminal write input unmasked in row and expanded/raw display when masking is disabled", () => {
+    const sample = "Fake-Canary2026!";
+    const tool = { id: runId, kind: "tool" as const, conversationId, runId, batchId: null, diff: null,
+      createdAt: "2026-12-08T12:00:00.000Z", status: "completed" as const, name: "terminal_control",
+      arguments: JSON.stringify({ action: "write", command: sample }),
+      result: JSON.stringify({ ok: true, value: { terminalContext: { kind: "ssh_connected" }, output: { data: sample + "\r\nready" } } }) };
+    const page = { items: [tool], hasMore: false, nextBeforeSequence: null };
+    expect(JSON.stringify(presentTool(tool))).toContain(sample);
+    for (const mode of ["raw", "display"] as const) {
+      expect(JSON.stringify(presentTimelinePage(page, runId, mode))).toContain(sample);
+    }
+    expect(tool.arguments).toContain(sample);
+    const safe = { ...tool, arguments: '{"action":"write","command":"whoami","sensitiveInput":false}' };
+    expect(presentTool(safe).arguments).toContain("whoami");
+  });
+
   it("projects only display fields for the active renderer and returns one original on demand", () => {
     const view = target();
     streams.subscribe(view, [conversationId]);
@@ -39,6 +72,11 @@ describe("ConversationStreamSubscriptions", () => {
     const failure = presentTool({ ...write, status: "failed", result: '{"ok":false,"error":"denied"}' });
     expect(failure.arguments).not.toContain(content);
     expect(failure.result).toContain("denied");
+    const failedPatch = (patch: string) => presentTool({ ...write, name: "apply_patch", status: "failed",
+      arguments: JSON.stringify({ patch }) }).arguments;
+    expect(failedPatch("*** Begin Patch\n*** Update File: a.ts\n@@\n-" + content)).toBe('{"path":"a.ts"}');
+    expect(failedPatch("--- a/a.ts\r\n+++ b/a.ts\r\n@@\r\n-" + content)).toBe('{"path":"a.ts"}');
+    expect(failedPatch("*** Begin Patch\n*** Update File: ../a.ts\n@@")).toBe("{}");
   });
 
   it("keeps developer-only request and response data out of live and historical rows", () => {

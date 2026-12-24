@@ -384,7 +384,7 @@ renderer.renderer.rules.fence = (tokens, index, _options, environment: unknown) 
     && isClosedFence(environment.markdown.split("\n")[token.map[1] - 1] ?? "", token.markup)) {
     const captionValue = mermaidFenceCaption(token.info) ?? token.attrGet("data-caption");
     const caption = captionValue == null ? "" : String(captionValue);
-    return `<div class="agent-markdown__mermaid"><div class="agent-markdown__code-header">${langHeaderContent}<div><button aria-label="放大 Mermaid 图表" title="放大图表" data-action="preview-mermaid" type="button">${expandIcon}</button><button aria-label="复制 Mermaid 源码" title="复制源码" data-action="copy-mermaid" type="button">${copyIcon}</button><button aria-label="查看 Mermaid 源码" title="查看源码" data-action="toggle-mermaid-source" type="button" aria-expanded="false">${sourceIcon}</button></div></div><div class="agent-markdown__mermaid-canvas" data-mermaid-canvas></div>${caption ? `<div class="agent-markdown__mermaid-caption">${renderer.utils.escapeHtml(caption)}</div>` : ""}<pre hidden data-mermaid-source><code class="hljs">${highlightCode(source, "mermaid")}</code></pre></div>\n`;
+    return `<div class="agent-markdown__mermaid"><div class="agent-markdown__code-header">${langHeaderContent}<div><button aria-label="放大 Mermaid 图表" title="放大图表" data-action="preview-mermaid" type="button">${expandIcon}</button><button aria-label="复制 Mermaid 源码" title="复制源码" data-action="copy-mermaid" type="button">${copyIcon}</button><button aria-label="查看 Mermaid 源码" title="查看源码" data-action="toggle-mermaid-source" type="button" aria-expanded="false">${sourceIcon}</button></div></div><div class="agent-markdown__mermaid-canvas" data-mermaid-canvas></div>${caption ? `<div class="agent-markdown__mermaid-caption">${renderer.utils.escapeHtml(caption)}</div>` : ""}<pre class="agent-code-source" hidden data-mermaid-source><code class="hljs">${highlightCode(source, "mermaid")}</code></pre></div>\n`;
   }
   const htmlPreview = /^(html?|react|jsx|tsx|vue)$/iu.test(language) && typeof environment === "object" && environment !== null && "htmlPreview" in environment && environment.htmlPreview === true
     && token?.map != null && "markdown" in environment && typeof environment.markdown === "string"
@@ -399,7 +399,7 @@ renderer.renderer.rules.fence = (tokens, index, _options, environment: unknown) 
     `<span class="agent-markdown__shell-${token.kind}">${renderer.utils.escapeHtml(source.slice(token.start, token.end))}</span>`,
   ).join("") : highlightCode(source, language,
     typeof environment === "object" && environment !== null && "streaming" in environment && environment.streaming === true);
-  return `<div class="agent-markdown__code-block" data-language="${renderer.utils.escapeHtml(language)}">${header}<pre><code class="hljs">${highlightedSource}</code></pre></div>\n`;
+  return `<div class="agent-markdown__code-block" data-language="${renderer.utils.escapeHtml(language)}">${header}<pre class="agent-code-source"><code class="hljs">${highlightedSource}</code></pre></div>\n`;
 };
 
 const defaultImage = renderer.renderer.rules.image;

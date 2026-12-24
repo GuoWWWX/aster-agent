@@ -50,8 +50,11 @@ it("keeps a single toolbar, preserves the editor on split and restores source on
     expect(editor?.closest(".hidden")).toBeNull();
     expect(host.querySelector("iframe")).toBe(frame);
     expect(request).toHaveBeenCalledTimes(1);
+    await act(async () => { strip.querySelector<HTMLButtonElement>('[aria-label="在侧边浏览器打开 REACT"]')!.click(); await Promise.resolve(); });
+    expect(request).toHaveBeenLastCalledWith({ kind: "browser", conversationId: "session", id: "file-preview" });
+    expect(host.querySelector("iframe")).toBe(frame);
     await act(async () => { strip.querySelector<HTMLButtonElement>('[aria-label="刷新已保存的预览"]')!.click(); await Promise.resolve(); });
-    expect(request.mock.calls.map(([input]) => input.kind)).toEqual(["file", "release", "file"]);
+    expect(request.mock.calls.map(([input]) => input.kind)).toEqual(["file", "browser", "release", "file"]);
     await render({ ...reveal, reveal: {}, requestId: 2 });
     expect(host.querySelector("iframe")).toBeNull();
     expect(host.querySelector("textarea")).toBe(editor);

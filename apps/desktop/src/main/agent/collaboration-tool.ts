@@ -21,6 +21,10 @@ import {
 
 const listSchema = listTaskContextsInputSchema.omit({ conversationId: true, projectId: true, teamInstanceId: true })
   .extend({ limit: listTaskContextsInputSchema.shape.limit.default(5) });
+const detailSchema = getTaskContextInputSchema.extend({
+  limit: getTaskContextInputSchema.shape.limit.removeDefault().optional(),
+  includeSources: z.boolean().optional().describe("Include original message evidence only when needed. Defaults to task fields alone."),
+});
 const taskFields = updateTaskContextInputSchema.shape;
 const updateSchema = z.object(taskFields).omit({ conversationId: true, requestId: true }).extend({
   title: taskFields.title.optional(),
@@ -30,9 +34,9 @@ const updateSchema = z.object(taskFields).omit({ conversationId: true, requestId
   nextStep: taskFields.nextStep.removeDefault().optional(),
   status: z.union([taskFields.status.removeDefault(), z.literal("in_progress").transform(() => "running" as const)]).optional(),
   keywords: updateTaskContextInputSchema.shape.keywords.describe("Up to six short search phrases from the original request, e.g. feature name or issue ID. Omit to keep, [] to clear. No secrets."),
-  id: updateTaskContextInputSchema.shape.id.describe("For progress or completion, use the exact task id returned when creating or listing the task, together with expectedRevision. Omit both only when creating a new task; never omit id on an update."),
-  expectedRevision: updateTaskContextInputSchema.shape.expectedRevision.describe("Use the existing task revision together with its id. Omit both only for a new task. If either field is missing, read the existing task; do not create another record for the same goal."),
-  source: updateTaskContextInputSchema.shape.source.describe("Optional. For the current accepted request, omit source: the runtime binds its real original message. Never invent conversation/message IDs or use placeholders. When several independent requests share a Run or you select an earlier request, use its exact source from list_task_contexts/get_task_context; do not attach another task's latest input."),
+  id: updateTaskContextInputSchema.shape.id.describe("Reuse the exact ID from the directory or receipt for follow-ups. Omit for a new goal."),
+  expectedRevision: updateTaskContextInputSchema.shape.expectedRevision.describe("Use the latest revision for this ID. If missing, get_task_context by ID. Omit both only for a new goal."),
+  source: updateTaskContextInputSchema.shape.source.describe("Omit for one request, even with multiple goals. For different messages use each exact original source, never another task’s input or placeholders."),
 }).strict().superRefine((update, context) => {
   if (update.id !== undefined || update.expectedRevision !== undefined) return;
   for (const key of ["title", "goal"] as const) {
@@ -97,9 +101,9 @@ export class CollaborationTool {
   }
   public definitions(team: boolean): ModelToolDefinition[] {
     const result = [
-      { name: "list_task_contexts", parameters: modelToolParameters(listSchema), description: "Find relevant persistent tasks before creating a new task; use query/status to narrow discovery. Compare goals and acceptance criteria, not only titles. Results are scoped to the current project/team or conversation: 5 brief records by default, at most 20 per page. Read full decisions/evidence with get_task_context only as needed. Reuse IDs/revisions already in context; do not relist after a successful update without a new question or conflict." },
-      { name: "get_task_context", parameters: modelToolParameters(getTaskContextInputSchema), description: "Read a task's current summary, revision and paginated original message references. Continue with nextBeforeSourceSequence. Read full evidence with read_agent_conversation. A task can span several conversations and Runs." },
-      { name: "update_task_context", parameters: modelToolParameters(updateBatchSchema), description: "Use updates:[{...}] for 1–20 tasks atomically. New tasks need title and goal. For updates send id, expectedRevision and changed fields directly on each entry. Use status=completed to request completion. Omitted details are preserved. Combine all currently known changes to a task into one entry; never split status, summary, decisions and nextStep into separate calls or repeat an unchanged snapshot. If the result is already known, record it directly instead of creating a running placeholder then immediately completing it. Real later progress can be recorded in a later call. Include planned assignments in registration; after a handoff proceeds as planned, wait for a result instead of rewriting the same waiting status. When updating several existing tasks, omitted source preserves their existing references instead of binding the latest unrelated user input. One invalid/stale entry rolls back the whole batch; fix it and resubmit the intended batch. The result value.tasks returns every task ID/revision. Create a persistent task for a substantive new goal, or update the same task for progress/rework. List relevant tasks first. Existing tasks require id and expectedRevision; stale updates are rejected. Update only for material progress, decisions or next steps, not cosmetic summary rewrites. This binds subsequent work to the task; do not create tasks for greetings or acknowledgements. Preserve the original goal on follow-ups. Only the owner or Team Lead maintains the overall summary. completionRequested=true means the completion request succeeded and awaits user confirmation, even when status remains running. Do not resubmit completion or reset the status just to reconcile those fields. Report the returned state accurately. Never print internal task or message IDs in user-facing prose; use [Task name](task://id) or [Source message](message://id) so the UI renders the named task or original-message quote." },
+      { name: "list_task_contexts", parameters: modelToolParameters(listSchema), description: "Search only when the matching goal is uncertain and its ID unknown. Narrow by query/status. Returns 5 brief records by default, up to 20 per page. Reuse known IDs and latest revisions directly; do not list on every request." },
+      { name: "get_task_context", parameters: modelToolParameters(detailSchema), description: "Read one task by ID only for missing detail or revision conflicts. For evidence set includeSources=true; paginate via nextBeforeSourceSequence. Read full evidence with read_agent_conversation. A task can span several conversations and Runs." },
+      { name: "update_task_context", parameters: modelToolParameters(updateBatchSchema), description: "Use updates:[{...}] for 1–20 independent goals atomically. Reuse latest directory or receipt id, expectedRevision and changes only; no lookup for a known goal. Create with title and goal. New work does not cancel previous goals. Combine status, summary, decisions and nextStep per goal. Record results directly if known; skip unchanged status and handoff-only updates. In a batch existing sources are preserved unless supplied. On conflict nothing was committed: read only the conflicting ID, reconcile and retry the batch. value.tasks returns new revisions. Use status=completed to request completion. Only the owner or Team Lead maintains the overall summary. completionRequested=true means the completion request succeeded and awaits user confirmation, even when status remains running. Do not resubmit completion or reset the status just to reconcile those fields. Report the returned state accurately. Never print internal task or message IDs in user-facing prose; use [Task name](task://id) or [Source message](message://id) so the UI renders the named task or original-message quote." },
       { name: "link_task_context", parameters: modelToolParameters(linkTaskContextInputSchema), description: "Associate a verified existing message with a task, including another conversation in the same project/team. Members link progress and verification evidence without overwriting the overall summary. Never fabricate message identifiers." },
     ];
     if (team) result.push(
@@ -150,16 +154,17 @@ export class CollaborationTool {
             ? { projectId: conversation.projectId } : { conversationId: conversation.id };
           const page = store.listTasks({ ...listSchema.parse(args), ...scope });
           result = { ...page, items: page.items.map(task => ({ id: task.id, revision: task.revision, title: task.title,
-            status: task.status, keywords: task.keywords, ownerConversationId: task.ownerConversationId, completionRequested: task.completionRequested,
-            goal: task.goal.slice(0, 500), summary: task.summary.slice(0, 240), nextStep: task.nextStep.slice(0, 150),
-            excerpted: task.goal.length > 500 || task.summary.length > 240 || task.decisions.length > 0 || task.nextStep.length > 150 })) }; break;
+            status: task.status, keywords: task.keywords, completionRequested: task.completionRequested || undefined,
+            ownerConversationId: task.ownerConversationId === conversation.id ? undefined : task.ownerConversationId,
+            goal: task.goal.slice(0, 140), excerpted: task.goal.length > 140 || !!(task.summary || task.decisions || task.nextStep) })) }; break;
         }
         case "get_task_context": {
-          const parsed = getTaskContextInputSchema.parse(args);
-          if (coordinatorRoom === null) store.assertTaskAccess(parsed.id, conversation.id);
-          const detail = store.getTask(parsed.id, parsed);
-          if (coordinatorRoom !== null && detail.task.teamInstanceId !== coordinatorRoom.teamInstanceId) throw new Error("TEAM_SCOPE: Task belongs to another scope.");
-          result = detail; break;
+          const parsed = detailSchema.parse(args);
+          const task = coordinatorRoom === null ? store.assertTaskAccess(parsed.id, conversation.id) : store.getTask(parsed.id, { limit: 1 }).task;
+          if (coordinatorRoom !== null && task.teamInstanceId !== coordinatorRoom.teamInstanceId) throw new Error("TEAM_SCOPE: Task belongs to another scope.");
+          const withSources = parsed.includeSources ?? (parsed.limit !== undefined || parsed.beforeSourceSequence !== undefined);
+          result = withSources ? store.getTask(parsed.id, { ...parsed, limit: parsed.limit ?? 3 }) : { task };
+          break;
         }
         case "update_task_context": {
           const batch = "updates" in args;
@@ -210,6 +215,12 @@ export class CollaborationTool {
                 kind: "group", containerId: message.teamInstanceId, messageId: message.id, runId: input.runId, purpose: "request",
               })) });
           } catch (error) {
+            if (error instanceof CollaborationError && error.details.reason === "TASK_REVISION_CONFLICT") {
+              const index = error.details.updateIndex ?? 0;
+              const id = prepared[index]?.id;
+              if (id) error.message += ` No changes committed. Read only get_task_context({id:"${id}"}) for ${batch ? "updates[" + index + "]" : "this update"}, reconcile it and resubmit the whole batch. Do not relist.`;
+              throw error;
+            }
             if (!(error instanceof CollaborationError) || error.details.reason !== "TASK_SOURCE_NOT_FOUND") throw error;
             throw new ToolArgumentsError("任务来源消息不存在，请修正 source.messageId；不要把占位 ID 当作真实消息。", [{
               code: "source_message_not_found", path: [...(batch ? ["updates", error.details.updateIndex ?? 0] : []), "source", "messageId"],
@@ -217,7 +228,7 @@ export class CollaborationTool {
             }]);
           }
           const receipts = tasks.map(task => ({ id: task.id, revision: task.revision, title: task.title, status: task.status,
-            completionRequested: task.completionRequested, completedBy: task.completedBy, summary: task.summary.slice(0, 240) }));
+            completionRequested: task.completionRequested, completedBy: task.completedBy, summary: task.summary.slice(0, 90) || undefined }));
           result = batch ? { tasks: receipts } : receipts[0];
           input.changed(); break;
         }
@@ -278,7 +289,8 @@ export class CollaborationTool {
             }
             input.onModelOverride(targetIds, modelOverride);
           }
-          result = input.post({ ...parsed, taskContextId: parsed.taskContextId ?? store.runTasks(input.runId)[0]?.id ?? null,
+          const bound = parsed.taskContextId ? [] : store.runTasks(input.runId);
+          result = input.post({ ...parsed, taskContextId: parsed.taskContextId ?? (bound.length === 1 ? bound[0]!.id : null),
             teamInstanceId: instance.id, requestId }); input.changed();
           return Promise.resolve({ kind: "completed", content: JSON.stringify({ ok: true, value: result, turnComplete: continueWork !== true }), isError: false });
         }

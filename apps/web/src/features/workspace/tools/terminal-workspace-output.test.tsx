@@ -3,7 +3,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TerminalSession, TerminalSessionEvent, TerminalSessionOutput } from "@agent/protocol";
+import { DEFAULT_TERMINAL_CONFIGURATION, type TerminalSession, type TerminalSessionEvent, type TerminalSessionOutput } from "@agent/protocol";
+import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { emitWindowResize } from "../../../components/layout/live-panel-resize.js";
 import { MockAgentClient, type AgentClient } from "@agent/client";
 import { TerminalWorkspace } from "./terminal-workspace.js";
@@ -16,6 +17,7 @@ vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;
     rows = 24;
+    buffer = { active: { type: "normal" } };
     options: Record<string, unknown>;
     constructor(options: Record<string, unknown>) {
       this.options = options;
@@ -63,6 +65,7 @@ let emit: (event: TerminalSessionEvent) => void;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  useWorkbenchUiStore.getState().setTerminalConfiguration(structuredClone(DEFAULT_TERMINAL_CONFIGURATION));
   state.output = "";
   state.calls = [];
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -75,6 +78,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  useWorkbenchUiStore.getState().setTerminalConfiguration(structuredClone(DEFAULT_TERMINAL_CONFIGURATION));
   document.body.replaceChildren();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -93,8 +97,57 @@ function render(client: AgentClient, initialSession: TerminalSession | null = se
     projectId={session.projectId} session={initialSession} onError={vi.fn()} onSessionOpened={vi.fn()} />));
 }
 
+describe("terminal font zoom", () => {
+  it("changes shared font size and saves once after Ctrl+wheel, but leaves ordinary wheel and disabled zoom alone", async () => {
+    const client = new MockAgentClient();
+    vi.spyOn(client, "readTerminalSessionOutput").mockResolvedValue({ data: "", nextCursor: 0, truncated: false });
+    const save = vi.spyOn(client, "saveTerminalConfiguration");
+    render(client);
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    const target = document.querySelector(".aster-terminal-surface > div");
+    expect(target).not.toBeNull();
+    const wheel = (ctrlKey: boolean, deltaY: number) => {
+      const event = new WheelEvent("wheel", { ctrlKey, deltaY, bubbles: true, cancelable: true });
+      act(() => { target?.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(wheel(false, -100)).toBe(false);
+    expect(wheel(true, -100)).toBe(true);
+    expect(wheel(true, -100)).toBe(true);
+    expect(useWorkbenchUiStore.getState().terminalConfiguration.fontSize).toBe(DEFAULT_TERMINAL_CONFIGURATION.fontSize + 2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ fontSize: DEFAULT_TERMINAL_CONFIGURATION.fontSize + 2 }));
+    act(() => useWorkbenchUiStore.getState().setTerminalConfiguration({ ...DEFAULT_TERMINAL_CONFIGURATION, ctrlWheelZoom: false }));
+    expect(wheel(true, 100)).toBe(false);
+    expect(useWorkbenchUiStore.getState().terminalConfiguration.fontSize).toBe(DEFAULT_TERMINAL_CONFIGURATION.fontSize);
+  });
+  it("accumulates small trackpad pinch deltas instead of jumping 1px per event", async () => {
+    const client = new MockAgentClient();
+    vi.spyOn(client, "readTerminalSessionOutput").mockResolvedValue({ data: "", nextCursor: 0, truncated: false });
+    render(client);
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    const target = document.querySelector(".aster-terminal-surface > div");
+    const wheel = (deltaY: number) => {
+      act(() => { target?.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, deltaY, bubbles: true, cancelable: true })); });
+    };
+    wheel(-15);
+    wheel(-15);
+    expect(useWorkbenchUiStore.getState().terminalConfiguration.fontSize).toBe(DEFAULT_TERMINAL_CONFIGURATION.fontSize);
+    wheel(10); // reversal resets accumulator
+    wheel(-20);
+    expect(useWorkbenchUiStore.getState().terminalConfiguration.fontSize).toBe(DEFAULT_TERMINAL_CONFIGURATION.fontSize);
+    wheel(-25);
+    expect(useWorkbenchUiStore.getState().terminalConfiguration.fontSize).toBe(DEFAULT_TERMINAL_CONFIGURATION.fontSize + 1);
+  });
+});
+
 describe("terminal startup replay", () => {
   it("deduplicates overlapping live output and parses history at its initial size before fitting", async () => {
+    // Compare raw text; semantic highlighting would interleave color codes.
+    useWorkbenchUiStore.getState().setTerminalConfiguration({ ...DEFAULT_TERMINAL_CONFIGURATION, smartHighlight: false });
     const client = new MockAgentClient();
     let resolveHistory: (output: TerminalSessionOutput) => void = () => undefined;
     vi.spyOn(client, "readTerminalSessionOutput").mockImplementation(() => new Promise((resolve) => {

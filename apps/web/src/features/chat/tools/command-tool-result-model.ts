@@ -3,6 +3,7 @@ import type { CommandExecutionState } from "./command-execution-status.js";
 import { isRecord, parseToolPayload, parseToolValue, parseToolError } from "./tool-result-payload.js";
 
 export type LiveToolOutput = {
+  commandId?: string;
   startedAt?: string;
   completedAt?: string | null;
   exitCode: number | null;
@@ -49,7 +50,7 @@ export function parseCommandInvocation(payload: string): { command: string } | n
     : null;
 }
 
-type CommandSummary = Pick<CommandResultPayload, "mode" | "status" | "startedAt" | "completedAt" | "timedOut">;
+type CommandSummary = Pick<CommandResultPayload, "commandId" | "mode" | "status" | "startedAt" | "completedAt" | "timedOut">;
 
 // Batch, activity and row headers all read the same receipt on every sibling
 // completion. Retain only the lifecycle fields, never a decoded copy of the logs.
@@ -66,6 +67,7 @@ export function commandReceiptSummary(item: ConversationToolItem) {
   const payload = source === null ? null : parseToolPayload(source);
   const value = isRecord(payload?.value) ? payload.value : null;
   const result: CommandSummary | null = value && typeof value.timedOut === "boolean" ? {
+    commandId: typeof value.commandId === "string" ? value.commandId : null,
     mode: value.mode === "batch" || value.mode === "service" ? value.mode : null,
     status: isCommandSessionStatus(value.status) ? value.status : null,
     startedAt: typeof value.startedAt === "string" ? value.startedAt : null,

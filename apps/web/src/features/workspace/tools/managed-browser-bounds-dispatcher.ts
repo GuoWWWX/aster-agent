@@ -7,7 +7,8 @@ type ManagedBrowserBoundsDispatcher = {
 };
 
 function managedBrowserBoundsKey(input: ManagedBrowserBoundsInput): string {
-  return `${input.sessionId}:${Number(input.visible)}:${input.x}:${input.y}:${input.width}:${input.height}`;
+  const phase = input.divider === undefined ? "layout" : input.divider === "move" ? "move" : "start";
+  return `${phase}:${input.sessionId}:${Number(input.visible)}:${input.x}:${input.y}:${input.width}:${input.height}`;
 }
 
 /** Keeps native-view IPC bounded to the newest renderer layout while a divider is moving. */

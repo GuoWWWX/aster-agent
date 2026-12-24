@@ -31,7 +31,7 @@ export const browserConfigurationSchema = z.object({
   downloadDirectory: z.string().trim().max(4096).default(""),
   savePasswords: z.boolean().default(true),
   defaultZoomPercent: z.number().int().min(25).max(500),
-  searchEngine: z.enum(["bing", "duckduckgo", "google"]).default("google"),
+  searchEngine: z.enum(["baidu", "bing", "duckduckgo", "google"]).default("google"),
   version: z.literal(1),
 }).strict();
 

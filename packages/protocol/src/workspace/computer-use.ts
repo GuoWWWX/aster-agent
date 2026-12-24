@@ -59,6 +59,8 @@ export const computerUseConfigurationSchema = z.object({
   virtualDisplayResolution: computerUseVirtualDisplayResolutionSchema.default("1920x1080"),
   autoReturnWindowsOnStop: z.boolean().default(true),
   showAiCursor: z.boolean().default(true),
+  liveWindowVision: z.boolean().default(false),
+  liveWindowFps: z.union([z.literal(1), z.literal(2), z.literal(4)]).default(2),
 }).strict().superRefine((value, context) => {
   for (const list of ["applications", "blockedApplications"] as const) {
     const ids = new Set<string>();
@@ -104,6 +106,8 @@ export const DEFAULT_COMPUTER_USE_CONFIGURATION: ComputerUseConfiguration = {
   virtualDisplayResolution: "1920x1080",
   autoReturnWindowsOnStop: true,
   showAiCursor: true,
+  liveWindowVision: false,
+  liveWindowFps: 2,
 };
 export const computerApplicationIconDataUrlSchema = z.string().max(300_000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/u);
 export const computerApplicationIconsSchema = z.record(z.uuid(), computerApplicationIconDataUrlSchema.nullable());

@@ -24,28 +24,38 @@ export class PreviewInspector {
       input.signal.addEventListener("abort", close, { once: true });
       // The isolated browser resolves open only after the preview has painted.
       const reference = { sessionId: session.sessionId };
-      for (const action of input.actions ?? []) {
+      const actions = input.actions ?? [];
+      // Short UI transitions are over by the normal settled screenshot.
+      // Sample the last action only, preserving setup keys and the frame cap.
+      const transition = actions.length > 0 && input.frames === 3 && input.intervalMs === 100;
+      const modelAttachments: ReturnType<typeof browserScreenshotAttachment>[] = [];
+      const capture = async () => {
+        input.signal.throwIfAborted();
+        const snapshot = await this.browser.capture(reference);
+        input.signal.throwIfAborted();
+        modelAttachments.push(browserScreenshotAttachment(snapshot, `preview-phase-${modelAttachments.length + 1}.jpg`));
+      };
+      for (const [index, action] of actions.entries()) {
+        if (transition && index === actions.length - 1) await capture();
         input.signal.throwIfAborted();
         await this.browser.interact({ ...reference, ...(action.action === "click" ? { kind: "click", x: action.x, y: action.y, button: "left", clickCount: 1 } as const : { kind: "key", key: action.key, modifiers: [] } as const) });
         await setTimeout(100, undefined, { signal: input.signal });
       }
-      if ((input.actions?.length ?? 0) > 0) {
-        // Electron's first hidden capture can return the pre-input surface.
-        // Flush it once after interactions; only subsequent frames are evidence.
-        await this.browser.capture(reference);
+      if (actions.length > 0) {
+        // For transitions the first capture has already primed the surface.
+        // Otherwise discard Electron's potentially stale first hidden frame.
+        if (transition) await capture();
+        else await this.browser.capture(reference);
         await setTimeout(250, undefined, { signal: input.signal });
       }
       const observation = await this.browser.observe(reference);
-      const modelAttachments = [];
-      for (let frame = 0; frame < input.frames; frame += 1) {
-        if (frame > 0) await setTimeout(input.intervalMs, undefined, { signal: input.signal });
-        input.signal.throwIfAborted();
-        const snapshot = await this.browser.capture(reference);
-        input.signal.throwIfAborted();
-        modelAttachments.push(browserScreenshotAttachment(snapshot, `preview-phase-${frame + 1}.jpg`));
+      for (let frame = modelAttachments.length; frame < input.frames; frame += 1) {
+        if (!transition && frame > 0) await setTimeout(input.intervalMs, undefined, { signal: input.signal });
+        await capture();
       }
       return { kind: "completed", isError: false, content: JSON.stringify({ ok: true, value: { captured: true, width: input.width, height: input.height,
-        frames: input.frames, intervalMs: input.intervalMs, actions: input.actions ?? [], coordinateSpace: "screenshot_css_pixels", mimeType: modelAttachments[0]?.mimeType,
+        frames: input.frames, intervalMs: input.intervalMs, actions,
+        ...(transition ? { frameOrder: ["before last input", "after ~100 ms", "after settling"] } : {}), coordinateSpace: "screenshot_css_pixels", mimeType: modelAttachments[0]?.mimeType,
         observation: { text: observation.text, title: observation.title, viewport: observation.viewport },
         note: "Headless browser screenshots only. Page closed. No reusable URL, browserId or element references. No final presentation was delivered." } }), modelAttachments };
     } finally {

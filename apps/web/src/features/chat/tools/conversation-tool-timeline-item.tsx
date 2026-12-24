@@ -1,6 +1,6 @@
 import { memo, useContext, useEffect, useRef, useState, type ReactElement } from "react";
 import { Check, ChevronRight, Eye, X } from "lucide-react";
-import type { ApproveToolChangeInput, ConversationToolItem } from "@agent/protocol";
+import type { ApproveToolChangeInput, BackgroundCommand, ConversationToolItem } from "@agent/protocol";
 import { CollapsibleSection, Spinner } from "@agent/ui";
 import { useToolRendererExtension } from "@/shared/extensions/index.js";
 import type { AgentClient } from "@agent/client";
@@ -9,6 +9,7 @@ import { useToolPayload } from "./use-tool-payload.js";
 import { useUiLanguage } from "@/shared/i18n/ui-language.js";
 import { useCommandStatus } from "../timeline/live-tool-outputs.js";
 import { CommandExecutionStatus } from "./command-execution-status.js";
+import { CommandStopButton } from "./command-tool-result.js";
 import { commandExecutionState, commandReceiptSummary } from "./command-tool-result-model.js";
 import {
   ToolActivityLabel,
@@ -31,12 +32,29 @@ function PayloadStatus({ failed }: { failed: boolean }) {
     : <span role="status">正在读取调用详情…</span>;
 }
 
-function CommandHeader({ item, status, expanded }: {
-  item: ConversationToolItem; status: ConversationToolItem["status"]; expanded: boolean;
+function CommandHeader({ agentClient, item, status, expanded }: {
+  agentClient: AgentClient; item: ConversationToolItem; status: ConversationToolItem["status"]; expanded: boolean;
 }): ReactElement {
+  const [stopOutcome, setStopOutcome] = useState<BackgroundCommand | null>(null);
   const live = useCommandStatus(item.id);
   const result = commandReceiptSummary(item).result;
-  return <CommandExecutionStatus execution={commandExecutionState(status, result, live, item.createdAt)} showDuration={!expanded} />;
+  const commandId = live?.commandId ?? result?.commandId ?? null;
+  const execution = commandExecutionState(status, result, live, item.createdAt);
+  const displayed = stopOutcome !== null && stopOutcome.commandId === commandId && execution.status === "running"
+    ? { ...execution, status: stopOutcome.status, completedAt: stopOutcome.completedAt } : execution;
+  return (
+    <>
+      <CommandExecutionStatus execution={displayed} showDuration={!expanded} />
+      {!expanded && displayed.status === "running" ? (
+        <CommandStopButton
+          commandId={commandId}
+          isService={result?.mode === "service"}
+          onStopCommand={(id) => agentClient.stopBackgroundCommand({ conversationId: item.conversationId, commandId: id })}
+          onOutcome={setStopOutcome}
+        />
+      ) : null}
+    </>
+  );
 }
 
 export const ToolTimelineItem = memo(function ToolTimelineItem({
@@ -122,7 +140,7 @@ export const ToolTimelineItem = memo(function ToolTimelineItem({
             onOpenProjectFile={onOpenProjectFile}
             onToggle={() => setIsExpanded((current) => !current)}
           />
-          {isCommand ? <CommandHeader item={item} status={effectiveStatus} expanded={isExpanded} />
+          {isCommand ? <CommandHeader agentClient={agentClient} item={item} status={effectiveStatus} expanded={isExpanded} />
             : effectiveStatus === "running" ? <ToolExecutionTimer startedAt={Date.parse(item.createdAt)} /> : null}
           {!isCommand && effectiveStatus !== "completed" && effectiveStatus !== "running" ? (
             <span className="tool-timeline-item__status-label">

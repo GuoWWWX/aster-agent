@@ -14,6 +14,7 @@ import {
   type WindowThemeAppearanceInput,
 } from "@agent/protocol";
 import { resolveAppIconPath } from "./app-icon.js";
+import { installBrowserGuestHost } from "./managed-browser/guest-host.js";
 import { installTextContextMenu } from "./text-context-menu.js";
 
 const WINDOW_DARK_BACKGROUND_COLOR = "#161618";
@@ -155,7 +156,7 @@ export function createMainWindow(options: {
     nodeIntegration: false,
     preload: getPreloadPath(),
     sandbox: true,
-    webviewTag: false,
+    webviewTag: true,
     webSecurity: true
   };
 
@@ -193,6 +194,7 @@ export function createMainWindow(options: {
   }
 
   const window = new BrowserWindow(browserWindowOptions);
+  installBrowserGuestHost(window.webContents);
   if (typeof window.on === "function") {
     const setBackgroundThrottling = (allowed: boolean): void => {
       if (!window.isDestroyed()) window.webContents.setBackgroundThrottling?.(allowed);

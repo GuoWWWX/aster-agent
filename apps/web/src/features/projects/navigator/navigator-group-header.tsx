@@ -1,6 +1,6 @@
 import { TooltipAnchor } from "@agent/ui";
 import { ArrowDownAZ, ArrowDownUp, ArrowDownZA, ChevronRight } from "lucide-react";
-import type { ReactElement } from "react";
+import type { DragEvent, ReactElement } from "react";
 import type { NavigatorSortOption } from "./navigator-types.js";
 
 export function NavigatorSortIcon({
@@ -13,6 +13,7 @@ export function NavigatorSortIcon({
 
 export function NavigatorGroupHeader({
   action,
+  dropProps,
   expanded,
   icon,
   label,
@@ -24,13 +25,23 @@ export function NavigatorGroupHeader({
     label: string;
     onClick: () => void;
   };
+  dropProps?: {
+    "data-drop-project": true | undefined;
+    onDragOver: (event: DragEvent<HTMLElement>) => void;
+    onDrop: (event: DragEvent<HTMLElement>) => void;
+  };
   expanded: boolean;
   icon: ReactElement;
   label: string;
   onToggle: () => void;
 }): ReactElement {
   return (
-    <div className="project-navigator__project-row">
+    <div
+      className="project-navigator__project-row"
+      data-drop-project={dropProps?.["data-drop-project"]}
+      onDragOver={dropProps?.onDragOver}
+      onDrop={dropProps?.onDrop}
+    >
       <TooltipAnchor content={expanded ? "收起对话" : "展开对话"} delay={260}>
         <button
           aria-expanded={expanded}

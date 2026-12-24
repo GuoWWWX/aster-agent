@@ -1,4 +1,5 @@
-import { waitForPreviewPaint } from "./preview-paint.js";
+import { SearchRecovery } from "./search-recovery.js";
+import { loadPreviewForCapture } from "./preview-paint.js";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -28,6 +29,9 @@ import {
 } from "../managed-browser-cursor.js";
 import {
   adjacentZoomPercent,
+  isCancelledBrowserAction,
+  isGoogleVerificationPage,
+  SEARCH_ENGINE_URLS,
   browserAutomationPointSchema,
   browserAutomationViewportSchema,
   MANAGED_BROWSER_PARTITION,
@@ -58,6 +62,7 @@ export function createElectronBrowserPage(
   passwords?: BrowserPasswordStore,
   isolated = false,
   background?: BrowserViewport,
+  guest?: import("./guest-host.js").BrowserGuest,
 ): ManagedBrowserPage {
   const webPreferences = {
     contextIsolation: true,
@@ -82,7 +87,7 @@ export function createElectronBrowserPage(
         webPreferences: { ...webPreferences, backgroundThrottling: false },
       });
   const window = backgroundWindow ?? ownerWindow;
-  let view = backgroundWindow === undefined
+  let view = backgroundWindow === undefined && guest === undefined
     ? new WebContentsView({
         webPreferences: {
           ...webPreferences,
@@ -96,10 +101,10 @@ export function createElectronBrowserPage(
   }
   const setBackgroundColor = (color: string): void => {
     if (view !== undefined) view.setBackgroundColor(color);
-    else window.setBackgroundColor(color);
+    else if (!guest) window.setBackgroundColor(color);
   };
   setBackgroundColor(!isolated && nativeTheme.shouldUseDarkColors ? "#171717" : "#ffffff");
-  const webContents = view?.webContents ?? window.webContents;
+  const webContents = guest?.contents ?? view?.webContents ?? window.webContents;
   let latestBounds: Rectangle | undefined;
   let viewVisible = false;
   let backgroundViewport = background;
@@ -311,16 +316,41 @@ export function createElectronBrowserPage(
     item.once("done", (_downloadEvent, state) => updateDownload(state));
   };
 
-  webContents.session.on("will-download", handleDownload);
+  const downloadSession = webContents.session;
+  downloadSession.on("will-download", handleDownload);
   webContents.on("did-start-loading", emitState);
-  webContents.on("did-stop-loading", emitState);
+  let search: SearchRecovery | undefined;
+  webContents.on("did-stop-loading", () => {
+    if (closed || webContents.isDestroyed()) return;
+    const current = webContents.getURL();
+    const retry = search?.finish(current);
+    search = undefined;
+    if (retry) {
+      // One GET in the same partition. Never reload a submitted form.
+      void webContents.loadURL(current).catch((reason: unknown) => {
+        if (!closed && !webContents.isDestroyed() && !isCancelledBrowserAction(reason)
+          && webContents.getURL() === current) emitError("Google 页面未能加载，请点击地址栏左侧的刷新按钮。");
+      });
+    }
+    emitState();
+  });
   webContents.on("devtools-closed", () => {
     if (closed || webContents.isDestroyed()) return;
     void applyManagedBrowserColorScheme(webContents, colorScheme, !isolated).catch((error: unknown) => {
       emitError(error instanceof Error ? error.message : "浏览器主题恢复失败。");
     });
   });
-  webContents.on("did-navigate", (_event, url) => {
+  webContents.on("did-navigate", (_event, url, status) => {
+    search?.commit(url, status);
+    if (status === 429 && guest && !isolated) {
+      const destination = new URL(url);
+      if (isGoogleVerificationPage(destination)) {
+        emitError("Google 要求验证（429）。请在当前页完成验证，或点击地址栏右侧的外部打开按钮。");
+      } else {
+        const search = Object.values(SEARCH_ENGINE_URLS).some(engine => new URL(engine).origin === destination.origin);
+        emitError(search ? "搜索引擎暂时限制了访问（429），请稍后重试。" : "网站暂时限制了访问（429），请稍后重试。");
+      }
+    }
     if (background === undefined) applyZoomPercent(zoomPercent);
     recordHistory(url);
     emitState();
@@ -420,17 +450,32 @@ export function createElectronBrowserPage(
     }
   });
   webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
-    if (!isMainFrame || errorCode === -3) return;
-    emitError(`${errorDescription}（${validatedUrl}）`);
+    if (errorCode === -3) return;
+    if (!isMainFrame) {
+      const current = guest && !isolated ? URL.parse(webContents.getURL()) : null;
+      if (current && isGoogleVerificationPage(current) && URL.parse(validatedUrl)?.pathname.startsWith("/recaptcha/")) {
+        emitError("Google 验证控件未能加载，请刷新当前页后再试。");
+      }
+      return;
+    }
+    if (search?.fail(validatedUrl, errorDescription)) return;
+    const failed = URL.parse(validatedUrl);
+    if (guest && !isolated && failed && isGoogleVerificationPage(failed)) {
+      emitError("Google 验证页未能加载，请点击地址栏左侧的刷新按钮。");
+      return;
+    }
+    emitError(errorDescription || `网页加载失败（${errorCode}），请刷新重试。`);
   });
-  webContents.on("will-navigate", (event) => {
+  const checkNavigation = (event: { url: string; preventDefault(): void }): void => {
     try {
       normalizeManagedBrowserUrl(event.url);
     } catch {
       event.preventDefault();
       emitError("已阻止非 HTTP/HTTPS 页面导航。");
     }
-  });
+  };
+  webContents.on("will-navigate", checkNavigation);
+  if (guest) webContents.on("will-redirect", event => { if (event.isMainFrame) checkNavigation(event); });
   webContents.setWindowOpenHandler(({ url }) => {
     try {
       void webContents.loadURL(normalizeManagedBrowserUrl(url)).catch((error: unknown) => {
@@ -482,10 +527,11 @@ export function createElectronBrowserPage(
       errorListeners.clear();
       findResultListeners.clear();
       if (view !== undefined && !ownerWindow.isDestroyed()) ownerWindow.contentView.removeChildView(view);
-      if (webContents.isDestroyed()) return;
-      webContents.session.removeListener("will-download", handleDownload);
+      if (guest || !webContents.isDestroyed()) downloadSession.removeListener("will-download", handleDownload);
+      if (webContents.isDestroyed()) { guest?.release(); return; }
       if (webContents.debugger.isAttached()) webContents.debugger.detach();
-      if (backgroundWindow !== undefined) backgroundWindow.destroy();
+      if (guest) guest.release();
+      else if (backgroundWindow !== undefined) backgroundWindow.destroy();
       else if (!webContents.isDestroyed()) webContents.close();
     },
     forward: () => {
@@ -505,11 +551,24 @@ export function createElectronBrowserPage(
       zoomPercent,
     }),
     load: async (url) => {
-      await applyManagedBrowserColorScheme(webContents, colorScheme, !isolated, url);
-      await applyBackgroundViewport();
+      const attempt = guest && !isolated ? SearchRecovery.begin(url) : undefined;
+      search = attempt;
       if (background && isolated && new URL(url).hostname === "127.0.0.1") {
-        await waitForPreviewPaint(webContents);
+        return loadPreviewForCapture(webContents, async () => {
+          await applyManagedBrowserColorScheme(webContents, colorScheme, false, url);
+          await applyBackgroundViewport();
+        });
       }
+      try {
+        await applyManagedBrowserColorScheme(webContents, colorScheme, !isolated, url);
+      } catch (error) {
+        if (attempt?.retrying) return;
+        // Some search pages commit and immediately initiate their own second navigation.
+        // Let that navigation report its actual result instead of closing the guest.
+        if (!guest || isolated || !isCancelledBrowserAction(error) || webContents.isDestroyed()
+          || webContents.getURL() !== url || !webContents.isLoadingMainFrame()) throw error;
+      }
+      await applyBackgroundViewport();
     },
     onError: (listener) => {
       errorListeners.add(listener);
@@ -732,6 +791,7 @@ export function createElectronBrowserPage(
       passwordController?.refresh();
     },
     setBounds: (bounds) => {
+      if (guest) return;
       latestBounds = bounds;
       if (view !== undefined) view.setBounds(bounds);
       else window.setContentSize(bounds.width, bounds.height);
@@ -756,6 +816,7 @@ export function createElectronBrowserPage(
       );
     },
     setVisible: (visible) => {
+      if (guest) return;
       if (visible && view === undefined) {
         // Adopt the same live page; opening its sidebar tab never reloads it.
         view = new WebContentsView({ webContents });
@@ -776,7 +837,10 @@ export function createElectronBrowserPage(
       emitState();
     },
     showStartPage,
-    stop: () => webContents.stop(),
+    stop: () => {
+      search = undefined;
+      webContents.stop();
+    },
     stopFindInPage: () => webContents.stopFindInPage("clearSelection"),
     toggleDeviceToolbar: () => {
       const toggle = (): void => {

@@ -194,6 +194,9 @@ function classifyError(
   if (nodeCode === "TERMINAL_LAUNCH_FAILED") {
     return classificationForCode("PROCESS_FAILED");
   }
+  if (nodeCode === "TERMINAL_TAB_UNAVAILABLE") {
+    return { code: "CONFLICT", message: "侧边终端标签未打开。请确认当前会话可见且终端可用。", retryable: true };
+  }
   if (nodeCode === "TERMINAL_UNAVAILABLE") {
     return {
       code: "CONFLICT",

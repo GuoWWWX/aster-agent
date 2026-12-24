@@ -1,8 +1,10 @@
-import type { ConversationToolItem } from "@agent/protocol";
-import { Check, Copy } from "lucide-react";
-import { useMemo, useRef, useState, type ReactElement } from "react";
-import { IconButton } from "@agent/ui";
+import type { BackgroundCommand, ConversationToolItem } from "@agent/protocol";
+import { Check, Copy, Square } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { IconButton, Spinner, showMessage } from "@agent/ui";
+import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { TerminalText } from "@/shared/ui/terminal-text.js";
+import { visiblePtyTranscript } from "@/shared/ui/terminal-replay.js";
 import { useStreamingScroll } from "@/shared/ui/use-streaming-scroll.js";
 import { useCommandOutput } from "../timeline/live-tool-outputs.js";
 import { CommandExecutionStatus } from "./command-execution-status.js";
@@ -18,6 +20,61 @@ import {
 import { StructuredToolResult, ToolResultNotice, copyTextWithFeedback } from "./tool-result-content.js";
 import { parseToolValue } from "./tool-result-payload.js";
 
+export type TerminalStep = {
+  shellLabel: string;
+  state: string;
+  data: string;
+  command?: string;
+  sensitiveInput?: boolean;
+  truncated?: boolean;
+};
+
+export function CommandStopButton({
+  commandId,
+  isService,
+  onStopCommand,
+  onOutcome,
+}: {
+  commandId: string | null;
+  isService: boolean;
+  onStopCommand: (commandId: string) => Promise<BackgroundCommand>;
+  onOutcome: (outcome: BackgroundCommand) => void;
+}): ReactElement {
+  const [stopping, setStopping] = useState(false);
+  const [pendingStop, setPendingStop] = useState(false);
+  const firedRef = useRef<string | null>(null);
+  const trigger = useCallback((id: string) => {
+    if (firedRef.current === id) return;
+    firedRef.current = id;
+    setPendingStop(false);
+    setStopping(true);
+    void onStopCommand(id).then(onOutcome, () => {
+      firedRef.current = null;
+      showMessage({ id: "command-stop", title: "无法停止命令", type: "error" });
+    }).finally(() => setStopping(false));
+  }, [onOutcome, onStopCommand]);
+  useEffect(() => {
+    if (pendingStop && commandId !== null) trigger(commandId);
+  }, [commandId, pendingStop, trigger]);
+  const busy = stopping || pendingStop;
+  const label = busy ? (isService ? "正在停止程序" : "正在停止命令") : (isService ? "停止程序" : "停止命令");
+  return (
+    <IconButton
+      className="shrink-0"
+      label={label}
+      size="compact"
+      variant="quiet"
+      disabled={busy}
+      onClick={() => {
+        if (commandId !== null) trigger(commandId);
+        else setPendingStop(true);
+      }}
+    >
+      {busy ? <Spinner aria-hidden="true" size={15} /> : <Square aria-hidden="true" size={15} />}
+    </IconButton>
+  );
+}
+
 export function CommandTerminal({
   writeClipboardText,
   argumentsPayload,
@@ -25,6 +82,8 @@ export function CommandTerminal({
   toolId,
   resultPayload,
   status,
+  terminalStep,
+  onStopCommand,
 }: {
   writeClipboardText: (text: string) => Promise<void>;
   argumentsPayload: string;
@@ -32,41 +91,65 @@ export function CommandTerminal({
   toolId?: string;
   resultPayload: string | null;
   status: ConversationToolItem["status"];
+  terminalStep?: TerminalStep;
+  onStopCommand?: (commandId: string) => Promise<BackgroundCommand>;
 }): ReactElement {
   const scrollHost = useRef<HTMLElement>(null);
   const liveOutput = useCommandOutput(toolId, scrollHost);
   const [copied, setCopied] = useState(false);
+  const [stopOutcome, setStopOutcome] = useState<BackgroundCommand | null>(null);
+  const configuration = useWorkbenchUiStore(state => state.terminalConfiguration);
   const invocation = useMemo(() => parseCommandInvocation(argumentsPayload), [argumentsPayload]);
-  const command = invocation?.command ?? "命令参数无法识别。";
+  const command = terminalStep ? (terminalStep.sensitiveInput ? "••••••" : terminalStep.command ?? "") : invocation?.command ?? "命令参数无法识别。";
   const result = useMemo(() => resultPayload === null ? null : parseCommandResult(resultPayload), [resultPayload]);
-  const output = commandTerminalOutput(resultPayload, status, liveOutput, result);
+  const output = useMemo(() => terminalStep
+    ? visiblePtyTranscript(terminalStep.data, terminalStep.sensitiveInput ? undefined : terminalStep.command) + (terminalStep.truncated ? "\n[输出已截断]" : "")
+    : commandTerminalOutput(resultPayload, status, liveOutput, result), [terminalStep, resultPayload, status, liveOutput, result]);
+  const commandId = liveOutput?.commandId ?? result?.commandId ?? null;
+  const isEmpty = !command && output.length === 0;
+  const execution = commandExecutionState(status, result, liveOutput, createdAt);
+  const displayedExecution = stopOutcome !== null && stopOutcome.commandId === commandId && execution.status === "running"
+    ? { ...execution, status: stopOutcome.status, completedAt: stopOutcome.completedAt } : execution;
   useStreamingScroll(scrollHost, output, (liveOutput?.status ?? result?.status ?? status) === "running");
 
   return (
     <section ref={scrollHost} className="tool-timeline-item__payload tool-structured-result tool-command-terminal">
-      <header className="tool-command-terminal__header">
-        <span>{commandTerminalHeaderLabel(result?.terminal ?? null)}</span>
+      <header className={isEmpty ? "tool-command-terminal__header pr-[9px]" : "tool-command-terminal__header"}>
+        <span>{terminalStep?.shellLabel ?? commandTerminalHeaderLabel(result?.terminal ?? null)}</span>
         <div className="flex shrink-0 items-center gap-[5px]">
-          <CommandExecutionStatus execution={commandExecutionState(status, result, liveOutput, createdAt)} />
+          {terminalStep ? <span className="whitespace-nowrap text-[var(--app-muted-foreground)]">{isEmpty ? "无新输出" : terminalStep.state}</span>
+            : <CommandExecutionStatus execution={displayedExecution} />}
+          {!terminalStep && onStopCommand && displayedExecution.status === "running" && (
+            <CommandStopButton
+              commandId={commandId}
+              isService={result?.mode === "service"}
+              onStopCommand={onStopCommand}
+              onOutcome={setStopOutcome}
+            />
+          )}
         </div>
-        <IconButton
-          className="tool-command-terminal__copy"
-          label={copied ? "已复制终端内容" : "复制终端内容"}
-          size="compact"
-          variant="quiet"
-          onClick={() => void copyTextWithFeedback(commandTerminalClipboardText(command, output), setCopied, writeClipboardText)}
-        >
-          {copied ? <Check aria-hidden="true" size={15} /> : <Copy aria-hidden="true" size={15} />}
-        </IconButton>
+        {!isEmpty && (
+          <IconButton
+            className="tool-command-terminal__copy"
+            label={copied ? "已复制终端内容" : "复制终端内容"}
+            size="compact"
+            variant="quiet"
+            onClick={() => void copyTextWithFeedback(command ? commandTerminalClipboardText(command, output) : output, setCopied, writeClipboardText)}
+          >
+            {copied ? <Check aria-hidden="true" size={15} /> : <Copy aria-hidden="true" size={15} />}
+          </IconButton>
+        )}
       </header>
-      <div className="tool-structured-result__content">
-        <pre>
-          <code>
-            <span className="tool-command-terminal__prompt">$</span> <TerminalText text={command} kind="command" />
-            {output.length === 0 ? null : <>{"\n\n"}<TerminalText text={output} /></>}
-          </code>
-        </pre>
-      </div>
+      {isEmpty ? null : (
+        <div className="tool-structured-result__content">
+          <pre style={{ fontFamily: configuration.fontFamily }}>
+            <code>
+              {command && <><span className="tool-command-terminal__prompt">$</span> <TerminalText text={command} kind="command" /></>}
+              {output.length === 0 ? null : <>{command ? "\n\n" : ""}<TerminalText text={output} /></>}
+            </code>
+          </pre>
+        </div>
+      )}
     </section>
   );
 }
@@ -76,11 +159,13 @@ export function CommandLifecycleResult({
   mode,
   payload,
   status,
+  onStopCommand,
 }: {
   writeClipboardText: (text: string) => Promise<void>;
   mode: "stop" | "wait";
   payload: string | null;
   status: ConversationToolItem["status"];
+  onStopCommand?: (commandId: string) => Promise<BackgroundCommand>;
 }): ReactElement {
   if (mode === "stop") {
     const value = payload === null ? null : parseToolValue(payload);
@@ -116,6 +201,7 @@ export function CommandLifecycleResult({
               : command.status === "failed"
                 ? "failed"
                 : "completed"}
+            {...(onStopCommand === undefined ? {} : { onStopCommand })}
           />
         ))}
       </div>

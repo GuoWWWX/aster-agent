@@ -39,6 +39,8 @@ import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { WebSearchTool } from "../tools/web-search-tool.js";
 import { WorkspaceBrowserTabController } from "../tools/workspace-browser-tab-controller.js";
 import { WorkspaceTerminalTabController } from "../tools/workspace-terminal-tab-controller.js";
+import { WorkspaceTerminalTool } from "../tools/workspace-terminal-tool.js";
+import { adaptWorkspaceTerminalToolPlugin } from "../plugins/builtin-tool-plugins.js";
 import {
   AgentRuntime,
   createTurnSummarySourceMessages,
@@ -116,7 +118,7 @@ class OpenTerminalFixtureModel implements ModelProviderAdapter {
         content: "",
         finishReason: "tool_calls",
         toolCalls: [{
-          arguments: JSON.stringify({ action: "create", name: "构建" }),
+          arguments: JSON.stringify({ action: "create", name: "构建", presentation: "sidebar" }),
           id: "call_open_terminal",
           name: "terminal_control",
         }],
@@ -1827,6 +1829,8 @@ describe("AgentRuntime", () => {
       readOutput: vi.fn(() => ({ data: "", nextCursor: 0, truncated: false })),
       write: vi.fn(),
     };
+    const projectTools = new ProjectToolRegistry(projects);
+    const terminalTool = new WorkspaceTerminalTool(terminalTabs, terminalSessions, projectTools);
     const runtime = new AgentRuntime(
       database,
       {
@@ -1839,7 +1843,7 @@ describe("AgentRuntime", () => {
         }),
       },
       projects,
-      new ProjectToolRegistry(projects),
+      projectTools,
       model,
       undefined,
       undefined,
@@ -1856,6 +1860,8 @@ describe("AgentRuntime", () => {
       null,
       terminalTabs,
       terminalSessions,
+      null,
+      { workspaceTerminalTool: terminalTool, toolPlugins: [adaptWorkspaceTerminalToolPlugin(terminalTool)] },
     );
 
     await new Promise<void>((resolve) => {
@@ -1880,6 +1886,12 @@ describe("AgentRuntime", () => {
     expect(toolMessage?.content).toContain('"resolvedName":"构建 (1)"');
     expect(toolMessage?.content).toContain('"terminalId":"00000000-0000-4000-8000-000000000003"');
     expect(terminalSessions.open).toHaveBeenCalledOnce();
+    expect(runtime.listConversationTerminals(conversation.id)).toMatchObject([{ name: "构建 (1)", presentation: "sidebar", conversationId: conversation.id, state: "active", connectionKind: "local" }]);
+    runtime.stopConversationTerminal(conversation.id, "00000000-0000-4000-8000-000000000003");
+    expect(terminalSessions.close).toHaveBeenCalledOnce();
+    const archived = runtime.listConversationTerminals(conversation.id);
+    expect(archived).toMatchObject([{ name: "构建 (1)", state: "closed" }]);
+    expect(archived[0]?.endedAt).toEqual(expect.any(String));
     expect(database.listTimeline(conversation.id)).toContainEqual(expect.objectContaining({
       name: "terminal_control",
       status: "completed",
@@ -3739,15 +3751,15 @@ describe("AgentRuntime", () => {
     expect(inputEstimates).toHaveLength(1);
     expect(inputEstimates[0]).toBeGreaterThan(100);
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 20, latest: { hitRate: 0.8 }, cumulative: { hitRate: 0.8 } });
+    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 10_000 / 750, latest: { hitRate: 0.8 }, cumulative: { hitRate: 0.8 } });
     const second = send("cancel this request");
     await waiting;
-    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 20,
+    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 10_000 / 750,
       latest: { inputTokens: 100, outputTokens: 10, hitRate: 0.8 }, cumulative: { hitRate: 0.8 } });
     runtime.cancelRun(database.getConversation(conversation.id).activeRunId!);
     await second;
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 20,
+    expect(usage()).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 10_000 / 750,
       latest: { inputTokens: 100, outputTokens: 10, hitRate: 0.8 }, cumulative: { hitRate: 0.8, requestCount: 1 } });
     await send("real zero");
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -3783,6 +3795,8 @@ describe("AgentRuntime", () => {
       modelId = "test-model",
       baseUrl = "https://example.test/v1",
       generationDurationMs?: number,
+      firstTokenLatencyMs?: number,
+      outputTokens = 10,
     ): void => {
       const run = database.createRunWithUserMessage(
         conversation.id,
@@ -3799,6 +3813,7 @@ describe("AgentRuntime", () => {
           baseUrl,
           modelId,
           payload: {},
+          ...(firstTokenLatencyMs === undefined ? {} : { firstTokenLatencyMs }),
           ...(generationDurationMs === undefined ? {} : { generationDurationMs }),
           usage: {
             ...(cacheCreationInputTokens === undefined
@@ -3806,8 +3821,8 @@ describe("AgentRuntime", () => {
               : { cacheCreationInputTokens }),
             ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
             inputTokens,
-            outputTokens: 10,
-            totalTokens: inputTokens + 10,
+            outputTokens,
+            totalTokens: inputTokens + outputTokens,
           },
         },
         runId: run.runId,
@@ -3899,10 +3914,19 @@ describe("AgentRuntime", () => {
     appendUsage(100, undefined, undefined, "test-model", "https://another-provider.test/v1");
     expect(runtime.getContextUsage({ conversationId: conversation.id, permissionMode: "read_only" })
       .providerCache?.lastReportedHitRate).toBeUndefined();
-    for (const [duration, expected] of [[undefined, null], [0, null], [2000, 5]] as const) {
-      appendUsage(100, 80, 0, "test-model", "https://example.test/v1", duration);
-      expect(runtime.getContextUsage({ conversationId: conversation.id, permissionMode: "read_only" })
-        .providerCache?.outputTokensPerSecond).toBe(expected);
+    // A buffered short answer must not turn 31 output tokens into 10,333 tok/s.
+    for (const [wait, tail, expected] of [
+      [5194, 3, 31_000 / 5197],
+      [5194, 0, 31_000 / 5194],
+      [0, 2000, 15.5],
+      [0, 0, null],
+      [undefined, 2000, null],
+      [250, undefined, null],
+    ] as const) {
+      appendUsage(8197, 0, 0, "test-model", "https://example.test/v1", tail, wait, 31);
+      const cache = runtime.getContextUsage({ conversationId: conversation.id, permissionMode: "read_only" }).providerCache;
+      expect(cache?.outputTokensPerSecond).toBe(expected);
+      expect(cache?.latest?.hitRate).toBe(0);
     }
     database.close();
   });
@@ -3942,7 +3966,7 @@ describe("AgentRuntime", () => {
     try {
       await send("first");
       const first = usage();
-      expect(first).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 20,
+      expect(first).toMatchObject({ firstTokenLatencyMs: 250, outputTokensPerSecond: 10_000 / 750,
         latest: { inputTokens: 100, outputTokens: 10, hitRate: 0.8 } });
       await send("response without usage");
       expect(usage()).toEqual(first);
@@ -3985,7 +4009,7 @@ describe("AgentRuntime", () => {
         .providerCache).toMatchObject({
           lastReportedHitRate: 0.8,
           firstTokenLatencyMs: 250,
-          outputTokensPerSecond: 5,
+          outputTokensPerSecond: 10_000 / 2250,
           latest: { inputTokens: 100, outputTokens: 10, hitRate: null },
           cumulative: { hitRate: 0.8, reportedRequestCount: 1, requestCount: 2 },
         });

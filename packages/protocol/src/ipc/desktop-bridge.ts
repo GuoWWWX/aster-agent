@@ -101,6 +101,7 @@ import type { ApplicationStorageLocation } from "../core/application-storage.js"
 import type { ModelCatalog } from "../models/model-catalog.js";
 import type {
   CreateProjectEntryInput,
+  CreateProjectInput,
   ListProjectEntriesInput,
   OfficeDocumentPreview,
   OpenProjectFileWithEditorInput,
@@ -119,6 +120,7 @@ import type {
   SetProjectTeamsInNavigatorInput,
   ProjectSummary,
   SystemEditor,
+  UpdateProjectInput,
   WriteProjectFileInput
 } from "../workspace/project.js";
 import type { RuntimeInfo } from "../core/runtime.js";
@@ -142,6 +144,9 @@ import type {
   ManagedBrowserSession,
   ManagedBrowserSnapshot,
   TerminalSession,
+  ConversationTerminal,
+  RegisterConversationTerminalInput,
+  StopConversationTerminalInput,
   TerminalSessionEvent,
   TerminalSessionOpenInput,
   TerminalSessionOutput,
@@ -215,11 +220,15 @@ export interface DesktopBridge {
   pauseAppUpdate(): Promise<AppUpdateState>;
   installAppUpdate(): Promise<AppUpdateState>;
   onAppUpdateChanged(listener: (state: AppUpdateState) => void): () => void;
+  conversationPlan(input: import("../conversation/plan.js").ConversationPlanRequest): Promise<import("../conversation/plan.js").ConversationPlan>;
   htmlPreview(input: HtmlPreviewRequest): Promise<HtmlPreview | null>;
   listUserQuestions(input: ConversationReferenceInput): Promise<UserQuestion[]>;
   answerUserQuestion(input: AnswerUserQuestionInput): Promise<UserQuestion>;
   markUserQuestionViewed(input: { questionId: string }): Promise<UserQuestion>;
   listBackgroundCommands(input: ConversationReferenceInput): Promise<BackgroundCommand[]>;
+  listConversationTerminals(input: ConversationReferenceInput): Promise<ConversationTerminal[]>;
+  registerConversationTerminal(input: RegisterConversationTerminalInput): Promise<ConversationTerminal>;
+  stopConversationTerminal(input: StopConversationTerminalInput): Promise<void>;
   readBackgroundCommand(input: ReadBackgroundCommandInput): Promise<BackgroundCommandOutput>;
   stopBackgroundCommand(input: StopBackgroundCommandInput): Promise<BackgroundCommand>;
   listScheduledTasks(): Promise<ScheduledTask[]>;
@@ -247,6 +256,9 @@ export interface DesktopBridge {
   onMemoryStateChanged(listener: (state: MemoryStateSnapshot) => void): () => void;
 
   addProject(): Promise<ProjectSummary | null>;
+  pickProjectDirectories(): Promise<string[]>;
+  createProject(input: CreateProjectInput): Promise<ProjectSummary>;
+  updateProject(input: UpdateProjectInput): Promise<ProjectSummary>;
   createProjectEntry(input: CreateProjectEntryInput): Promise<ProjectEntry>;
   createConfigurationWorkspaceEntry(
     input: CreateConfigurationWorkspaceEntryInput

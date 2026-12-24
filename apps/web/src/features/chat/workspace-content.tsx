@@ -13,7 +13,7 @@ import {
   type TeamInstanceView,
 } from "@agent/protocol";
 import { prepareMarkdownWorker } from "../../components/markdown/markdown-render-queue.js";
-import { AgentMarkdownWorkspaceScope } from "../../components/markdown/agent-markdown.js";
+import { PlanWorkspace } from "./plans/plan-workspace.js";
 import { ChatReferenceScope } from "../../components/markdown/chat-reference-scope.js";
 import { ReferenceHoverPreview, type ReferenceHoverPreviewTarget } from "../../components/markdown/reference-hover-preview.js";
 import { loadWorkspaceFileHoverPreview, resolveWorkspaceHoverTarget } from "../../components/markdown/workspace-file-hover-loader.js";
@@ -668,7 +668,10 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
       renderMessageAvatar={renderReferenceAvatar}
     >
       <ConversationImagePreviewScope client={agentClient} conversationId={session.id} timeline={state.paging.timeline} rootPath={fileRoot} projectId={resolvedWorkspaceProjectId}>
-        <AgentMarkdownWorkspaceScope
+        <PlanWorkspace
+          key={session.id}
+          busy={state.isSending || state.timelineSession.activeRunId !== null}
+          send={state.composer.executePlan}
           conversationId={session.id}
           agentClient={agentClient}
           onOpenFile={onOpenProjectFile}
@@ -846,7 +849,7 @@ const ConversationWorkspaceView = memo(function ConversationWorkspaceView({
               </section>
             </ToolConversationContext.Provider>
           </HtmlPreviewScope>
-        </AgentMarkdownWorkspaceScope>
+        </PlanWorkspace>
       </ConversationImagePreviewScope>
     </ChatReferenceScope>
   );

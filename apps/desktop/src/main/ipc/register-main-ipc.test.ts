@@ -17,12 +17,13 @@ const electron = vi.hoisted(() => ({
   removeHandler: vi.fn<(channel: string) => void>(),
   on: vi.fn<(channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => void) => void>(),
   removeListener: vi.fn(),
+  openExternal: vi.fn(() => Promise.resolve()),
   fromWebContents: vi.fn(),
   showOpenDialog: vi.fn(() => Promise.resolve({ canceled: false, filePaths: ["D:\\Downloads"] })),
   getFileIcon: vi.fn(() => Promise.resolve({ isEmpty: () => false, resize: () => ({ toDataURL: () => "data:image/png;base64,aGVsbG8=" }) })),
 }));
 vi.mock("electron", () => ({
-  app: { getPath: () => "C:\\Downloads", getFileIcon: electron.getFileIcon }, clipboard: {}, dialog: { showOpenDialog: electron.showOpenDialog }, shell: {}, ipcMain: electron,
+  app: { getPath: () => "C:\\Downloads", getFileIcon: electron.getFileIcon }, clipboard: {}, dialog: { showOpenDialog: electron.showOpenDialog }, shell: { openExternal: electron.openExternal }, ipcMain: electron,
   BrowserWindow: { fromWebContents: electron.fromWebContents },
 }));
 
@@ -320,6 +321,15 @@ describe("result viewed IPC notification", () => {
     const handler = electron.handle.mock.calls.filter(([channel]) => channel === IPC_CHANNELS.htmlPreview).at(-1)![1];
     const frame = {};
     const trusted = { sender: { mainFrame: frame }, senderFrame: frame } as IpcMainInvokeEvent;
+    Object.assign(dependencies.htmlPreviews, {
+      openExternal: (id: string, owner: string, open: (url: string) => Promise<void>) => {
+        expect([id, owner]).toEqual([preview.id, conversation.id]);
+        return open(preview.url);
+      },
+    });
+    await handler(trusted, { kind: "browser", external: true, conversationId: conversation.id, id: preview.id });
+    expect(electron.openExternal).toHaveBeenCalledWith(preview.url);
+    expect(openBrowser).not.toHaveBeenCalled();
     const opening = handler(trusted, { kind: "browser", conversationId: conversation.id, id: preview.id });
     let completed = false;
     void opening.then(() => { completed = true; });

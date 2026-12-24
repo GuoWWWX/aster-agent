@@ -6,7 +6,7 @@ import { OfficeToolCard, OfficeToolTypeIcon } from "./office-tool-card.js";
 const CsvViewer = lazy(() => import("./csv-viewer.js"));
 const PdfViewer = lazy(() => import("./pdf-viewer.js"));
 
-/** Built-in frontend extension for Office document previewing (.docx/.xlsx/.pptx) and tool cards. */
+/** Built-in frontend extension for Office, CSV and PDF previews and document tool cards. */
 export const BUILTIN_OFFICE_EXTENSION: WorkbenchExtension = {
   id: "builtin.office",
   name: "Office 文档套件",

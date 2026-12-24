@@ -1,3 +1,5 @@
+import { editProblem, lineAt, mismatchHint } from "./project/edit-diagnostics.js";
+
 /** Single-file Update patches only; exact, unambiguous context, no fuzzy edits. */
 export function parseCodexUpdatePatch(patch: string): {
   path: string;
@@ -44,27 +46,37 @@ export function parseCodexUpdatePatch(patch: string): {
       const normalized = content.replace(/\r\n/gu, "\n");
       const source = normalized.split("\n");
       if (trailingNewline) source.pop();
-      let output: string[] = [];
+      const output: string[] = [];
       let cursor = 0;
-      for (const hunk of hunks) {
+      for (const [part, hunk] of hunks.entries()) {
+        const fail = (detail: string) => editProblem(["patch"], `补丁第 ${part + 1}/${hunks.length} 块：${detail}`);
         let match = -1;
         for (let index = cursor; index <= source.length - hunk.before.length; index += 1) {
           if (hunk.atEnd && index + hunk.before.length !== source.length) continue;
           if (!hunk.before.every((line, offset) => source[index + offset] === line)) continue;
-          if (match !== -1) throw new Error("补丁上下文不唯一；请补充上下文后重试。");
+          if (match !== -1) throw fail(`上下文不唯一，第 ${match + 1}、${index + 1} 行都匹配。请补充相邻原文或使用 replace_in_file 的 line 限定行号。`);
           match = index;
         }
         if (match === -1) {
           const fragment = hunk.before.join("\n");
-          if (fragment.trim() && normalized.includes(fragment)) {
-            throw new Error("补丁上下文与当前文件的整行或顺序不匹配。行内片段请用 replace_in_file，多个独立片段用 edits 数组。整行补丁请核对顺序和文件末尾约束。");
+          const anchor = fragment.trim() ? normalized.indexOf(fragment) : -1;
+          if (anchor >= 0) {
+            const line = lineAt(normalized, anchor);
+            if (line <= cursor && hunk.before.every((value, i) => source[line - 1 + i] === value)) {
+              throw fail(`第 ${line} 行与前面的块顺序相反或重叠。请按原文件顺序合并或重排。`);
+            }
+            if (hunk.atEnd && !normalized.endsWith(fragment + (trailingNewline ? "\n" : ""))) {
+              throw fail("上下文不在文件末尾，请核对 End of File 标记。");
+            }
+            throw fail(`第 ${line} 行仅部分匹配。片段请用 replace_in_file，多处用 edits 数组；整行补丁请核对缩进和换行。`);
           }
-          throw new Error("补丁上下文与当前文件不匹配，请重新读取相关行并核对完整上下文。");
+          throw fail(`上下文与当前文件不匹配。${mismatchHint(normalized, fragment, true)}请重新读取相关原文，长行仅改局部时优先 replace_in_file。`);
         }
-        output = output.concat(source.slice(cursor, match), hunk.after);
+        for (let index = cursor; index < match; index++) output.push(source[index]!);
+        for (const line of hunk.after) output.push(line);
         cursor = match + hunk.before.length;
       }
-      output = output.concat(source.slice(cursor));
+      for (let index = cursor; index < source.length; index++) output.push(source[index]!);
       return output.join(newline) + (trailingNewline ? newline : "");
     },
   };

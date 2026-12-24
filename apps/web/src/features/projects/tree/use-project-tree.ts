@@ -2,9 +2,11 @@ import { startupSession } from "../../../stores/workbench-session.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
+  CreateProjectInput,
   ProjectDirectoryListing,
   ProjectEntry,
   ProjectSummary,
+  UpdateProjectInput,
 } from "@agent/protocol";
 
 import { getUserErrorMessage, type AgentClient } from "@agent/client";
@@ -31,6 +33,9 @@ export type ProjectTreeController = {
   rootEntries: ReturnType<typeof filterProjectEntries>;
   selectedPath: string | null;
   addProject(): Promise<ProjectSummary | null>;
+  pickProjectDirectories(): Promise<string[]>;
+  createProject(input: CreateProjectInput): Promise<ProjectSummary>;
+  updateProject(input: UpdateProjectInput): Promise<ProjectSummary>;
   clearOperationError(): void;
   collapseAllDirectories(): void;
   expandAllDirectories(): void;
@@ -62,9 +67,14 @@ const EXPAND_DIRECTORY_BATCH_SIZE = 16;
 function ancestorDirectoryPaths(path: string, includeTarget: boolean): string[] {
   const segments = path.replaceAll("\\", "/").split("/").filter(Boolean);
   const pathCount = includeTarget ? segments.length : Math.max(0, segments.length - 1);
-  return Array.from({ length: pathCount }, (_, index) =>
-    segments.slice(0, index + 1).join("/"),
-  );
+  const paths: string[] = [];
+  for (let index = 0; index < pathCount; index += 1) {
+    if (index === 0 && segments[0] === "@roots" && segments.length >= 2 && /^\d+$/u.test(segments[1] ?? "")) {
+      continue;
+    }
+    paths.push(segments.slice(0, index + 1).join("/"));
+  }
+  return paths;
 }
 
 export function useProjectTree(
@@ -257,6 +267,38 @@ export function useProjectTree(
     }
   }, [agentClient, canAddProjects, isAddingProject]);
 
+  const pickProjectDirectories = useCallback(async (): Promise<string[]> => {
+    if (!canAddProjects) return [];
+    return await agentClient.pickProjectDirectories();
+  }, [agentClient, canAddProjects]);
+
+  const createProject = useCallback(async (input: CreateProjectInput): Promise<ProjectSummary> => {
+    setOperationError(null);
+    const project = await agentClient.createProject(input);
+    setProjects((current) => {
+      const existingIndex = current.findIndex((candidate) => candidate.id === project.id);
+      if (existingIndex < 0) return [...current, project];
+      return current.map((candidate) => candidate.id === project.id ? project : candidate);
+    });
+    setActiveProjectId(project.id);
+    return project;
+  }, [agentClient]);
+
+  const updateProject = useCallback(async (input: UpdateProjectInput): Promise<ProjectSummary> => {
+    setOperationError(null);
+    const project = await agentClient.updateProject(input);
+    setProjects((current) =>
+      current.map((candidate) => candidate.id === project.id ? project : candidate),
+    );
+    if (activeProjectIdRef.current === project.id) {
+      setDirectories({});
+      setExpandedDirectories(new Set());
+      setSelectedPath(null);
+      void loadDirectory(project.id, ROOT_DIRECTORY_PATH);
+    }
+    return project;
+  }, [agentClient, loadDirectory]);
+
   const renameProject = useCallback(async (
     projectId: string,
     name: string,
@@ -268,8 +310,8 @@ export function useProjectTree(
         current.map((candidate) => candidate.id === project.id ? project : candidate),
       );
       return true;
-    } catch {
-      setOperationError("无法重命名项目");
+    } catch (error) {
+      setOperationError(getUserErrorMessage(error, "无法重命名项目"));
       return false;
     }
   }, [agentClient]);
@@ -536,6 +578,9 @@ export function useProjectTree(
     activeProject: pinned ? pinnedRoot : selectedProject,
     ensureRootLoaded,
     addProject,
+    pickProjectDirectories,
+    createProject,
+    updateProject,
     allDirectoriesCollapsed: expandedDirectories.size === 0,
     canAddProjects,
     clearOperationError: () => setOperationError(null),

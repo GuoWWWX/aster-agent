@@ -82,9 +82,12 @@ export function ConversationProjectPicker({
 
   async function addProjectAndSelect(): Promise<void> {
     if (!canAddProjects || disabled || isAddingProject || isChangingProject) return;
+    closePicker();
     const project = await onAddProject();
     if (project !== null) await selectProject(project.id);
   }
+
+  const isBusy = disabled || isAddingProject || isChangingProject;
 
   return (
     <Combobox.Root<string>
@@ -104,20 +107,45 @@ export function ConversationProjectPicker({
         if (nextOpen) setQuery("");
       }}
     >
-      <Combobox.Trigger render={<button
-          aria-label="选择对话项目"
-          className="conversation-project-picker__trigger"
-          disabled={disabled || isAddingProject || isChangingProject}
-          type="button"
+      {selectedProject === null ? (
+        <Combobox.Trigger render={<button
+            aria-label="选择对话项目"
+            className="conversation-project-picker__trigger"
+            disabled={isBusy}
+            type="button"
+          >
+            <FolderPlus aria-hidden="true" size={14} />
+            <span>请选择项目</span>
+            <ChevronDown aria-hidden="true" size={14} />
+          </button>} />
+      ) : (
+        <div
+          className="conversation-project-picker__selected"
+          data-disabled={isBusy ? "true" : undefined}
+          data-popup-open={open ? "" : undefined}
         >
-          {selectedProject === null ? (
-            <MessageSquareText aria-hidden="true" size={14} />
-          ) : (
-            <Folder aria-hidden="true" size={14} />
-          )}
-          <span>{selectedProject?.name ?? "不选项目"}</span>
-          <ChevronDown aria-hidden="true" size={13} />
-        </button>} />
+          <button
+            aria-label={`移除项目 ${selectedProject.name}`}
+            className="conversation-project-picker__icon-btn"
+            disabled={isBusy}
+            title="移除项目"
+            type="button"
+            onClick={() => void selectProject(null)}
+          >
+            <Folder aria-hidden="true" className="conversation-project-picker__folder-icon" size={14} />
+            <X aria-hidden="true" className="conversation-project-picker__clear-icon" size={14} />
+          </button>
+          <Combobox.Trigger render={<button
+              aria-label="选择对话项目"
+              className="conversation-project-picker__name-trigger"
+              disabled={isBusy}
+              type="button"
+            >
+              <span>{selectedProject.name}</span>
+              <ChevronDown aria-hidden="true" size={14} />
+            </button>} />
+        </div>
+      )}
       <Combobox.Portal container={container}>
         <Combobox.Positioner align="start" collisionPadding={8} side="top" sideOffset={5} className="z-[100]">
         <Combobox.Popup className="conversation-project-picker" data-native-view-overlay="" data-ui-popup="" initialFocus={search}>

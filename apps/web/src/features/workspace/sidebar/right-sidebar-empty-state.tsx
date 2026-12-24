@@ -48,7 +48,7 @@ export function RightSidebarEmptyState({
       label: "终端",
       onClick: onOpenTerminal,
       shortcut: "Ctrl+`",
-      title: canOpenTerminal ? undefined : "请先打开项目",
+      title: canOpenTerminal ? undefined : "请先打开可用的会话或项目",
     },
     {
       disabled: !canOpenBrowser,

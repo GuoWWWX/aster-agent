@@ -1,4 +1,4 @@
-import { IconButton, LoadingState, Spinner } from "@agent/ui";
+import { IconButton, LoadingState, showMessage, Spinner } from "@agent/ui";
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,7 +9,9 @@ import {
   X,
 } from "lucide-react";
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -88,15 +90,55 @@ export function ManagedBrowserWorkspace({
   const onWorkspaceTabMenuActionRef = useRef(onWorkspaceTabMenuAction);
   const sessionRef = useRef(session);
   const openingRef = useRef(false);
+  const pendingAddress = useRef<string | null>(null);
+  const submitting = useRef<{ sessionId: string; url: string; request: number } | null>(null);
   const handledMenuRequestIdRef = useRef<number | null>(null);
   const [address, setAddress] = useState(session?.url ?? initialUrl);
   const addressRef = useRef(address);
-  const [error, setError] = useState<string | null>(null);
+  const [openFailed, setOpenFailed] = useState(false);
+  const navigation = useRef(0);
+  const editingAddress = useRef(false);
+  const reportError = useCallback((reason: unknown, fallback: string): void => {
+    if (!mountedRef.current) return;
+    const message = typeof reason === "string" ? reason : getUserErrorMessage(reason, fallback);
+    const code = /\bERR_[A-Z0-9_]+\b/u.exec(message)?.[0];
+    // Navigation can report the same failure through both did-fail-load and IPC.
+    // Never put a search URL or Electron's raw exception in a notification.
+    const title = code === "ERR_ABORTED" ? "网页加载已取消，请重试。"
+      : code ? fallback + "（" + code + "）"
+      : /内部错误|https?:\/\//iu.test(message) ? fallback : message || fallback;
+    showMessage({ id: "managed-browser:" + (sessionRef.current?.sessionId ?? "open"), type: "error", title });
+  }, []);
+  const showFind = useCallback((): void => {
+    const current = sessionRef.current;
+    const bounds = surfaceRef.current?.getBoundingClientRect();
+    if (current === null || bounds === undefined || bounds.width === 0) return;
+    void agentClient.commandManagedBrowser({
+      command: "showFind",
+      sessionId: current.sessionId,
+      x: Math.max(0, Math.round(bounds.right)),
+      y: Math.max(0, Math.round(bounds.top)),
+    }).catch((reason: unknown) => reportError(reason, "页面查找打开失败。"));
+  }, [agentClient, reportError]);
+  const guestId = session?.embedded && active ? "aster-browser-" + session.sessionId : null;
+  useLayoutEffect(() => {
+    if (!guestId) return;
+    // Bind after React commits the anchor. Contained layouts need a change
+    // on the guest itself when the first surface becomes available.
+    const guest = document.getElementById(guestId);
+    if (!guest) return;
+    guest.style.setProperty("position-anchor", "--" + guestId);
+    guest.setAttribute("data-surface-active", "");
+    return () => {
+      guest.removeAttribute("data-surface-active");
+      guest.style.removeProperty("position-anchor");
+    };
+  }, [guestId]);
   const { isProxyVisible, previewProxy } = useManagedBrowserBounds({
     active,
     agentClient,
     isLoading: session?.isLoading ?? false,
-    sessionId: session?.sessionId ?? null,
+    sessionId: session?.embedded ? null : session?.sessionId ?? null,
     surfaceRef,
   });
 
@@ -116,13 +158,17 @@ export function ManagedBrowserWorkspace({
 
   useEffect(() => {
     mountedRef.current = true;
+    navigation.current++;
     const dispose = agentClient.onManagedBrowserEvent((event) => {
       if (event.type === "state") {
         if (event.session.sessionId !== sessionRef.current?.sessionId) return;
         sessionRef.current = event.session;
-        setAddress(event.session.url);
+        if (!editingAddress.current && !event.session.isLoading) setAddress(event.session.url);
         onSessionChangedRef.current(event.session);
-        setError(null);
+        return;
+      }
+      if (event.type === "requestFind") {
+        if (event.sessionId === sessionRef.current?.sessionId) showFind();
         return;
       }
       if (event.type === "openSettings") {
@@ -156,7 +202,7 @@ export function ManagedBrowserWorkspace({
         });
         return;
       }
-      if (event.sessionId === sessionRef.current?.sessionId) setError(event.message);
+      if (event.sessionId === sessionRef.current?.sessionId) reportError(event.message, "网页加载失败，请重试。");
     });
     return () => {
       mountedRef.current = false;
@@ -169,26 +215,50 @@ export function ManagedBrowserWorkspace({
         }
       });
     };
-  }, [agentClient]);
+  }, [agentClient, reportError, showFind]);
 
-  useEffect(() => {
-    if (!active || sessionRef.current !== null || openingRef.current) return;
+  const navigateTo = useCallback((sessionId: string, url: string): void => {
+    editingAddress.current = false;
+    if (submitting.current?.sessionId === sessionId && submitting.current.url === url
+      && submitting.current.request === navigation.current) return;
+    const request = ++navigation.current;
+    submitting.current = { sessionId, url, request };
+    void agentClient.navigateManagedBrowser({ sessionId, url }).catch((reason: unknown) => {
+      if (request !== navigation.current || sessionId !== sessionRef.current?.sessionId) return;
+      reportError(reason, "网页加载失败，请重试。");
+    }).finally(() => {
+      if (submitting.current?.request === request) submitting.current = null;
+    });
+  }, [agentClient, reportError]);
+
+  const openBrowser = useCallback((initialAddress: string): void => {
+    if (sessionRef.current !== null || openingRef.current) return;
     openingRef.current = true;
-    const initialAddress = addressRef.current.trim();
+    editingAddress.current = false;
+    setOpenFailed(false);
     void agentClient.openManagedBrowser({ ...(initialAddress.length === 0 ? {} : { url: initialAddress }),
       ...(conversationId === undefined ? {} : { conversationId }) }).then((opened) => {
       if (!mountedRef.current) {
         return agentClient.closeManagedBrowser({ sessionId: opened.sessionId });
       }
       sessionRef.current = opened;
-      setAddress(opened.url);
+      const pending = pendingAddress.current;
+      pendingAddress.current = null;
+      if (!editingAddress.current && !pending) setAddress(opened.url);
       onSessionChangedRef.current(opened);
+      if (pending && pending !== initialAddress) navigateTo(opened.sessionId, pending);
     }).catch((reason: unknown) => {
-      if (mountedRef.current) setError(getUserErrorMessage(reason, "内置浏览器启动失败。"));
+      pendingAddress.current = null;
+      if (mountedRef.current) setOpenFailed(true);
+      reportError(reason, "内置浏览器启动失败。");
     }).finally(() => {
       openingRef.current = false;
     });
-  }, [active, agentClient, conversationId, session]);
+  }, [agentClient, conversationId, navigateTo, reportError]);
+
+  useEffect(() => {
+    if (active && session === null) openBrowser(addressRef.current.trim());
+  }, [active, openBrowser, session]);
 
   useEffect(() => {
     if (menuRequest == null || handledMenuRequestIdRef.current === menuRequest.id) return;
@@ -213,9 +283,9 @@ export function ManagedBrowserWorkspace({
         y: menuRequest.y,
       };
     void agentClient.commandManagedBrowser(commandInput).catch((reason: unknown) => {
-      setError(getUserErrorMessage(reason, "无法打开工作区菜单。"));
+      reportError(reason, "无法打开工作区菜单。");
     });
-  }, [agentClient, menuRequest, session?.sessionId]);
+  }, [agentClient, menuRequest, reportError, session?.sessionId]);
 
   useEffect(() => {
     const current = sessionRef.current;
@@ -225,15 +295,19 @@ export function ManagedBrowserWorkspace({
       command: "setColorScheme",
       sessionId: current.sessionId,
     }).catch((reason: unknown) => {
-      setError(getUserErrorMessage(reason, "无法同步浏览器主题。"));
+      reportError(reason, "无法同步浏览器主题。");
     });
-  }, [agentClient, colorScheme, session?.sessionId]);
+  }, [agentClient, colorScheme, reportError, session?.sessionId]);
 
   const command = (value: BrowserToolbarCommand): void => {
     const current = sessionRef.current;
     if (current !== null) {
+      if (value === "stop" || value === "reload" || value === "back" || value === "forward") {
+        navigation.current++;
+        editingAddress.current = false;
+      }
       void agentClient.commandManagedBrowser({ command: value, sessionId: current.sessionId })
-        .catch((reason: unknown) => setError(getUserErrorMessage(reason, "浏览器操作失败。")));
+        .catch((reason: unknown) => reportError(reason, "浏览器操作失败。"));
     }
   };
   const showAnchoredMenu = (
@@ -248,30 +322,22 @@ export function ManagedBrowserWorkspace({
       sessionId: current.sessionId,
       x: Math.max(0, Math.round(bounds.right)),
       y: Math.max(0, Math.round(bounds.bottom)),
-    }).catch((reason: unknown) => setError(getUserErrorMessage(reason, "浏览器菜单打开失败。")));
+    }).catch((reason: unknown) => reportError(reason, "浏览器菜单打开失败。"));
   };
   const navigate = (event: FormEvent): void => {
     event.preventDefault();
+    const url = address.trim();
+    if (!url) return;
     const current = sessionRef.current;
-    if (current === null || address.trim().length === 0) return;
-    setError(null);
-    void agentClient.navigateManagedBrowser({ sessionId: current.sessionId, url: address }).catch((reason: unknown) => {
-      setError(getUserErrorMessage(reason, "网页打开失败。"));
-    });
+    if (current) navigateTo(current.sessionId, url);
+    else if (openingRef.current) pendingAddress.current = url;
+    else openBrowser(url);
   };
   const handleFindShortcut = (event: KeyboardEvent<HTMLElement>): void => {
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
     if (event.key.toLocaleLowerCase() !== "f") return;
-    const current = sessionRef.current;
-    const bounds = surfaceRef.current?.getBoundingClientRect();
-    if (current === null || bounds === undefined) return;
     event.preventDefault();
-    void agentClient.commandManagedBrowser({
-      command: "showFind",
-      sessionId: current.sessionId,
-      x: Math.max(0, Math.round(bounds.right)),
-      y: Math.max(0, Math.round(bounds.top)),
-    }).catch((reason: unknown) => setError(getUserErrorMessage(reason, "页面查找打开失败。")));
+    showFind();
   };
 
   const canOpenExternal = session !== null && /^https?:\/\//iu.test(session.url.trim());
@@ -310,8 +376,8 @@ export function ManagedBrowserWorkspace({
             {session?.isLoading ? <X aria-hidden="true" size={15} /> : <RefreshCw aria-hidden="true" size={15} />}
           </IconButton>
         </div>
-        <input aria-label="网址或搜索内容" className="h-7 min-w-0 flex-1 rounded-md border border-[var(--app-border)] bg-[var(--app-input)] px-2 text-xs outline-none focus:border-[var(--app-accent)]" placeholder="输入网址或搜索内容" value={address} onChange={(event) => setAddress(event.target.value)} onFocus={(event) => event.currentTarget.select()} />
-        {session === null ? <Spinner aria-hidden="true" className="text-[var(--app-muted-foreground)]" size={15} /> : null}
+        <input aria-label="网址或搜索内容" className="h-7 min-w-0 flex-1 rounded-md border border-[var(--app-border)] bg-[var(--app-input)] px-2 text-xs outline-none focus:border-[var(--app-accent)]" placeholder="输入网址或搜索内容" value={address} onChange={(event) => { editingAddress.current = true; setAddress(event.target.value); }} onFocus={(event) => event.currentTarget.select()} />
+        {session === null && !openFailed ? <Spinner aria-hidden="true" className="text-[var(--app-muted-foreground)]" size={15} /> : null}
         <div className="flex shrink-0 items-center gap-0.5">
           <IconButton
             disabled={!canOpenExternal}
@@ -331,10 +397,10 @@ export function ManagedBrowserWorkspace({
           </IconButton>
         </div>
       </form>
-      {error !== null ? <div className="border-b border-red-500/20 bg-red-500/10 px-3 py-1.5 text-xs text-red-600 dark:text-red-400" role="alert">{error}</div> : null}
       <div
         className="relative min-h-0 flex-1 overflow-hidden bg-[var(--app-canvas)]"
         data-managed-browser-surface
+        style={guestId ? { anchorName: "--" + guestId } : undefined}
         ref={surfaceRef}
       >
         {isProxyVisible && previewProxy !== null ? (
@@ -351,7 +417,7 @@ export function ManagedBrowserWorkspace({
             }}
           />
         ) : null}
-        {session === null && error === null ? <LoadingState label="正在打开浏览器…" className="h-full" /> : null}
+        {session === null && !openFailed ? <LoadingState label="正在打开浏览器…" className="h-full" /> : null}
       </div>
     </section>
   );

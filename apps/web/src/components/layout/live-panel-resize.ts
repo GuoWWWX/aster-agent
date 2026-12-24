@@ -9,6 +9,7 @@ export type LivePanelResizeDetail = {
   id: string;
   phase: "start" | "move" | "end";
   size: number;
+  mouse?: { originX: number; min: number; max: number };
 };
 
 export type SidebarTransitionDetail = {
@@ -32,6 +33,7 @@ export type LivePanelResizeSessionOptions = {
   axis: LivePanelResizeAxis;
   divider: HTMLElement;
   initialSize: number;
+  mouse?: LivePanelResizeDetail["mouse"];
   liveResizeId?: string | undefined;
   pointerId: number;
   onMove: (event: PointerEvent) => number | null | undefined;
@@ -52,11 +54,19 @@ export function beginLivePanelResizeSession(options: LivePanelResizeSessionOptio
   document.body.dataset.resizingAxis = options.axis;
 
   if (options.liveResizeId !== undefined) {
-    emitLivePanelResize({ id: options.liveResizeId, phase: "start", size: latestSize });
+    emitLivePanelResize({ id: options.liveResizeId, phase: "start", size: latestSize,
+      ...(options.mouse ? { mouse: options.mouse } : {}) });
   }
 
+  // Use the same physical mouse sample for the host width when Chromium
+  // exposes it early. Keep pointermove as fallback for touch and other hosts.
+  const raw = options.liveResizeId === "right-workspace" && options.mouse !== undefined
+    && "onpointerrawupdate" in window;
+  let receivedRaw = false;
   const move = (moveEvent: PointerEvent): void => {
-    if (!active) return;
+    if (!active || (moveEvent.pointerId !== undefined && moveEvent.pointerId !== options.pointerId)) return;
+    if (moveEvent.type === "pointerrawupdate") receivedRaw = true;
+    else if (receivedRaw) return;
     const nextSize = options.onMove(moveEvent);
     if (typeof nextSize === "number" && Number.isFinite(nextSize)) {
       latestSize = nextSize;
@@ -73,6 +83,9 @@ export function beginLivePanelResizeSession(options: LivePanelResizeSessionOptio
     delete document.body.dataset.resizingPanel;
     delete document.body.dataset.resizingAxis;
     window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerrawupdate", move as EventListener);
+    window.removeEventListener("blur", stop);
+    options.divider.removeEventListener("lostpointercapture", stop);
     window.removeEventListener("pointerup", stop);
     window.removeEventListener("pointercancel", stop);
     if (options.divider.hasPointerCapture?.(options.pointerId)) {
@@ -84,7 +97,10 @@ export function beginLivePanelResizeSession(options: LivePanelResizeSessionOptio
     }
   };
 
+  if (raw) window.addEventListener("pointerrawupdate", move as EventListener);
   window.addEventListener("pointermove", move);
+  window.addEventListener("blur", stop);
+  options.divider.addEventListener("lostpointercapture", stop);
   window.addEventListener("pointerup", stop);
   window.addEventListener("pointercancel", stop);
 

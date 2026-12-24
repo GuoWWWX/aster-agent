@@ -16,6 +16,7 @@ import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { SettingsCategoryHeading } from "../components/settings-configuration-card.js";
 import { useQueuedAutoSave } from "../use-queued-auto-save.js";
 import { autoSaveStateLabel, errorMessage } from "../configuration-state.js";
+import { TerminalColorSection } from "./terminal-color-section.js";
 
 const TERMINAL_OUTPUT_ENCODING_OPTIONS: readonly {
   label: string;
@@ -67,6 +68,7 @@ export function TerminalSettings({
   const [platform, setPlatform] = useState<RuntimePlatform>("win32");
   const [saveRevision, setSaveRevision] = useState(0);
   const draftRef = useRef(draft);
+  const dirtyRef = useRef(false);
   const latestSaveRevisionRef = useRef(0);
 
   useErrorMessageToast(operationError, () => setOperationError(null), "terminal-settings");
@@ -74,6 +76,12 @@ export function TerminalSettings({
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
+  useEffect(() => {
+    if (savedConfiguration === draftRef.current) return;
+    dirtyRef.current = true;
+    draftRef.current = savedConfiguration;
+    setDraft(savedConfiguration);
+  }, [savedConfiguration]);
 
   useEffect(() => {
     let disposed = false;
@@ -84,8 +92,10 @@ export function TerminalSettings({
     ])
       .then(([configuration, runtime]) => {
         if (disposed) return;
-        setDraft(configuration);
         setPlatform(runtime.platform);
+        if (dirtyRef.current) return;
+        draftRef.current = configuration;
+        setDraft(configuration);
         setTerminalConfiguration(configuration);
       })
       .catch(() => {
@@ -98,6 +108,7 @@ export function TerminalSettings({
   }, [agentClient, setTerminalConfiguration]);
 
   const updateDraft = useCallback((update: Partial<TerminalConfiguration>): void => {
+    dirtyRef.current = true;
     const next = { ...draftRef.current, ...update };
     draftRef.current = next;
     setDraft(next);
@@ -181,7 +192,7 @@ export function TerminalSettings({
           </label>
 
         </div>
-        <p className="settings-terminal-status mt-2">仅影响之后新建的侧边终端。启动路径留空时使用默认命令；PWSH 会尝试常见安装目录。</p>
+        <p className="settings-terminal-status mt-2">影响之后新建的对话内终端和侧边终端。启动路径留空时使用默认命令；PWSH 会尝试常见安装目录。</p>
         </section>
 
         <section className="settings-general-category" aria-labelledby="terminal-output-heading">
@@ -211,7 +222,7 @@ export function TerminalSettings({
           </label>
 
         </div>
-        <p className="settings-terminal-status mt-2">用于 AI 一次性命令的结果解码，侧边终端的交互输出保持原有编码。</p>
+        <p className="settings-terminal-status mt-2">用于 AI 一次性命令的结果解码，对话内和侧边终端的交互输出保持原有编码。</p>
         </section>
 
         <section className="settings-general-category" aria-labelledby="terminal-font-heading">
@@ -281,15 +292,23 @@ export function TerminalSettings({
           </label>
         </div>
 
+        <article className="settings-general-row">
+          <div><h4>Ctrl + 滚轮缩放字号</h4><p>在对话内终端和侧边终端中按住 Ctrl 滚动滚轮，按 1px 调整并保存字号（10–28px）。</p></div>
+          <label className="settings-switch"><input type="checkbox" aria-label="Ctrl + 滚轮缩放字号" checked={draft.ctrlWheelZoom}
+            onChange={event => updateDraft({ ctrlWheelZoom: event.target.checked })} /><span aria-hidden="true" /></label>
+        </article>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="settings-terminal-status">字体、字号和行高应用于之后新建的侧边终端。</p>
+          <p className="settings-terminal-status">字体、字号和行高应用于对话内与侧边终端。</p>
           <button className="settings-secondary-button" type="button" onClick={() => updateDraft({
             fontFamily: DEFAULT_TERMINAL_CONFIGURATION.fontFamily,
             fontSize: DEFAULT_TERMINAL_CONFIGURATION.fontSize,
             lineHeight: DEFAULT_TERMINAL_CONFIGURATION.lineHeight,
+            ctrlWheelZoom: DEFAULT_TERMINAL_CONFIGURATION.ctrlWheelZoom,
           })}><RefreshCw aria-hidden="true" size={14} />恢复默认排版</button>
         </div>
         </section>
+
+        <TerminalColorSection draft={draft} onUpdate={updateDraft} />
 
         <section className="settings-general-category" aria-labelledby="terminal-preview-heading">
         <SettingsCategoryHeading id="terminal-preview-heading" icon={Eye}>效果预览</SettingsCategoryHeading>
@@ -304,7 +323,7 @@ export function TerminalSettings({
         >
           <header>
             <span>{terminalShellLabel(draft.shell, platform)}</span>
-            <span>侧边终端</span>
+            <span>交互终端</span>
           </header>
           <pre>
             <code>
@@ -329,7 +348,7 @@ export function TerminalSettings({
 
   return (
     <SettingsSectionHeader
-      eyebrow="侧边终端 · 工作区"
+      eyebrow="终端 · 工作区"
       title="终端"
     >
       {content}

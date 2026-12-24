@@ -32,6 +32,18 @@ function renderTool(name: string, value: unknown, overrides: Partial<Conversatio
   /></TooltipProvider>);
 }
 
+describe("persistent terminal detail", () => {
+  it("shows inline SSH output and the action state without protocol wording", () => {
+    const html = renderTool("terminal_control", {
+      presentation: "inline", terminalContext: { kind: "ssh_connected", target: "fixture" },
+      output: { data: "remote-user", nextCursor: 13, truncated: false }, sent: true,
+    }, { arguments: JSON.stringify({ action: "write", command: "whoami" }) });
+    expect(html).toContain("已发送");
+    expect(html).not.toContain("SSH");
+    expect(html).toContain("remote-user");
+  });
+});
+
 describe("structured tool detail boundaries", () => {
   it("preserves project facts and directory entry kinds", () => {
     expect(renderTool("get_project_info", { name: "Demo", rootPath: "D:/Demo" })).toContain("D:/Demo");

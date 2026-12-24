@@ -16,7 +16,7 @@ For a conversation checkpoint, include one additional string array named `histor
 
 # Preservation Rules
 
-For relevant images keep the exact readPath and concise observations already made in artifactRefs. Preserve uncertainties. Never infer pixels from names or metadata.
+Keep visual choices scoped to their deliverable. Distinguish explicit preferences from example content or assistant guesses. For relevant images keep the exact readPath and concise observations already made in artifactRefs. Preserve uncertainties. Never infer pixels from names or metadata.
 
 Preserve exact paths, commands, identifiers, errors, test results, user rejections, and unfinished work. Remove pleasantries, repetition, and information superseded by later conclusions.
 

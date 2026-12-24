@@ -1,4 +1,5 @@
-export { previewFileLanguage, htmlPreviewRequestSchema, htmlPreviewSchema, htmlPreviewResponseSchema, htmlPreviewResizeMessageSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, htmlPresentationResultSchema, htmlPresentationPageSchema, codePreviewLanguageSchema, HTML_PREVIEW_MAX_HEIGHT, type CodePreviewLanguage, type HtmlPreviewRequest, type HtmlPreview, type HtmlPresentationPage } from "./conversation/html-preview.js";
+export * from "./conversation/plan.js";
+export { previewFileLanguage, htmlPreviewRequestSchema, htmlPreviewSchema, htmlPreviewResponseSchema, htmlPreviewResizeMessageSchema, presentHtmlInputSchema, presentHtmlToolInputSchema, htmlPresentationResultSchema, htmlPresentationPageSchema, codePreviewLanguageSchema, HTML_PREVIEW_MAX_HEIGHT, HTML_PREVIEW_FILE_BYTES, COMPONENT_PREVIEW_FILE_BYTES, type CodePreviewLanguage, type HtmlPreviewRequest, type HtmlPreview, type HtmlPresentationPage } from "./conversation/html-preview.js";
 export { appUpdateProgressSchema, appUpdateStateSchema, type AppUpdateProgress, type AppUpdateState } from "./core/app-update.js";
 export { accountConnectionSchema, type AccountConnection, accountProviderSchema, providerAccountRequestSchema, providerAccountResponseSchema, type AccountProvider, type ProviderAccountRequest, type ProviderAccountResponse } from "./models/provider-accounts.js";
 export { chatGptConnectionSchema, chatGptConnectionListSchema, chatGptConnectResultSchema, chatGptProviderInputSchema, chatGptConnectInputSchema, type ChatGptConnection, type ChatGptConnectResult } from "./models/chatgpt-plan.js";
@@ -248,6 +249,9 @@ export {
   terminalSessionReferenceInputSchema,
   terminalSessionResizeInputSchema,
   terminalSessionSchema,
+  conversationTerminalSchema,
+  registerConversationTerminalInputSchema,
+  stopConversationTerminalInputSchema,
   terminalSessionWriteInputSchema,
   workspaceTerminalTabOpenedInputSchema,
   workspaceTerminalTabOpenRequestSchema,
@@ -278,6 +282,9 @@ export type {
   ManagedBrowserWorkspaceAddAction,
   ManagedBrowserWorkspaceTabAction,
   TerminalSession,
+  ConversationTerminal,
+  RegisterConversationTerminalInput,
+  StopConversationTerminalInput,
   TerminalSessionEvent,
   TerminalSessionOpenInput,
   TerminalSessionOutput,
@@ -661,11 +668,20 @@ export type {
 } from "./workspace/configuration-workspace.js";
 export {
   DEFAULT_TERMINAL_CONFIGURATION,
+  shouldMaskTerminalInput,
+  resolveTerminalColorPalette,
+  TERMINAL_COLOR_PRESETS,
+  terminalColorOverridesSchema,
+  terminalColorThemeIdSchema,
   terminalConfigurationSchema,
   terminalOutputEncodingSchema,
   terminalShellSchema,
 } from "./workspace/terminal.js";
 export type {
+  TerminalColorOverrides,
+  TerminalColorPalette,
+  TerminalColorPreset,
+  TerminalColorThemeId,
   TerminalConfiguration,
   TerminalOutputEncoding,
   TerminalShell,
@@ -714,6 +730,7 @@ export {
   deleteModelProviderIpcArgumentsSchema,
   integrationConfigurationIpcArgumentsSchema,
   importConversationAttachmentBytesIpcArgumentsSchema,
+  createProjectIpcArgumentsSchema,
   IPC_CHANNELS,
   listProjectEntriesIpcArgumentsSchema,
   listConfigurationWorkspaceEntriesIpcArgumentsSchema,
@@ -733,6 +750,7 @@ export {
   renameProjectIpcArgumentsSchema,
   setProjectPinnedIpcArgumentsSchema,
   setProjectTeamsInNavigatorIpcArgumentsSchema,
+  updateProjectIpcArgumentsSchema,
   renameConversationIpcArgumentsSchema,
   renameTeamInstanceIpcArgumentsSchema,
   saveModelConfigurationIpcArgumentsSchema,
@@ -819,7 +837,18 @@ export type {
 export {
   addProjectResponseSchema,
   columnLetters,
+  buildProjectRootDisplayNames,
   createProjectEntryInputSchema,
+  createProjectInputSchema,
+  deriveDefaultProjectName,
+  formatMultiRootVirtualPath,
+  getProjectRootPaths,
+  isMultiRootProject,
+  isVirtualRootDirectory,
+  MULTI_ROOT_VIRTUAL_PREFIX,
+  parseMultiRootPath,
+  pickProjectDirectoriesResponseSchema,
+  resolveProjectEntryAbsolutePath,
   listProjectEntriesInputSchema,
   javaDeclarationKindSchema,
   officeDocumentPreviewSchema,
@@ -855,6 +884,7 @@ export {
   renameProjectInputSchema,
   setProjectPinnedInputSchema,
   setProjectTeamsInNavigatorInputSchema,
+  updateProjectInputSchema,
   projectSummarySchema,
   relativeProjectPathSchema,
   systemEditorListResponseSchema,
@@ -863,6 +893,7 @@ export {
 } from "./workspace/project.js";
 export type {
   CreateProjectEntryInput,
+  CreateProjectInput,
   ListProjectEntriesInput,
   OfficeDocumentPreview,
   OpenProjectFileWithEditorInput,
@@ -897,6 +928,9 @@ export type {
   RenameProjectInput,
   SetProjectPinnedInput,
   SetProjectTeamsInNavigatorInput,
+  UpdateProjectInput,
+  ParsedMultiRootPath,
+  ProjectRootsLike,
   ProjectSummary,
   SystemEditor
 } from "./workspace/project.js";

@@ -12,6 +12,7 @@ const IPC_EVENT_CHANNELS: ReadonlySet<IpcChannel> = new Set([
   IPC_CHANNELS.memoryStateChanged,
   IPC_CHANNELS.conversationRunEvent,
   IPC_CHANNELS.managedBrowserEvent,
+  IPC_CHANNELS.managedBrowserGuest,
   // High-frequency Renderer -> Main view bounds use one-way IPC instead of invoke/response.
   IPC_CHANNELS.managedBrowserSetBounds,
   IPC_CHANNELS.terminalSessionEvent,

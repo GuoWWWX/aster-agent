@@ -35,6 +35,7 @@ export function useWorkspaceToolTabs(agentClient: AgentClient, activeTabId: stri
         retainedToolTabIds.has(tab.id)
         || tab.kind === "git-review"
         || tab.kind === "background-command"
+        || tab.kind === "conversation-terminal"
         || tab.kind === "task-list"
         || tab.kind === "conversation-review"
         || tab.kind === "group-details"

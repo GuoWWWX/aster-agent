@@ -14,15 +14,15 @@ const BUILTIN_META_BY_ID: Record<string, BuiltinPluginMeta> = {
     settingsSection: null,
     menuHint: "插件中心管理",
     capabilities: [
-      "React 支持 antd，Vue 支持 element-plus 并自动载入样式。两者均可使用 echarts 和 dayjs。",
+      "React 支持 antd，Vue 支持 antdv-next、@antdv-next/icons 和自动载入样式的 element-plus。两者均可使用 echarts 和 dayjs。",
       "首次使用仅向 jsDelivr 请求指定版本的公开文件，代码和对话不会随请求上传。",
       "组件库按包名和版本存放在应用数据目录的 dependencies/npm 下。禁用后新预览不能引用这些组件库。",
     ],
   },
   "builtin.office": {
     capabilities: [
-      "侧边栏预览渲染：在项目文件树点击 .docx / .xlsx / .pptx 直接在右侧工作区渲染查看。",
-      "AI 文档读取工具 (office_read_document)：提取 Word 段落表格、Excel 工作表公式样式与 PPT 幻灯片。",
+      "在项目文件树点击 Word、Excel、PPT 或 PDF 文件，即可在侧边栏预览。",
+      "AI 文档读取工具 (office_read_document)：读取 Word 段落和表格、Excel 工作表和公式、PPT 幻灯片，也可按页提取 PDF 文字。",
       "AI 文档创作工具 (office_write_document)：支持富样式排版、合并单元格、公式及主题幻灯片创建。",
       "AI 局部编辑工具 (office_edit_document)：支持对已有 Word / Excel / PPT 执行非破坏性精细修改。",
       "AI 脚本扩展工具 (office_run_script)：内置 ExcelJS / docx / PptxGenJS / JSZip，零外部环境生成原生图表、复杂排版与批量数据工作簿。",
@@ -31,7 +31,8 @@ const BUILTIN_META_BY_ID: Record<string, BuiltinPluginMeta> = {
     categoryLabel: "文档处理",
     markdownOverview: [
       "### 核心能力",
-      "- **侧边栏结构化预览**：点击项目中的 `.docx` / `.xlsx` / `.pptx` 直接渲染分页与工作表。",
+      "- 在侧边栏预览 Word、Excel、PPT 和 PDF。",
+      "- **PDF 阅读**支持按页提取文本，不支持直接编辑 PDF。扫描件可能没有可提取的文字。",
       "- **AI 文档工具链**：内置 `office_read_document`、`office_write_document`、`office_edit_document` 与 `office_run_script`。",
       "- **多页视觉核验**：自动渲染页面图像，辅助模型校对排版与公式展示。",
     ].join("\n"),
@@ -57,7 +58,7 @@ const BUILTIN_META_BY_ID: Record<string, BuiltinPluginMeta> = {
     capabilities: [
       "受应用授权矩阵约束的本机桌面控制与屏幕窗口感知。",
       "键鼠动作自动化执行与按桌面应用精细化权限控制。",
-      "总开关、应用权限与管理员模式可在「设置 → 电脑控制」详细配置。",
+      "在「设置 → 电脑控制」管理实时窗口感知、采样频率、应用权限和管理员模式。",
     ],
     categoryLabel: "系统控制",
     markdownOverview: [
@@ -100,14 +101,14 @@ const BUILTIN_META_BY_ID: Record<string, BuiltinPluginMeta> = {
   },
   "builtin.usage-telemetry": {
     capabilities: [
-      "单胶囊性能与缓存监控：合并展示吐字速度、首字耗时与 Prompt 缓存命中率，点击展开趋势、缓存构成条与累计 Token 仪表盘。",
+      "单胶囊性能与缓存监控：合并展示平均输出速度、首字耗时与 Prompt 缓存命中率，点击展开趋势、缓存构成条与累计 Token 仪表盘。",
       "分段上下文用量环：展示系统上下文、有效会话、预留容量占比及自动压缩阈值刻度线，并支持一键折叠 0 值明细。",
       "在下方参数卡片中可独立开关各项行内指标、切换展示位置，关闭插件即可立即下线并停止后台上下文估算。",
     ],
     categoryLabel: "效率监控",
     markdownOverview: [
       "### 核心能力",
-      "- **单胶囊遥测与综合仪表盘**：聚合吐字速度（tok/s）、首字耗时（TTFT）、本次/平均缓存命中率与趋势变化，并提供 3 段缓存命中构成条及累计 Token 收发统计。",
+      "- **单胶囊遥测与综合仪表盘**：聚合平均输出速度（tok/s）、首字耗时（TTFT）、本次/平均缓存命中率与趋势变化，并提供 3 段缓存命中构成条及累计 Token 收发统计。",
       "- **上下文窗口分段结构图**：支持直观查看系统、对话与预留容量占比和压缩阈值警戒位置，可一键隐藏或展开 0 Token 子项。",
     ].join("\n"),
     menuHint: "插件中心管理",

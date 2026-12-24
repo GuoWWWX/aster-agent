@@ -24,6 +24,7 @@ import type { ProjectTreeController } from "../../projects/tree/use-project-tree
 import { TaskListWorkspace } from "../../team/chat/task-context-directory.js";
 import { TeamChatDetails, type TeamChatDetailsSection } from "../../team/chat/team-chat-details.js";
 import { BackgroundCommandWorkspace } from "../tools/background-command-workspace.js";
+import { ConversationTerminalWorkspace } from "../tools/conversation-terminal-workspace.js";
 import { ConfigurationWorkspaceTreePanel } from "../previews/configuration-workspace-tree-panel.js";
 import { ConversationReviewWorkspace } from "../git-review/conversation-review-workspace.js";
 import type { GitReviewCache } from "../git-review/git-review-cache.js";
@@ -257,6 +258,14 @@ export function RightSidebarTabContent({
                 commandId={tab.commandId}
                 active={isActive && sidebarVisible && activeActivity === "conversations"}
               />
+            ) : tab.kind === "conversation-terminal" ? (
+              <ConversationTerminalWorkspace
+                agentClient={agentClient}
+                conversationId={tab.conversationId}
+                terminalId={tab.terminalId}
+                fallbackName={tab.terminalName}
+                active={isActive && sidebarVisible && activeActivity === "conversations"}
+              />
             ) : tab.kind === "extension-tab" ? (
               (() => {
                 const extensionTab = extensionTabs.find((candidate) => candidate.id === tab.extensionTabId);
@@ -398,6 +407,7 @@ export function RightSidebarTabContent({
         || activeTab?.kind === "git-review"
         || activeTab?.kind === "group-details"
         || activeTab?.kind === "background-command"
+        || activeTab?.kind === "conversation-terminal"
         || activeTab?.kind === "conversation-review"
         || activeTab?.kind === "extension-tab"
         || activeTab?.kind === "terminal"

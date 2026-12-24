@@ -9,9 +9,20 @@
   background: var(--app-panel);
 }
 
+/* The preload appends guests after #root. Keep them on the column's layer so
+ * the opaque workspace cannot cover them, without overtaking menus or dialogs. */
+.workbench-column,
+body > webview[id^="aster-browser-"] {
+  z-index: 1;
+}
+
+body > webview[id^="aster-browser-"]:not([data-surface-active]) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .workbench-column {
   position: relative;
-  z-index: 1;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -622,6 +633,7 @@
 body[data-resizing-panel="true"] .workbench-main,
 body[data-resizing-panel="true"] .workbench-sidebar--left,
 body[data-resizing-panel="true"] .workbench-sidebar--right,
+body[data-resizing-panel="true"] webview,
 body[data-resizing-panel="true"] iframe {
   pointer-events: none;
 }

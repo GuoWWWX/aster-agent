@@ -27,6 +27,19 @@ describe("ComputerUseSettings", () => {
     expect(f.container.textContent).toContain("尚未授权任何软件"); expect(f.save).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled();
     expect(f.container.textContent).toContain("按 Esc 立即退出");
   });
+  it("persists opt-in live vision without starting control and hides sampling when disabled", async () => {
+    const f = await fixture();
+    expect(f.checkbox("启用实时窗口感知").checked).toBe(false);
+    expect(f.container.querySelector('[aria-label="采样频率"]')).toBeNull();
+    await act(async () => { f.checkbox("启用实时窗口感知").click(); await Promise.resolve(); });
+    expect(f.container.querySelector('[aria-label="采样频率"]')?.textContent).toContain("2 帧/秒");
+    await vi.waitFor(() => expect(f.save).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: false, liveWindowVision: true, liveWindowFps: 2,
+    }), expect.any(Array)));
+    expect(f.start).not.toHaveBeenCalled();
+    await act(async () => { f.checkbox("启用实时窗口感知").click(); await Promise.resolve(); });
+    expect(f.container.querySelector('[aria-label="采样频率"]')).toBeNull();
+  });
   it("saves the real application grant before user startup and can revoke it", async () => {
     const f = await fixture(); vi.spyOn(f.client, "chooseComputerApplication").mockResolvedValue({ id: "11111111-1111-4111-8111-111111111111", name: "记事本", executablePath: "C:\\Windows\\notepad.exe", enabled: true });
     await act(async () => { f.checkbox("启用电脑控制").click(); await Promise.resolve(); });
