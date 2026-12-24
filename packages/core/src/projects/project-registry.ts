@@ -2,15 +2,23 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  buildProjectRootDisplayNames,
   createProjectEntryInputSchema,
+  createProjectInputSchema,
+  deriveDefaultProjectName,
+  formatMultiRootVirtualPath,
+  getProjectRootPaths,
   listProjectEntriesInputSchema,
+  parseMultiRootPath,
   projectEntrySchema,
   projectFileSchema,
   projectPreviewImageSchema,
   readProjectFileInputSchema,
   readProjectPreviewImageInputSchema,
   relativeProjectPathSchema,
+  updateProjectInputSchema,
   type CreateProjectEntryInput,
+  type CreateProjectInput,
   type ListProjectEntriesInput,
   type JavaDeclarationKind,
   type ProjectDirectoryListing,
@@ -19,10 +27,12 @@ import {
   type ProjectPreviewImage,
   type ReadProjectFileInput,
   type ReadProjectPreviewImageInput,
-  type ProjectSummary
+  type ProjectSummary,
+  type UpdateProjectInput
 } from "@agent/protocol";
 import {
   isPathInsideRoot,
+  normalizePathKey,
   resolveExistingPathWithinRoot,
   resolvePathWithinRoot,
   resolveWritablePathWithinRoot,
@@ -51,7 +61,30 @@ const PREVIEW_IMAGE_MIME_TYPES: Readonly<Record<string, string>> = {
 
 type RegisteredProject = ProjectSummary & {
   canonicalRoot: string;
+  canonicalRoots: string[];
 };
+
+async function resolveCanonicalProjectRoots(rootPaths: readonly string[]): Promise<string[]> {
+  const canonicalRoots: string[] = [];
+  const seen = new Set<string>();
+  for (const rawPath of rootPaths) {
+    const trimmed = rawPath.trim();
+    if (trimmed.length === 0) continue;
+    const canonicalRoot = path.resolve(await realpath(trimmed));
+    const directoryInfo = await stat(canonicalRoot);
+    if (!directoryInfo.isDirectory()) {
+      throw new Error(`所选路径不是有效目录：${trimmed}`);
+    }
+    const key = normalizePathKey(canonicalRoot);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    canonicalRoots.push(canonicalRoot);
+  }
+  if (canonicalRoots.length === 0) {
+    throw new Error("请至少添加一个有效项目目录。");
+  }
+  return canonicalRoots;
+}
 
 export type ProjectStore = {
   deleteProject(projectId: string): void;
@@ -227,23 +260,22 @@ export class ProjectRegistry {
     private readonly defaultWorkspacesRootPath?: string,
   ) {
     for (const project of store?.listProjects() ?? []) {
+      const canonicalRoots = getProjectRootPaths(project).map((rootPath) => path.resolve(rootPath));
       this.projectsById.set(project.id, {
         ...project,
-        canonicalRoot: path.resolve(project.rootPath)
+        canonicalRoot: canonicalRoots[0]!,
+        canonicalRoots,
+        rootPath: canonicalRoots[0]!,
+        ...(canonicalRoots.length > 1 ? { rootPaths: canonicalRoots } : {}),
       });
     }
   }
 
   public async registerDirectory(selectedDirectory: string): Promise<ProjectSummary> {
-    const canonicalRoot = path.resolve(await realpath(selectedDirectory));
-    const directoryInfo = await stat(canonicalRoot);
-
-    if (!directoryInfo.isDirectory()) {
-      throw new Error("Selected project path is not a directory.");
-    }
+    const [canonicalRoot] = await resolveCanonicalProjectRoots([selectedDirectory]);
 
     const existingProject = [...this.projectsById.values()].find(
-      (project) => project.canonicalRoot === canonicalRoot
+      (project) => normalizePathKey(project.canonicalRoot) === normalizePathKey(canonicalRoot!)
     );
 
     if (existingProject !== undefined) {
@@ -251,11 +283,12 @@ export class ProjectRegistry {
     }
 
     const project: RegisteredProject = {
-      canonicalRoot,
+      canonicalRoot: canonicalRoot!,
+      canonicalRoots: [canonicalRoot!],
       id: randomUUID(),
       isPinned: false,
-      name: path.basename(canonicalRoot) || canonicalRoot,
-      rootPath: canonicalRoot,
+      name: deriveDefaultProjectName(canonicalRoot!) || canonicalRoot!,
+      rootPath: canonicalRoot!,
       showTeamsInNavigator: false
     };
 
@@ -263,6 +296,68 @@ export class ProjectRegistry {
     this.store?.saveProject(this.toProjectSummary(project));
 
     return this.toProjectSummary(project);
+  }
+
+  public async createProject(input: CreateProjectInput): Promise<ProjectSummary> {
+    const validated = createProjectInputSchema.parse(input);
+    const canonicalRoots = await resolveCanonicalProjectRoots(validated.rootPaths);
+    const primaryRoot = canonicalRoots[0]!;
+    const conflict = [...this.projectsById.values()].find(
+      (project) => normalizePathKey(project.canonicalRoot) === normalizePathKey(primaryRoot)
+    );
+    if (conflict !== undefined) {
+      throw new Error(`主目录「${primaryRoot}」已被项目「${conflict.name}」使用，请直接编辑该项目或更换主目录。`);
+    }
+    const trimmedName = validated.name?.trim() ?? "";
+    const project: RegisteredProject = {
+      canonicalRoot: primaryRoot,
+      canonicalRoots,
+      id: randomUUID(),
+      isPinned: false,
+      name: trimmedName.length > 0 ? trimmedName : (deriveDefaultProjectName(primaryRoot) || primaryRoot),
+      rootPath: primaryRoot,
+      ...(canonicalRoots.length > 1 ? { rootPaths: canonicalRoots } : {}),
+      showTeamsInNavigator: false
+    };
+    this.projectsById.set(project.id, project);
+    const summary = this.toProjectSummary(project);
+    this.store?.saveProject(summary);
+    return summary;
+  }
+
+  public async updateProject(input: UpdateProjectInput): Promise<ProjectSummary> {
+    const validated = updateProjectInputSchema.parse(input);
+    const project = this.projectsById.get(validated.projectId);
+    if (project === undefined) {
+      throw new Error("Project is not registered for this application session.");
+    }
+    const canonicalRoots = await resolveCanonicalProjectRoots(validated.rootPaths);
+    const primaryRoot = canonicalRoots[0]!;
+    const conflict = [...this.projectsById.values()].find(
+      (candidate) => candidate.id !== project.id
+        && normalizePathKey(candidate.canonicalRoot) === normalizePathKey(primaryRoot)
+    );
+    if (conflict !== undefined) {
+      throw new Error(`主目录「${primaryRoot}」已被项目「${conflict.name}」使用，请更换主目录。`);
+    }
+    const trimmedName = validated.name?.trim() ?? "";
+    project.name = trimmedName.length > 0 ? trimmedName : (deriveDefaultProjectName(primaryRoot) || primaryRoot);
+    project.canonicalRoot = primaryRoot;
+    project.canonicalRoots = canonicalRoots;
+    project.rootPath = primaryRoot;
+    if (canonicalRoots.length > 1) project.rootPaths = canonicalRoots;
+    else delete project.rootPaths;
+    const summary = this.toProjectSummary(project);
+    this.store?.saveProject(summary);
+    return summary;
+  }
+
+  public getProjectRoots(projectId: string): string[] {
+    const project = this.getAuthorizedWorkspace(projectId);
+    if (project === undefined) {
+      throw new Error("Project is not registered for this application session.");
+    }
+    return [...project.canonicalRoots];
   }
 
   public async mountConversationWorkspace(
@@ -276,6 +371,7 @@ export class ProjectRegistry {
     }
     const workspace: RegisteredProject = {
       canonicalRoot,
+      canonicalRoots: [canonicalRoot],
       id: conversationId,
       name: path.basename(canonicalRoot) || canonicalRoot,
       rootPath: canonicalRoot
@@ -303,6 +399,7 @@ export class ProjectRegistry {
     const rootPath = path.join(path.resolve(this.defaultWorkspacesRootPath), conversationId);
     const workspace: RegisteredProject = {
       canonicalRoot: rootPath,
+      canonicalRoots: [rootPath],
       id: conversationId,
       name: "对话工作区",
       rootPath,
@@ -434,9 +531,11 @@ export class ProjectRegistry {
       throw new Error("Project is not registered for this application session.");
     }
     await this.ensureWorkspaceRoot(projectId);
+    const parsed = parseMultiRootPath(project.canonicalRoots.length, validatedPath);
+    const targetRoot = project.canonicalRoots[parsed.rootIndex]!;
     return resolveExistingPathWithinRoot(
-      project.canonicalRoot,
-      validatedPath,
+      targetRoot,
+      parsed.innerPath,
       {
         outsideRoot: "Project path is outside the registered project root.",
         resolvedOutsideRoot: "Project path resolves outside the registered project root.",
@@ -458,9 +557,14 @@ export class ProjectRegistry {
       throw new Error("Project is not registered for this application session.");
     }
     await this.ensureWorkspaceRoot(projectId);
+    const parsed = parseMultiRootPath(project.canonicalRoots.length, validatedPath);
+    if (parsed.isVirtualRoot && parsed.innerPath.length === 0) {
+      throw new Error("Cannot write directly to a project root directory.");
+    }
+    const targetRoot = project.canonicalRoots[parsed.rootIndex]!;
     return resolveWritablePathWithinRoot(
-      project.canonicalRoot,
-      validatedPath,
+      targetRoot,
+      parsed.innerPath,
       {
         outsideRoot: "Project path is outside the registered project root.",
         resolvedOutsideRoot: "Project path resolves outside the registered project root.",
@@ -480,10 +584,39 @@ export class ProjectRegistry {
     }
     await this.ensureWorkspaceRoot(validatedInput.projectId);
 
-    const directoryPath = this.resolveDirectoryPath(project, validatedInput.directoryPath);
+    if (validatedInput.directoryPath.length === 0 && project.canonicalRoots.length > 1) {
+      const displayNames = buildProjectRootDisplayNames(project.canonicalRoots);
+      const entries = await Promise.all(
+        project.canonicalRoots.map(async (rootPath, index): Promise<ProjectEntry> => {
+          const modifiedAt = await lstat(rootPath)
+            .then((info) => info.mtime.toISOString())
+            .catch(() => undefined);
+          return {
+            kind: "directory",
+            ...(modifiedAt === undefined ? {} : { modifiedAt }),
+            name: displayNames[index]!,
+            path: formatMultiRootVirtualPath(index),
+          };
+        })
+      );
+      return {
+        directoryPath: validatedInput.directoryPath,
+        entries,
+        projectId: project.id,
+        truncated: false,
+      };
+    }
+
+    const parsed = parseMultiRootPath(project.canonicalRoots.length, validatedInput.directoryPath);
+    const targetRoot = project.canonicalRoots[parsed.rootIndex]!;
+    const directoryPath = resolvePathWithinRoot(
+      targetRoot,
+      parsed.innerPath,
+      { outsideRoot: "Project directory path is outside the registered project root." },
+    );
     const canonicalDirectoryPath = path.resolve(await realpath(directoryPath));
 
-    if (!isPathInsideRoot(project.canonicalRoot, canonicalDirectoryPath)) {
+    if (!isPathInsideRoot(targetRoot, canonicalDirectoryPath)) {
       throw new Error("Project directory path is outside the registered project root.");
     }
 
@@ -497,18 +630,22 @@ export class ProjectRegistry {
     });
     const truncated = rawEntries.length > MAX_DIRECTORY_ENTRIES;
     const entries = rawEntries
-      .map((entry): ProjectEntry => ({
-        kind: entry.isSymbolicLink()
-          ? "symlink"
-          : entry.isDirectory()
-            ? "directory"
-            : "file",
-        name: entry.name,
-        path:
-          validatedInput.directoryPath.length === 0
-            ? entry.name
-            : `${validatedInput.directoryPath}/${entry.name}`
-      }))
+      .map((entry): ProjectEntry => {
+        const innerEntryPath = parsed.innerPath.length === 0
+          ? entry.name
+          : `${parsed.innerPath}/${entry.name}`;
+        return {
+          kind: entry.isSymbolicLink()
+            ? "symlink"
+            : entry.isDirectory()
+              ? "directory"
+              : "file",
+          name: entry.name,
+          path: parsed.isVirtualRoot
+            ? formatMultiRootVirtualPath(parsed.rootIndex, innerEntryPath)
+            : innerEntryPath,
+        };
+      })
       .sort(compareEntries)
       .slice(0, MAX_DIRECTORY_ENTRIES);
     const enrichedEntries = await Promise.all(
@@ -605,9 +742,12 @@ export class ProjectRegistry {
     await this.ensureWorkspaceRoot(validatedInput.projectId);
 
     const rawReference = validatedInput.path.split(/[?#]/)[0] ?? validatedInput.path;
+    const parsedSource = parseMultiRootPath(project.canonicalRoots.length, validatedInput.sourcePath);
     const resolvedReference = rawReference.startsWith("/")
       ? rawReference.slice(1)
-      : path.posix.join(path.posix.dirname(validatedInput.sourcePath), rawReference);
+      : rawReference.startsWith("@roots/")
+        ? rawReference
+        : path.posix.join(path.posix.dirname(parsedSource.innerPath), rawReference);
     const normalizedPath = path.posix.normalize(resolvedReference);
 
     const validatedRelativePath = relativeProjectPathSchema
@@ -622,9 +762,14 @@ export class ProjectRegistry {
       throw new Error("Unsupported preview image type.");
     }
 
+    const parsedTarget = rawReference.startsWith("@roots/")
+      ? parseMultiRootPath(project.canonicalRoots.length, validatedRelativePath)
+      : { innerPath: validatedRelativePath, isVirtualRoot: parsedSource.isVirtualRoot, rootIndex: parsedSource.rootIndex };
+    const targetRoot = project.canonicalRoots[parsedTarget.rootIndex]!;
+
     const filePath = await resolveExistingPathWithinRoot(
-      project.canonicalRoot,
-      validatedRelativePath,
+      targetRoot,
+      parsedTarget.innerPath,
       {
         outsideRoot: "Preview image path is outside the registered project root.",
         resolvedOutsideRoot: "Preview image path resolves outside the registered project root.",
@@ -647,23 +792,14 @@ export class ProjectRegistry {
       this.conversationWorkspacesById.get(workspaceId);
   }
 
-  private resolveDirectoryPath(
-    project: RegisteredProject,
-    directoryPath: string
-  ): string {
-    return resolvePathWithinRoot(
-      project.canonicalRoot,
-      directoryPath,
-      { outsideRoot: "Project directory path is outside the registered project root." },
-    );
-  }
-
   private toProjectSummary(project: RegisteredProject): ProjectSummary {
+    const primaryRoot = project.canonicalRoots[0] ?? project.rootPath;
     return {
       id: project.id,
       isPinned: project.isPinned ?? false,
       name: project.name,
-      rootPath: project.rootPath,
+      rootPath: primaryRoot,
+      ...(project.canonicalRoots.length > 1 ? { rootPaths: [...project.canonicalRoots] } : {}),
       ...(project.showTeamsInNavigator === true ? { showTeamsInNavigator: true } : {})
     };
   }

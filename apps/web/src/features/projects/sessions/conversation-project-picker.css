@@ -10,53 +10,130 @@
   padding: 6px;
 }
 
-.conversation-project-picker__trigger {
+.conversation-project-picker__trigger,
+.conversation-project-picker__selected {
   display: inline-flex;
   min-width: 0;
-  max-width: 220px;
+  max-width: 240px;
   height: 26px;
   align-items: center;
-  gap: 6px;
-  border: 0;
   border-radius: var(--app-radius);
-  background: transparent;
-  color: var(--app-muted-foreground);
-  padding: 0 5px;
   font-size: var(--app-font-size-control);
 }
 
+.conversation-project-picker__trigger {
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--app-muted-foreground);
+  padding: 0 6px;
+}
+
+.conversation-project-picker__selected {
+  gap: 2px;
+  color: var(--app-foreground);
+  padding: 0 5px 0 2px;
+}
+
 .conversation-project-picker__trigger:hover:not(:disabled),
-.conversation-project-picker__trigger[data-popup-open] {
+.conversation-project-picker__trigger[data-popup-open],
+.conversation-project-picker__selected:hover:not([data-disabled="true"]),
+.conversation-project-picker__selected[data-popup-open] {
   background: var(--app-hover);
   color: var(--app-foreground);
 }
 
-.conversation-project-picker__trigger:focus-visible {
+.conversation-project-picker__trigger:focus-visible,
+.conversation-project-picker__icon-btn:focus-visible,
+.conversation-project-picker__name-trigger:focus-visible {
   outline: 2px solid var(--app-focus-ring);
   outline-offset: -2px;
 }
 
-.conversation-project-picker__trigger:disabled {
+.conversation-project-picker__trigger:disabled,
+.conversation-project-picker__selected[data-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.5;
 }
 
-.conversation-project-picker__trigger > span {
+.conversation-project-picker__icon-btn {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: calc(var(--app-radius) - 1px);
+  background: transparent;
+  color: var(--app-muted-foreground);
+  padding: 0;
+  cursor: pointer;
+}
+
+.conversation-project-picker__icon-btn:disabled {
+  cursor: not-allowed;
+}
+
+.conversation-project-picker__icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--app-foreground) 12%, transparent);
+  color: var(--app-foreground);
+}
+
+.conversation-project-picker__clear-icon {
+  display: none;
+}
+
+.conversation-project-picker__selected:hover:not([data-disabled="true"]) .conversation-project-picker__folder-icon,
+.conversation-project-picker__icon-btn:focus-visible:not(:disabled) .conversation-project-picker__folder-icon {
+  display: none;
+}
+
+.conversation-project-picker__selected:hover:not([data-disabled="true"]) .conversation-project-picker__clear-icon,
+.conversation-project-picker__icon-btn:focus-visible:not(:disabled) .conversation-project-picker__clear-icon {
+  display: block;
+}
+
+.conversation-project-picker__name-trigger {
+  display: inline-flex;
+  min-width: 0;
+  height: 22px;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: calc(var(--app-radius) - 1px);
+  background: transparent;
+  color: inherit;
+  padding: 0 2px;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.conversation-project-picker__name-trigger:disabled {
+  cursor: not-allowed;
+}
+
+.conversation-project-picker__trigger > span,
+.conversation-project-picker__name-trigger > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.conversation-project-picker__trigger > svg:last-child {
+.conversation-project-picker__trigger > svg:last-child,
+.conversation-project-picker__name-trigger > svg:last-child {
   transition: transform 150ms ease;
 }
 
-.conversation-project-picker__trigger[data-popup-open] > svg:last-child {
+.conversation-project-picker__trigger[data-popup-open] > svg:last-child,
+.conversation-project-picker__name-trigger[data-popup-open] > svg:last-child {
   transform: rotate(180deg);
 }
 
-.conversation-project-picker__trigger > svg {
+.conversation-project-picker__trigger > svg,
+.conversation-project-picker__name-trigger > svg,
+.conversation-project-picker__icon-btn > svg {
   flex: 0 0 auto;
 }
 
@@ -88,13 +165,18 @@
   font-size: var(--app-font-size-control);
 }
 
-.conversation-project-picker__option > span,
-.conversation-project-picker__action > span {
+.conversation-project-picker__option > span:not(.app-spinner),
+.conversation-project-picker__action > span:not(.app-spinner) {
   min-width: 0;
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.conversation-project-picker__action > .app-spinner {
+  flex: 0 0 auto;
+  color: var(--app-muted-foreground);
 }
 
 .conversation-project-picker__option > svg,

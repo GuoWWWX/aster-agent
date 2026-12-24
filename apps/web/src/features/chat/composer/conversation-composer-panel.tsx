@@ -431,7 +431,6 @@ export function ConversationComposerPanel({
           ) : null}
           {showProjectPicker ? (
             <div className="conversation-workspace__composer-project">
-              <span>项目</span>
               <ConversationProjectPicker
                 canAddProjects={canAddProjects}
                 disabled={isRunning || isSending || actions.isChangingProject}

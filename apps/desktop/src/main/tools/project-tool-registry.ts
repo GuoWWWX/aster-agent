@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rename, stat, unlink, writ
 import os from "node:os";
 import path from "node:path";
 import {
+  formatMultiRootVirtualPath,
+  parseMultiRootPath,
   projectFileSchema,
   type ProjectFile,
   type WriteProjectFileInput,
@@ -276,9 +278,11 @@ export class ProjectToolRegistry {
 
   private async nearbyFileSuggestions(projectId: string, requestedRelativePath: string): Promise<string[]> {
     try {
-      const rootPath = this.projects.getProject(projectId).rootPath;
-      const requestedDir = path.posix.dirname(requestedRelativePath);
-      const targetName = path.posix.basename(requestedRelativePath);
+      const roots = this.projects.getProjectRoots(projectId);
+      const parsed = parseMultiRootPath(roots.length, requestedRelativePath);
+      const rootPath = roots[parsed.rootIndex]!;
+      const requestedDir = path.posix.dirname(parsed.innerPath);
+      const targetName = path.posix.basename(parsed.innerPath);
       let scanRelDir = requestedDir === "." ? "" : requestedDir;
       let scanAbsDir = path.resolve(rootPath, scanRelDir);
       let entries: string[];
@@ -289,15 +293,17 @@ export class ProjectToolRegistry {
         scanAbsDir = rootPath;
         entries = await readdir(scanAbsDir);
       }
+      const formatSuggestion = (candidate: string): string =>
+        parsed.isVirtualRoot ? formatMultiRootVirtualPath(parsed.rootIndex, candidate) : candidate;
       const bounded = entries.slice(0, 200);
       const suggestions: string[] = [];
       const closest = suggestClosestKey(targetName, bounded);
       if (closest !== null) {
-        suggestions.push(scanRelDir ? `${scanRelDir}/${closest}` : closest);
+        suggestions.push(formatSuggestion(scanRelDir ? `${scanRelDir}/${closest}` : closest));
       }
       const lowerTarget = targetName.toLowerCase();
       for (const entry of bounded) {
-        const candidate = scanRelDir ? `${scanRelDir}/${entry}` : entry;
+        const candidate = formatSuggestion(scanRelDir ? `${scanRelDir}/${entry}` : entry);
         if (suggestions.includes(candidate)) continue;
         if (entry.toLowerCase().includes(lowerTarget) || lowerTarget.includes(entry.toLowerCase())) {
           suggestions.push(candidate);
@@ -305,7 +311,7 @@ export class ProjectToolRegistry {
         if (suggestions.length >= 5) break;
       }
       if (suggestions.length === 0) {
-        return bounded.slice(0, 5).map((entry) => (scanRelDir ? `${scanRelDir}/${entry}` : entry));
+        return bounded.slice(0, 5).map((entry) => formatSuggestion(scanRelDir ? `${scanRelDir}/${entry}` : entry));
       }
       return suggestions;
     } catch {
@@ -404,7 +410,50 @@ export class ProjectToolRegistry {
     signal: AbortSignal,
   ): Promise<ToolExecutionResult> {
     const input = this.parseArguments(searchTextArgumentsSchema, "search_text", rawArguments);
-    const project = this.projects.getProject(projectId);
+    const roots = this.projects.getProjectRoots(projectId);
+    if (input.path.length === 0 && roots.length > 1) {
+      const matches: { line: number; path: string; text: string }[] = [];
+      let scannedFiles = 0;
+      let truncated = false;
+      for (const [rootIndex, projectRoot] of roots.entries()) {
+        const remaining = input.maxResults - matches.length;
+        if (remaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const rootResult = await searchTextWithRipgrep({
+          caseMode: input.caseMode,
+          excludeGlobs: input.excludeGlobs,
+          includeGlobs: input.includeGlobs,
+          maxResults: remaining,
+          mode: input.mode,
+          path: "",
+          projectRoot,
+          query: input.query,
+          signal,
+        });
+        scannedFiles += rootResult.scannedFiles;
+        truncated = truncated || rootResult.truncated;
+        for (const match of rootResult.matches) {
+          matches.push({
+            ...match,
+            path: rootIndex === 0 ? match.path : formatMultiRootVirtualPath(rootIndex, match.path),
+          });
+        }
+      }
+      return this.success({
+        caseMode: input.caseMode,
+        excludeGlobs: input.excludeGlobs,
+        includeGlobs: input.includeGlobs,
+        matches,
+        mode: input.mode,
+        query: input.query,
+        scannedFiles,
+        searchPath: input.path,
+        truncated,
+      });
+    }
+    const parsed = parseMultiRootPath(roots.length, input.path);
     const searchRoot = await this.projects.resolveProjectPath(projectId, input.path);
     const rootInfo = await stat(searchRoot);
     if (!rootInfo.isDirectory() && !rootInfo.isFile()) {
@@ -420,13 +469,19 @@ export class ProjectToolRegistry {
       includeGlobs: input.includeGlobs,
       maxResults: input.maxResults,
       mode: input.mode,
-      path: input.path,
-      projectRoot: project.rootPath,
+      path: parsed.innerPath,
+      projectRoot: roots[parsed.rootIndex]!,
       query: input.query,
       signal,
     });
     return this.success({
       ...result,
+      matches: parsed.isVirtualRoot
+        ? result.matches.map((match) => ({
+            ...match,
+            path: formatMultiRootVirtualPath(parsed.rootIndex, match.path),
+          }))
+        : result.matches,
       caseMode: input.caseMode,
       excludeGlobs: input.excludeGlobs,
       includeGlobs: input.includeGlobs,
@@ -442,7 +497,40 @@ export class ProjectToolRegistry {
     signal: AbortSignal,
   ): Promise<ToolExecutionResult> {
     const input = this.parseArguments(findFilesArgumentsSchema, "find_files", rawArguments);
-    const project = this.projects.getProject(projectId);
+    const roots = this.projects.getProjectRoots(projectId);
+    if (input.path.length === 0 && roots.length > 1) {
+      const matches: string[] = [];
+      let scannedEntries = 0;
+      let truncated = false;
+      for (const [rootIndex, projectRoot] of roots.entries()) {
+        const remaining = input.maxResults - matches.length;
+        if (remaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const rootResult = await findFilesWithRipgrep({
+          maxResults: remaining,
+          path: "",
+          pattern: input.pattern,
+          projectRoot,
+          signal,
+        });
+        scannedEntries += rootResult.scannedEntries;
+        truncated = truncated || rootResult.truncated;
+        for (const match of rootResult.matches) {
+          matches.push(rootIndex === 0 ? match : formatMultiRootVirtualPath(rootIndex, match));
+        }
+      }
+      matches.sort((left, right) => left.localeCompare(right));
+      return this.success({
+        matches,
+        pattern: input.pattern,
+        scannedEntries,
+        searchPath: input.path,
+        truncated,
+      });
+    }
+    const parsed = parseMultiRootPath(roots.length, input.path);
     const searchRoot = await this.projects.resolveProjectPath(projectId, input.path);
     const rootInfo = await stat(searchRoot);
     if (!rootInfo.isDirectory()) {
@@ -454,12 +542,19 @@ export class ProjectToolRegistry {
     }
     const result = await findFilesWithRipgrep({
       maxResults: input.maxResults,
-      path: input.path,
+      path: parsed.innerPath,
       pattern: input.pattern,
-      projectRoot: project.rootPath,
+      projectRoot: roots[parsed.rootIndex]!,
       signal,
     });
-    return this.success({ ...result, pattern: input.pattern, searchPath: input.path });
+    return this.success({
+      ...result,
+      matches: parsed.isVirtualRoot
+        ? result.matches.map((match) => formatMultiRootVirtualPath(parsed.rootIndex, match))
+        : result.matches,
+      pattern: input.pattern,
+      searchPath: input.path,
+    });
   }
 
   public async applyPreparedChange(

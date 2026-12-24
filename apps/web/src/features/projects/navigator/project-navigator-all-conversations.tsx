@@ -216,6 +216,7 @@ export function ProjectNavigatorAllConversationsSection({
           label: isCreatingSession ? "正在创建对话" : "新建对话",
           onClick: onCreateTemporarySession,
         }}
+        dropProps={rowProps.dnd.getAllConversationsHeaderDropProps()}
         expanded={expanded}
         icon={<MessagesSquare aria-hidden="true" size={16} strokeWidth={1.7} />}
         label="所有对话"

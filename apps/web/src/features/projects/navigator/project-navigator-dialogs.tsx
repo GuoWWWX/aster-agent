@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import type { AgentTeam, ProjectSummary } from "@agent/protocol";
+import type { ProjectSession } from "../sessions/project-session-model.js";
 import { NavigatorContextMenuView } from "./navigator-context-menu.js";
 import { NavigatorManagementDialog } from "./navigator-management-dialog.js";
 import type { useProjectNavigatorActions } from "./use-project-navigator-actions.js";
@@ -14,6 +15,8 @@ export function ProjectNavigatorDialogs({
   canSplitRight,
   isCreatingSession = false,
   onCreateSideSession,
+  onEditProject,
+  onMoveSessionToProject,
   onOpenSessionInSplit,
   projects,
   teams,
@@ -24,6 +27,8 @@ export function ProjectNavigatorDialogs({
   canSplitRight?: boolean | undefined;
   isCreatingSession?: boolean | undefined;
   onCreateSideSession?: ((parentSessionId: string) => Promise<void> | void) | undefined;
+  onEditProject?: ((project: ProjectSummary) => void) | undefined;
+  onMoveSessionToProject?: ((session: ProjectSession, projectId: string | null) => void) | undefined;
   onOpenSessionInSplit?: ((sessionId: string, direction: "right" | "bottom") => void) | undefined;
   projects: readonly ProjectSummary[];
   teams: readonly AgentTeam[];
@@ -45,7 +50,9 @@ export function ProjectNavigatorDialogs({
         onCreateTeam={actions.handleCreateTeamFromMenu}
         onDeleteSession={actions.openDeleteSessionDialog}
         onDeleteTeamInstance={actions.openDeleteTeamDialog}
+        onEditProject={onEditProject}
         onEditTeamInstance={actions.openEditTeamDialog}
+        onMoveSessionToProject={onMoveSessionToProject}
         onProjectPathAction={actions.handleProjectPathAction}
         onRemoveProject={actions.openRemoveProjectDialog}
         onRename={actions.openRenameDialog}

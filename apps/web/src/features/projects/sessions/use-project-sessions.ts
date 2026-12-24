@@ -3,7 +3,7 @@ import { useUndoStore } from "../../../stores/undo-store.js";
 
 import type { ConversationSummary } from "@agent/protocol";
 
-import type { AgentClient } from "@agent/client";
+import { getUserErrorMessage, type AgentClient } from "@agent/client";
 import {
   aggregateSideConversationState,
   getSessionFamilyResultIds,
@@ -405,8 +405,8 @@ export function useProjectSessions(
     try {
       updateSession(await agentClient.setConversationProject({ conversationId: sessionId, projectId }));
       return true;
-    } catch {
-      setOperationError("无法修改对话所属项目");
+    } catch (error) {
+      setOperationError(getUserErrorMessage(error, "无法修改对话所属项目"));
       return false;
     }
   }, [agentClient, updateSession]);

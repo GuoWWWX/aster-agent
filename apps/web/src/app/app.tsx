@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useTransition, type ReactElement, type Ref } from "react";
 import { MessageViewport } from "@agent/ui";
-import type { ConversationSearchResult } from "@agent/protocol";
+import type { ConversationSearchResult, ProjectSummary } from "@agent/protocol";
 import { AppShell } from "../components/layout/app-shell.js";
 import { SplitLayoutControl } from "../components/layout/split-layout-control.js";
 import { MediaPreviewDialogHost } from "../components/media/image-viewer.js";
@@ -16,6 +16,7 @@ import { allPanes } from "../features/chat/workbench-split/workbench-split-model
 import { WorkbenchSplitPaneBar } from "../features/chat/workbench-split/workbench-split-pane-bar.js";
 import { isFunctionTab, teamChatTabId, teamChatInstanceId } from "../features/chat/workbench-split/workbench-tabs.js";
 import { ProjectNavigator, type ProjectNavigatorLocateRequest } from "../features/projects/project-navigator.js";
+import { ProjectEditorDialog } from "../features/projects/navigator/project-editor-dialog.js";
 import {
   classifyConversationMode,
   resolveConversationRootId,
@@ -29,7 +30,7 @@ import {
   type ProjectFileOpenRequest,
   type TeamMemberOpenRequest,
 } from "../features/workspace/right-sidebar-workspace.js";
-import { createAgentClientForCurrentHost, type AgentClient } from "@agent/client";
+import { createAgentClientForCurrentHost, getUserErrorMessage, type AgentClient } from "@agent/client";
 import { ExtensionRegistryProvider } from "../shared/extensions/index.js";
 import { useAgentDirectoryStore } from "../stores/agent-directory-store.js";
 import { useWorkbenchUiStore } from "../stores/workbench-ui-store.js";
@@ -131,6 +132,29 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
     id: string;
     requestId: number;
   } | null>(null);
+  const createProjectResolverRef = useRef<((project: ProjectSummary | null) => void) | null>(null);
+  const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false);
+
+  const requestCreateProject = useCallback((): Promise<ProjectSummary | null> => {
+    if (createProjectResolverRef.current !== null) return Promise.resolve(null);
+    projectTree.clearOperationError();
+    return new Promise((resolve) => {
+      createProjectResolverRef.current = resolve;
+      setCreateProjectDialogOpen(true);
+    });
+  }, [projectTree]);
+
+  const finishCreateProject = useCallback((project: ProjectSummary | null): void => {
+    const resolve = createProjectResolverRef.current;
+    createProjectResolverRef.current = null;
+    setCreateProjectDialogOpen(false);
+    resolve?.(project);
+  }, []);
+
+  useEffect(() => () => {
+    createProjectResolverRef.current?.(null);
+    createProjectResolverRef.current = null;
+  }, []);
 
   const openTeamMemberSession = useCallback((
     member: ProjectSession,
@@ -609,7 +633,7 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
               protectedSessionIds={protectedVoiceSessionIds}
               sessions={projectSessions.sessions}
               teamInstances={teamState.teamInstances}
-              onAddProject={() => projectTree.addProject()}
+              onAddProject={requestCreateProject}
               onCloseOtherTabsInPane={tabs.closeOtherTabsInSplitPane}
               onClosePane={tabs.closeSplitPaneById}
               onCloseTabInPane={tabs.closeTabInSplitPane}
@@ -684,6 +708,23 @@ function WorkbenchApp({ agentClient }: { agentClient: AgentClient }): ReactEleme
         onSelect={selectGlobalSearchResult}
       />
       <MediaPreviewDialogHost />
+      <ProjectEditorDialog
+        state={createProjectDialogOpen ? { kind: "create" } : null}
+        onCancel={() => finishCreateProject(null)}
+        onPickDirectories={() => projectTree.pickProjectDirectories()}
+        onSubmit={async ({ name, rootPaths }) => {
+          try {
+            const created = await projectTree.createProject({
+              ...(name === undefined ? {} : { name }),
+              rootPaths,
+            });
+            finishCreateProject(created);
+            return null;
+          } catch (error) {
+            return getUserErrorMessage(error, "创建项目失败");
+          }
+        }}
+      />
       <MessageViewport />
     </ConversationWorkProvider>
   );

@@ -970,6 +970,16 @@ export function migrateAgentDatabaseSchema(
     { name: "compact-team-storage", version: 37, up: compactTeamStorage },
     { name: "consolidate-storage", version: 38, up: consolidateStorage },
     { name: "current-task-revisions", version: 39, up: indexCurrentTaskRevisions },
+    {
+      name: "project-multi-root-paths",
+      version: 40,
+      up: (database) => {
+        const columns = database.prepare("PRAGMA table_info(projects)").all() as DatabaseRow[];
+        if (!columns.some((column) => column.name === "root_paths_json")) {
+          database.exec("ALTER TABLE projects ADD COLUMN root_paths_json TEXT;");
+        }
+      },
+    },
   ]);
   if (compact) {
     // VACUUM cannot run inside the migration transaction. The archive is already durable.

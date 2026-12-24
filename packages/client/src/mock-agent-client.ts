@@ -215,6 +215,9 @@ export class MockAgentClient implements AgentClient, MockClientHost {
 
   public htmlPreview(input: HtmlPreviewRequest): Promise<HtmlPreview | null> { return workspaceOps.htmlPreview(input); }
   public addProject(): Promise<ProjectSummary | null> { return workspaceOps.addProject(); }
+  public pickProjectDirectories(): Promise<string[]> { return workspaceOps.pickProjectDirectories(); }
+  public createProject(): Promise<ProjectSummary> { return workspaceOps.createProject(); }
+  public updateProject(): Promise<ProjectSummary> { return workspaceOps.updateProject(); }
   public createProjectEntry(input: CreateProjectEntryInput): Promise<ProjectEntry> { return workspaceOps.createProjectEntry(this.state, input); }
   public approveToolChange(input: ApproveToolChangeInput): Promise<void> { return conversationRunOps.approveToolChange(input); }
   public cancelRun(input: CancelRunInput): Promise<void> { return conversationRunOps.cancelRun(this.state, this, input); }

@@ -4,6 +4,7 @@ import {
   conversationPermissionModeSchema,
   sendConversationMessageInputSchema,
   conversationSummarySchema,
+  getProjectRootPaths,
   projectSummarySchema,
   conversationAttachmentSchema,
   type ConversationAttachment,
@@ -117,11 +118,20 @@ export function toSubagentTask(row: DatabaseRow): SubagentTask {
 
 export function toProject(row: DatabaseRow): ProjectSummary {
   const showTeamsInNavigator = asBoolean(row, "show_teams_in_navigator");
+  const rootPath = asString(row, "root_path");
+  const rawRootPaths = "root_paths_json" in row ? asNullableString(row, "root_paths_json") : null;
+  const parsedRootPaths = rawRootPaths === null
+    ? undefined
+    : parseStoredStringArray(rawRootPaths, "project root paths");
+  const rootPaths = parsedRootPaths === undefined
+    ? undefined
+    : getProjectRootPaths({ rootPath, rootPaths: parsedRootPaths });
   return projectSummarySchema.parse({
     id: asString(row, "id"),
     isPinned: asBoolean(row, "is_pinned"),
     name: asString(row, "name"),
-    rootPath: asString(row, "root_path"),
+    rootPath,
+    ...(rootPaths !== undefined && rootPaths.length > 1 ? { rootPaths } : {}),
     ...(showTeamsInNavigator ? { showTeamsInNavigator: true } : {})
   });
 }
