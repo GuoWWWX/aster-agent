@@ -580,11 +580,13 @@ export function useConversationWorkspaceState({
     && !composer.isEditingComposerMessage
     && !hasComposerDraftContent
     && !hasReadyQuestionAnswer;
+  // Split panes also use the compact layout. Drafts belong to the conversation, not the project.
   const canChangeProject =
-    !compact
-    && !paging.isLoadingTimeline
+    !paging.isLoadingTimeline
     && timelineView.displayTimeline.length === 0
-    && attachments.draftAttachments.length === 0
+    && groupChat === null
+    && !teamManaged
+    && session.threadKind !== "subagent"
     && !isEndedSubagent
     && onAddProject !== undefined
     && onSessionUpdated !== undefined;

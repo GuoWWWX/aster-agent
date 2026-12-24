@@ -4,10 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_DIRECTORY_CONFIGURATION, type ConversationMessageItem, type ConversationRunEvent, type ConversationTimelineItem, type ConversationToolItem } from "@agent/protocol";
 import { TooltipProvider } from "@agent/ui";
-import { MockAgentClient } from "@agent/client";
+import { type AgentClient, MockAgentClient } from "@agent/client";
 import { useAgentDirectoryStore } from "../../stores/agent-directory-store.js";
 import type { ProjectSession } from "../projects/sessions/project-session-model.js";
-import { findComposerInput, setComposerValue } from "./composer/composer-test-utils.js";
+import { findComposerInput, getComposerValue, setComposerValue } from "./composer/composer-test-utils.js";
 import { ConversationWorkspace } from "./workspace-content.js";
 
 const conversationId = "00000000-0000-4000-8000-000000000001";
@@ -56,6 +56,65 @@ function captureRunEvents(client: MockAgentClient) {
     for (const listener of [...listeners]) listener(event);
   };
 }
+
+it("keeps project choice local to each empty split pane, including a draft with an image", async () => {
+  const client: AgentClient = new MockAgentClient();
+  const right = { ...session, id: continuationId };
+  const project = { id: runId, name: "验收项目", rootPath: "C:/demo" };
+  vi.spyOn(client, "listConversationTimeline").mockResolvedValue([]);
+  vi.spyOn(client, "listDraftConversationAttachments").mockImplementation(({ conversationId: id }) =>
+    Promise.resolve(id === right.id ? [{ id: tool.id, conversationId: id, name: "draft.png", mimeType: "image/png",
+      kind: "image" as const, source: "upload" as const, sizeBytes: 32, contextTokens: 256, truncated: false, messageId: null,
+      projectPath: null, createdAt: answer.createdAt }] : []));
+  const change = vi.spyOn(client, "setConversationProject").mockResolvedValue({ ...right, projectId: project.id } as Awaited<ReturnType<typeof client.setConversationProject>>);
+  vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 100, 30)] as unknown as DOMRectList);
+  const updated = vi.fn();
+  const panes = async (selected: boolean) => {
+    await act(async () => {
+      root?.render(<TooltipProvider>{[session, right].map((pane, index) => {
+        const current = index === 1 && selected ? project : null;
+        return <section data-test-pane="" key={pane.id}><ConversationWorkspace compact agentClient={client}
+          session={{ ...pane, projectId: current?.id ?? null }} project={current} projects={[project]}
+          onAddProject={() => Promise.resolve(null)} onSessionUpdated={updated} /></section>;
+      })}</TooltipProvider>);
+      await flush();
+    });
+  };
+  await panes(false);
+  const [leftPane, rightPane] = container.querySelectorAll<HTMLElement>("[data-test-pane]");
+  const picker = '[aria-label="选择对话项目"]';
+  expect(leftPane!.querySelector(picker)?.textContent).toBe("请选择项目");
+  expect(rightPane!.querySelector(picker)?.textContent).toBe("请选择项目");
+  const draft = findComposerInput(rightPane!);
+  act(() => setComposerValue(draft, "未发送的文字"));
+  act(() => rightPane!.querySelector<HTMLButtonElement>(picker)!.click());
+  await act(async () => {
+    document.querySelector<HTMLElement>('[role="option"]')!.click();
+    await flush();
+  });
+  expect(change).toHaveBeenCalledExactlyOnceWith({ conversationId: right.id, projectId: project.id });
+  expect(updated).toHaveBeenCalledOnce();
+  await panes(true);
+  expect(leftPane!.querySelector(picker)?.textContent).toBe("请选择项目");
+  expect(rightPane!.querySelector(picker)?.textContent).toBe(project.name);
+  expect(getComposerValue(findComposerInput(rightPane!))).toBe("未发送的文字");
+  expect(rightPane!.innerHTML).toContain("draft.png");
+});
+
+it("hides the project picker for a split chat after a message or without project actions", async () => {
+  const client = new MockAgentClient();
+  vi.spyOn(client, "listConversationTimeline").mockImplementation(({ conversationId: id }) =>
+    Promise.resolve(id === conversationId ? [{ ...answer, status: "completed" }] : []));
+  await act(async () => {
+    root?.render(<TooltipProvider>
+      <ConversationWorkspace compact agentClient={client} session={session} project={null}
+        onAddProject={() => Promise.resolve(null)} onSessionUpdated={() => undefined} />
+      <ConversationWorkspace compact agentClient={client} session={{ ...session, id: continuationId }} project={null} />
+    </TooltipProvider>);
+    await flush();
+  });
+  expect(container.querySelector('[aria-label="选择对话项目"]')).toBeNull();
+});
 
 it("keeps cached workspace background menus idle until the workspace becomes active", async () => {
   const client = new MockAgentClient();
