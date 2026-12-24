@@ -418,6 +418,10 @@ describe("protocol bootstrap contract", () => {
       requestId,
       resolvedName: "构建日志 (1)",
     })).toMatchObject({ resolvedName: "构建日志 (1)" });
+    expect(workspaceTerminalTabOpenedInputSchema.parse({ requestId, reason: "workspace_mismatch" }))
+      .toEqual({ requestId, reason: "workspace_mismatch" });
+    expect(() => workspaceTerminalTabOpenedInputSchema.parse({ requestId, reason: "foreign" })).toThrow();
+    expect(() => workspaceTerminalTabOpenedInputSchema.parse({ requestId, reason: "workspace_mismatch", resolvedName: "fake" })).toThrow();
     expect(() => workspaceTerminalTabOpenedInputSchema.parse({ requestId, resolvedName: "  " }))
       .toThrow();
   });

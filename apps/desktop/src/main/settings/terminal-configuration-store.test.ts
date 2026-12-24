@@ -45,6 +45,9 @@ describe("TerminalConfigurationStore", () => {
     const configurationPath = path.join(directory, "terminal-settings.json");
     const store = new TerminalConfigurationStore(configurationPath);
     const configuration = {
+      colorOverrides: { prompt: "#99ddff" },
+      colorTheme: "tokyo-night" as const,
+      ctrlWheelZoom: false,
       fontFamily: "JetBrains Mono, monospace",
       fontSize: 14,
       lineHeight: 1.65,
@@ -56,6 +59,7 @@ describe("TerminalConfigurationStore", () => {
         powershell: "",
         pwsh: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
       },
+      smartHighlight: true,
       version: 1 as const,
     };
 

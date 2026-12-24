@@ -144,10 +144,61 @@ export const terminalSessionOutputInputSchema = z.object({
   sessionId: sessionIdSchema,
 }).strict();
 
+const sshReconnectArgSchema = z.string().min(1).max(4096).refine(
+  (value) => !/[\r\n\0]/u.test(value),
+  { message: "SSH reconnect arguments cannot contain line breaks." },
+);
+const sshReconnectArgsSchema = z.array(sshReconnectArgSchema).min(2).max(64);
+const sshTargetSchema = z.string().trim().min(1).max(4096).refine(
+  (value) => !/[\r\n\0]/u.test(value),
+  { message: "SSH target cannot contain line breaks." },
+);
+
+/** Model-owned PTY metadata (live or bounded history); never include credentials or transcript in inventory. */
+export const conversationTerminalSchema = z.object({
+  conversationId: conversationIdSchema,
+  projectId: projectIdSchema.optional(),
+  terminalId: sessionIdSchema,
+  name: z.string().min(1).max(120),
+  presentation: z.enum(["inline", "sidebar"]),
+  shellLabel: z.string().min(1).max(120),
+  startedAt: z.string().datetime(),
+  state: z.enum(["active", "closed", "disconnected"]).default("active"),
+  endedAt: z.string().datetime().nullable().default(null),
+  connectionKind: z.enum(["local", "ssh", "telnet", "serial", "repl"]).default("local"),
+  context: z.union([
+    z.object({ kind: z.literal("local") }).strict(),
+    z.object({ kind: z.enum(["ssh_connecting", "ssh_connected", "ssh_disconnected"]), target: z.string().min(1).max(4096) }).strict(),
+  ]),
+  sshReconnectArgs: sshReconnectArgsSchema.optional(),
+}).strict();
+
+export const registerConversationTerminalInputSchema = z.object({
+  conversationId: conversationIdSchema,
+  projectId: projectIdSchema.optional(),
+  sessionId: sessionIdSchema,
+  name: z.string().trim().min(1).max(120),
+  shellLabel: z.string().trim().min(1).max(120),
+  presentation: z.enum(["inline", "sidebar"]).default("sidebar"),
+  connectionKind: z.enum(["local", "ssh", "telnet", "serial", "repl"]).default("local"),
+  sshTarget: sshTargetSchema.optional(),
+  sshReconnectArgs: sshReconnectArgsSchema.optional(),
+}).strict();
+
+export const stopConversationTerminalInputSchema = z.object({
+  conversationId: conversationIdSchema,
+  terminalId: sessionIdSchema,
+}).strict();
+
+export type ConversationTerminal = z.infer<typeof conversationTerminalSchema>;
+export type RegisterConversationTerminalInput = z.infer<typeof registerConversationTerminalInputSchema>;
+export type StopConversationTerminalInput = z.infer<typeof stopConversationTerminalInputSchema>;
+
 export const terminalSessionOutputSchema = z.object({
   data: z.string().max(65_536),
   nextCursor: z.number().int().nonnegative(),
   truncated: z.boolean(),
+  byteLength: z.number().int().nonnegative().optional(),
 }).strict();
 
 const terminalTabNameSchema = z.string().trim().min(1).max(120);
@@ -162,10 +213,13 @@ export const workspaceTerminalTabOpenRequestSchema = z.object({
 }).strict();
 
 /** Renderer acknowledgement carrying the exact de-duplicated tab label. */
-export const workspaceTerminalTabOpenedInputSchema = z.object({
-  requestId: sessionIdSchema,
-  resolvedName: terminalTabNameSchema,
-}).strict();
+export const workspaceTerminalTabOpenedInputSchema = z.union([
+  z.object({ requestId: sessionIdSchema, resolvedName: terminalTabNameSchema }).strict(),
+  z.object({
+    requestId: sessionIdSchema,
+    reason: z.enum(["conversation_not_visible", "workspace_mismatch", "terminal_unavailable"]),
+  }).strict(),
+]);
 
 /** Main asks the Renderer to close the terminal tab owned by an Agent session. */
 export const workspaceTerminalTabCloseRequestSchema = z.object({

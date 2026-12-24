@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { runtimeToolPermissionCategory, unavailableRuntimeToolReason } from "./runtime-permission-policy.js";
+import { requiresManualApprovalReview, runtimeToolPermissionCategory, unavailableRuntimeToolReason } from "./runtime-permission-policy.js";
 
 type CategoryCase = {
   toolName: string;
@@ -37,5 +37,29 @@ describe("Runtime tool permission categories", () => {
 
   it.each(["allow", "ask"] as const)("does not show a disabled explanation under %s", policy => {
     for (const { toolName } of cases) expect(unavailableRuntimeToolReason(toolName, policy)).toBeNull();
+  });
+});
+
+describe("requiresManualApprovalReview", () => {
+  it.each([
+    ["run_command", "shutdown /r /t 0", true],
+    ["run_command", "sudo reboot", true],
+    ["run_command", "Restart-Computer -Force", true],
+    ["run_command", "format D:", true],
+    ["run_command", "diskpart", true],
+    ["run_command", "reg delete HKLM\\Software\\Test", true],
+    ["run_command", "git reset --hard", true],
+    ["run_command", "git push origin main --force", true],
+    ["run_command", "rm -rf /", true],
+    ["run_command", "rm -rf /etc", true],
+    ["run_command", "Remove-Item -Recurse C:\\Windows", true],
+    ["run_command", "sudo systemctl status nginx", false],
+    ["run_command", "rm -rf ./dist", false],
+    ["run_command", "rm -rf /home/dev/demo", false],
+    ["run_command", "echo reboot", false],
+    ["delete_file", "demo/temp.txt", false],
+    ["external_read", "C:\\logs\\app.log", false],
+  ] as const)("classifies %s %j => %s", (tool, pattern, expected) => {
+    expect(requiresManualApprovalReview(tool, pattern)).toBe(expected);
   });
 });

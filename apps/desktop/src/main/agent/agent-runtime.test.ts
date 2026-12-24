@@ -39,6 +39,8 @@ import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { WebSearchTool } from "../tools/web-search-tool.js";
 import { WorkspaceBrowserTabController } from "../tools/workspace-browser-tab-controller.js";
 import { WorkspaceTerminalTabController } from "../tools/workspace-terminal-tab-controller.js";
+import { WorkspaceTerminalTool } from "../tools/workspace-terminal-tool.js";
+import { adaptWorkspaceTerminalToolPlugin } from "../plugins/builtin-tool-plugins.js";
 import {
   AgentRuntime,
   createTurnSummarySourceMessages,
@@ -116,7 +118,7 @@ class OpenTerminalFixtureModel implements ModelProviderAdapter {
         content: "",
         finishReason: "tool_calls",
         toolCalls: [{
-          arguments: JSON.stringify({ action: "create", name: "构建" }),
+          arguments: JSON.stringify({ action: "create", name: "构建", presentation: "sidebar" }),
           id: "call_open_terminal",
           name: "terminal_control",
         }],
@@ -1827,6 +1829,8 @@ describe("AgentRuntime", () => {
       readOutput: vi.fn(() => ({ data: "", nextCursor: 0, truncated: false })),
       write: vi.fn(),
     };
+    const projectTools = new ProjectToolRegistry(projects);
+    const terminalTool = new WorkspaceTerminalTool(terminalTabs, terminalSessions, projectTools);
     const runtime = new AgentRuntime(
       database,
       {
@@ -1839,7 +1843,7 @@ describe("AgentRuntime", () => {
         }),
       },
       projects,
-      new ProjectToolRegistry(projects),
+      projectTools,
       model,
       undefined,
       undefined,
@@ -1856,6 +1860,8 @@ describe("AgentRuntime", () => {
       null,
       terminalTabs,
       terminalSessions,
+      null,
+      { workspaceTerminalTool: terminalTool, toolPlugins: [adaptWorkspaceTerminalToolPlugin(terminalTool)] },
     );
 
     await new Promise<void>((resolve) => {
@@ -1880,6 +1886,12 @@ describe("AgentRuntime", () => {
     expect(toolMessage?.content).toContain('"resolvedName":"构建 (1)"');
     expect(toolMessage?.content).toContain('"terminalId":"00000000-0000-4000-8000-000000000003"');
     expect(terminalSessions.open).toHaveBeenCalledOnce();
+    expect(runtime.listConversationTerminals(conversation.id)).toMatchObject([{ name: "构建 (1)", presentation: "sidebar", conversationId: conversation.id, state: "active", connectionKind: "local" }]);
+    runtime.stopConversationTerminal(conversation.id, "00000000-0000-4000-8000-000000000003");
+    expect(terminalSessions.close).toHaveBeenCalledOnce();
+    const archived = runtime.listConversationTerminals(conversation.id);
+    expect(archived).toMatchObject([{ name: "构建 (1)", state: "closed" }]);
+    expect(archived[0]?.endedAt).toEqual(expect.any(String));
     expect(database.listTimeline(conversation.id)).toContainEqual(expect.objectContaining({
       name: "terminal_control",
       status: "completed",

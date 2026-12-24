@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { backgroundCommandSchema, type ConversationRunEvent } from "@agent/protocol";
+import { backgroundCommandSchema, type ConversationTerminal, type ConversationRunEvent } from "@agent/protocol";
 import { MockAgentClient } from "@agent/client";
 import { BackgroundPrograms, programPresentation } from "./background-programs.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
@@ -10,7 +10,7 @@ let root: Root | undefined;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} unobserve(): void {} });
-  useWorkbenchUiStore.setState({ backgroundCommandViewRequest: null });
+  useWorkbenchUiStore.setState({ backgroundCommandViewRequest: null, conversationTerminalViewRequest: null });
 });
 afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 it.each([["mvn spring-boot:run", "Spring Boot"], ["./mvnw verify", "Maven"], ["gradlew build", "Gradle"], ["pnpm dev", "Node.js"], ["python3 app.py", "Python"], ["docker compose up", "Docker"], ["echo hello", "命令"]])("identifies %s as %s", (command, label) => { expect(programPresentation(command, null).label).toBe(label); });
@@ -43,6 +43,64 @@ it("shows status and stops the selected process through the scoped client API", 
   expect(trigger.dataset.runningCount).toBe("0");
   expect(trigger.textContent?.trim()).toBe("");
   expect(trigger.querySelector(".conversation-header-control__live-dot")).toBeNull();
+});
+
+it("counts live inline SSH independently, opens its right-sidebar view on click, and keeps closed history", async () => {
+  const client = new MockAgentClient();
+  const terminal: ConversationTerminal = {
+    conversationId: "00000000-0000-4000-8000-000000000001",
+    terminalId: "00000000-0000-4000-8000-000000000004",
+    name: "SSH fixture", presentation: "inline", shellLabel: "PowerShell",
+    startedAt: "2026-10-14T01:00:00Z", state: "active", endedAt: null, connectionKind: "ssh",
+    context: { kind: "ssh_connected", target: "fixture@localhost" },
+  };
+  const list = vi.spyOn(client, "listConversationTerminals").mockResolvedValue([terminal]);
+  const close = vi.spyOn(client, "stopConversationTerminal").mockImplementation(() => {
+    list.mockResolvedValue([{ ...terminal, state: "closed", endedAt: "2026-10-14T01:10:00Z" }]);
+    return Promise.resolve();
+  });
+  const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root?.render(<BackgroundPrograms agentClient={client} conversationId={terminal.conversationId} />); await settle(); });
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="查看后台程序"]')!;
+  expect(trigger.dataset.runningCount).toBe("1");
+  await act(async () => { trigger.click(); await settle(); });
+  expect(document.querySelector('[role="img"][aria-label="已连接"]')).not.toBeNull();
+  expect(document.body.textContent).not.toContain("已连接");
+  expect(document.body.textContent).not.toContain("对话内终端");
+  expect(document.body.textContent).toContain("fixture@localhost");
+  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="查看 SSH fixture 的终端输出"]')!.click(); await settle(); });
+  expect(useWorkbenchUiStore.getState().conversationTerminalViewRequest).toMatchObject({
+    conversationId: terminal.conversationId, terminalId: terminal.terminalId, name: "SSH fixture",
+  });
+  expect(useWorkbenchUiStore.getState().filePanelOpenByConversationId[terminal.conversationId]).toBe(true);
+  await act(async () => { trigger.click(); await settle(); });
+  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="关闭 SSH fixture"]')!.click(); await settle(); });
+  expect(close).toHaveBeenCalledExactlyOnceWith({ conversationId: terminal.conversationId, terminalId: terminal.terminalId });
+  expect(trigger.dataset.runningCount).toBe("0");
+  expect(document.querySelector('[role="img"][aria-label="已关闭"]')).not.toBeNull();
+  expect(document.body.textContent).not.toContain("已关闭");
+  expect(document.querySelector('[aria-label="关闭 SSH fixture"]')).toBeNull();
+});
+
+it("shows only the closed icon and no close button for disconnected history", async () => {
+  const client = new MockAgentClient();
+  const serial: ConversationTerminal = {
+    conversationId: "00000000-0000-4000-8000-000000000001",
+    terminalId: "00000000-0000-4000-8000-000000000005",
+    name: "COM3 调试", presentation: "sidebar", shellLabel: "PowerShell",
+    startedAt: "2026-10-14T01:00:00Z", state: "disconnected", endedAt: "2026-10-14T01:05:00Z", connectionKind: "serial",
+    context: { kind: "local" },
+  };
+  vi.spyOn(client, "listConversationTerminals").mockResolvedValue([serial]);
+  const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => { root?.render(<BackgroundPrograms agentClient={client} conversationId={serial.conversationId} />); await settle(); });
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="查看后台程序"]')!;
+  expect(trigger.dataset.runningCount).toBe("0");
+  await act(async () => { trigger.click(); await settle(); });
+  expect(document.querySelector('[role="img"][aria-label="已关闭"]')).not.toBeNull();
+  expect(document.body.textContent).not.toContain("串口");
+  expect(document.body.textContent).not.toContain("已断开");
+  expect(document.querySelector('[aria-label="关闭 COM3 调试"]')).toBeNull();
 });
 
 const ownerId = "00000000-0000-4000-8000-000000000011";

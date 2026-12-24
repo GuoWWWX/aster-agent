@@ -144,6 +144,9 @@ import type {
   ManagedBrowserSession,
   ManagedBrowserSnapshot,
   TerminalSession,
+  ConversationTerminal,
+  RegisterConversationTerminalInput,
+  StopConversationTerminalInput,
   TerminalSessionEvent,
   TerminalSessionOpenInput,
   TerminalSessionOutput,
@@ -223,6 +226,9 @@ export interface DesktopBridge {
   answerUserQuestion(input: AnswerUserQuestionInput): Promise<UserQuestion>;
   markUserQuestionViewed(input: { questionId: string }): Promise<UserQuestion>;
   listBackgroundCommands(input: ConversationReferenceInput): Promise<BackgroundCommand[]>;
+  listConversationTerminals(input: ConversationReferenceInput): Promise<ConversationTerminal[]>;
+  registerConversationTerminal(input: RegisterConversationTerminalInput): Promise<ConversationTerminal>;
+  stopConversationTerminal(input: StopConversationTerminalInput): Promise<void>;
   readBackgroundCommand(input: ReadBackgroundCommandInput): Promise<BackgroundCommandOutput>;
   stopBackgroundCommand(input: StopBackgroundCommandInput): Promise<BackgroundCommand>;
   listScheduledTasks(): Promise<ScheduledTask[]>;

@@ -13,7 +13,7 @@ import { HtmlPresentationTool, resolveHtmlPresentationSource } from "../tools/ht
 import { randomUUID } from "node:crypto";
 import { UserQuestionService } from "./user-question-service.js";
 import { UserQuestionTool } from "./user-question-tool.js";
-import type { BackgroundCommand, BackgroundCommandOutput, ReadBackgroundCommandInput, AnswerUserQuestionInput, UserQuestion } from "@agent/protocol";
+import type { ConversationTerminal, RegisterConversationTerminalInput, TerminalSessionOutput, TerminalSessionOutputInput, BackgroundCommand, BackgroundCommandOutput, ReadBackgroundCommandInput, AnswerUserQuestionInput, UserQuestion } from "@agent/protocol";
 import { z } from "zod";
 import { approveToolChangeInputSchema, CONTEXT_MESSAGE_OVERHEAD_TOKENS, DEFAULT_CONTEXT_COMPRESSION_CONFIGURATION, conversationContextUsageSchema, conversationRunEventSchema, conversationToolItemSchema, estimateContextTokens, formatAgentError, isRecord, resolveContextCompressionThresholdTokens, type ContextCompressionConfiguration, type ContextCompressionThreshold, type AgentDirectoryConfiguration, type AgentAvatarIcon, type AgentPermissionRule, type AgentPermissionTool, type ApplicationSettings, type PermissionPolicy, type ConversationAgentBinding, type ConversationAgentMessageItem, type ConversationAttachment, type ConversationMessageItem, type ConversationMessageSubmission, type ConversationModelSelection, type ConversationModelRetryItem, type ConversationPendingMessage, type ConversationContextUsage, sendConversationMessageInputSchema, type ConversationPermissionMode, type ConversationRunEvent, type ConversationSummary, type ConversationToolExecutionMode, type ConversationToolItem, type ModelReasoningOption, type ModelRuntimeStatus, replaceLatestConversationMessageInputSchema, type ReplaceLatestConversationMessageInput, type RunAccepted, type SendConversationMessageInput } from "@agent/protocol";
 import { isAbortError, modelToolParameters, parseResilientJsonObject, parseValidatedToolArguments, reportMainError, suggestClosestKey, toMainAgentError } from "@agent/core";
@@ -332,6 +332,7 @@ export class AgentRuntime {
       memoryPromptFor?: (input: { conversationId: string; role: AgentToolRole; latestUserContent: string }) => MemoryPromptContext | null;
       toolOutputStore?: ToolOutputStore | null;
       toolPlugins?: readonly AgentToolPlugin<RuntimeToolContext>[];
+      workspaceTerminalTool?: WorkspaceTerminalTool;
     } = {},
     private readonly conversationLifecycle: ConversationLifecycleService | null = null,
     private readonly computerUseTool: ComputerUseTool | null = null,
@@ -399,9 +400,9 @@ export class AgentRuntime {
       () => this.agentDirectory?.getConfiguration() ?? null,
       () => this.teamWorkItemDispatcher,
     );
-    this.workspaceTerminalTool = workspaceTerminalTabs === null || terminalSessions === null
+    this.workspaceTerminalTool = features.workspaceTerminalTool ?? (workspaceTerminalTabs === null || terminalSessions === null
       ? null
-      : new WorkspaceTerminalTool(workspaceTerminalTabs, terminalSessions, this.tools);
+      : new WorkspaceTerminalTool(workspaceTerminalTabs, terminalSessions, this.tools));
     this.browserToolPlugin = browserToolPlugin;
     this.generateTurnSummaries = features.generateTurnSummaries === true;
     this.progressiveToolDisclosure = features.progressiveToolDisclosure === true;
@@ -4015,7 +4016,7 @@ export class AgentRuntime {
     const identity = { runId: input.runId, callId: input.toolCall.id };
     const startedTool = this.toolCallLedger.getStarted(identity)
       ?? conversationToolItemSchema.parse({
-        arguments: input.toolCall.arguments,
+        arguments: this.workspaceTerminalTool?.displayArguments(input.conversationId, input.projectId, input.toolCall.name, input.toolCall.arguments) ?? input.toolCall.arguments,
         batchId: input.toolBatchId,
         conversationId: input.conversationId,
         createdAt: new Date().toISOString(),
@@ -4032,7 +4033,7 @@ export class AgentRuntime {
       this.toolCallLedger.rememberStarted(identity, startedTool);
       const event = {
         payload: {
-          arguments: input.toolCall.arguments,
+          arguments: startedTool.arguments,
           executionMode: startedTool.executionMode ?? "serial",
           runId: input.runId,
           tool: startedTool,
@@ -4305,7 +4306,7 @@ export class AgentRuntime {
     if (this.toolCallLedger.hasExecutionIntent(identity)) return;
     this.appendShadowThreadLog(input.conversationId, {
       payload: {
-        arguments: input.toolCall.arguments,
+        arguments: tool.arguments,
         executionKind: proposal.kind,
         runId: input.runId,
         toolCallId: input.toolCall.id,
@@ -4404,6 +4405,11 @@ export class AgentRuntime {
       ?? "No user or Agent request is available.";
   }
 
+  private recentApprovalRequests(conversationId: string): string[] {
+    return this.database.listRecentConversationRequestContents(conversationId, 6)
+      .map((content) => content.slice(-1_000));
+  }
+
   private approvalReviewWorkspace(conversationId: string): string {
     const conversation = this.database.getConversation(conversationId);
     return this.resolveConversationWorkspace(conversation)?.rootPath
@@ -4430,13 +4436,10 @@ export class AgentRuntime {
       return decision;
     }
 
-    if (
-      input.externalRead === true
-      || requiresManualApprovalReview(input.permissionTool, input.pattern)
-    ) {
+    if (requiresManualApprovalReview(input.permissionTool, input.pattern)) {
       this.appendAutomaticApprovalReview(input, {
         decision: "ask",
-        reason: "该操作属于必须人工确认的高风险或工作区外操作。",
+        reason: "该操作属于必须人工确认的高危不可逆或系统级命令。",
         risk: "high",
       });
       return "ask";
@@ -4459,6 +4462,7 @@ export class AgentRuntime {
             attachments: [],
             content: JSON.stringify({
               latestRequest: this.latestApprovalRequest(input.conversationId),
+              recentRequests: this.recentApprovalRequests(input.conversationId),
               operation: {
                 exactValue: input.pattern,
                 tool: input.permissionTool,
@@ -5690,6 +5694,43 @@ export class AgentRuntime {
   public listUserQuestions(conversationId: string): UserQuestion[] { this.database.getConversation(conversationId); return this.userQuestions.list(conversationId); }
   public answerUserQuestion(input: AnswerUserQuestionInput, emit: RunEventEmitter): UserQuestion { return this.userQuestions.answer(input, emit); }
   public markUserQuestionViewed(id: string, emit: RunEventEmitter): UserQuestion { return this.userQuestions.markViewed(id, emit); }
+  public listConversationTerminals(conversationId: string): ConversationTerminal[] {
+    const owners = this.commandOwners(conversationId);
+    return this.workspaceTerminalTool?.listConversationTerminals(owners) ?? [];
+  }
+  public redactTerminalSessionOutput(sessionId: string, data: string): string {
+    return this.workspaceTerminalTool?.redactSessionOutput(sessionId, data) ?? data;
+  }
+  public readArchivedTerminalOutput(input: TerminalSessionOutputInput): Promise<TerminalSessionOutput | undefined> {
+    return this.workspaceTerminalTool?.readArchivedSessionOutput(input) ?? Promise.resolve(undefined);
+  }
+  public recordTerminalSessionData(sessionId: string, data: string): void {
+    this.workspaceTerminalTool?.recordSessionData(sessionId, data);
+  }
+  public archiveTerminalSessionOnClose(sessionId: string): void {
+    this.workspaceTerminalTool?.archiveSessionOnClose(sessionId);
+  }
+  public archiveTerminalSessionOnExit(sessionId: string): void {
+    this.workspaceTerminalTool?.archiveSessionOnExit(sessionId);
+  }
+  public registerConversationTerminal(input: RegisterConversationTerminalInput): ConversationTerminal {
+    const conversation = this.database.getConversation(input.conversationId);
+    if (this.workspaceTerminalTool === null) throw new Error("交互终端服务不可用。");
+    const expectedProjectId = this.resolveConversationWorkspace(conversation)?.id ?? conversation.projectId ?? conversation.id;
+    const projectId = input.projectId ?? expectedProjectId;
+    if (projectId !== expectedProjectId) {
+      throw new Error("终端会话与当前对话所属工作区不匹配。");
+    }
+    return this.workspaceTerminalTool.registerConversationTerminal({
+      ...input,
+      projectId,
+    });
+  }
+  public stopConversationTerminal(conversationId: string, terminalId: string): void {
+    const owners = this.commandOwners(conversationId);
+    if (this.workspaceTerminalTool === null) throw new Error("交互终端服务不可用。");
+    this.workspaceTerminalTool.stopConversationTerminal(owners, terminalId);
+  }
   public listBackgroundCommands(conversationId: string): BackgroundCommand[] { return this.tools.listConversationCommands(this.commandOwners(conversationId)); }
   public readBackgroundCommand(input: ReadBackgroundCommandInput): BackgroundCommandOutput {
     return this.tools.readConversationCommand(input.commandId, this.commandOwners(input.conversationId), input.maxChars);

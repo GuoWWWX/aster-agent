@@ -928,6 +928,7 @@ describe("AgentMarkdown", () => {
 
       const th = container.querySelector("th")!;
       expect(getComputedStyle(th).textAlign).toBe("center");
+      expect(getComputedStyle(container.querySelector("td")!).verticalAlign).toBe("middle");
       expect(container.querySelector(".agent-markdown__table-header")?.textContent).toContain("TABLE");
       const copyTableBtn = container.querySelector<HTMLButtonElement>("[data-action='copy-table']")!;
       expect(copyTableBtn).not.toBeNull();

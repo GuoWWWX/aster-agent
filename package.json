@@ -1,6 +1,6 @@
 {
   "name": "aster",
-  "version": "1.0.1-beta.29",
+  "version": "1.0.1-beta.50",
   "private": true,
   "packageManager": "pnpm@10.15.1",
   "engines": {

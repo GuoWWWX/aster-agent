@@ -82,7 +82,7 @@ export const TOOL_BATCH_CATEGORIES: readonly ToolBatchCategory[] = [
   },
   {
     iconToolName: "terminal_control",
-    label: (count, locale) => locale === "en-US" ? `${count} terminal actions` : `操作 ${count} 次侧边终端`,
+    label: (count, locale) => locale === "en-US" ? `${count} terminal actions` : `操作 ${count} 次终端`,
     names: ["terminal_control", "create_terminal", "open_terminal", "execute_terminal_command", "read_terminal_output"],
     priority: 95,
   },

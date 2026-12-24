@@ -1,4 +1,4 @@
-import { getToolDisplayName, isRecord, type ConversationToolItem, type UiLanguage } from "@agent/protocol";
+import { getToolDisplayName, isRecord, shouldMaskTerminalInput, type ConversationToolItem, type UiLanguage } from "@agent/protocol";
 import { commandReceiptSummary } from "./command-tool-result-model.js";
 import { parseToolPayload, parseToolValue } from "./tool-result-payload.js";
 import { fileNameFromPath, parseViewedImageItems } from "./workspace-tool-result-model.js";
@@ -52,19 +52,23 @@ export function workspaceTerminalApprovalText(item: ConversationToolItem, locale
     return pick(locale, "等待确认后打开侧边终端", "Approve before opening terminal");
   }
   if (item.name === "execute_terminal_command") {
-    return pick(locale, "等待确认后向侧边终端发送命令", "Approve before running terminal command");
+    return shouldMaskTerminalInput(item.name, item.arguments, item.result)
+      ? pick(locale, "等待确认后发送敏感输入（已隐藏）", "Approve sensitive input (hidden)")
+      : pick(locale, "等待确认后向终端发送命令", "Approve before running terminal command");
   }
   if (item.name !== "terminal_control") return null;
   const argumentsValue = parseToolPayload(item.arguments);
   switch (argumentsValue?.action) {
     case "create":
-      return pick(locale, "等待确认后打开侧边终端", "Approve before opening terminal");
+      return argumentsValue?.presentation !== "sidebar" ? pick(locale, "等待确认后打开对话内终端", "Approve before opening inline terminal") : pick(locale, "等待确认后打开侧边终端", "Approve before opening terminal");
     case "write":
-      return pick(locale, "等待确认后向侧边终端发送命令", "Approve before running terminal command");
+      return shouldMaskTerminalInput(item.name, item.arguments, item.result)
+        ? pick(locale, "等待确认后发送敏感输入（已隐藏）", "Approve sensitive input (hidden)")
+        : pick(locale, "等待确认后向终端发送命令", "Approve before running terminal command");
     case "close":
-      return pick(locale, "等待确认后关闭侧边终端", "Approve before closing terminal");
+      return pick(locale, "等待确认后关闭终端", "Approve before closing terminal");
     default:
-      return pick(locale, "等待确认后操作侧边终端", "Approve before using terminal");
+      return pick(locale, "等待确认后操作终端", "Approve before using terminal");
   }
 }
 
@@ -308,17 +312,20 @@ export function resolveToolActionLabel(
     case "terminal_control": {
       const action = typeof argumentsValue?.action === "string" ? argumentsValue.action : null;
       switch (action) {
-        case "create": return pickCompletion(locale, completed, ["打开侧边终端", "Opening terminal"], ["侧边终端已打开", "Terminal opened"]);
-        case "list": return pickCompletion(locale, completed, ["查看侧边终端", "Listing terminals"], ["已查看侧边终端", "Listed terminals"]);
+        case "create": return argumentsValue?.presentation !== "sidebar"
+          ? pickCompletion(locale, completed, ["打开对话内终端", "Opening inline terminal"], ["对话内终端已打开", "Inline terminal opened"])
+          : pickCompletion(locale, completed, ["打开侧边终端", "Opening terminal"], ["侧边终端已打开", "Terminal opened"]);
+        case "list": return pickCompletion(locale, completed, ["查看终端", "Listing terminals"], ["已查看终端", "Listed terminals"]);
         case "write": {
+          if (shouldMaskTerminalInput(item.name, item.arguments, item.result)) return pickCompletion(locale, completed, ["发送敏感输入（已隐藏）", "Sending sensitive input (hidden)"], ["已发送敏感输入（已隐藏）", "Sent sensitive input (hidden)"]);
           const command = typeof argumentsValue?.command === "string" ? argumentsValue.command : null;
           return command === null
-            ? pickCompletion(locale, completed, ["向侧边终端发送命令", "Sending terminal command"], ["命令已发送到侧边终端", "Command sent to terminal"])
+            ? pickCompletion(locale, completed, ["向终端发送命令", "Sending terminal command"], ["命令已发送到终端", "Command sent to terminal"])
             : `${pickCompletion(locale, completed, ["发送", "Sending"], ["已发送", "Sent"])} ${command}`;
         }
-        case "read": return pickCompletion(locale, completed, ["读取侧边终端输出", "Reading terminal output"], ["已读取侧边终端输出", "Read terminal output"]);
-        case "close": return pickCompletion(locale, completed, ["关闭侧边终端", "Closing terminal"], ["侧边终端已关闭", "Terminal closed"]);
-        default: return pickCompletion(locale, completed, ["操作侧边终端", "Using terminal"], ["侧边终端操作已完成", "Terminal action done"]);
+        case "read": return pickCompletion(locale, completed, ["读取终端输出", "Reading terminal output"], ["已读取终端输出", "Read terminal output"]);
+        case "close": return pickCompletion(locale, completed, ["关闭终端", "Closing terminal"], ["终端已关闭", "Terminal closed"]);
+        default: return pickCompletion(locale, completed, ["操作终端", "Using terminal"], ["终端操作已完成", "Terminal action done"]);
       }
     }
     case "wait_for_commands": {

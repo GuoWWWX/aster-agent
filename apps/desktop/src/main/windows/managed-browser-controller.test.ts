@@ -81,6 +81,7 @@ vi.mock("electron", () => ({
         }),
         navigationHistory: { canGoBack: () => false, canGoForward: () => false },
         on: vi.fn(),
+        off: vi.fn(),
         session: { on: vi.fn(), removeListener: vi.fn(() => {
           if (electronMocks.backgroundWebContentsDestroyed) throw new Error("WebContents destroyed");
         }), setPermissionRequestHandler: vi.fn() },

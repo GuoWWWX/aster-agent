@@ -168,10 +168,10 @@ const MANUAL_SPECS: Readonly<Record<string, ToolManualSpec>> = {
     ],
   },
   terminal_control: {
-    summary: "管理可见持久化交互终端 PTY（用于 SSH、REPL、交互提示）。",
+    summary: "管理持久化交互终端 PTY：inline 为对话内终端，sidebar 为侧边终端（SSH、REPL、持续操作）。",
     defaultExample: '{"action":"create","name":"ssh-prod"}',
     actionHints: {
-      create: { required: ["action"], allowed: ["action", "name", "columns", "rows"], example: '{"action":"create","name":"dev-pty"}' },
+      create: { required: ["action"], allowed: ["action", "name", "columns", "rows", "presentation"], example: '{"action":"create","name":"dev-pty","presentation":"inline"}' },
       list: { required: ["action"], allowed: ["action"], example: '{"action":"list"}' },
       write: { required: ["action", "terminalId", "command"], allowed: ["action", "terminalId", "command", "expectedContext", "afterCursor", "maxChars", "yieldTimeMs"], example: '{"action":"write","terminalId":"<uuid>","command":"ls -la"}' },
       read: { required: ["action", "terminalId"], allowed: ["action", "terminalId", "afterCursor", "maxChars"], example: '{"action":"read","terminalId":"<uuid>","afterCursor":0}' },

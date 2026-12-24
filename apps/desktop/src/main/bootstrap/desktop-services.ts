@@ -91,6 +91,7 @@ import { GitReviewReader } from "../tools/git-review-reader.js";
 import { HtmlPresentationTool, resolveHtmlPresentationSource } from "../tools/html-presentation-tool.js";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { TerminalSessionController } from "../tools/terminal-session-controller.js";
+import { TerminalTranscriptStore } from "../tools/terminal-transcript-store.js";
 import { WorkspaceBrowserTabController } from "../tools/workspace-browser-tab-controller.js";
 import { WorkspaceTerminalTabController } from "../tools/workspace-terminal-tab-controller.js";
 import { WorkspaceTerminalTool } from "../tools/workspace-terminal-tool.js";
@@ -469,10 +470,12 @@ export async function initializeServices({
       renderer: offscreenRenderer,
     }),
   );
+  const terminalTranscriptStore = new TerminalTranscriptStore(threadLog.directories);
   const workspaceTerminalTool = new WorkspaceTerminalTool(
     workspaceTerminalTabs,
     terminalSessions,
     tools,
+    terminalTranscriptStore,
   );
   let companionController: CompanionController | null = null;
   let memoryController: MemoryController | null = null;
@@ -546,6 +549,7 @@ export async function initializeServices({
       progressiveToolDisclosure: true,
       toolOutputStore,
       toolPlugins: builtinToolPlugins,
+      workspaceTerminalTool,
       companionBindingFor: (id) => companionController?.getConversationAgentBinding(id),
       memoryPromptFor: ({ conversationId, role, latestUserContent }) =>
         role === "team_coordinator"

@@ -494,3 +494,31 @@ it("shares result checks across tool groups and invalidates changed results", ()
     expect(toolItemHasFailure(item)).toBe(false);
   } finally { parse.mockRestore(); }
 });
+
+it("shows a stop button on a collapsed running command row and hides it after stopping", async () => {
+  const client = new MockAgentClient();
+  const commandId = "00000000-0000-4000-8000-000000000077";
+  const stopped = {
+    commandId, conversationId: "c", command: "ping -n 30 127.0.0.1", mode: "batch" as const,
+    serviceName: null, workingDirectory: ".", startedAt: "2026-12-16T00:00:00Z",
+    completedAt: "2026-12-16T00:00:02Z", status: "cancelled" as const, exitCode: 1,
+  };
+  const stop = vi.spyOn(client, "stopBackgroundCommand").mockResolvedValue(stopped);
+  const runningItem: ConversationToolItem = {
+    id: "cmd-run", conversationId: "c", runId: "r", batchId: null, kind: "tool", diff: null,
+    createdAt: "2026-12-16T00:00:00Z", status: "running", name: "run_command",
+    arguments: '{"command":"ping -n 30 127.0.0.1"}',
+    result: JSON.stringify({ ok: true, value: { ...stopped, status: "running", completedAt: null, exitCode: null, stdout: "", stderr: "", timedOut: false, truncated: false } }),
+  };
+  const row = renderIcon(<TooltipProvider>
+    <ToolTimelineItem agentClient={client} approvalActionable={false} approvalError={null} isApproving={false}
+      item={runningItem} teamManaged={false} onChangeApproval={() => Promise.resolve()}
+      onOpenProjectFile={undefined} onOpenSubagent={undefined} />
+  </TooltipProvider>);
+  const stopButton = row.querySelector<HTMLButtonElement>('button[aria-label="停止命令"]');
+  expect(stopButton).not.toBeNull();
+  await act(async () => { stopButton?.click(); await Promise.resolve(); });
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ conversationId: "c", commandId });
+  expect(row.querySelector('button[aria-label="停止命令"]')).toBeNull();
+  expect(row.textContent).toContain("已停止");
+});

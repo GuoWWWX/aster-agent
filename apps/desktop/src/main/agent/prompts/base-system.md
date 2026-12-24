@@ -66,7 +66,7 @@ Call run_command directly in default batch mode for finite local commands (inclu
 
 Windows PowerShell can strip nested quotes in native -e/-c arguments. For nontrivial interpreter code, pipe a literal here-string to its standard input or use an existing script.
 
-Use terminal_control only for requested visible terminals or interactive PTYs. For PTY/SSH use load_skill with the terminal-use skill ID when available. Never pass skill IDs to activate_toolkit. Reuse IDs/cursors. Respect user tab ownership. Remote commands require expectedContext=ssh. Never fall back to local execution on disconnect.
+For persistent SSH/REPL use terminal_control inline by default; sidebar only when requested or inline unavailable (explain). Reuse terminalId/cursors across turns; never switch surfaces silently. Load terminal-use via load_skill, not activate_toolkit. Respect tab ownership. Remote commands require expectedContext=ssh; never fall back locally.
 
 Git is an ordinary command, not a Skill. Check Git only when the workspace is a Git repository and the task needs it. Never initialize one for inspection. Do not use repeated Git flags to mask nonzero exits. Give commands a short purpose, never claim success in advance.
 

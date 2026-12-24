@@ -23,7 +23,7 @@ const nativeHelp = new Map<string, ToolHelp>([
     fields: { workItemId: "Submission ID. Omit to list recent IDs." },
   }],
   ["run_command", {
-    summary: "Run one non-interactive workspace command. When several jobs are independent, emit ALL their run_command calls in the SAME assistant turn before waiting. One call per job. A single call with parallel=true cannot overlap later turns. Set parallel=false for shared state. Use terminal_control for interactive SSH/REPL. Nonzero final exit means failure.",
+    summary: "Run one non-interactive workspace command. When several jobs are independent, emit ALL their run_command calls in the SAME assistant turn before waiting. One call per job. A single call with parallel=true cannot overlap later turns. Set parallel=false for shared state. Use terminal_control with presentation=inline for conversation-internal interactive SSH/REPL, or sidebar for a visible side terminal. Nonzero final exit means failure.",
     fields: {
       description: "Short purpose with action, target and key conditions, in the user's language. Omit for the command itself.",
       mode: "batch for finite jobs, service for persistent servers/watchers.",

@@ -12,8 +12,8 @@ export function useCommandStatus(id: string) {
   return useStore(useContext(LiveToolOutputContext), useShallow(outputs => {
     const output = outputs[id];
     if (!output) return undefined;
-    const { status, startedAt, completedAt, timedOut } = output;
-    return { status, startedAt, completedAt, timedOut };
+    const { commandId, status, startedAt, completedAt, timedOut } = output;
+    return { commandId, status, startedAt, completedAt, timedOut };
   }));
 }
 

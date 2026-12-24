@@ -46,6 +46,21 @@ describe("WorkspaceTerminalTabController", () => {
     })).rejects.toThrow("workspace window is unavailable");
   });
 
+  it("rejects a renderer refusal immediately and ignores late acknowledgements", async () => {
+    const controller = new WorkspaceTerminalTabController();
+    let requestId = "";
+    controller.onOpenRequested((request) => {
+      requestId = request.requestId;
+      controller.confirmOpened({ requestId, reason: "workspace_mismatch" });
+      return true;
+    });
+    await expect(controller.open({
+      conversationId: CONVERSATION_ID, projectId: PROJECT_ID, requestedName: null,
+      signal: new AbortController().signal, session: SESSION,
+    })).rejects.toMatchObject({ reason: "workspace_mismatch" });
+    expect(controller.confirmOpened({ requestId, resolvedName: "late" })).toBe(false);
+  });
+
   it("notifies the Renderer when an Agent closes its terminal tab", () => {
     const controller = new WorkspaceTerminalTabController();
     const requests: unknown[] = [];

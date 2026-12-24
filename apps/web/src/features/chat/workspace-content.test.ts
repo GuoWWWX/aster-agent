@@ -1396,7 +1396,7 @@ describe("tool batch summary", () => {
 
   it("keeps the persistent side-terminal tool separate from ordinary commands", () => {
     expect(toolBatchLabel([tool("terminal_control"), tool("run_command")]))
-      .toBe("操作 1 次侧边终端，运行 1 条命令");
+      .toBe("操作 1 次终端，运行 1 条命令");
     expect(representativeToolName([tool("terminal_control")])).toBe("terminal_control");
   });
 

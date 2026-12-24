@@ -66,6 +66,7 @@ const MAX_TERMINAL_TRANSCRIPT_CHARS = 512_000;
 
 export type TerminalSessionPort = {
   close(input: TerminalSessionReferenceInput): void;
+  getProjectId?(input: TerminalSessionReferenceInput): string | undefined;
   isActive(input: TerminalSessionReferenceInput): boolean;
   open(input: TerminalSessionOpenInput, signal?: AbortSignal): Promise<TerminalSession>;
   readOutput(input: TerminalSessionOutputInput): TerminalSessionOutput;
@@ -162,6 +163,10 @@ export class TerminalSessionController {
 
   public isActive(input: TerminalSessionReferenceInput): boolean {
     return this.sessions.has(input.sessionId);
+  }
+
+  public getProjectId(input: TerminalSessionReferenceInput): string | undefined {
+    return this.sessions.get(input.sessionId)?.projectId;
   }
 
   public write(input: TerminalSessionWriteInput): void {

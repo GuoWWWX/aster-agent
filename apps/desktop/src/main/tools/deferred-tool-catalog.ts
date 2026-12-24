@@ -68,7 +68,7 @@ const purpose = new Map([
   ["office_edit_document", "局部编辑已有文档"],
   ["office_run_script", "用脚本生成或处理文档"],
   ["office_preview_pages", "渲染页面检查排版"],
-  ["terminal_control", "仅显式侧边终端、SSH、REPL。普通本地命令直接用 run_command"],
+  ["terminal_control", "交互 SSH、REPL、持久终端：对话内 inline 或侧边 sidebar。普通有限命令用 run_command"],
   ["present_html", "文件或构建成功后 action=capture 加 path 取图，已有代码块用 sourceRef=latest。支持本地 HTML 32 MiB，组件/SVG 8 MiB，无需压缩。展示直接写 ![预览](App.jsx)"],
   ["browser_control", "操作内置浏览器"],
   ["local_browser_control", "操作本机浏览器"],

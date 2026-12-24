@@ -643,6 +643,11 @@ export class RunsAndContextStore {
     return this.ctx.history.getLatestConversationRequestContent(conversationId);
   }
 
+  public listRecentConversationRequestContents(conversationId: string, limit = 6): string[] {
+    this.ctx.assertConversationAvailable(conversationId);
+    return this.ctx.history.listRecentConversationRequestContents(conversationId, limit);
+  }
+
   public getLatestCompletedAssistantContent(conversationId: string): string | null {
     this.ctx.assertConversationAvailable(conversationId);
     return this.ctx.history.getLatestCompletedAssistantContent(conversationId);

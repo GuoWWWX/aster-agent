@@ -183,19 +183,21 @@ export function useRightSidebarTabs({
     setToolTabs((current) => current.map((tab) => (tab.id === tabId ? { ...tab, lastAccessedAt: now } : tab)));
   }, [activeActivity, selectSidebarTab, setToolTabs]);
 
-  const openTerminal = useCallback((requestedName?: string, session: TerminalSession | null = null): string | null => {
-    if (!capabilities.pty || activeProject === null) return null;
+  // Terminal ownership follows the conversation, not the selected project in the navigator.
+  const terminalWorkspaceId = activeSession === null ? activeProject?.id ?? null : activeSession.projectId ?? activeSession.id;
+  const openTerminal = useCallback((requestedName?: string, session: TerminalSession | null = null, projectId = terminalWorkspaceId): string | null => {
+    if (activeActivity !== "conversations" || !capabilities.pty || projectId === null || (session !== null && session.projectId !== projectId)) return null;
     const id = `terminal:${crypto.randomUUID()}`;
     const name = requestedName === undefined
-      ? nextTerminalTabName(toolTabs, activeProject.id)
+      ? nextTerminalTabName(toolTabs, projectId)
       : nextWorkspaceTabName([...fileTabs, ...toolTabs, ...sideSessions.map((side) => ({ name: side.title }))], requestedName);
-    setToolTabs((current) => [...current, { id, kind: "terminal", lastAccessedAt: Date.now(), name, projectId: activeProject.id, session }]);
+    setToolTabs((current) => [...current, { id, kind: "terminal", lastAccessedAt: Date.now(), name, projectId, session }]);
     setActiveTabForCurrentSession(id);
     setFilePanelOpen(true);
     setIsFileBrowserOpen(false);
     setMenuOpen(false);
     return name;
-  }, [activeProject, capabilities.pty, fileTabs, setActiveTabForCurrentSession, setFilePanelOpen, setMenuOpen, setToolTabs, sideSessions, toolTabs]);
+  }, [activeActivity, terminalWorkspaceId, capabilities.pty, fileTabs, setActiveTabForCurrentSession, setFilePanelOpen, setMenuOpen, setToolTabs, sideSessions, toolTabs]);
 
   const openManagedBrowser = useCallback((
     requestedName?: string,
@@ -507,6 +509,7 @@ export function useRightSidebarTabs({
     ))),
     openConfigurationPath, openExtensionTab, openFileBrowser, openGitReview, openManagedBrowser, openProjectFile, openProjectFilePath,
     openSideSessions, openTerminal, operationError, relatedSessions,
+    canOpenTerminal: activeActivity === "conversations" && capabilities.pty && terminalWorkspaceId !== null,
     workspaceTabExtensions,
     removeDeletedConfigurationEntry: (target: ConfigurationWorkspaceTarget, path: string) => {
       commitCloseTabs(fileTabs.filter((tab) => (

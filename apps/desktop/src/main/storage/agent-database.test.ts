@@ -14,6 +14,17 @@ vi.mock("node:fs", async importOriginal => ({ ...await importOriginal<typeof imp
 
 const temporaryDirectories: string[] = [];
 
+// The current project writer requires v41. Seed the actual v36 layout before opening it for migration.
+function seedLegacyProject(file: string, project: { id: string; name: string; rootPath: string }) {
+  const legacy = new DatabaseSync(file);
+  try {
+    legacy.prepare('INSERT INTO projects (id, name, root_path, is_pinned, show_teams_in_navigator, sort_order, created_at) VALUES (?, ?, ?, 0, 0, 0, ?)')
+      .run(project.id, project.name, project.rootPath, new Date().toISOString());
+  } finally {
+    legacy.close();
+  }
+}
+
 afterEach(async () => {
   await Promise.all(
     temporaryDirectories.splice(0).map((directory) =>
@@ -148,7 +159,7 @@ describe("AgentDatabase", () => {
     const databasePath = path.join(directory, "db.sqlite");
     const original = openVersion36Database(databasePath);
     const project = { id: crypto.randomUUID(), name: "Retained project", rootPath: "D:\\workspace\\retained", isPinned: false };
-    original.saveProject(project);
+    seedLegacyProject(databasePath, project);
     original.close();
 
     const legacy = new DatabaseSync(databasePath);
@@ -167,7 +178,7 @@ describe("AgentDatabase", () => {
 
     const persisted = new DatabaseSync(databasePath);
     expect(persisted.prepare("SELECT name FROM sqlite_master WHERE name = 'conversations'").get()).toBeUndefined();
-    expect(persisted.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()?.version).toBe(40);
+    expect(persisted.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()?.version).toBe(41);
     persisted.close();
     const reopened = new AgentDatabase(databasePath);
     expect(reopened.listProjects()).toEqual([project]);
@@ -217,10 +228,10 @@ describe("AgentDatabase", () => {
       .all() as Array<Record<string, unknown>>;
     secondMetadata.close();
 
-    expect(firstRow.version).toBe(40);
-    expect(firstRow.name).toBe("task-revision-journals");
+    expect(firstRow.version).toBe(41);
+    expect(firstRow.name).toBe("project-multi-root-paths");
     expect(secondRow).toEqual(firstRow);
-    expect(migrationCount.count).toBe(40);
+    expect(migrationCount.count).toBe(41);
     expect(historyIndexes.map((row) => row.name)).toEqual([
       "conversation_timeline_conversation_sequence",
       "model_messages_conversation_sequence",
@@ -239,7 +250,7 @@ describe("AgentDatabase", () => {
     const original = openVersion36Database(databasePath, true);
     original.syncTeamDirectory(structuredClone(DEFAULT_AGENT_DIRECTORY_CONFIGURATION));
     const project = { id: crypto.randomUUID(), name: "Migration", rootPath: "D:\\workspace\\team-upgrade", isPinned: false };
-    original.saveProject(project);
+    seedLegacyProject(databasePath, project);
     const instance = original.createTeamInstance({ teamId: "default-team", scope: "project", projectId: project.id });
     const lead = original.createConversation(project.id, { threadKind: "team_lead", teamId: instance.teamId });
     const agent = { id: "developer", name: "开发", role: "开发", instructions: "", isDefault: false };
@@ -395,7 +406,7 @@ describe("AgentDatabase", () => {
       providerId: "00000000-0000-4000-8000-000000000062",
       reasoning: null,
     };
-    database.saveProject(project);
+    seedLegacyProject(databasePath, project);
     const source = database.createConversation(project.id);
     const projectScoped = database.createTeamWorkItem({
       acceptanceCriteria: [],
@@ -801,7 +812,7 @@ describe("AgentDatabase", () => {
     futureDatabase.close();
 
     expect(() => new AgentDatabase(databasePath)).toThrow(
-      "newer than supported version 40",
+      "newer than supported version 41",
     );
   });
 
@@ -2150,6 +2161,7 @@ describe("AgentDatabase", () => {
       { version: 38 },
       { version: 39 },
       { version: 40 },
+      { version: 41 },
     ]);
     metadata.close();
   });

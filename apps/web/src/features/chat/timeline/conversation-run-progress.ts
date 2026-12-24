@@ -323,6 +323,7 @@ export function handleRunEvent(
         };
         const next = {
           ...previous,
+          ...(event.commandId === undefined ? {} : { commandId: event.commandId }),
           ...(event.startedAt === undefined ? {} : { startedAt: event.startedAt }),
           ...(event.completedAt === undefined ? {} : { completedAt: event.completedAt }),
           [event.stream]: event.reset ? event.delta : `${previous[event.stream]}${event.delta}`,

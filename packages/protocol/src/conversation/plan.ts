@@ -22,7 +22,7 @@ export function parsePlanPath(path: string) {
     ? { planId: match[1]!, revision: Number(match[2]) } : null;
 }
 export function planTitle(markdown: string) {
-  return markdown.split(/\r?\n/u)[0]?.replace(/^#+\s*/u, "").replace(/[\[\]<>]/gu, "").trim().slice(0, 100) || "任务计划";
+  return markdown.split(/\r?\n/u)[0]?.replace(/^#+\s*/u, "").replace(/[[\]<>]/gu, "").trim().slice(0, 100) || "任务计划";
 }
 export function planLink(plan: Pick<ConversationPlan, "title" | "planId" | "revision">) {
   return `[${plan.title}](${planPath(plan.planId, plan.revision)})`;
@@ -30,5 +30,5 @@ export function planLink(plan: Pick<ConversationPlan, "title" | "planId" | "revi
 export function parsePlanLink(content: string) {
   const match = /^\[([^\]\n]{1,160})\]\((@plans\/[^)]+)\)$/u.exec(content.trim());
   const parsed = match && parsePlanPath(match[2]!);
-  return parsed ? { ...parsed, title: match![1]! } : null;
+  return parsed ? { ...parsed, title: match[1]! } : null;
 }

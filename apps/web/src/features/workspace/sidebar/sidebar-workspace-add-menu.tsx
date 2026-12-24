@@ -88,7 +88,7 @@ export function SidebarWorkspaceAddMenu({
           </MenuItem>
           <MenuItem
             disabled={!canOpenTerminal}
-            title={!hasProject ? "请先打开项目" : undefined}
+            title={!canOpenTerminal ? "请先打开可用的会话或项目" : undefined}
             onClick={() => {
               onOpenTerminal();
             }}

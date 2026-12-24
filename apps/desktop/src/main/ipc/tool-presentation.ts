@@ -1,4 +1,4 @@
-import { isRecord, type ConversationTimelineItem, type ConversationTimelinePage, type ConversationToolItem } from "@agent/protocol";
+import { isRecord, shouldMaskTerminalInput, type ConversationTimelineItem, type ConversationTimelinePage, type ConversationToolItem } from "@agent/protocol";
 import { toProjectRelativePatchPath } from "../tools/project/diff-utils.js";
 
 function failedPatchPath(patch: unknown): string | undefined {
@@ -26,7 +26,7 @@ function objectPayload(raw: string) {
 // Keep custom payloads in the journal until the user requests a single item.
 const expandable = new Set([
   "get_project_info", "list_directory", "list_project_operations", "wait_for_project_operation",
-  "search_text", "find_files", "web_search", "read_attachment", "list_agent_conversations",
+  "search_text", "find_files", "web_search", "read_attachment", "list_agent_conversations", "terminal_control",
 ]);
 
 const inlineResults = new Set([
@@ -47,7 +47,16 @@ function rowArguments(item: ConversationToolItem): string {
     case "run_command":
       return JSON.stringify(select(args, "description", "mode", "serviceName",
         ...(typeof args.description === "string" && args.description.trim() ? [] : ["command"])));
-    case "terminal_control": return JSON.stringify(select(args, "action", "command"));
+    case "terminal_control": {
+      const summary = select(args, "action", "command", "presentation", "expectedContext", "sensitiveInput");
+      if (args.action === "create" && args.presentation == null) {
+        const payload = item.result ? objectPayload(item.result) : null;
+        if (payload?.ok === true && isRecord(payload.value) && payload.value.opened === true) {
+          summary.presentation = payload.value.presentation === "inline" ? "inline" : "sidebar";
+        } else summary.presentation = "inline";
+      }
+      return JSON.stringify(summary);
+    }
     case "request_user_input": return JSON.stringify(select(args, "questions"));
     case "activate_toolkit": return JSON.stringify(select(args, "toolNames", "toolkits", "deactivate", "compareOnly"));
     case "present_html":
@@ -122,12 +131,28 @@ function rowResult(item: ConversationToolItem): string | null {
     case "browser_control":
     case "computer_use":
     case "annotate_image": return receipt("image", "images", "coordinateSpace", "width", "height", "mimeType");
-    case "run_command": return receipt("exitCode", "completedAt", "mode", "startedAt", "status", "timedOut", "truncated");
+    case "run_command": return receipt("commandId", "exitCode", "completedAt", "mode", "startedAt", "status", "timedOut", "truncated");
     default: return null;
   }
 }
 
-export function presentTool(item: ConversationToolItem): ConversationToolItem {
+function redactTerminalDisplay(item: ConversationToolItem): ConversationToolItem {
+  if (!shouldMaskTerminalInput(item.name, item.arguments, item.result)) return item;
+  const args = objectPayload(item.arguments) ?? {};
+  const original = typeof args.command === "string" && args.command !== "••••••" ? args.command : null;
+  const redact = (value: unknown): unknown => {
+    if (typeof value === "string") return original ? value.split(original).join("••••••") : value;
+    if (Array.isArray(value)) return value.map(redact);
+    if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, redact(field)]));
+    return value;
+  };
+  const result = item.result === null ? null : objectPayload(item.result);
+  return { ...item, arguments: JSON.stringify({ ...args, command: "••••••", sensitiveInput: true }),
+    result: result === null ? item.result === null ? null : "敏感输入的输出已隐藏" : JSON.stringify(redact(result)) };
+}
+
+export function presentTool(rawItem: ConversationToolItem): ConversationToolItem {
+  const item = redactTerminalDisplay(rawItem);
   // Approval must show exactly what the user is authorizing.
   if (item.status === "awaiting_approval" || item.deferredPayload) return item;
   const result = rowResult(item);
@@ -142,13 +167,14 @@ export function presentTimelineItem(item: ConversationTimelineItem): Conversatio
 
 export function presentTimelinePage(page: ConversationTimelinePage, target?: string, mode: "raw" | "display" = "raw"): ConversationTimelinePage {
   if (target !== undefined) {
-    const item = page.items.find(entry => entry.kind === "tool" && entry.id === target);
+    const raw = page.items.find(entry => entry.kind === "tool" && entry.id === target);
+    const item = raw?.kind === "tool" ? redactTerminalDisplay(raw) : raw;
     if (mode === "display" && item?.kind === "tool" && item.name === "run_command") {
       const args = objectPayload(item.arguments);
       const payload = item.result && objectPayload(item.result);
       const result = payload && isRecord(payload.value) ? JSON.stringify({
         ok: payload.ok, error: payload.error,
-        value: select(payload.value, "stdout", "stderr", "exitCode", "status", "startedAt", "completedAt",
+        value: select(payload.value, "commandId", "stdout", "stderr", "exitCode", "status", "startedAt", "completedAt",
           "mode", "timedOut", "truncated", "workingDirectory", "terminal"),
       }) : item.result;
       return { items: [{ ...item, arguments: JSON.stringify(select(args ?? {}, "command")), result }],

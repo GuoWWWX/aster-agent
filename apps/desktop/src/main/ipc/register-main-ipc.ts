@@ -12,6 +12,9 @@ import {
   userQuestionReferenceSchema,
   answerUserQuestionInputSchema,
   backgroundCommandSchema,
+  conversationTerminalSchema,
+  registerConversationTerminalInputSchema,
+  stopConversationTerminalInputSchema,
   stopBackgroundCommandInputSchema,
   backgroundCommandOutputSchema,
   readBackgroundCommandInputSchema,
@@ -296,6 +299,8 @@ export function registerMainIpcHandlers(
     );
   });
   const disposeTerminalSessionListener = terminalSessions.onEvent((event) => {
+    if (event.type === "data") agentRuntime.recordTerminalSessionData(event.sessionId, event.data);
+    if (event.type === "exit") agentRuntime.archiveTerminalSessionOnExit(event.sessionId);
     const window = getMainWindow();
     if (window === undefined || window.isDestroyed()) return;
     window.webContents.send(IPC_CHANNELS.terminalSessionEvent, terminalSessionEventSchema.parse(event));
@@ -379,6 +384,21 @@ export function registerMainIpcHandlers(
     getTrustedWindow(event, getMainWindow);
     const [input] = z.tuple([userQuestionReferenceSchema]).parse(args);
     return userQuestionSchema.parse(agentRuntime.markUserQuestionViewed(input.questionId, emitConversationRunEvent));
+  });
+  ipcMain.handle(IPC_CHANNELS.conversationTerminalList, (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = conversationReferenceIpcArgumentsSchema.parse(args);
+    return z.array(conversationTerminalSchema).parse(agentRuntime.listConversationTerminals(input.conversationId));
+  });
+  ipcMain.handle(IPC_CHANNELS.conversationTerminalRegister, (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = z.tuple([registerConversationTerminalInputSchema]).parse(args);
+    return conversationTerminalSchema.parse(agentRuntime.registerConversationTerminal(input));
+  });
+  ipcMain.handle(IPC_CHANNELS.conversationTerminalStop, (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = z.tuple([stopConversationTerminalInputSchema]).parse(args);
+    agentRuntime.stopConversationTerminal(input.conversationId, input.terminalId);
   });
   ipcMain.handle(IPC_CHANNELS.backgroundCommandList, (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
@@ -624,7 +644,7 @@ export function registerMainIpcHandlers(
     return gitReviewSnapshotSchema.parse(await gitReview.runOperation(input));
   });
 
-  registerTerminalSessionHandlers({ ipcMain, getMainWindow }, { terminalSessions, workspaceTerminalTabs });
+  registerTerminalSessionHandlers({ ipcMain, getMainWindow }, { terminalSessions, workspaceTerminalTabs, database, projectRegistry, agentRuntime });
 
   const disposeVoiceHandlers = registerVoiceHandlers(
     { ipcMain, getMainWindow },

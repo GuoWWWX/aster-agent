@@ -387,6 +387,7 @@ export class AgentDatabase {
   public listAssistantProviderStates(conversationId: string): ModelProviderState[] { return this.runsAndContext.listAssistantProviderStates(conversationId); }
   public listContextAttachmentIds(conversationId: string): string[] { return this.runsAndContext.listContextAttachmentIds(conversationId); }
   public getLatestConversationRequestContent(conversationId: string): string | null { return this.runsAndContext.getLatestConversationRequestContent(conversationId); }
+  public listRecentConversationRequestContents(conversationId: string, limit = 6): string[] { return this.runsAndContext.listRecentConversationRequestContents(conversationId, limit); }
   public getLatestCompletedAssistantContent(conversationId: string): string | null { return this.runsAndContext.getLatestCompletedAssistantContent(conversationId); }
   public listContextMessagesPage(input: { afterSequence?: number; beforeSequence?: number; conversationId: string; limit: number; }): StoredContextMessage[] { return this.runsAndContext.listContextMessagesPage(input); }
   public countContextMessages(input: { afterSequence?: number; beforeSequence?: number; conversationId: string; }): number { return this.runsAndContext.countContextMessages(input); }

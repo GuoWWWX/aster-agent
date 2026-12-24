@@ -15,6 +15,7 @@ import type {
   PendingConversationMessageReferenceInput,
   ReadBackgroundCommandInput,
   ReadConversationAttachmentPreviewInput,
+  RegisterConversationTerminalInput,
   RemoveConversationAttachmentInput,
   RenameConversationInput,
   ReorderConversationsInput,
@@ -69,6 +70,9 @@ export type ConversationBridge = Pick<
   | "importCustomVoiceModel"
   | "importVoiceModel"
   | "listBackgroundCommands"
+  | "listConversationTerminals"
+  | "registerConversationTerminal"
+  | "stopConversationTerminal"
   | "listConversationForks"
   | "listConversationHierarchy"
   | "listConversationPendingMessages"
@@ -226,6 +230,15 @@ export function createConversationBridge(): ConversationBridge {
     },
     markUserQuestionViewed(input: { questionId: string }) {
       return invoke<BridgeResult<"markUserQuestionViewed">>(IPC_CHANNELS.userQuestionMarkViewed, input);
+    },
+    listConversationTerminals(input: ConversationReferenceInput) {
+      return invoke<BridgeResult<"listConversationTerminals">>(IPC_CHANNELS.conversationTerminalList, input);
+    },
+    registerConversationTerminal(input: RegisterConversationTerminalInput) {
+      return invoke<BridgeResult<"registerConversationTerminal">>(IPC_CHANNELS.conversationTerminalRegister, input);
+    },
+    stopConversationTerminal(input: { conversationId: string; terminalId: string }) {
+      return invoke<BridgeResult<"stopConversationTerminal">>(IPC_CHANNELS.conversationTerminalStop, input);
     },
     listBackgroundCommands(input: ConversationReferenceInput) {
       return invoke<BridgeResult<"listBackgroundCommands">>(IPC_CHANNELS.backgroundCommandList, input);

@@ -618,7 +618,7 @@
   max-width: 360px;
   padding: 7px 12px;
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .agent-markdown tbody tr:nth-child(even) {

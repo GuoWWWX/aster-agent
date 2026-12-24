@@ -31,6 +31,22 @@ describe("ConversationStreamSubscriptions", () => {
       .toEqual({ displayRef: ref, sourceRef: ref, language });
   });
 
+  it("keeps terminal write input unmasked in row and expanded/raw display when masking is disabled", () => {
+    const sample = "Fake-Canary2026!";
+    const tool = { id: runId, kind: "tool" as const, conversationId, runId, batchId: null, diff: null,
+      createdAt: "2026-12-08T12:00:00.000Z", status: "completed" as const, name: "terminal_control",
+      arguments: JSON.stringify({ action: "write", command: sample }),
+      result: JSON.stringify({ ok: true, value: { terminalContext: { kind: "ssh_connected" }, output: { data: sample + "\r\nready" } } }) };
+    const page = { items: [tool], hasMore: false, nextBeforeSequence: null };
+    expect(JSON.stringify(presentTool(tool))).toContain(sample);
+    for (const mode of ["raw", "display"] as const) {
+      expect(JSON.stringify(presentTimelinePage(page, runId, mode))).toContain(sample);
+    }
+    expect(tool.arguments).toContain(sample);
+    const safe = { ...tool, arguments: '{"action":"write","command":"whoami","sensitiveInput":false}' };
+    expect(presentTool(safe).arguments).toContain("whoami");
+  });
+
   it("projects only display fields for the active renderer and returns one original on demand", () => {
     const view = target();
     streams.subscribe(view, [conversationId]);

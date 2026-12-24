@@ -529,7 +529,7 @@ describe("ToolDisclosureManager & weak-model resilience", () => {
     const systemPrompt = requests[0]!.messages.find((m) => m.role === "system")?.content ?? "";
     expect(systemPrompt).toContain("## 按需工具");
     expect(systemPrompt).toContain("read_app_manual 查阅 Aster");
-    expect(systemPrompt).toContain("terminal_control 仅显式侧边终端");
+    expect(systemPrompt).toContain("terminal_control 交互 SSH、REPL、持久终端");
     expect(systemPrompt).toContain("computer_use");
     expect(systemPrompt).toContain("mcp:github");
     expect(systemPrompt).not.toMatch(/\[(?:desktop-control|office-documents|app-manual|plugin:demo\.pack)\]/u);
