@@ -4702,7 +4702,7 @@ div.conversation-task-list__task-description {
 }
 
 .conversation-workspace__messages .chat-message[data-role="user"] {
-  --markdown-placeholder-line: calc(1.55em + 0.45em);
+  --markdown-placeholder-line: 1.55em;
 }
 
 /* Tail-first blocks grow upward inside the reserved Markdown height. */
@@ -4865,7 +4865,9 @@ div.conversation-task-list__task-description {
   margin-top: 0;
 }
 
-.chat-message[data-role="user"] .agent-markdown > :last-child {
+/* An empty file preview mount follows the final visible block in workspace messages. */
+.chat-message[data-role="user"] .agent-markdown > :last-child,
+.chat-message[data-role="user"] .agent-markdown > :has(+ [data-html-file-preview-slot]:last-child:empty) {
   margin-bottom: 0;
 }
 
