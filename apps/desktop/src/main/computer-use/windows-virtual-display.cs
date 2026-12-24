@@ -185,12 +185,100 @@ internal sealed class ParsecVddClient : IDisposable {
   }
 }
 
+// On first attachment Windows may clone the primary onto Parsec. In clone
+// mode EnumDisplayMonitors sees one desktop even though two paths are active.
+internal static class ParsecCloneTopology {
+  private const uint AllPaths = 1, Active = 1, TargetName = 2;
+  private const uint Extend = 4, Validate = 0x40, Apply = 0x80;
+
+  // DISPLAYCONFIG_PATH_INFO. The unions we do not consume still occupy space.
+  [StructLayout(LayoutKind.Explicit, Size = 72)]
+  internal struct DisplayPath {
+    [FieldOffset(0)] public long SourceAdapter;
+    [FieldOffset(8)] public uint SourceId;
+    [FieldOffset(20)] public long TargetAdapter;
+    [FieldOffset(28)] public uint TargetId;
+    [FieldOffset(64)] public int Available;
+    [FieldOffset(68)] public uint Flags;
+  }
+  [StructLayout(LayoutKind.Explicit, Size = 64)]
+  private struct DisplayMode { [FieldOffset(0)] public uint Type; }
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+  private struct DeviceName {
+    public uint Type, Size;
+    public long Adapter;
+    public uint Id, Flags, Technology;
+    public ushort Manufacturer, Product;
+    public uint Connector;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string FriendlyName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DevicePath;
+  }
+
+  [DllImport("user32.dll")]
+  private static extern int GetDisplayConfigBufferSizes(uint flags, out uint pathCount, out uint modeCount);
+  [DllImport("user32.dll")]
+  private static extern int QueryDisplayConfig(uint flags, ref uint pathCount, [Out] DisplayPath[] paths,
+    ref uint modeCount, [Out] DisplayMode[] modes, IntPtr topology);
+  [DllImport("user32.dll")]
+  private static extern int DisplayConfigGetDeviceInfo(ref DeviceName name);
+  [DllImport("user32.dll")]
+  private static extern int SetDisplayConfig(uint pathCount, IntPtr paths, uint modeCount, IntPtr modes, uint flags);
+
+  internal static DisplayPath[] Read() {
+    uint count, modes;
+    if (GetDisplayConfigBufferSizes(AllPaths, out count, out modes) != 0 || count == 0) return null;
+    DisplayPath[] paths = new DisplayPath[count];
+    if (QueryDisplayConfig(AllPaths, ref count, paths, ref modes, new DisplayMode[modes], IntPtr.Zero) != 0) return null;
+    Array.Resize(ref paths, (int)count);
+    return paths;
+  }
+
+  private static bool IsParsec(DisplayPath path) {
+    DeviceName name = new DeviceName();
+    name.Type = TargetName;
+    name.Size = (uint)Marshal.SizeOf(typeof(DeviceName));
+    name.Adapter = path.TargetAdapter;
+    name.Id = path.TargetId;
+    return DisplayConfigGetDeviceInfo(ref name) == 0 && name.DevicePath != null
+      && name.DevicePath.StartsWith(@"\\?\DISPLAY#PSCCDD", StringComparison.OrdinalIgnoreCase)
+      && string.Equals(name.FriendlyName, "ParsecVDA", StringComparison.OrdinalIgnoreCase);
+  }
+
+  private static bool SameTarget(DisplayPath a, DisplayPath b) {
+    return a.TargetAdapter == b.TargetAdapter && a.TargetId == b.TargetId;
+  }
+
+  internal static bool OnlyNewClone(DisplayPath[] before, DisplayPath[] after, Func<DisplayPath, bool> isParsec) {
+    if (before == null || after == null) return false;
+    DisplayPath[] original = Array.FindAll(before, p => (p.Flags & Active) != 0);
+    DisplayPath[] current = Array.FindAll(after, p => (p.Flags & Active) != 0);
+    if (original.Length != 1 || current.Length != 2) return false;
+    DisplayPath primary = original[0];
+    DisplayPath clone = SameTarget(current[0], primary) ? current[1] : current[0];
+    if (!Array.Exists(current, p => SameTarget(p, primary)) || SameTarget(clone, primary)) return false;
+    // Extend is a system-wide API. Refuse even an inactive third connected target.
+    if (Array.Exists(before, p => p.Available != 0 && !SameTarget(p, primary))
+        || Array.Exists(after, p => p.Available != 0 && !SameTarget(p, primary) && !SameTarget(p, clone))) return false;
+    return Array.TrueForAll(current, p => p.Available != 0 && p.SourceAdapter == primary.SourceAdapter
+      && p.SourceId == primary.SourceId) && isParsec(clone);
+  }
+
+  internal static bool TryExtend(DisplayPath[] before) {
+    if (!OnlyNewClone(before, Read(), IsParsec)) return false;
+    if (SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, Validate | Extend) != 0
+        || !OnlyNewClone(before, Read(), IsParsec)
+        || SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, Apply | Extend) != 0) {
+      throw new Exception("VIRTUAL_DISPLAY_EXTEND_FAILED");
+    }
+    return true;
+  }
+}
+
 public static class AsterVirtualDisplay {
   private const uint DM_POSITION = 0x00000020u;
   private const uint DM_PELSWIDTH = 0x00080000u;
   private const uint DM_PELSHEIGHT = 0x00100000u;
-  private const uint CDS_UPDATEREGISTRY = 0x00000001u;
-  private const uint CDS_NORESET = 0x10000000u;
   private const uint SWP_NOZORDER = 0x0004u;
   private const uint SWP_NOACTIVATE = 0x0010u;
   private const uint SWP_SHOWWINDOW = 0x0040u;
@@ -272,9 +360,6 @@ public static class AsterVirtualDisplay {
 
   [DllImport("user32.dll", CharSet = CharSet.Unicode)]
   private static extern int ChangeDisplaySettingsExW(string lpszDeviceName, ref DEVMODEW lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
-
-  [DllImport("user32.dll", EntryPoint = "ChangeDisplaySettingsExW", CharSet = CharSet.Unicode)]
-  private static extern int ChangeDisplaySettingsExReset(string lpszDeviceName, IntPtr lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
 
   [DllImport("user32.dll")]
   private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
@@ -359,7 +444,7 @@ public static class AsterVirtualDisplay {
     dm.dmPositionY = targetY;
     dm.dmPelsWidth = (uint)width;
     dm.dmPelsHeight = (uint)height;
-    int rc = ChangeDisplaySettingsExW(deviceName, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+    int rc = ChangeDisplaySettingsExW(deviceName, ref dm, IntPtr.Zero, 0u, IntPtr.Zero);
     if (rc != 0) {
       dm = new DEVMODEW();
       dm.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODEW));
@@ -367,9 +452,8 @@ public static class AsterVirtualDisplay {
       dm.dmFields = DM_POSITION;
       dm.dmPositionX = targetX;
       dm.dmPositionY = targetY;
-      ChangeDisplaySettingsExW(deviceName, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+      ChangeDisplaySettingsExW(deviceName, ref dm, IntPtr.Zero, 0u, IntPtr.Zero);
     }
-    ChangeDisplaySettingsExReset(null, IntPtr.Zero, IntPtr.Zero, 0u, IntPtr.Zero);
   }
 
   public static object Activate(int targetWidth, int targetHeight, bool autoReturnOnStop) {
@@ -400,12 +484,14 @@ public static class AsterVirtualDisplay {
         throw new Exception("VIRTUAL_DISPLAY_DRIVER_MISSING");
       }
 
+      var originalPaths = existing.Length == 1 && primary != null ? ParsecCloneTopology.Read() : null;
       ParsecVddClient client = new ParsecVddClient();
       try {
         client.Open();
         int idx = client.AddDisplay();
         LiveMonitor attached = null;
-        for (int attempt = 0; attempt < 45; attempt++) {
+        bool requestedExtend = false;
+        for (int attempt = 0; attempt < (requestedExtend ? 85 : 45); attempt++) {
           Thread.Sleep(100);
           LiveMonitor[] current = EnumerateMonitors();
           foreach (LiveMonitor candidate in current) {
@@ -414,25 +500,20 @@ public static class AsterVirtualDisplay {
               break;
             }
           }
-          if (attached == null) {
-            foreach (LiveMonitor candidate in current) {
-              if (!candidate.Primary) {
-                attached = candidate;
-                break;
-              }
-            }
-          }
           if (attached != null) break;
+          if (!requestedExtend && originalPaths != null && attempt >= 4 && attempt % 4 == 0) {
+            requestedExtend = ParsecCloneTopology.TryExtend(originalPaths);
+          }
         }
         if (attached == null) {
-          client.Dispose();
-          throw new Exception("VIRTUAL_DISPLAY_SETUP_FAILED");
+          throw new Exception(requestedExtend ? "VIRTUAL_DISPLAY_EXTEND_FAILED" : "VIRTUAL_DISPLAY_SETUP_FAILED");
         }
         Rectangle primaryBounds = primary != null ? primary.Bounds : new Rectangle(0, 0, 1920, 1080);
         ConfigureDisplayGeometry(attached.DeviceName, targetWidth, targetHeight, primaryBounds);
         Thread.Sleep(250);
         LiveMonitor refreshed = FindMonitorByDevice(EnumerateMonitors(), attached.DeviceName);
-        LiveMonitor finalMon = refreshed != null ? refreshed : attached;
+        if (refreshed == null || refreshed.Primary) throw new Exception("VIRTUAL_DISPLAY_SETUP_FAILED");
+        LiveMonitor finalMon = refreshed;
         vddClient = client;
         active = true;
         sourceKind = "virtual_driver";

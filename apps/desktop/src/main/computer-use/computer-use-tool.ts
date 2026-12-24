@@ -114,6 +114,7 @@ const errors: Record<string, string> = {
   ELEMENT_STALE: "目标控件已失效或窗口界面已刷新，请重新 observe 后再操作。",
   ELEMENT_PATTERN_UNSUPPORTED: "控件不支持后台直调，请重新查看可用控件。智能后台不会改用物理输入。",
   VIRTUAL_DISPLAY_DRIVER_MISSING: "没有可用副屏，新应用未启动。已有窗口仍可通过 list 查找，请勿自行安装驱动或改用命令启动。",
+  VIRTUAL_DISPLAY_EXTEND_FAILED: "虚拟屏与主屏共用画面，Windows 未能将它切换为独立扩展屏。未启动应用。",
   VIRTUAL_DISPLAY_SETUP_FAILED: "副屏不可用，未启动应用。请先检查当前窗口和副屏状态。",
   COMPUTER_USE_UNSUPPORTED: "当前操作系统平台暂未启用桌面控制后端。",
 };

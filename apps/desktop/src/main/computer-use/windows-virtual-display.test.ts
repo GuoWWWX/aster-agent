@@ -10,6 +10,26 @@ describe("Windows virtual display helper", () => {
   it.runIf(process.platform === "win32")(
     "compiles cleanly under PowerShell 5.1 and exposes safe status/cleanup without altering host screens",
     async () => {
+      const policyTest = `
+  public static class ClonePolicyTest {
+    public static bool Verify() {
+      var primary = new ParsecCloneTopology.DisplayPath { SourceAdapter=1, SourceId=0, TargetId=42, Available=1, Flags=1 };
+      var ps = primary; ps.TargetId = 99;
+      var third = primary; third.TargetId=55; third.Flags=0;
+      var extended = ps; extended.SourceId=1;
+      var before = new [] { primary };
+      var clone = new [] { ps, primary };
+      return System.Runtime.InteropServices.Marshal.SizeOf(typeof(ParsecCloneTopology.DisplayPath)) == 72
+        && ParsecCloneTopology.Read() != null
+        && ParsecCloneTopology.OnlyNewClone(before, clone, p => p.TargetId == 99)
+        && !ParsecCloneTopology.OnlyNewClone(before, clone, p => false)
+        && !ParsecCloneTopology.OnlyNewClone(before, new [] { primary, extended }, p => true)
+        && !ParsecCloneTopology.OnlyNewClone(before, new [] { primary, ps, third }, p => true)
+        && !ParsecCloneTopology.OnlyNewClone(new [] { primary, third }, clone, p => true)
+        && !ParsecCloneTopology.OnlyNewClone(before, new [] { ps, ps }, p => true)
+        && !ParsecCloneTopology.OnlyNewClone(null, clone, p => true);
+    }
+  }`;
       const command = "$ErrorActionPreference='Stop';[Console]::InputEncoding=[Text.Encoding]::UTF8;& ([ScriptBlock]::Create([Console]::In.ReadToEnd()))";
       const powershellExe = path.join(
         process.env.SystemRoot ?? "C:\\Windows",
@@ -22,8 +42,9 @@ describe("Windows virtual display helper", () => {
       child.child.stdin?.end(`
 $tmp = [IO.Path]::Combine([IO.Path]::GetTempPath(), "aster-vd-test-" + [Guid]::NewGuid().ToString("N") + ".cs")
 try {
-  [IO.File]::WriteAllText($tmp, [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(virtualDisplaySource, "utf8").toString("base64")}')), [Text.Encoding]::UTF8)
+  [IO.File]::WriteAllText($tmp, [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(virtualDisplaySource + policyTest, "utf8").toString("base64")}')), [Text.Encoding]::UTF8)
   Add-Type -Path $tmp -ReferencedAssemblies System.Drawing, System.Windows.Forms
+  if (![ClonePolicyTest]::Verify()) { throw 'Unexpected display path policy' }
   $monitors = [AsterVirtualDisplay]::EnumerateMonitors()
   [AsterVirtualDisplay]::Cleanup()
   [AsterVirtualDisplay]::Cleanup()

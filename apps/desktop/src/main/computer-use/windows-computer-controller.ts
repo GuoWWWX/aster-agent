@@ -981,7 +981,9 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         "CONFLICT",
         response.code === "VIRTUAL_DISPLAY_DRIVER_MISSING"
           ? this.driverProvider.missingGuidance
-          : "虚拟副屏挂载失败，请重试或切换回共享桌面模式。",
+          : response.code === "VIRTUAL_DISPLAY_EXTEND_FAILED"
+            ? "Windows 未将 Parsec 复制屏切换为独立扩展屏，已取消挂载。"
+            : "虚拟副屏挂载失败，请重试或切换回共享桌面模式。",
       );
     }
     const parsed = virtualDisplayConfigureResultSchema.parse(response.value);
