@@ -38,6 +38,7 @@ import type { ComposerInputHandle, ComposerLayoutMetrics } from "./composer-inpu
 import { ComposerMarkdownEditor } from "./composer-markdown-editor.js";
 import type { ConversationWorkspaceState } from "../session/use-conversation-workspace-state.js";
 import { useConversationVoice } from "./use-conversation-voice.js";
+import { BrowserWaitPanel } from "./browser-wait-panel.js";
 import { ComputerAccessPanel } from "./computer-access-panel.js";
 import { UserQuestionPanel } from "./user-question-panel.js";
 import { VoiceSessionBar } from "../../voice/voice-session-bar.js";
@@ -292,7 +293,10 @@ export function ConversationComposerPanel({
       ) : null}
 
       {groupChat === null ? (
-        <ComputerAccessPanel key={`computer-access-${session.id}`} agentClient={agentClient} conversationId={session.id} />
+        <>
+          <BrowserWaitPanel key={`browser-wait-${session.id}`} agentClient={agentClient} conversationId={session.id} />
+          <ComputerAccessPanel key={`computer-access-${session.id}`} agentClient={agentClient} conversationId={session.id} />
+        </>
       ) : null}
 
       {groupChat === null ? (

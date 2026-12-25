@@ -48,7 +48,7 @@ function observe(client: AgentClient, routes: readonly Route[], listener: Listen
 
 export function observeRunEvent(
   client: AgentClient,
-  type: "computer_access.updated" | "user_question.updated" | "collaboration.changed",
+  type: "browser.wait" | "run.finished" | "computer_access.updated" | "user_question.updated" | "collaboration.changed",
   listener: Listener,
 ): () => void {
   return observe(client, [type], listener);

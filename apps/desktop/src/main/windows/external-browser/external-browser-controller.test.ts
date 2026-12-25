@@ -133,6 +133,45 @@ class FakeCdpWebSocket implements WebSocketLike {
 }
 
 describe("external-browser-controller", () => {
+  it("waits for a new same-origin document in the existing Chrome tab without interacting with the warning", async () => {
+    const url = "https://gateway.example:8889/";
+    let reads = 0;
+    const socket = new FakeCdpWebSocket((msg) => {
+      if (msg.method === "Target.createTarget") return { targetId: "GATEWAY" };
+      if (msg.method === "Target.attachToTarget") return { sessionId: "gateway-session" };
+      if (msg.method === "Page.navigate") return { loaderId: "failed", errorText: "net::ERR_CERT_AUTHORITY_INVALID" };
+      if (msg.method === "Page.getFrameTree") {
+        reads++;
+        const frame = reads === 1 ? { url: "chrome-error://chromewebdata/", unreachableUrl: url, loaderId: "failed" }
+          : { url, loaderId: reads === 2 ? "failed" : "good", securityOrigin: new URL(url).origin };
+        return { frameTree: { frame } };
+      }
+      if (msg.method === "Runtime.evaluate") return { result: { value: { title: "Sign in", url } } };
+      return {};
+    });
+    const controller = new ExternalBrowserController({
+      cdpDeps: {
+        createWebSocket: () => socket, fetchImpl: () => Promise.resolve(new Response(JSON.stringify({
+          Browser: "Chrome/136", webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/qa",
+        }))),
+      },
+      getConfig: () => ({ ...DEFAULT_LOCAL_BROWSER_CDP_CONFIG, connectionMode: "cdp_endpoint", ignoreCertificateErrors: false }),
+      profilesRootPath: "unused",
+    });
+    const update = vi.fn();
+    const wait = { conversationId: "c1", update };
+    const result = await controller.open({ url }, undefined, wait);
+    expect(result).toMatchObject({ browserId: "ext:GATEWAY", title: "Sign in", url });
+    expect(update).toHaveBeenCalledWith("gateway.example:8889", "certificate");
+    expect(update).toHaveBeenLastCalledWith("gateway.example:8889", "done");
+    expect(reads).toBe(4);
+    for (const method of ["Target.createTarget", "Target.attachToTarget", "Page.navigate"]) {
+      expect(socket.sent.filter(item => item.method === method)).toHaveLength(1);
+    }
+    expect(socket.sent.filter(item => item.method === "Page.getFrameTree").every(item => item.sessionId === "gateway-session")).toBe(true);
+    expect(socket.sent.some(item => item.method.startsWith("Input.") || item.params?.ignore === true)).toBe(false);
+    controller.disconnect();
+  });
   it("discovers installed browsers cleanly, prioritizes target preference, and reports missing browsers", async () => {
     const existing = new Set([
       "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",

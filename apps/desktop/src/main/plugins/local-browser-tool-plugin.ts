@@ -14,6 +14,7 @@ import {
   toolErrorContent,
   type ModelToolDefinition,
 } from "@agent/core";
+import { CertificateWaitError, type BrowserWaitContext } from "../windows/external-browser/browser-certificate-waits.js";
 import type { RuntimeToolContext } from "../agent/runtime-tool-context.js";
 import { browserScreenshotAttachment } from "../tools/browser-screenshot-attachment.js";
 import type { ToolExecution, ToolExecutionResult } from "../tools/project-tool-registry.js";
@@ -129,6 +130,12 @@ function mapExternalErrorToAgentCode(error: ExternalBrowserError) {
 }
 
 function formatControllerError(error: unknown): ToolExecutionResult {
+  if (error instanceof CertificateWaitError) {
+    return { kind: "completed", isError: true, content: JSON.stringify({
+      ok: false, code: error.browserCode, error: error.message,
+      value: { browserId: error.browserId, navigated: false, surface: "external_cdp" },
+    }) };
+  }
   if (error instanceof ExternalBrowserError) {
     return {
       content: JSON.stringify({
@@ -163,6 +170,8 @@ export type LocalBrowserToolPluginDeps = {
   readonly controller: ExternalBrowserController;
   readonly getConfig: () => LocalBrowserCdpPluginConfig;
   readonly isAvailable: () => boolean;
+  readonly onBrowserWait?: (input: { conversationId: string; runId: string; host: string;
+    reason: "certificate" | "loading" | "done" }) => void;
 };
 
 /** Creates the optional marketplace AgentToolPlugin that controls installed Edge/Chrome/Brave via CDP. */
@@ -343,6 +352,7 @@ export function createLocalBrowserToolPlugin<
         cfg.connectionMode === "managed"
           ? "- Managed mode runs a separate profile. Never claim it is the user's everyday Chrome. If the user specifically asks for their running session, explain that they need the existing connection mode."
           : "- Existing browser mode never launches another instance. Chrome may request user approval. Report connectionKind=current_chrome only when confirmed by status. Never inspect unrelated pages.",
+        "- Certificate warnings wait for the user in the original browser tab. Never click through a warning or reopen the same URL after a timeout. Use the returned browserId to resume after the user confirms.",
         `- ${defaultChoice}`,
         "- If `local_browser_control` reports `EXTERNAL_BROWSER_NOT_FOUND`, inform the user no Chromium browser was found (and mention custom path / CDP settings), then fall back to built-in `browser_control` unless external browser was strictly required.",
       ].join("\n");
@@ -360,6 +370,10 @@ export function createLocalBrowserToolPlugin<
       const args = parseValidatedToolArguments(localBrowserArgumentsSchema, rawArguments, getToolValidationOptions(TOOL_NAME));
       const { conversationId, projectId, signal } = context;
       const scopeProjectId = projectId ?? "";
+      const wait: BrowserWaitContext | undefined = deps.onBrowserWait ? {
+        conversationId,
+        update: (host, reason) => deps.onBrowserWait?.({ conversationId, runId: context.runId, host, reason }),
+      } : undefined;
 
       try {
         switch (args.action) {
@@ -392,7 +406,7 @@ export function createLocalBrowserToolPlugin<
               groups.getGroup(conversationId, scopeProjectId, args.groupId);
             }
             return approved(`open ${url}`, "The user rejected opening that URL in the local browser.", async () => {
-              const tab = await deps.controller.open({ ...(args.browser === undefined ? {} : { browser: args.browser }), url }, signal);
+              const tab = await deps.controller.open({ ...(args.browser === undefined ? {} : { browser: args.browser }), url }, signal, wait);
               const group = groups.resolveOrCreateForOpen({
                 browserId: tab.browserId,
                 conversationId,
@@ -411,7 +425,7 @@ export function createLocalBrowserToolPlugin<
             const browserId = requireValue(args.browserId, "browserId");
             const url = requireValue(args.url, "url");
             return approved(`navigate ${url}`, "The user rejected navigating the local browser.", async () =>
-              okResult({ browserId, surface: "external_cdp", ...(await deps.controller.navigate(browserId, url, signal)) }));
+              okResult({ browserId, surface: "external_cdp", ...(await deps.controller.navigate(browserId, url, signal, wait)) }));
           }
           case "back":
           case "forward": {

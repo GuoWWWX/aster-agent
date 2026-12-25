@@ -381,6 +381,8 @@ const conversationDetailsReadyEventSchema = z.object({
   type: z.literal("conversation.details_ready"),
 }).strict();
 export const conversationRunEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("browser.wait"), conversationId: conversationIdSchema, runId: runIdSchema,
+    host: z.string().max(300), reason: z.enum(["certificate", "loading", "done"]) }).strict(),
   z.object({ type: z.literal("collaboration.changed"), conversationId: conversationIdSchema, teamInstanceId: z.string().uuid().optional(), reason: z.literal("read").optional() }).strict(),
   z.object({ type: z.literal("user_question.updated"), conversationId: conversationIdSchema, question: userQuestionSchema,
     reason: z.enum(["created", "answered", "viewed", "cancelled"]) }).strict(),

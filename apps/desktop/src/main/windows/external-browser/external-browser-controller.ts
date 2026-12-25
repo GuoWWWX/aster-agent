@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { BrowserCertificateWaits, type BrowserWaitContext } from "./browser-certificate-waits.js";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { LocalBrowserCdpPluginConfig, LocalBrowserTarget, ManagedBrowserSnapshot } from "@agent/protocol";
@@ -211,6 +212,7 @@ export class ExternalBrowserController {
   private readonly pendingAttaches = new Map<string, Promise<string>>();
   private readonly targetSessions = new Map<string, string>();
   private observationSequence = 0;
+  private readonly certificateWaits = new BrowserCertificateWaits();
 
   public constructor(private readonly deps: ExternalBrowserControllerDeps) {}
 
@@ -246,6 +248,7 @@ export class ExternalBrowserController {
   }
 
   public disconnect(): void {
+    this.certificateWaits.clear();
     this.pendingAttaches.clear();
     this.targetSessions.clear();
     this.appliedIgnoreCertErrors = null;
@@ -312,10 +315,12 @@ export class ExternalBrowserController {
   public async open(
     input: { browser?: Exclude<LocalBrowserTarget, "custom">; url: string },
     signal?: AbortSignal,
+    wait?: BrowserWaitContext,
   ): Promise<ExternalBrowserTab> {
     const url = normalizeExternalBrowserUrl(input.url);
     const { cdp, freshLaunch } = await this.ensureConnected(signal, input.browser);
-    let targetId: string | undefined;
+    const existing = wait && this.certificateWaits.find(wait.conversationId, url);
+    let targetId = existing?.targetId;
 
     if (freshLaunch) {
       const existingPages = await this.getPageTargets(cdp, signal);
@@ -329,9 +334,10 @@ export class ExternalBrowserController {
       targetId = created.targetId;
     }
 
-    const sessionId = await this.ensureTargetSession(targetId, signal);
-    await this.navigateSession(cdp, sessionId, url, signal);
-    await cdp.send("Target.activateTarget", { targetId }, undefined, signal).catch(() => undefined);
+    const sessionId = existing?.sessionId ?? await this.ensureTargetSession(targetId, signal);
+    if (existing && wait) await this.certificateWaits.wait(cdp, existing, wait, signal);
+    else await this.navigateSession(cdp, sessionId, url, signal, wait, targetId);
+    if (!existing) await cdp.send("Target.activateTarget", { targetId }, undefined, signal).catch(() => undefined);
     const info = await this.readSessionPageInfo(cdp, sessionId, signal);
 
     return {
@@ -394,11 +400,14 @@ export class ExternalBrowserController {
     };
   }
 
-  public async navigate(browserId: string, rawUrl: string, signal?: AbortSignal): Promise<{ title: string; url: string }> {
+  public async navigate(browserId: string, rawUrl: string, signal?: AbortSignal, wait?: BrowserWaitContext): Promise<{ title: string; url: string }> {
     const url = normalizeExternalBrowserUrl(rawUrl);
     const sessionId = await this.requireTargetSession(browserId, signal);
     const cdp = this.cdp!;
-    await this.navigateSession(cdp, sessionId, url, signal);
+    const targetId = stripExternalPrefix(browserId);
+    const existing = wait && this.certificateWaits.find(wait.conversationId, url, targetId);
+    if (existing && wait) await this.certificateWaits.wait(cdp, existing, wait, signal);
+    else await this.navigateSession(cdp, sessionId, url, signal, wait, targetId);
     return await this.readSessionPageInfo(cdp, sessionId, signal);
   }
 
@@ -717,6 +726,7 @@ export class ExternalBrowserController {
   }
 
   private bindConnection(conn: CdpConnection, browserName: string, config: LocalBrowserCdpPluginConfig, userChrome = false): void {
+    this.certificateWaits.clear();
     this.cdp = conn;
     this.connectionConfig = { ...config };
     this.isUserChrome = userChrome;
@@ -725,6 +735,7 @@ export class ExternalBrowserController {
     this.targetSessions.clear();
     conn.onEvent((event) => {
       if (event.method === "Target.detachedFromTarget" && typeof event.params?.sessionId === "string") {
+        this.certificateWaits.clear(event.params.sessionId);
         for (const [tid, sid] of this.targetSessions.entries()) {
           if (sid === event.params.sessionId) this.targetSessions.delete(tid);
         }
@@ -797,7 +808,9 @@ export class ExternalBrowserController {
     return this.ensureTargetSession(stripExternalPrefix(browserId), signal);
   }
 
-  private async navigateSession(cdp: CdpConnection, sessionId: string, url: string, signal?: AbortSignal): Promise<void> {
+  private async navigateSession(cdp: CdpConnection, sessionId: string, url: string, signal: AbortSignal | undefined,
+    wait: BrowserWaitContext | undefined, targetId: string): Promise<void> {
+    this.certificateWaits.clear(sessionId);
     let loaded = false;
     const unsubscribe = cdp.onEvent((event) => {
       if (event.sessionId === sessionId && (event.method === "Page.loadEventFired" || event.method === "Page.frameStoppedLoading")) {
@@ -805,7 +818,23 @@ export class ExternalBrowserController {
       }
     });
     try {
-      const result = await cdp.send<{ errorText?: string }>("Page.navigate", { url }, sessionId, signal);
+      const site = new URL(url);
+      const interactive = site.protocol === "https:" && wait;
+      const notice = interactive ? setTimeout(() => interactive.update(site.host, "loading"), 8000) : undefined;
+      const result = await cdp.send<{ errorText?: string; loaderId?: string }>(
+        "Page.navigate", { url }, sessionId, signal, interactive ? 180_000 : undefined,
+      ).finally(() => {
+        clearTimeout(notice);
+        if (interactive) interactive.update(site.host, "done");
+      });
+      const code = result.errorText?.match(/^net::(ERR_CERT_[A-Z_]+)$/u)?.[1];
+      if (code && interactive) {
+        const page = this.certificateWaits.remember({
+          sessionId, targetId, url, code, loaderId: result.loaderId, conversationId: interactive.conversationId,
+        });
+        await this.certificateWaits.wait(cdp, page, interactive, signal);
+        return;
+      }
       if (typeof result.errorText === "string" && result.errorText.length > 0 && result.errorText !== "net::ERR_ABORTED") {
         if (/^net::ERR_[A-Z0-9_]+$/u.test(result.errorText)) throw new Error(result.errorText);
         throw new Error("外部浏览器导航失败，请检查网站连接。");

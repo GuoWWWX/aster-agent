@@ -412,6 +412,7 @@ export async function initializeServices({
   });
   const localBrowserToolPlugin = createLocalBrowserToolPlugin({
     controller: externalBrowser,
+    onBrowserWait: (event) => sendConversationRunEvent({ type: "browser.wait", ...event }),
     getConfig: () => parseLocalBrowserCdpConfig(pluginCatalog.getConfig(LOCAL_BROWSER_CDP_PLUGIN_ID)),
     isAvailable: () => pluginCatalog.isInstalledEnabled(LOCAL_BROWSER_CDP_PLUGIN_ID),
   });

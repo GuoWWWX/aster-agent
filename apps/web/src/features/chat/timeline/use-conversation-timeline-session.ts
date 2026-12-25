@@ -511,6 +511,7 @@ export function useConversationTimelineSession({
         && event.type !== "tool.output_delta"
         && event.type !== "model.retry_updated"
         && event.type !== "computer_access.updated"
+        && event.type !== "browser.wait"
       ) {
         contextUsageDirtyRef.current = true;
         if (progress) pendingUsage.schedule(event.type === "tool.started");

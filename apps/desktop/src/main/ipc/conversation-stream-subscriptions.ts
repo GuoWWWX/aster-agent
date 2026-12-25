@@ -54,6 +54,7 @@ function toolActivity(event: ToolDetailEvent): ToolActivityEvent {
 function isGlobalActivity(event: ConversationRunEvent): boolean {
   switch (event.type) {
     case "collaboration.changed":
+    case "browser.wait":
     case "computer_access.updated":
     case "conversation.open_requested":
     case "conversation.updated":
