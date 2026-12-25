@@ -169,7 +169,7 @@ try {
   [AsterComputer]::FixturePid=0
   [IO.File]::WriteAllText((Join-Path $root 'cold'),'')
   $null = [AsterVirtualDisplay]::Activate(1280,720,$false)
-  $cold = Start-AsterApplication $exe $session $true $false
+  $cold = Start-AsterApplication $exe $session $true $true
   $startup = @(Get-Content -LiteralPath (Join-Path $root 'cold-startup'))
   if (!$cold.launched -or $cold.placement -ne 'unconfirmed' -or $startup.Count -ne 1) {
     throw 'Cold launch did not use exactly one process or reported a nonexistent window'

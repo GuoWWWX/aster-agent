@@ -2882,7 +2882,7 @@ function Start-AsterApplication([string]$executablePath, $session, [bool]$waitFo
       $tray = [AsterComputer]::FindTrayLaunchTarget($executablePath)
       if ($null -ne $tray) {
         $prepositioned = [AsterVirtualDisplay]::PrepositionTrayWindow($tray.Handle, $tray.VerifyIdentity, $tray.VerifyHiddenMainWindow)
-      } elseif (!$wakeExisting -and $existing.Length -eq 0 -and [AsterComputer]::TrayApplications() -notcontains $executablePath) {
+      } elseif ($existing.Length -eq 0 -and [AsterComputer]::TrayApplications() -notcontains $executablePath) {
         $session.CheckActive()
         $newPid = [AsterVirtualDisplay]::LaunchOnDisplay($executablePath)
         return Wait-AsterDisplayWindow @{ launched=$true; processId=$newPid } $executablePath $session $existing $newPid
