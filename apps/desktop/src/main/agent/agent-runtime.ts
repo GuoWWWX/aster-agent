@@ -58,7 +58,10 @@ import { buildConversationReferenceBundle, resolveConversationReferenceBudget, t
 import { ThreadLogReferenceReader } from "../storage/thread-log-reference-reader.js";
 import { AgentCommunicationTool } from "./agent-communication-tool.js";
 import { runAgentLoop, type AgentLoopCallbacks, type AgentLoopModelCallHooks, type AgentLoopModelRetry } from "./agent-loop.js";
-import { explicitApplicationOpen, applicationOpenTurn, type ApplicationOpenIntent } from "./application-open-intent.js";
+import {
+  APPLICATION_RETRY_HISTORY_LIMIT, applicationOpenTurn, explicitApplicationOpen, isExplicitApplicationRetry,
+  resolveApplicationOpenRetry, type ApplicationOpenIntent,
+} from "./application-open-intent.js";
 import { requiredSkillForTool, resolveActiveSkillContextBudget, SkillRuntime, type SkillRuntimeContext, type SkillSnapshotRef } from "./skill-runtime.js";
 import { SubagentTool } from "./subagent-tool.js";
 import {
@@ -1657,7 +1660,20 @@ export class AgentRuntime {
       prepared.input.conversationId,
       prepared,
       emit,
-      explicitApplicationOpen(prepared.input),
+      explicitApplicationOpen(prepared.input) ?? (
+        this.computerUseTool !== null && this.toolRole(creation.conversation) === "conversation"
+          && isExplicitApplicationRetry(prepared.input)
+          ? resolveApplicationOpenRetry(
+            this.database.listTimelinePage({ conversationId: creation.conversation.id, limit: APPLICATION_RETRY_HISTORY_LIMIT }).items,
+            creation.userMessage,
+            (runId, message) => {
+              if (this.database.getConversationRunOutcome(message.conversationId, runId)?.status !== "completed") return false;
+              const inputs = this.database.listContextMessagesForRun(runId, message.conversationId)
+                .filter((item) => item.role === "user");
+              return inputs.length === 1 && inputs[0]?.content === message.content;
+            },
+          ) : undefined
+      ),
     );
     return { runId: creation.runId, userMessage: creation.userMessage };
   }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,9 @@ import { ProjectRegistry } from "@agent/core";
 import { IntegrationConfigurationStore } from "../settings/integration-configuration-store.js";
 import { SkillDocumentStore } from "../settings/skill-document-store.js";
 import { AgentDatabase } from "../storage/agent-database.js";
+import { EventProjector } from "../storage/event-projector.js";
 import { ThreadLog } from "../storage/thread-log.js";
+import { ThreadLogLegacyImporter } from "../storage/thread-log-legacy-importer.js";
 import { ProjectToolRegistry } from "../tools/project-tool-registry.js";
 import { AgentRuntime } from "./agent-runtime.js";
 import { SYSTEM_SKILLS } from "./prompts/prompt-assets.js";
@@ -39,21 +42,22 @@ async function fixture() {
   const skills = new SkillRuntime(documents, integrations);
   const reviewId = skills.getCatalog().find(entry => entry.name === "review-fixture")!.id;
   const conversation = database.createConversation(null);
-  const createRuntime = (model: ModelProviderAdapter, log: ThreadLog | null = null, computer: ComputerUseTool | null = null) => new AgentRuntime(
+  const createRuntime = (model: ModelProviderAdapter, log: ThreadLog | null = null, computer: ComputerUseTool | null = null,
+    projector: EventProjector | null = null) => new AgentRuntime(
     database, { getConfiguration: () => ({ apiKey: "fixture", apiFormat: "openai-chat-completions", baseUrl: "https://fixture.invalid", modelId: "fixture", reasoningOptions: [] }) },
     projects, tools, model, undefined, undefined, null, null, null, skills, null, undefined, null, log,
-    null, null, null, null, null, null, {}, null, computer,
+    projector, null, null, null, null, null, {}, null, computer,
   );
   return { root, database, conversation, reviewId, skills, integrations, createRuntime };
 }
 
-async function send(runtime: AgentRuntime, conversationId: string, content: string) {
+async function send(runtime: AgentRuntime, conversationId: string, content: string, status: "completed" | "cancelled" = "completed") {
   const events: ConversationRunEvent[] = [];
   await new Promise<void>(resolve => runtime.sendMessage({ conversationId, content, permissionMode: "full_access" }, event => {
     events.push(event);
     if (event.type === "run.finished") resolve();
   }));
-  expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" });
+  expect(events.at(-1)).toMatchObject({ type: "run.finished", status });
 }
 
 it.each([false, true])("reuses activation and lazy references across turns (JSONL=%s)", async useLog => {
@@ -143,8 +147,42 @@ it("blocks desktop actions in the load batch, then permits them after the model 
   ]));
 });
 
-it("shows the software card and resumes a direct user open even when the model emits no tool call", async () => {
+const qq = { id: "22222222-2222-4222-8222-222222222222", name: "QQ", executablePath: "C:\\QQ.exe", enabled: true };
+
+function recordLegacyApplicationTurn(database: AgentDatabase, conversationId: string, content: string, found: boolean) {
+  const { runId } = database.createRunWithUserMessage(conversationId, content, "fixture");
+  const applications = found ? [{ id: qq.id, name: qq.name, authorized: false, runningInBackground: true }] : [];
+  for (const action of ["status", "list"] as const) {
+    const tool = {
+      id: randomUUID(), kind: "tool" as const, name: "computer_use", arguments: JSON.stringify({ action }), runId, conversationId,
+      diff: null, batchId: null, createdAt: new Date().toISOString(),
+    };
+    database.appendToolStarted({ ...tool, result: null, status: "running" });
+    database.updateTool({ ...tool, status: "completed", result: JSON.stringify({
+      ok: true, value: action === "list" ? { applications, windows: [] } : { running: true },
+    }) });
+  }
+  database.appendAssistantTurn({
+    conversationId, runId, content: "去设置里检查授权。", messageId: randomUUID(), modelId: "fixture", toolCalls: [],
+  });
+  database.finishRun(runId, "completed", null);
+}
+
+it.each([
+  { retry: false, decision: "session" },
+  { retry: true, decision: "session" },
+  { retry: true, decision: "deny" },
+  { retry: true, decision: "cancel" },
+] as const)("routes the software card and applies $decision without invoking the model (retry=$retry)", async ({ retry, decision }) => {
   const f = await fixture();
+  const log = retry ? new ThreadLog(path.join(f.root, "retry-history")) : null;
+  const projector = log === null ? null : new EventProjector(f.database, log);
+  if (log !== null && projector !== null) {
+    recordLegacyApplicationTurn(f.database, f.conversation.id, "在这里面打开QQ", false);
+    recordLegacyApplicationTurn(f.database, f.conversation.id, "再试一下", true);
+    new ThreadLogLegacyImporter(f.database, log, projector).importMissingConversationLogs();
+    projector.releaseInactiveConversationHistories();
+  }
   const completeTurn = vi.fn(() => Promise.resolve(final));
   const delivered: ConversationRunEvent[] = [];
   const access = new ComputerApplicationAccessService({
@@ -154,10 +192,8 @@ it("shows the software card and resumes a direct user open even when the model e
   });
   const open = vi.fn();
   const execute = vi.fn<ComputerControlPort["execute"]>(async (_command, signal, context) => {
-    const decision = await access.request({
-      id: "22222222-2222-4222-8222-222222222222", name: "QQ", executablePath: "C:\\QQ.exe", enabled: true,
-    }, signal, context);
-    if (decision === "deny") return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
+    const granted = await access.request(qq, signal, context);
+    if (granted === "deny") return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
     open();
     return { ok: true, value: { launched: true, placement: "secondary" } };
   });
@@ -165,21 +201,34 @@ it("shows the software card and resumes a direct user open even when the model e
     supported: true, execute, releaseRun: vi.fn(),
     getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop: vi.fn(),
   }, { getConfiguration: () => ({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true }) });
-  const runtime = f.createRuntime({ completeTurn }, null, computer);
-  const finished = send(runtime, f.conversation.id, "在虚拟副屏中打开 QQ");
+  const runtime = f.createRuntime({ completeTurn }, log, computer, projector);
+  const finished = send(runtime, f.conversation.id, retry ? "再试一下" : "在虚拟副屏中打开 QQ",
+    decision === "cancel" ? "cancelled" : "completed");
   await vi.waitFor(() => expect(access.list(f.conversation.id)).toHaveLength(1));
+  const request = access.list(f.conversation.id)[0]!;
+  expect(request).toMatchObject({ conversationId: f.conversation.id, displayConversationId: f.conversation.id, application: qq });
   expect(delivered).toContainEqual(expect.objectContaining({ type: "computer_access.updated", reason: "created" }));
   expect(open).not.toHaveBeenCalled();
-  access.respond({ requestId: access.list(f.conversation.id)[0]!.id, decision: "session" });
+  if (decision === "cancel") runtime.cancelRun(request.runId!);
+  else access.respond({ requestId: request.id, decision });
   await finished;
+  expect(access.list(f.conversation.id)).toHaveLength(0);
+  expect(() => access.respond({ requestId: request.id, decision: "session" })).toThrow("已过期或已处理");
   expect(execute).toHaveBeenCalledExactlyOnceWith({
-    action: "open_application", applicationName: "QQ", desktop: "virtual",
+    action: "open_application", applicationName: "QQ", ...(!retry ? { desktop: "virtual" } : {}),
   }, expect.any(AbortSignal), expect.objectContaining({ conversationId: f.conversation.id }));
-  expect(open).toHaveBeenCalledOnce();
-  expect(f.database.listTimeline(f.conversation.id)).toContainEqual(expect.objectContaining({
-    role: "assistant", content: "已打开应用，并确认窗口在副屏。",
-  }));
+  if (decision === "session") {
+    expect(open).toHaveBeenCalledOnce();
+    expect(f.database.listTimeline(f.conversation.id)).toContainEqual(expect.objectContaining({
+      role: "assistant", content: "已打开应用，并确认窗口在副屏。",
+    }));
+  } else {
+    expect(open).not.toHaveBeenCalled();
+  }
   expect(completeTurn).not.toHaveBeenCalled();
+  await send(runtime, f.conversation.id, "再试一下");
+  expect(completeTurn).toHaveBeenCalledOnce();
+  expect(execute).toHaveBeenCalledOnce();
 });
 
 it("rechecks Skill revocation after an operation approval is resumed", async () => {
