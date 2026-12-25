@@ -9,10 +9,10 @@ it.runIf(process.platform === "win32")("positions the verified tray window befor
   const directory = await mkdtemp(path.join(os.tmpdir(), "aster tray "));
   try {
     const display = displaySource.replace("public static LiveMonitor[] EnumerateMonitors() {", [
-      "public static bool SimulateChangedDisplay;",
+      "public static bool SimulateChangedDisplay, SimulateAppBar;",
       "public static LiveMonitor[] EnumerateMonitors() {",
       "  Rectangle target = new Rectangle(-20000,-20000,SimulateChangedDisplay ? 1024 : 1280,720);",
-      '  return new [] { new LiveMonitor { DeviceName="synthetic", Bounds=target, WorkArea=target } };',
+      '  return new [] { new LiveMonitor { DeviceName="synthetic", Bounds=target, WorkArea=SimulateAppBar ? new Rectangle(target.Left,target.Top+32,target.Width,target.Height-32) : target } };',
       "}",
       "private static LiveMonitor[] UnusedMonitors() {",
     ].join("\n"));
@@ -169,13 +169,14 @@ try {
   [AsterComputer]::FixturePid=0
   [IO.File]::WriteAllText((Join-Path $root 'cold'),'')
   $null = [AsterVirtualDisplay]::Activate(1280,720,$false)
+  [AsterVirtualDisplay]::SimulateAppBar = $true
   $cold = Start-AsterApplication $exe $session $true $true
   $startup = @(Get-Content -LiteralPath (Join-Path $root 'cold-startup'))
   if (!$cold.launched -or $cold.placement -ne 'unconfirmed' -or $startup.Count -ne 1) {
     throw 'Cold launch did not use exactly one process or reported a nonexistent window'
   }
   $hints = $startup[0] -split ','
-  if (([int]$hints[0] -band 5) -ne 5 -or [int]$hints[1] -ne -19988 -or [int]$hints[2] -ne -19988 -or [int]$hints[3] -ne 4) {
+  if (([int]$hints[0] -band 5) -ne 5 -or [int]$hints[1] -ne -19988 -or [int]$hints[2] -ne -19956 -or [int]$hints[3] -ne 4) {
     throw "Cold startup did not get the simulated secondary coordinates: $startup"
   }
   Write-Output 'first-show-and-safe-cleanup-verified'

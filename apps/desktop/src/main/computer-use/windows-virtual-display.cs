@@ -614,7 +614,12 @@ public static class AsterVirtualDisplay {
 
   private static bool IsLaunchDisplayCurrent() {
     LiveMonitor screen = active ? FindMonitorByDevice(EnumerateMonitors(), activeDeviceName) : null;
-    return screen != null && !screen.Primary && screen.Bounds == activeBounds && screen.WorkArea == activeWorkArea;
+    if (screen == null || screen.Primary || screen.Bounds != activeBounds) return false;
+    // Shell app bars can reserve space after the virtual display has attached.
+    Rectangle work = screen.WorkArea;
+    if (work.Width <= 24 || work.Height <= 24 || !activeBounds.Contains(work)) return false;
+    activeWorkArea = work;
+    return true;
   }
 
   public static void CheckLaunchDisplay() {
