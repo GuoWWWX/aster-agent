@@ -1623,25 +1623,107 @@ public static class AsterComputer {
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window,uint command);
   [DllImport("user32.dll",EntryPoint="GetWindowLongW")] static extern int WindowStyle(IntPtr window,int index);
 
+  private static bool TrayWindow(IntPtr h,bool allowExplicitTaskbarWindow=false) {
+    if(IsWindowVisible(h) || IsControlWindow(h)) return false;
+    IntPtr owner=GetWindow(h,4);
+    // WinForms can keep an invisible owner for a form without a taskbar button.
+    if(owner!=IntPtr.Zero && IsWindowVisible(owner)) return false;
+    int style=WindowStyle(h,-16), ex=WindowStyle(h,-20);
+    Rect rect;
+    bool framed=(style&0xc00000)==0xc00000;
+    bool explicitTaskbarWindow=allowExplicitTaskbarWindow && (ex&0x00040000)!=0;
+    return (style&0x40000000)==0 && (framed || explicitTaskbarWindow) && (ex&0x08000080)==0 &&
+      GetWindowRect(h,out rect) && rect.Right-rect.Left>=160 && rect.Bottom-rect.Top>=80;
+  }
+
   // Tray windows are candidates for an application permission request, never input targets.
   // No hidden window title, handle or geometry leaves the driver.
   public static string[] TrayApplications() {
     var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     EnumWindows(delegate(IntPtr h,IntPtr _) {
-      if(IsWindowVisible(h) || IsControlWindow(h)) return true;
-      IntPtr owner=GetWindow(h,4);
-      // WinForms can keep an invisible owner for a form without a taskbar button.
-      if(owner!=IntPtr.Zero && IsWindowVisible(owner)) return true;
-      int style=WindowStyle(h,-16), ex=WindowStyle(h,-20);
-      Rect rect;
-      if((style&0x40000000)!=0 || (style&0xc00000)!=0xc00000 || (ex&0x08000080)!=0 ||
-          !GetWindowRect(h,out rect) || rect.Right-rect.Left<160 || rect.Bottom-rect.Top<80) return true;
+      if(!TrayWindow(h)) return true;
       string executable=OwnerPathOf(h);
       if(!String.IsNullOrEmpty(executable) && !IsFrameHost(executable) &&
           executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)) paths.Add(executable);
       return paths.Count<128;
     },IntPtr.Zero);
     var result=new string[paths.Count];paths.CopyTo(result);return result;
+  }
+
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+
+  private static IntPtr UniqueHiddenTrayMainWindow(string executable) {
+    if(String.IsNullOrEmpty(executable) || IsFrameHost(executable)) return IntPtr.Zero;
+    IntPtr found=IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h,IntPtr _) {
+      if(!TrayWindow(h,true) || GetWindow(h,4)!=IntPtr.Zero || IsIconic(h) || IsZoomed(h) || !IsWindowEnabled(h) ||
+          !String.Equals(OwnerPathOf(h),executable,StringComparison.OrdinalIgnoreCase) ||
+          GetWindowText(h,new StringBuilder(2),2)==0) return true;
+      int cloaked;
+      if(DwmGetWindowAttribute(h,14,out cloaked,4)!=0 || cloaked!=0) return true;
+      if(found!=IntPtr.Zero) { found=IntPtr.Zero; return false; }
+      found=h;
+      return true;
+    },IntPtr.Zero);
+    return found;
+  }
+
+  public sealed class TrayLaunchTarget {
+    public IntPtr Handle { get; private set; }
+    private readonly string executable;
+    private readonly uint pid, thread;
+    private readonly long processStart;
+
+    internal TrayLaunchTarget(IntPtr hwnd,string path) {
+      Handle=hwnd;
+      executable=path;
+      thread=GetWindowThreadProcessId(hwnd,out pid);
+      processStart=StartTicks(pid);
+    }
+
+    private static long StartTicks(uint pid) {
+      try { using(Process process=Process.GetProcessById((int)pid)) return process.StartTime.ToFileTimeUtc(); }
+      catch(ArgumentException) { return 0; }
+      catch(InvalidOperationException) { return 0; }
+      catch(System.ComponentModel.Win32Exception) { return 0; }
+    }
+
+    public bool Matches(IntPtr hwnd) {
+      uint owner;
+      return processStart!=0 && hwnd==Handle && GetWindowThreadProcessId(hwnd,out owner)==thread && owner==pid &&
+        String.Equals(OwnerPathOf(hwnd),executable,StringComparison.OrdinalIgnoreCase) && StartTicks(owner)==processStart;
+    }
+
+    public Func<IntPtr,bool> VerifyIdentity { get { return Matches; } }
+    public Func<IntPtr,bool> VerifyHiddenMainWindow {
+      get { return hwnd => Matches(hwnd) && UniqueHiddenTrayMainWindow(executable)==hwnd; }
+    }
+  }
+
+  public static TrayLaunchTarget FindTrayLaunchTarget(string executable) {
+    IntPtr hwnd=UniqueHiddenTrayMainWindow(executable);
+    if(hwnd==IntPtr.Zero) return null;
+    var target=new TrayLaunchTarget(hwnd,executable);
+    return target.Matches(hwnd) ? target : null;
+  }
+
+  public static IntPtr[] VisibleLaunchWindows(string executable) {
+    var handles=new List<IntPtr>();
+    EnumWindows(delegate(IntPtr h,IntPtr _) {
+      if(IsWindowVisible(h) && !IsControlWindow(h) && String.Equals(PathOf(h),executable,StringComparison.OrdinalIgnoreCase) &&
+         GetWindowText(h,new StringBuilder(2),2)>0) handles.Add(h);
+      return true;
+    },IntPtr.Zero);
+    return handles.ToArray();
+  }
+
+  public static Func<IntPtr,bool> VerifyLaunchWindow(string executable,uint excludedPid) {
+    return hwnd => {
+      uint pid;
+      return GetWindowThreadProcessId(hwnd,out pid)!=0 && pid!=excludedPid &&
+        String.Equals(PathOf(hwnd),executable,StringComparison.OrdinalIgnoreCase);
+    };
   }
 
   public static object[] Windows() {
@@ -2708,48 +2790,46 @@ function Start-AsterBackgroundApplication([string]$executablePath, $session) {
   $result.relocatedWindowCount = [AsterVirtualDisplay]::GetRelocatedCount()
   return $result
 }
-function Wait-AsterDisplayWindow($result, [string]$executablePath, $session, $existing) {
+function Wait-AsterDisplayWindow($result, [string]$executablePath, $session, [IntPtr[]]$existing, [uint32]$positionedPid = 0) {
   # A tray application may restore an existing HWND. Match the approved path, not the launcher PID.
   $deadline = [Diagnostics.Stopwatch]::StartNew()
-  $candidate = $null
-  $stableSince = 0
+  $verify = [AsterComputer]::VerifyLaunchWindow($executablePath, [uint32]$HostPid)
+  $candidate = [IntPtr]::Zero
   $onDisplaySince = -1
   $result.placement = 'unconfirmed'
   while ($deadline.ElapsedMilliseconds -lt 6500) {
-    if ($null -ne $session) { $session.CheckActive() }
-    $windows = @([AsterComputer]::Windows() | Where-Object {
-      $existing -notcontains $_.windowId -and
-      [String]::Equals($_.executablePath, $executablePath, [StringComparison]::OrdinalIgnoreCase)
-    })
+    $session.CheckActive()
+    $windows = @([AsterComputer]::VisibleLaunchWindows($executablePath) | Where-Object { $existing -notcontains $_ })
     $now = $deadline.ElapsedMilliseconds
-    $id = if ($windows.Count -eq 1) { $windows[0].windowId } else { $null }
-    if ($id -ne $candidate) {
-      $candidate = $id
-      $stableSince = $now
+    $hwnd = if ($windows.Count -eq 1) { $windows[0] } else { [IntPtr]::Zero }
+    if ($hwnd -ne $candidate) {
+      $candidate = $hwnd
       $onDisplaySince = -1
     }
-    if ($null -ne $id -and $now - $stableSince -ge 350) {
-      $hwnd = [IntPtr]::new([long]$id)
-      if (![String]::Equals([AsterComputer]::PathOf($hwnd), $executablePath, [StringComparison]::OrdinalIgnoreCase)) { break }
-      if ([AsterVirtualDisplay]::IsOnAiDisplay($hwnd)) {
-        if ($onDisplaySince -lt 0) { $onDisplaySince = $now }
-        if ($now - $onDisplaySince -ge 650) {
-          $result.windowId = $id
-          $result.placement = 'secondary'
-          break
-        }
-      } else {
-        $onDisplaySince = -1
-        [void][AsterVirtualDisplay]::EnsureWindowOnAiDisplay($hwnd, [uint32]$HostPid)
+    $moved = $false
+    if ($hwnd -ne [IntPtr]::Zero -and [AsterVirtualDisplay]::PlaceVisibleLaunchWindow($hwnd, $verify, $positionedPid, [ref]$moved)) {
+      if ($moved -or $onDisplaySince -lt 0) { $onDisplaySince = $deadline.ElapsedMilliseconds }
+      if ($now - $onDisplaySince -ge 650) {
+        $result.windowId = $hwnd.ToInt64().ToString()
+        $result.placement = 'secondary'
+        break
       }
+    } else {
+      $onDisplaySince = -1
     }
-    Start-Sleep -Milliseconds 100
+    Start-Sleep -Milliseconds 80
   }
   $result.relocatedWindowCount = [AsterVirtualDisplay]::GetRelocatedCount()
   return $result
 }
-function Start-AsterApplication([string]$executablePath, $session, [bool]$waitForWindow = $false) {
-  if ($waitForWindow) { $existing = @([AsterComputer]::Windows() | ForEach-Object { $_.windowId }) }
+function Start-AsterApplication([string]$executablePath, $session, [bool]$waitForWindow = $false, [bool]$wakeExisting = $false) {
+  if ($waitForWindow) {
+    $existing = [AsterComputer]::VisibleLaunchWindows($executablePath)
+    if ($wakeExisting -and $existing.Length -gt 0) {
+      return Wait-AsterDisplayWindow @{ launched=$false; reused=$true } $executablePath $session @()
+    }
+  }
+  $packaged = $executablePath -match '\\WindowsApps\\'
   if ($executablePath -match '^(?<root>[a-zA-Z]:\\.+?\\WindowsApps\\(?<pkg>[^\\]+))\\(?<rel>.+)$') {
     $manifestPath = Join-Path $Matches['root'] 'AppxManifest.xml'
     $familyName = [AsterComputer]::PackageFamilyName($Matches['pkg'])
@@ -2768,8 +2848,13 @@ function Start-AsterApplication([string]$executablePath, $session, [bool]$waitFo
         if ($aumid -match '^[A-Za-z0-9._-]+![A-Za-z0-9._-]+$') {
           $start = [Diagnostics.ProcessStartInfo]::new('explorer.exe', "shell:AppsFolder\$aumid")
           $start.UseShellExecute = $false
+          if ($waitForWindow) {
+            $session.CheckActive()
+            [AsterVirtualDisplay]::CheckLaunchDisplay()
+          }
           $process = [Diagnostics.Process]::Start($start)
           $result = @{ launched=$true; processId=$process.Id; aumid=$aumid }
+          $process.Dispose()
           if ($waitForWindow) {
             return Wait-AsterDisplayWindow $result $executablePath $session $existing
           }
@@ -2782,19 +2867,45 @@ function Start-AsterApplication([string]$executablePath, $session, [bool]$waitFo
             Start-Sleep -Milliseconds 100
           }
           if ($null -ne $matchedWindow) {
-            return @{ launched=$true; processId=$process.Id; aumid=$aumid; windowId=$matchedWindow.windowId }
+            $result.windowId = $matchedWindow.windowId
           }
-          return @{ launched=$true; processId=$process.Id; aumid=$aumid }
+          return $result
         }
       }
     }
   }
-  $start = [Diagnostics.ProcessStartInfo]::new($executablePath); $start.UseShellExecute=$false
-  $process = [Diagnostics.Process]::Start($start)
-  if ($waitForWindow) {
-    return Wait-AsterDisplayWindow @{ launched=$true; processId=$process.Id } $executablePath $session $existing
+  $prepositioned = $false
+  $result = $null
+  try {
+    if ($waitForWindow -and !$packaged) {
+      $session.CheckActive()
+      $tray = [AsterComputer]::FindTrayLaunchTarget($executablePath)
+      if ($null -ne $tray) {
+        $prepositioned = [AsterVirtualDisplay]::PrepositionTrayWindow($tray.Handle, $tray.VerifyIdentity, $tray.VerifyHiddenMainWindow)
+      } elseif (!$wakeExisting -and $existing.Length -eq 0 -and [AsterComputer]::TrayApplications() -notcontains $executablePath) {
+        $session.CheckActive()
+        $newPid = [AsterVirtualDisplay]::LaunchOnDisplay($executablePath)
+        return Wait-AsterDisplayWindow @{ launched=$true; processId=$newPid } $executablePath $session $existing $newPid
+      }
+    }
+
+    # The usual entry point handles single-instance handoff, locks and sign-in.
+    if ($waitForWindow) {
+      $session.CheckActive()
+      [AsterVirtualDisplay]::CheckLaunchDisplay()
+    }
+    $start = [Diagnostics.ProcessStartInfo]::new($executablePath); $start.UseShellExecute=$false
+    $process = [Diagnostics.Process]::Start($start)
+    try { $result = @{ launched=$true; processId=$process.Id } }
+    finally { $process.Dispose() }
+    if ($waitForWindow) { $result = Wait-AsterDisplayWindow $result $executablePath $session $existing }
+    return $result
+  } finally {
+    if ($prepositioned -and ($null -eq $result -or $result['placement'] -ne 'secondary' -or
+        $result['windowId'] -ne $tray.Handle.ToInt64().ToString())) {
+      [AsterVirtualDisplay]::RollBackHiddenTrayWindow($tray.Handle)
+    }
   }
-  return @{ launched=$true; processId=$process.Id }
 }
 [AsterComputer]::Init()
 $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $PipeName, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
@@ -2942,18 +3053,7 @@ try {
           $value = Start-AsterBackgroundApplication $application.executablePath $session
         } else {
           $activate = $virtualDisplayActive -and $request.PSObject.Properties['activateExisting'] -and $request.activateExisting
-          if ($activate) {
-            # The user may have restored it during the permission prompt. Never launch again in that case.
-            $visible = @([AsterComputer]::Windows() | Where-Object {
-              [String]::Equals($_.executablePath, $application.executablePath, [StringComparison]::OrdinalIgnoreCase)
-            })
-          }
-          if ($activate -and $visible.Count -gt 0) {
-            $value = Wait-AsterDisplayWindow @{ launched=$false; reused=$true } $application.executablePath $session @()
-          } else {
-            # Normal activation lets the application handle login, locks and single-instance handoff.
-            $value = Start-AsterApplication $application.executablePath $session $virtualDisplayActive
-          }
+          $value = Start-AsterApplication $application.executablePath $session $virtualDisplayActive $activate
         }
       } else {
         $window = [IntPtr]::new([long]$command.windowId)

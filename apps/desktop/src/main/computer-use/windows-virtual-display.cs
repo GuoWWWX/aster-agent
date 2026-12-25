@@ -294,6 +294,7 @@ public static class AsterVirtualDisplay {
     public uint ProcessId;
     public Rectangle Bounds;
     public bool WasMaximized;
+    public Func<IntPtr,bool> HiddenTrayIdentity;
   }
 
   private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, IntPtr lprcMonitor, IntPtr dwData);
@@ -540,7 +541,9 @@ public static class AsterVirtualDisplay {
       // Packaged applications can replace their splash HWND with a new top-level window.
       foreach (IntPtr hwnd in new List<IntPtr>(relocatedWindows.Keys)) {
         uint owner;
-        if (!IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != relocatedWindows[hwnd].ProcessId)
+        SavedWindowPlacement saved = relocatedWindows[hwnd];
+        if (!IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != saved.ProcessId ||
+            (saved.HiddenTrayIdentity != null && !saved.HiddenTrayIdentity(hwnd)))
           relocatedWindows.Remove(hwnd);
       }
       return relocatedWindows.Count;
@@ -609,11 +612,21 @@ public static class AsterVirtualDisplay {
   [DllImport("kernel32.dll")]
   private static extern bool CloseHandle(IntPtr handle);
 
+  private static bool IsLaunchDisplayCurrent() {
+    LiveMonitor screen = active ? FindMonitorByDevice(EnumerateMonitors(), activeDeviceName) : null;
+    return screen != null && !screen.Primary && screen.Bounds == activeBounds && screen.WorkArea == activeWorkArea;
+  }
+
+  public static void CheckLaunchDisplay() {
+    lock (stateGate) {
+      if (!IsLaunchDisplayCurrent()) throw new Exception("VIRTUAL_DISPLAY_SETUP_FAILED");
+    }
+  }
+
   // Supply positioning hints only to the selected executable, never to a shell.
   public static uint LaunchOnDisplay(string executable) {
     lock (stateGate) {
-      LiveMonitor screen = active ? FindMonitorByDevice(EnumerateMonitors(), activeDeviceName) : null;
-      if (screen == null || screen.Primary || screen.Bounds != activeBounds) throw new Exception("VIRTUAL_DISPLAY_SETUP_FAILED");
+      if (!IsLaunchDisplayCurrent()) throw new Exception("VIRTUAL_DISPLAY_SETUP_FAILED");
       StartupInfo start = new StartupInfo();
       start.size = Marshal.SizeOf(typeof(StartupInfo));
       start.flags = 0x0001 | 0x0004; // STARTF_USESHOWWINDOW | STARTF_USEPOSITION
@@ -649,6 +662,97 @@ public static class AsterVirtualDisplay {
       relocatedWindows[hwnd] = new SavedWindowPlacement {
         Bounds = new Rectangle(0, 0, actual.Right - actual.Left, actual.Bottom - actual.Top), ProcessId = owner
       };
+      return true;
+    }
+  }
+
+  private static bool TryReadBounds(IntPtr hwnd, out Rectangle bounds) {
+    RECT rect;
+    if (GetWindowRect(hwnd, out rect)) {
+      bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+      return bounds.Width > 0 && bounds.Height > 0;
+    }
+    bounds = Rectangle.Empty;
+    return false;
+  }
+
+  private static bool SetLaunchBounds(IntPtr hwnd, Rectangle bounds) {
+    return SetWindowPos(hwnd, IntPtr.Zero, bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+      SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+
+  private static Rectangle FitLaunchBounds(Rectangle original) {
+    int width = Math.Min(original.Width, activeWorkArea.Width - 24);
+    int height = Math.Min(original.Height, activeWorkArea.Height - 24);
+    if (width <= 0 || height <= 0) return Rectangle.Empty;
+    return new Rectangle(activeWorkArea.Left + (activeWorkArea.Width - width)/2,
+      activeWorkArea.Top + (activeWorkArea.Height - height)/2, width, height);
+  }
+
+  public static bool PrepositionTrayWindow(IntPtr hwnd, Func<IntPtr,bool> verifyIdentity, Func<IntPtr,bool> verifyHidden) {
+    lock (stateGate) {
+      Rectangle original;
+      if (!IsLaunchDisplayCurrent() || !verifyHidden(hwnd) || IsWindowVisible(hwnd) ||
+          !TryReadBounds(hwnd, out original)) return false;
+      if (relocatedWindows.ContainsKey(hwnd)) return false;
+      Rectangle target = FitLaunchBounds(original);
+      uint pid, owner;
+      uint thread = GetWindowThreadProcessId(hwnd, out pid);
+      if (target.IsEmpty || thread == 0 || !verifyHidden(hwnd) || !IsLaunchDisplayCurrent() ||
+          GetWindowThreadProcessId(hwnd, out owner) != thread || owner != pid || IsWindowVisible(hwnd)) return false;
+
+      // Setting position never requests visibility, including if the application starts showing itself.
+      if (!activeBounds.Contains(original) && !SetLaunchBounds(hwnd, target)) return false;
+      relocatedWindows[hwnd] = new SavedWindowPlacement {
+        Bounds = original, ProcessId = pid, HiddenTrayIdentity = verifyIdentity
+      };
+      Rectangle actual;
+      if (IsLaunchDisplayCurrent() && verifyHidden(hwnd) && !IsWindowVisible(hwnd) &&
+          TryReadBounds(hwnd, out actual) && activeBounds.Contains(actual)) return true;
+      RollBackHiddenTrayWindow(hwnd);
+      return false;
+    }
+  }
+
+  public static void RollBackHiddenTrayWindow(IntPtr hwnd) {
+    lock (stateGate) {
+      SavedWindowPlacement saved;
+      if (!relocatedWindows.TryGetValue(hwnd, out saved) || saved.HiddenTrayIdentity == null) return;
+      if (IsWindowVisible(hwnd)) return;
+      RestoreHiddenTrayWindow(hwnd, saved);
+      relocatedWindows.Remove(hwnd);
+    }
+  }
+
+  private static bool RestoreHiddenTrayWindow(IntPtr hwnd, SavedWindowPlacement saved) {
+    if (!saved.HiddenTrayIdentity(hwnd) || IsWindowVisible(hwnd) || IsIconic(hwnd) || IsZoomed(hwnd)) return false;
+    return SetLaunchBounds(hwnd, saved.Bounds);
+  }
+
+  public static bool PlaceVisibleLaunchWindow(IntPtr hwnd, Func<IntPtr,bool> verifyIdentity, uint positionedPid, out bool moved) {
+    lock (stateGate) {
+      moved = false;
+      Rectangle original;
+      uint pid, owner;
+      uint thread = GetWindowThreadProcessId(hwnd, out pid);
+      if (thread == 0 || !IsLaunchDisplayCurrent() || !verifyIdentity(hwnd) ||
+          !IsWindowVisible(hwnd) || IsIconic(hwnd) || !TryReadBounds(hwnd, out original)) return false;
+
+      moved = !activeBounds.Contains(original);
+      if (moved) {
+        Rectangle target = FitLaunchBounds(original);
+        if (target.IsEmpty || IsZoomed(hwnd) || !verifyIdentity(hwnd) || !IsLaunchDisplayCurrent() ||
+            GetWindowThreadProcessId(hwnd, out owner) != thread || owner != pid ||
+            !IsWindowVisible(hwnd) || IsIconic(hwnd) || !SetLaunchBounds(hwnd, target)) return false;
+      }
+      Rectangle actual;
+      if (!IsLaunchDisplayCurrent() || !verifyIdentity(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd) ||
+          GetWindowThreadProcessId(hwnd, out owner) != thread || owner != pid ||
+          !TryReadBounds(hwnd, out actual) || !activeBounds.Contains(actual)) return false;
+      if ((moved || pid == positionedPid) && !relocatedWindows.ContainsKey(hwnd)) {
+        Rectangle saved = moved ? original : new Rectangle(0, 0, actual.Width, actual.Height);
+        relocatedWindows[hwnd] = new SavedWindowPlacement { Bounds = saved, ProcessId = pid };
+      }
       return true;
     }
   }
@@ -714,13 +818,18 @@ public static class AsterVirtualDisplay {
         SavedWindowPlacement saved = relocatedWindows[hwnd];
         uint owner;
         if (!IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != saved.ProcessId) continue;
-        if (IsZoomed(hwnd)) ShowWindow(hwnd, 9);
+        if (saved.HiddenTrayIdentity != null) {
+          if (RestoreHiddenTrayWindow(hwnd, saved)) restored++;
+          continue;
+        }
+        bool visible = IsWindowVisible(hwnd);
+        if (visible && IsZoomed(hwnd)) ShowWindow(hwnd, 9);
         int w = Math.Max(120, Math.Min(saved.Bounds.Width, safeWork.Width));
         int h = Math.Max(120, Math.Min(saved.Bounds.Height, safeWork.Height));
         int x = Math.Max(safeWork.Left, Math.Min(safeWork.Right - w, saved.Bounds.X));
         int y = Math.Max(safeWork.Top, Math.Min(safeWork.Bottom - h, saved.Bounds.Y));
-        SetWindowPos(hwnd, IntPtr.Zero, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        if (saved.WasMaximized) ShowWindow(hwnd, 3);
+        SetWindowPos(hwnd, IntPtr.Zero, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (visible && saved.WasMaximized && IsWindowVisible(hwnd)) ShowWindow(hwnd, 3);
         restored++;
       }
       relocatedWindows.Clear();
@@ -733,6 +842,9 @@ public static class AsterVirtualDisplay {
       if (autoReturn) {
         try { ReturnAllWindows(); } catch {}
       } else {
+        foreach (KeyValuePair<IntPtr, SavedWindowPlacement> window in relocatedWindows) {
+          if (window.Value.HiddenTrayIdentity != null) RestoreHiddenTrayWindow(window.Key, window.Value);
+        }
         relocatedWindows.Clear();
       }
       ParsecVddClient client = vddClient;

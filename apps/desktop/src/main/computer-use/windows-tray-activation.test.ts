@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import virtualDisplaySource from "./windows-virtual-display.cs";
-import { nativeSession } from "./windows-driver-test-session.js";
+import { fixtureWindowDriver, nativeSession } from "./windows-driver-test-session.js";
 
 it.runIf(process.platform === "win32")("discovers a hidden tray app and verifies its original window after single-instance activation", async () => {
   const fake = virtualDisplaySource.replace("public static LiveMonitor[] EnumerateMonitors() {", `
@@ -46,6 +46,7 @@ protected override bool ShowWithoutActivation { get { return true; } }
 $session=[pscustomobject]@{}
 $session | Add-Member ScriptMethod CheckActive {}
 $first=[Diagnostics.Process]::Start($exe)
+[AsterComputer]::FixturePid = $first.Id
 try {
 $screen=[AsterVirtualDisplay]::Activate(1280,720,$false)
 if ($screen.deviceName -ne 'synthetic') {throw 'invalid fixture'}
@@ -55,6 +56,7 @@ while ([AsterComputer]::TrayApplications() -notcontains $exe) {
   Start-Sleep -Milliseconds 90
 }
 if([AsterComputer]::Windows() | Where-Object { $_.executablePath -eq $exe }){throw 'hidden window exposed'}
+if($null -ne [AsterComputer]::FindTrayLaunchTarget($exe)){throw 'owned hidden window qualified for preposition'}
 $launch=Start-AsterApplication $exe $session $true
 $h=[AsterComputer]::UniqueProcessWindow([uint32]$first.Id)
 if($launch.processId -eq $first.Id -or $h -eq [IntPtr]::Zero -or $launch.windowId -ne $h.ToInt64().ToString()){throw 'original process not reused'}
@@ -67,7 +69,7 @@ if(!$first.HasExited -and $first.Path -eq $exe){
 }
 $first.Dispose()
 }
-`);
+`, fixtureWindowDriver());
     expect(result.stdout).toContain("tray-restored");
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 5 });
