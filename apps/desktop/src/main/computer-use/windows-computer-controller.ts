@@ -10,6 +10,7 @@ import type { AnnotationCursorKeyframe } from "../annotations/annotation-drawing
 import { sampleSmoothCurve } from "../annotations/annotation-svg-renderer.js";
 import type { ScreenDisplayInfo, ScreenPresentationPort } from "../windows/screen-annotation-overlay.js";
 import { applicationName, discoverLaunchEntries } from "./windows-application-discovery.js";
+import { selectApplicationToOpen } from "./open-application.js";
 import { DisplayFrames } from "./display-frames.js";
 import type { DisplayFrameRequest } from "@agent/protocol";
 import type { VirtualDisplayPreviewPort } from "../windows/virtual-display-preview.js";
@@ -319,21 +320,25 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     void this.detachRun(signal, this.keepDisplayConnected);
   }
   public execute(input: ComputerUseArguments, signal: AbortSignal, context?: ComputerUseExecutionContext): Promise<ComputerResponse> {
-    const command = computerUseArgumentsSchema.parse(input);
+    const requested = computerUseArgumentsSchema.parse(input);
     const generation = this.generation;
-    const queueKey = this.resolveExecutionQueueKey(command);
+    const queueKey = this.resolveExecutionQueueKey(requested);
     const runTask = async (): Promise<ComputerResponse> => {
       signal.throwIfAborted();
       if (generation !== this.generation) throw controlError("PROCESS_CANCELLED", "电脑控制已停止；旧操作不会在重新启动后执行。");
       const configuration = this.configuration.getConfiguration();
       if (!configuration.enabled) return { ok: false as const, code: "COMPUTER_USE_DISABLED" };
-      if (command.action === "status") return { ok: true as const, value: { ...this.getStatus() } };
+      const opening = requested.action === "open_application" ? requested : null;
+      if (opening?.desktop === "virtual" && configuration.workspaceMode !== "virtual_display") {
+        return { ok: false, code: "VIRTUAL_DISPLAY_REQUIRED" };
+      }
+      if (requested.action === "status") return { ok: true as const, value: { ...this.getStatus() } };
       this.liveFrames.stop(signal);
       const previous = this.participants.get(signal);
       if (this.stoppedRuns.has(signal) || (previous !== undefined && previous !== this.generation)) {
         return { ok: false as const, code: "COMPUTER_CONTROL_STOPPED" };
       }
-      if (command.action === "stop") {
+      if (requested.action === "stop") {
         if (this.activeRuns.size > 0 && !this.activeRuns.has(signal)) {
           return { ok: false as const, code: "COMPUTER_CONTROL_BUSY" };
         }
@@ -347,7 +352,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         this.stop();
         return { ok: true as const, value: { ...this.getStatus() } };
       }
-      if (command.action === "start") {
+      if (requested.action === "start") {
         if (this.getStatus().running && configuration.administrator !== this.elevated) return { ok: false as const, code: "COMPUTER_PERMISSION_CHANGED" };
         const ownerId = this.claimRun(signal, context);
         const { cursor, evicted } = this.cursors.ensurePrimaryCursor(ownerId, context?.conversationId);
@@ -362,6 +367,25 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         }
         return { ok: true as const, value: { ...this.getStatus() } };
       }
+      if (opening && !this.getStatus().running) {
+        await this.start();
+        signal.throwIfAborted();
+        if (generation !== this.generation) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
+      }
+      if (opening && configuration.workspaceMode === "virtual_display" && !this.virtualDisplaySession) {
+        return { ok: false, code: "VIRTUAL_DISPLAY_SETUP_FAILED" };
+      }
+      let resolved: Exclude<ComputerUseArguments, { action: "open_application" }>;
+      if (requested.action === "open_application") {
+        this.claimRun(signal, context);
+        const match = await this.resolveApplicationToOpen(requested.applicationName, configuration, signal);
+        if (!match.ok) return match;
+        if (generation !== this.generation) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
+        resolved = match.command;
+      } else {
+        resolved = requested;
+      }
+      const command = resolved;
       if (configuration.administrator && !this.getStatus().running) return { ok: false as const, code: "ADMINISTRATOR_START_REQUIRED" };
       if (!this.getStatus().running) return { ok: false as const, code: "COMPUTER_START_REQUIRED" };
       if (configuration.administrator !== this.elevated) return { ok: false as const, code: "COMPUTER_PERMISSION_CHANGED" };
@@ -574,8 +598,17 @@ export class WindowsComputerController implements DesktopComputerControlPort {
           return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
         }
       }
+      const currentConfig = this.configuration.getConfiguration();
+      if (!currentConfig.enabled || this.access(application, currentConfig) !== "allowed") {
+        return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
+      }
+      if (opening && currentConfig.workspaceMode !== configuration.workspaceMode) {
+        return { ok: false, code: "COMPUTER_PERMISSION_CHANGED" };
+      }
       this.catalog.set(application.id, { ...application, enabled: true });
-      const response = await this.request(prepareDriverCommand(command), this.configuration.getConfiguration(), signal, expectedExecutablePath, resolvedCursor);
+      const response = await this.request(
+        prepareDriverCommand(command), currentConfig, signal, expectedExecutablePath, resolvedCursor, opening !== null,
+      );
       if (response.ok && configuration.liveWindowVision && "windowId" in command && command.action !== "screenshot"
         && !("screenshotAfter" in command && command.screenshotAfter !== undefined) && expectedExecutablePath) {
         const target = application;
@@ -595,7 +628,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       }
       return response;
     };
-    if (command.action === "status") {
+    if (requested.action === "status") {
       return runTask();
     }
     return this.enqueueOn(queueKey, runTask);
@@ -605,6 +638,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       command.action === "start"
       || command.action === "stop"
       || command.action === "launch"
+      || command.action === "open_application"
       || command.action === "list"
       || command.action === "annotate_screen"
       || command.action === "clear_annotations"
@@ -704,6 +738,12 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     const matches = (value: ComputerApplication): boolean => value.enabled && value.executablePath.toLowerCase() === application.executablePath.toLowerCase();
     return configuration.blockedApplications.some(matches) ? "blocked" : configuration.accessMode === "all" || configuration.applications.some(matches) ? "allowed" : "ask";
   }
+  private async resolveApplicationToOpen(name: string, configuration: ComputerUseConfiguration, signal: AbortSignal) {
+    const listing = await this.list(configuration, signal, name);
+    if (!listing.ok) return listing;
+    return selectApplicationToOpen(name, listing.value.applications);
+  }
+
   private async list(configuration: ComputerUseConfiguration, signal: AbortSignal, query?: string): Promise<ComputerResponse> {
     const generation = this.generation;
     const name = query ? applicationName(query) : "";
@@ -1085,6 +1125,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     signal: AbortSignal,
     expectedExecutablePath?: string,
     cursor?: CursorDescriptor,
+    reuseExisting = false,
   ): Promise<ComputerResponse> {
     return new Promise((resolve, reject) => {
       if (!configuration.enabled) { resolve({ ok: false, code: "COMPUTER_USE_DISABLED" }); return; }
@@ -1119,7 +1160,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       const envelope: Record<string, unknown> = {
         ...(command.action === "launch" && configuration.workspaceMode === "virtual_display"
           && "applicationId" in command && typeof command.applicationId === "string"
-          && this.backgroundApps.has(command.applicationId) ? { activateExisting: true } : {}),
+          && (reuseExisting || this.backgroundApps.has(command.applicationId)) ? { activateExisting: true } : {}),
         backgroundOnly: configuration.workspaceMode === "background",
         id,
         command,

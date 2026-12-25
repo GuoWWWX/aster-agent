@@ -33,10 +33,12 @@ export function getComputerUseExecutionPolicy(rawArguments: string): ToolExecuti
 
 const modelArguments = z.object({
   action: z.enum([
-    "status", "start", "stop", "list", "launch", "observe", "screenshot",
+    "status", "start", "stop", "list", "launch", "open_application", "observe", "screenshot",
     "displays", "capture_screen", "annotate_screen", "clear_annotations",
     "focus", "move", "click", "drag", "type", "paste", "key", "scroll", "wait", "act_element", "sequence",
   ]),
+  applicationName: z.string().max(120).optional().describe("For open_application, use the app name. The host resolves it, asks for software access in chat, and continues on approval. No path or arguments."),
+  desktop: z.literal("virtual").optional().describe("For open_application, require the virtual display when the user specifically requests it."),
   applicationId: z.uuid().optional().describe("For launch, copy applications[].id from list. authorized=false means the host prompts in chat on launch. Never pass an executable path."),
   windowId: z.string().optional().describe("REQUIRED for observe, screenshot, focus, move, click, drag, type, paste, key, scroll, wait, act_element, and sequence. Must be the exact numeric windowId string returned by list; never omit windowId for observe."),
   cursorId: z.string().trim().min(1).max(40).optional().describe("Optional cursor slot identifier (e.g. 'left', 'right', 'editor', 'pen-1') to display and control multiple distinct styled AI cursors within one conversation, including drawing screen annotations."),
@@ -91,6 +93,9 @@ const errors: Record<string, string> = {
   COMPUTER_CONTROL_BUSY: "另一对话正在使用共享桌面，本次操作未执行。等待其结束后再继续；不要切换虚拟桌面或改用其他工具争抢输入。",
   COMPUTER_PERMISSION_CHANGED: "电脑控制权限已变化，请重新检查设置并启动。",
   PRESENTATION_UNAVAILABLE: "当前环境未初始化屏幕标记控制器。",
+  APPLICATION_NOT_FOUND: "没有找到这个名称的应用，或应用不在可用范围内。",
+  APPLICATION_AMBIGUOUS: "有多个同名应用，请先确认具体要打开哪一个。",
+  VIRTUAL_DISPLAY_REQUIRED: "请先在电脑控制设置中切换到虚拟副屏模式。",
   APPLICATION_NOT_ALLOWED: "目标软件未获授权或窗口已变化。请重新 list，或等待用户在对话中确认访问授权。",
   APPLICATION_BLOCKED: "该软件位于黑名单中，不能查看或控制；请尊重用户设置，不要改用其他工具绕过。",
   APPLICATION_ACCESS_DENIED: "用户未允许访问该软件。本次控制会话不再重复请求；不要重试或改用其他工具绕过。",
@@ -148,11 +153,11 @@ export class ComputerUseTool {
       name: "computer_use",
       parameters: modelToolParameters(modelArguments),
       description: (background
-        ? "Smart background desktop. Load computer-use before control. Check status/start, list, observe, then use accessible act_element (except focus) or wait, including in sequence. Physical input and fallback clicks are blocked. Prefer existing windows. Use launch only for an approved new application on a secondary display. If placement is unconfirmed, list again without relaunching. Use screenshot or screenshotAfter for visual verification. Stop when finished."
+        ? "Use open_application by name when asked to open an application. Smart background desktop. Load computer-use before controlling windows. Check status/start, list, observe, then use accessible act_element (except focus) or wait, including in sequence. Physical input and fallback clicks are blocked. Prefer existing windows. Use launch only for an approved new application on a secondary display. If placement is unconfirmed, list again without relaunching. Use screenshot or screenshotAfter for visual verification. Stop when finished."
         : (configuration.workspaceMode === "virtual_display"
-          ? "Virtual display: reuse the connected display. Tool stop releases your cursor only. Never disconnect the user display. For opening an app, call list with query set to its name. If no visible window, call launch once with the returned applicationId even for an unauthorized candidate: the host asks for approval in chat. Do not ask users to add it manually. The host places newly visible windows on the AI display automatically (no displayIndex argument). Check isOnAiDisplay on the window, not mixed-scale coordinates. Prefer observe and act_element with fallbackToClick=false. "
+          ? "Virtual display: reuse the connected display. Tool stop releases your cursor only. Never disconnect the user display. For opening an app, call open_application with applicationName. The host finds it, requests authorization in chat if needed, waits for the decision, then opens it. Use list only for browsing. The host places newly visible windows on the AI display automatically (no displayIndex argument). Check isOnAiDisplay on the window, not mixed-scale coordinates. Prefer observe and act_element with fallbackToClick=false. "
           : "") + "Control Windows applications and draw click-through screen annotations through saved policy. Load the independent computer-use Skill before starting, observing, capturing displays, annotating, or giving input; reuse an already active session (`status`) instead of stopping/restarting mid-task. ALL desktop and annotation actions (`list`, `displays`, `capture_screen`, `annotate_screen`, `clear_annotations`, window observe/input) require desktop control to be started first (`start`) — NEVER call `list`, `observe`, or input actions in parallel with `status` or `start`. `list` returns authorized windows' screen `bounds` and `state` (`normal`/`minimized`/`maximized`) plus `displays`. Prefer batching predictable multi-step UI flows on one window into a single `sequence` (`focus`/`act_element`/`click`/`drag`/`type`/`paste`/`key`/`scroll`/`wait`, with optional `screenshotAfter: true` to inspect the updated window without an extra round-trip) rather than issuing 1 action per turn. For dragging a window cleanly across screen or out of initial bounds, use `drag` starting inside the titlebar (`path[0] >= 0`) with destination `path[1..]` relative to initial window top-left (negative/out-of-window offsets allowed). " + (configuration.workspaceMode === "virtual_display"
-            ? "Use launch with a listed applicationId. Never relaunch for unconfirmed placement."
+            ? "Use open_application by name. Never repeat an unconfirmed open."
             : "Reuse `run_command` to open software (`drag` accepts `smooth: true`).")
           + " Verify the result, then call `stop` once finished unless leaving guide marks visible.")
         + (configuration.liveWindowVision ? " Changed authorized window frames may arrive automatically after input or observe. Verify the latest frame. If missing or unclear, request a screenshot." : ""),

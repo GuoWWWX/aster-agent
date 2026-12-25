@@ -78,6 +78,8 @@ export function computerUseTargetText(item: ConversationToolItem, locale: UiLang
   if (args === null) return null;
   const action = typeof args.action === "string" ? args.action : "";
   switch (action) {
+    case "open_application":
+      return typeof args.applicationName === "string" ? args.applicationName : null;
     case "click":
     case "move":
       return typeof args.x === "number" && typeof args.y === "number"
@@ -226,6 +228,7 @@ const BROWSER_TOOL_ALIAS_TO_ACTION: Readonly<Record<string, string>> = {
 };
 
 const COMPUTER_USE_ACTION_PAIRS: Readonly<Record<string, LocalizedPair>> = {
+  open_application: ["打开应用", "Open application"],
   status: ["查看电脑控制状态", "Check computer control status"],
   start: ["启动电脑控制", "Start computer control"],
   stop: ["停止电脑控制", "Stop computer control"],

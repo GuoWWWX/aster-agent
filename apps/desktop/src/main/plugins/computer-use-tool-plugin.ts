@@ -3,7 +3,7 @@ import { getComputerUseExecutionPolicy, type ComputerUseTool } from "../computer
 import { parseToolArguments } from "@agent/core";
 import { BUILTIN_TOOL_PLUGIN_IDS, type AgentToolPlugin } from "./tool-plugin.js";
 
-const COMPUTER_USE_SKILL_EXITS = new Set(["status", "stop", "list", "displays", "clear_annotations"]);
+const COMPUTER_USE_SKILL_EXITS = new Set(["status", "stop", "list", "open_application", "displays", "clear_annotations"]);
 
 /** Adapts desktop ComputerUseTool to the unified AgentToolPlugin contract. */
 export function adaptComputerUseToolPlugin(

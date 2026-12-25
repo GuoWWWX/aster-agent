@@ -255,6 +255,11 @@ export const computerUseArgumentsSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("stop") }).strict(),
   z.object({ action: z.literal("list"), query: z.string().trim().min(1).max(120).optional() }).strict(),
   z.object({ action: z.literal("launch"), applicationId: z.uuid() }).strict(),
+  z.object({
+    action: z.literal("open_application"),
+    applicationName: z.string().trim().min(1).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N} ._()+-]*$/u),
+    desktop: z.literal("virtual").optional(),
+  }).strict(),
   z.object({ action: z.literal("displays") }).strict(),
   z.object({
     action: z.literal("capture_screen"),

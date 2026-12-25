@@ -58,6 +58,7 @@ import { buildConversationReferenceBundle, resolveConversationReferenceBudget, t
 import { ThreadLogReferenceReader } from "../storage/thread-log-reference-reader.js";
 import { AgentCommunicationTool } from "./agent-communication-tool.js";
 import { runAgentLoop, type AgentLoopCallbacks, type AgentLoopModelCallHooks, type AgentLoopModelRetry } from "./agent-loop.js";
+import { explicitApplicationOpen, applicationOpenTurn, type ApplicationOpenIntent } from "./application-open-intent.js";
 import { requiredSkillForTool, resolveActiveSkillContextBudget, SkillRuntime, type SkillRuntimeContext, type SkillSnapshotRef } from "./skill-runtime.js";
 import { SubagentTool } from "./subagent-tool.js";
 import {
@@ -1656,6 +1657,7 @@ export class AgentRuntime {
       prepared.input.conversationId,
       prepared,
       emit,
+      explicitApplicationOpen(prepared.input),
     );
     return { runId: creation.runId, userMessage: creation.userMessage };
   }
@@ -1665,12 +1667,13 @@ export class AgentRuntime {
     conversationId: string,
     prepared: PreparedConversationMessage,
     emit: RunEventEmitter,
+    applicationOpen?: ApplicationOpenIntent,
   ): void {
     const { configuration, contextCompressionConfiguration, input } = prepared;
     const start = (): void => {
       this.runCoordinator.schedule(runId, conversationId, controller => this.executeRun(
         runId, conversationId, input.providerId, configuration, contextCompressionConfiguration,
-        prepared.permissionMode, prepared.reasoning, input.content, controller, emit,
+        prepared.permissionMode, prepared.reasoning, input.content, controller, emit, applicationOpen,
       ));
       this.agentMessageDepthByRun.set(runId, this.agentMessageDepthByRun.get(runId)
         ?? Math.max(0, ...this.database.collaboration.assignedRunMessages(runId).map(message => message.depth)));
@@ -2123,6 +2126,7 @@ export class AgentRuntime {
     requestContent: string,
     controller: AbortController,
     emit: RunEventEmitter,
+    applicationOpen?: ApplicationOpenIntent,
   ): Promise<void> {
     let activeAssistantContent = "";
     let activeAssistantContentPersisted = false;
@@ -2202,6 +2206,10 @@ export class AgentRuntime {
         return;
       }
       let hasSuccessfulToolExecution = false;
+      // Only fresh, user-authored requests use local dispatch. Never replay from a recovered Run.
+      const directOpen = this.toolRole(conversation) === "conversation" && this.computerUseTool !== null
+        && applicationOpen ? { intent: applicationOpen, toolCallId: randomUUID() } : null;
+      let localOpen = directOpen;
       let lastAssistantMessageId: string = randomUUID();
       let lastAssistantResult: ModelTurnResult | null = null;
       let followUpPending = false;
@@ -2209,7 +2217,7 @@ export class AgentRuntime {
       let truncationRecoveryCount = 0;
       let checklistChanged = false;
       let checklistRecoveryUsed = false;
-      const reviewEnabled = this.presentationTool !== null && modelSupportsVision(configuration)
+      const reviewEnabled = directOpen === null && this.presentationTool !== null && modelSupportsVision(configuration)
         && capabilitiesForAgentRole(this.toolRole(conversation)).canInspectHtmlInline;
       let previewReview = reviewEnabled ? new PreviewReview(requestContent) : undefined;
       const reportProgress = this.toolRole(conversation) === "conversation";
@@ -2351,6 +2359,7 @@ export class AgentRuntime {
               conversationId, runId, steerMessages, steerImageMessages, emit,
             );
             if (consumedSteer) {
+              localOpen = null;
               currentImageMessages = steerImageMessages;
               checklistChanged = false;
               previewReview = reviewEnabled ? new PreviewReview(steerMessages.at(-1)?.content) : undefined;
@@ -2494,7 +2503,9 @@ export class AgentRuntime {
             };
             // The provider keys its cache on the advertised catalog. Plan
             // restrictions are enforced on resolved calls before preparation.
-            const result = await this.completeModelTurn(request);
+            const result = localOpen === null
+              ? await this.completeModelTurn(request)
+              : applicationOpenTurn(localOpen.intent, localOpen.toolCallId, turn, modelMessages);
             controller.signal.throwIfAborted();
             if (result.content.length > 0) activeAssistantContent = result.content;
             const toolCalls = result.toolCalls.map((toolCall) => ({
@@ -2776,7 +2787,7 @@ export class AgentRuntime {
         runId,
         status: "completed",
       });
-      this.updateModelConnectionStatus(providerId, configuration.modelId, "healthy");
+      if (localOpen === null) this.updateModelConnectionStatus(providerId, configuration.modelId, "healthy");
       this.emit(emit, {
         agentError: null,
         conversationId,

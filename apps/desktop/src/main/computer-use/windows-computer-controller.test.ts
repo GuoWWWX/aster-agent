@@ -369,6 +369,58 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     expect(await launch).toMatchObject({ ok: true, value: { placement: "secondary" } });
   });
 
+  it.each(["session", "deny", "cancel"] as const)("waits for software approval and continues the same named open (%s)", async (decision) => {
+    const app = { id: "22222222-2222-4222-8222-222222222222", name: "QQ", executablePath: "C:\\QQ.exe", enabled: true };
+    let granted = false;
+    const answer = Promise.withResolvers<boolean>();
+    const authorize = vi.fn(async (_app: typeof app, signal: AbortSignal) => {
+      try {
+        granted = await answer.promise;
+        signal.throwIfAborted();
+        return granted;
+      } finally {
+        if (signal.aborted) granted = false;
+      }
+    });
+    const f = fixture({
+      describe: () => app, state: () => granted ? "allowed" : "ask", authorize,
+      grants: () => granted ? [app] : [], clearSession: vi.fn(),
+    });
+    f.set({ workspaceMode: "virtual_display", applications: [] });
+    const starting = f.controller.start();
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const bounds = { x: 3072, y: 1069, width: 1920, height: 1080 };
+    f.reply(0, { virtualDisplay: { active: true, source: "virtual_driver", driverIndex: 0, bounds,
+      workArea: bounds, relocatedWindowCount: 0 } });
+    await starting;
+    const context = { conversationId: "33333333-3333-4333-8333-333333333333" };
+    const controller = new AbortController();
+    const operation = f.controller.execute({ action: "open_application", applicationName: "QQ", desktop: "virtual" }, controller.signal, context);
+    const cancelled = operation.catch((error: unknown) => error);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    expect(f.requests[1]?.command).toEqual({ action: "list", query: "qq" });
+    f.reply(1, { windows: [], runningApps: [app.executablePath] });
+    await vi.waitFor(() => expect(authorize).toHaveBeenCalledOnce());
+    expect(f.requests).toHaveLength(2);
+    if (decision === "cancel") {
+      controller.abort();
+      answer.resolve(false);
+      expect(await cancelled).toMatchObject({ name: "AbortError" });
+      expect(f.requests).toHaveLength(2);
+      return;
+    }
+    answer.resolve(decision === "session");
+    if (decision === "deny") {
+      expect(await operation).toEqual({ ok: false, code: "APPLICATION_ACCESS_DENIED" });
+      expect(f.requests).toHaveLength(2);
+      return;
+    }
+    await vi.waitFor(() => expect(f.requests).toHaveLength(3));
+    expect(f.requests[2]).toMatchObject({ command: { action: "launch", applicationId: app.id }, activateExisting: true });
+    f.reply(2, { launched: true, placement: "secondary", windowId: "24" });
+    expect(await operation).toMatchObject({ ok: true, value: { placement: "secondary" } });
+  });
+
   it("omits blocked background programs and preserves stable IDs through the visible transition", async () => {
     const blocked = { id: "22222222-2222-4222-8222-222222222222", name: "Hidden", executablePath: "C:\\Hidden.exe", enabled: true };
     const f = fixture();

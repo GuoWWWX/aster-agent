@@ -187,7 +187,7 @@ export function requiredSkillForTool(toolName: string, rawArguments: string): st
   if (toolName !== "browser_control" && toolName !== "computer_use") return null;
   const { action } = parseToolArguments(rawArguments);
   const exits = toolName === "computer_use"
-    ? ["status", "stop", "list", "displays", "clear_annotations"]
+    ? ["status", "stop", "list", "open_application", "displays", "clear_annotations"]
     : ["stop", "close", "close_tabs", "close_group", "list"];
   return typeof action === "string" && exits.includes(action) ? null : toolName === "computer_use" ? "computer-use" : "browser-use";
 }

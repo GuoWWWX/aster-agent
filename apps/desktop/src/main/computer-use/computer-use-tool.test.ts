@@ -60,8 +60,9 @@ describe("computer use tool", () => {
     f.set({ workspaceMode: "virtual_display" });
     const description = f.tool.getDefinitions()[0]!.description;
     expect(description).toContain("isOnAiDisplay");
-    expect(description).toContain("query");
-    expect(description).toContain("applicationId");
+    expect(description).toContain("open_application");
+    expect(description).toContain("applicationName");
+    expect(description).toContain("requests authorization in chat");
     expect(description).not.toContain("run_command");
   });
   it("passes a name query to list without turning it into a command or grant", async () => {

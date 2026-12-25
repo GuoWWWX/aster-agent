@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_COMPUTER_USE_CONFIGURATION, type ConversationRunEvent } from "@agent/protocol";
+import { ComputerApplicationAccessService } from "../computer-use/computer-application-access-service.js";
 import { ComputerUseTool } from "../computer-use/computer-use-tool.js";
 import type { ComputerControlPort } from "../computer-use/windows-computer-controller.js";
 import type { ModelProviderAdapter, ModelTurnResult } from "@agent/core";
@@ -140,6 +141,45 @@ it("blocks desktop actions in the load batch, then permits them after the model 
     expect.objectContaining({ kind: "tool", name: "computer_use", status: "failed" }),
     expect.objectContaining({ kind: "tool", name: "computer_use", status: "completed" }),
   ]));
+});
+
+it("shows the software card and resumes a direct user open even when the model emits no tool call", async () => {
+  const f = await fixture();
+  const completeTurn = vi.fn(() => Promise.resolve(final));
+  const delivered: ConversationRunEvent[] = [];
+  const access = new ComputerApplicationAccessService({
+    conversation: (id) => f.database.getConversation(id),
+    emit: (event) => { delivered.push(event); },
+    loadIcon: () => Promise.resolve(null),
+  });
+  const open = vi.fn();
+  const execute = vi.fn<ComputerControlPort["execute"]>(async (_command, signal, context) => {
+    const decision = await access.request({
+      id: "22222222-2222-4222-8222-222222222222", name: "QQ", executablePath: "C:\\QQ.exe", enabled: true,
+    }, signal, context);
+    if (decision === "deny") return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
+    open();
+    return { ok: true, value: { launched: true, placement: "secondary" } };
+  });
+  const computer = new ComputerUseTool({
+    supported: true, execute, releaseRun: vi.fn(),
+    getStatus: () => ({ supported: true, running: true, elevated: false }), start: vi.fn(), stop: vi.fn(),
+  }, { getConfiguration: () => ({ ...DEFAULT_COMPUTER_USE_CONFIGURATION, enabled: true }) });
+  const runtime = f.createRuntime({ completeTurn }, null, computer);
+  const finished = send(runtime, f.conversation.id, "在虚拟副屏中打开 QQ");
+  await vi.waitFor(() => expect(access.list(f.conversation.id)).toHaveLength(1));
+  expect(delivered).toContainEqual(expect.objectContaining({ type: "computer_access.updated", reason: "created" }));
+  expect(open).not.toHaveBeenCalled();
+  access.respond({ requestId: access.list(f.conversation.id)[0]!.id, decision: "session" });
+  await finished;
+  expect(execute).toHaveBeenCalledExactlyOnceWith({
+    action: "open_application", applicationName: "QQ", desktop: "virtual",
+  }, expect.any(AbortSignal), expect.objectContaining({ conversationId: f.conversation.id }));
+  expect(open).toHaveBeenCalledOnce();
+  expect(f.database.listTimeline(f.conversation.id)).toContainEqual(expect.objectContaining({
+    role: "assistant", content: "已打开应用，并确认窗口在副屏。",
+  }));
+  expect(completeTurn).not.toHaveBeenCalled();
 });
 
 it("rechecks Skill revocation after an operation approval is resumed", async () => {
