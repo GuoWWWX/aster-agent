@@ -290,6 +290,7 @@ describe("external-browser-controller", () => {
     });
     expect(controller.getStatus().connectionKind).toBeNull();
     await expect(controller.open({ url: "https://qa.test/" })).resolves.toMatchObject({ browserId: "ext:QA-ONE", browserName: "Google Chrome" });
+    await expect(controller.open({ url: "https://qa.test/second" })).resolves.toMatchObject({ browserName: "Google Chrome" });
     expect(createWebSocket).toHaveBeenCalledExactlyOnceWith("ws://127.0.0.1:9222/devtools/browser/live-session");
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(controller.getStatus()).toMatchObject({ connectionKind: "current_chrome", connected: true, ignoreCertificateErrors: false });

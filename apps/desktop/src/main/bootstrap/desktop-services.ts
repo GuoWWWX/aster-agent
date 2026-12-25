@@ -1,4 +1,4 @@
-import { app, type BrowserWindow, nativeTheme, net, shell } from "electron";
+import { app, type BrowserWindow, nativeTheme, net, Notification, shell } from "electron";
 import path from "node:path";
 import {
   ARCHIVED_CONVERSATION_RETENTION_DAYS,
@@ -400,6 +400,13 @@ export async function initializeServices({
   );
   const browserToolPlugin = new BrowserToolPlugin(managedBrowser, workspaceBrowserTabs);
   const externalBrowser = new ExternalBrowserController({
+    onChromeApprovalPending: () => {
+      if (Notification.isSupported()) new Notification({
+        title: "Aster 正在等待 Chrome 连接",
+        body: "请查看 Chrome 的远程调试请求，确认由你发起后再允许。",
+        silent: true,
+      }).show();
+    },
     getConfig: () => parseLocalBrowserCdpConfig(pluginCatalog.getConfig(LOCAL_BROWSER_CDP_PLUGIN_ID)),
     profilesRootPath: path.join(agentHome.paths.rootPath, "local-browser-profiles"),
   });

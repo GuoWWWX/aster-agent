@@ -16,6 +16,7 @@ export {
   readModelErrorBody,
   summarizeModelErrorText,
 } from "./errors/model-request-error.js";
+export { browserNavigationError } from "./errors/browser-navigation-error.js";
 export { toolErrorContent } from "./errors/tool-error.js";
 export type { SecretCipher } from "./security/secret-cipher.js";
 export {

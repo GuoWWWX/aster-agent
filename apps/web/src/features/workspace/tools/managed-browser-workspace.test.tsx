@@ -95,6 +95,32 @@ function renderBrowser(
 }
 
 describe("ManagedBrowserWorkspace", () => {
+  it("replaces a failed guest with an actionable privacy warning", () => {
+    const client = new MockAgentClient();
+    const guest = document.createElement("webview");
+    guest.id = "aster-browser-" + SESSION.sessionId;
+    document.body.append(guest);
+    const panel = renderBrowser(client, null, true, {
+      ...SESSION, embedded: true, url: "https://example.test:8889/?token=secret",
+      navigationError: {
+        code: "ERR_CERT_AUTHORITY_INVALID", message: "颁发机构不受信任", retryable: false,
+        certificate: { issuer: "QA", expires: "2030-01-01", fingerprint: "AA:BB" },
+      },
+    });
+    const sendCommand = vi.spyOn(client, "commandManagedBrowser");
+    const error = panel.querySelector('[role="alert"]')!;
+    expect(error.textContent).toContain("您的连接不是私密连接");
+    expect(error.textContent).toContain("example.test:8889");
+    expect(error.textContent).toContain("NET::ERR_CERT_AUTHORITY_INVALID");
+    expect(error.textContent).not.toContain("secret");
+    expect(guest.hasAttribute("data-surface-active")).toBe(false);
+    expect(sendCommand).not.toHaveBeenCalledWith(expect.objectContaining({ command: "confirmCertificate" }));
+    for (const [label, command] of [["核对证书并继续…", "confirmCertificate"], ["重新加载", "reload"], ["返回安全连接", "returnToSafety"]] as const) {
+      act(() => { Array.from(error.querySelectorAll("button")).find(b => b.textContent === label)!.click(); });
+      expect(sendCommand).toHaveBeenCalledWith({ command, sessionId: SESSION.sessionId });
+    }
+    guest.remove();
+  });
   it("coalesces repeated Enter while a search is pending and allows a later retry", async () => {
     const client = new MockAgentClient();
     const loading = Promise.withResolvers<void>();

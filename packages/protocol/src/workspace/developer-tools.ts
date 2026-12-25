@@ -247,6 +247,12 @@ export const managedBrowserOpenInputSchema = z.object({
 }).strict();
 
 export const managedBrowserSessionSchema = z.object({
+  navigationError: z.object({
+    code: z.string().max(80), message: z.string().max(512), retryable: z.boolean(),
+    certificate: z.object({
+      issuer: z.string().max(180), fingerprint: z.string().max(128), expires: z.string().max(16),
+    }).strict().optional(),
+  }).strict().optional(),
   embedded: z.literal(true).optional(),
   canGoBack: z.boolean(),
   canGoForward: z.boolean(),
@@ -283,6 +289,8 @@ export const managedBrowserCommandInputSchema = z.discriminatedUnion("command", 
     command: z.enum([
       "back",
       "clearBrowsingData",
+      "confirmCertificate",
+      "returnToSafety",
       "forward",
       "openDevTools",
       "openExternal",

@@ -342,6 +342,7 @@ export class BrowserToolPlugin {
         projectId: input.projectId,
       });
       if (group !== null) this.syncWorkspaceGroups(input.conversationId);
+      if (session.navigationError) return this.navigationFailure(session.sessionId, session.navigationError.code);
       return this.success({
         browserId: session.sessionId,
         background: arguments_.background,
@@ -436,6 +437,7 @@ export class BrowserToolPlugin {
   ): Promise<ToolExecutionResult> {
     await this.browser.navigate({ sessionId: arguments_.browserId, url: arguments_.url });
     const session = this.browser.getSession({ sessionId: arguments_.browserId });
+    if (session.navigationError) return this.navigationFailure(session.sessionId, session.navigationError.code);
     return this.success({
       browserId: arguments_.browserId,
       navigated: true,
@@ -686,6 +688,14 @@ export class BrowserToolPlugin {
       content: JSON.stringify({ ok: true, value: { status: "awaiting_approval" } }),
       isError: false,
       kind: "approved_action",
+    };
+  }
+
+  private navigationFailure(browserId: string, code: string): ToolExecutionResult {
+    return {
+      kind: "completed",
+      content: toolErrorContent(new Error(`net::${code}`), "tool:browser_control", { value: { browserId, navigated: false } }),
+      isError: true,
     };
   }
 

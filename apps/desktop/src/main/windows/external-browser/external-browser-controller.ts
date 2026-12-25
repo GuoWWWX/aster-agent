@@ -93,6 +93,7 @@ export type ExternalBrowserSpawnProcess = (
 export type ExternalBrowserControllerDeps = {
   readonly discoveryDeps?: BrowserDiscoveryDeps;
   readonly cdpDeps?: CdpClientDependencies;
+  readonly onChromeApprovalPending?: () => void;
   readonly headless?: boolean;
   readonly profilesRootPath: string;
   readonly getConfig: () => LocalBrowserCdpPluginConfig;
@@ -572,9 +573,13 @@ export class ExternalBrowserController {
     preferredBrowser?: Exclude<LocalBrowserTarget, "custom">,
   ): Promise<{ cdp: CdpConnection; freshLaunch: boolean }> {
     if (config.connectionMode === "cdp_endpoint") {
+      let waitingForChrome = false;
+      let reminder: ReturnType<typeof setTimeout> | undefined;
       try {
         const current = await runningChromeEndpoint(config, this.deps.discoveryDeps);
         if (current) {
+          waitingForChrome = true;
+          reminder = setTimeout(() => this.deps.onChromeApprovalPending?.(), 2000);
           const conn = await CdpConnection.connect(current, {
             createWebSocket: this.deps.cdpDeps?.createWebSocket,
             timeoutMs: 90_000,
@@ -597,11 +602,13 @@ export class ExternalBrowserController {
         await this.syncIgnoreCertificateErrors(conn, config.ignoreCertificateErrors);
         return { cdp: conn, freshLaunch: false };
       } catch (error) {
-        const reason = error instanceof Error ? error.message : "连接失败";
-        throw new ExternalBrowserError(
-          "EXTERNAL_BROWSER_CDP_UNREACHABLE",
-          `无法连接到已打开的浏览器：${reason}。请检查本机调试地址。使用日常 Chrome 时，请在 chrome://inspect/#remote-debugging 核对远程调试状态，并在 Chrome 内确认连接。不会另开窗口。`,
-        );
+        const reason = error instanceof Error ? error.message.replace(/[。.!]+$/u, "") : "连接失败";
+        const hint = waitingForChrome
+          ? "尚未打开网页。请在 Chrome 窗口确认远程调试连接，若无弹窗，请检查 chrome://inspect/#remote-debugging 后重试。"
+          : "请检查本机调试地址和浏览器的远程调试设置。不会另开窗口。";
+        throw new ExternalBrowserError("EXTERNAL_BROWSER_CDP_UNREACHABLE", `无法连接到已打开的浏览器：${reason}。${hint}`);
+      } finally {
+        clearTimeout(reminder);
       }
     }
 
@@ -800,7 +807,8 @@ export class ExternalBrowserController {
     try {
       const result = await cdp.send<{ errorText?: string }>("Page.navigate", { url }, sessionId, signal);
       if (typeof result.errorText === "string" && result.errorText.length > 0 && result.errorText !== "net::ERR_ABORTED") {
-        throw new Error(`导航失败：${result.errorText}`);
+        if (/^net::ERR_[A-Z0-9_]+$/u.test(result.errorText)) throw new Error(result.errorText);
+        throw new Error("外部浏览器导航失败，请检查网站连接。");
       }
       const deadline = Date.now() + 6_000;
       while (!loaded && Date.now() < deadline) {

@@ -30,6 +30,7 @@ import type {
 import { getUserErrorMessage, type AgentClient } from "@agent/client";
 import { formatBrowserSourceLabel } from "../../../components/selection/text-selection-actions.js";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
+import { BrowserNavigationWarning } from "./browser-navigation-warning.js";
 import { useManagedBrowserBounds } from "./use-managed-browser-bounds.js";
 
 type BrowserToolbarCommand = Exclude<
@@ -120,7 +121,8 @@ export function ManagedBrowserWorkspace({
       y: Math.max(0, Math.round(bounds.top)),
     }).catch((reason: unknown) => reportError(reason, "页面查找打开失败。"));
   }, [agentClient, reportError]);
-  const guestId = session?.embedded && active ? "aster-browser-" + session.sessionId : null;
+  const failure = session?.navigationError;
+  const guestId = session?.embedded && active && !failure ? "aster-browser-" + session.sessionId : null;
   useLayoutEffect(() => {
     if (!guestId) return;
     // Bind after React commits the anchor. Contained layouts need a change
@@ -135,7 +137,7 @@ export function ManagedBrowserWorkspace({
     };
   }, [guestId]);
   const { isProxyVisible, previewProxy } = useManagedBrowserBounds({
-    active,
+    active: active && !failure,
     agentClient,
     isLoading: session?.isLoading ?? false,
     sessionId: session?.embedded ? null : session?.sessionId ?? null,
@@ -403,7 +405,9 @@ export function ManagedBrowserWorkspace({
         style={guestId ? { anchorName: "--" + guestId } : undefined}
         ref={surfaceRef}
       >
-        {isProxyVisible && previewProxy !== null ? (
+        {failure && session ? (
+          <BrowserNavigationWarning key={session.url + failure.code} url={session.url} error={failure} onAction={command} />
+        ) : isProxyVisible && previewProxy !== null ? (
           <img
             alt=""
             aria-hidden="true"

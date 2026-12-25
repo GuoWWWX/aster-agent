@@ -213,6 +213,15 @@ export class ManagedBrowserController {
       case "back":
         page.back();
         return;
+      case "returnToSafety":
+        if (page.getState().navigationError) {
+          if (page.getState().canGoBack) page.back();
+          else await page.showStartPage();
+        }
+        return;
+      case "confirmCertificate":
+        await page.confirmCertificate?.();
+        return;
       case "clearBrowsingData":
         await page.clearBrowsingData();
         return;
@@ -279,9 +288,16 @@ export class ManagedBrowserController {
     }
   }
 
+  private interactivePage(sessionId: string): ManagedBrowserPage {
+    const page = this.requireSession(sessionId).page;
+    const error = page.getState().navigationError;
+    if (error) throw new Error(`net::${error.code}`);
+    return page;
+  }
+
   public async capture(input: ManagedBrowserReferenceInput): Promise<ManagedBrowserSnapshot> {
     return managedBrowserSnapshotSchema.parse(
-      await this.requireSession(input.sessionId).page.capture(),
+      await this.interactivePage(input.sessionId).capture(),
     );
   }
 
@@ -306,13 +322,13 @@ export class ManagedBrowserController {
   }
 
   public async observe(input: ManagedBrowserReferenceInput): Promise<ManagedBrowserObservation> {
-    const page = this.requireSession(input.sessionId).page;
+    const page = this.interactivePage(input.sessionId);
     if (page.observe === undefined) throw new Error("The managed browser automation surface is unavailable.");
     return managedBrowserObservationSchema.parse(await page.observe());
   }
 
   public async interact(input: ManagedBrowserInteraction & ManagedBrowserReferenceInput): Promise<void> {
-    const page = this.requireSession(input.sessionId).page;
+    const page = this.interactivePage(input.sessionId);
     if (page.interact === undefined) throw new Error("The managed browser automation surface is unavailable.");
     this.emit({ type: "agentInteraction", sessionId: input.sessionId });
     await page.interact(input);

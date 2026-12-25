@@ -77,9 +77,9 @@ export const LOCAL_BROWSER_CDP_CONFIG_SCHEMA: readonly PluginConfigField[] = [
   },
   {
     default: DEFAULT_LOCAL_BROWSER_CDP_CONFIG.keepOpenOnFinish,
-    description: "任务或对话结束时仅断开 CDP 控制通道，保持外部浏览器窗口打开以便你直接查看或继续操作。",
+    description: "开启后跨任务复用当前连接。关闭后任务结束时断开控制，浏览器窗口仍然保留。连接中断或重启后 Chrome 可能再次要求授权。",
     key: "keepOpenOnFinish",
-    label: "结束后保持浏览器窗口打开",
+    label: "结束后保持浏览器控制连接",
     type: "boolean",
   },
   {

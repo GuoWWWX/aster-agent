@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { browserNavigationError } from "./browser-navigation-error.js";
 
 import {
   agentErrorSchema,
@@ -333,6 +334,15 @@ export function toMainAgentError(
 ): AgentError {
   const existing = agentErrorSchema.safeParse(reason);
   if (existing.success) return existing.data;
+
+  // Chromium errors such as ERR_CERT_AUTHORITY_INVALID are not bad tool arguments.
+  const navigation = reason instanceof ModelRequestError ? null : browserNavigationError(reason);
+  if (navigation) {
+    return {
+      id: randomUUID(), code: "NETWORK_UNAVAILABLE", message: navigation.message, retryable: navigation.retryable,
+      details: { operation: context.operation, browserError: navigation.code },
+    };
+  }
 
   const sanitizedMessage = sanitizeSensitiveText(
     errorMessage(reason),

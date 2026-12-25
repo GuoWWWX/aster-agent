@@ -1,3 +1,4 @@
+import { installPageSecurity } from "./page-security.js";
 import { SearchRecovery } from "./search-recovery.js";
 import { loadPreviewForCapture } from "./preview-paint.js";
 import { randomUUID } from "node:crypto";
@@ -258,6 +259,7 @@ export function createElectronBrowserPage(
     }
   };
 
+  const security = installPageSecurity(webContents, ownerWindow, !isolated && !background, emitState);
   const showStartPage = async (): Promise<void> => {
     await webContents.loadURL("about:blank");
     await applyBackgroundViewport();
@@ -464,7 +466,9 @@ export function createElectronBrowserPage(
       emitError("Google 验证页未能加载，请点击地址栏左侧的刷新按钮。");
       return;
     }
-    emitError(errorDescription || `网页加载失败（${errorCode}），请刷新重试。`);
+    if (!security.fail(validatedUrl, errorDescription)) {
+      emitError(errorDescription || `网页加载失败（${errorCode}），请刷新重试。`);
+    }
   });
   const checkNavigation = (event: { url: string; preventDefault(): void }): void => {
     try {
@@ -479,7 +483,7 @@ export function createElectronBrowserPage(
   webContents.setWindowOpenHandler(({ url }) => {
     try {
       void webContents.loadURL(normalizeManagedBrowserUrl(url)).catch((error: unknown) => {
-        emitError(error instanceof Error ? error.message : "网页打开失败。");
+        if (!security.fail(url, error)) emitError("网页打开失败，请检查网址。");
       });
     } catch (error) {
       emitError(error instanceof Error ? error.message : "网页打开失败。");
@@ -487,6 +491,28 @@ export function createElectronBrowserPage(
     return { action: "deny" };
   });
   installManagedBrowserSessionPolicy(webContents.session);
+
+  const load = async (url: string): Promise<void> => {
+    const attempt = guest && !isolated ? SearchRecovery.begin(url) : undefined;
+    search = attempt;
+    if (background && isolated && new URL(url).hostname === "127.0.0.1") {
+      return loadPreviewForCapture(webContents, async () => {
+        await applyManagedBrowserColorScheme(webContents, colorScheme, false, url);
+        await applyBackgroundViewport();
+      });
+    }
+    try {
+      await applyManagedBrowserColorScheme(webContents, colorScheme, !isolated, url);
+    } catch (error) {
+      if (attempt?.retrying) return;
+      if (!closed && !isCancelledBrowserAction(error) && (security.state() || security.fail(url, error))) return;
+      // Some search pages commit and immediately initiate their own second navigation.
+      // Let that navigation report its actual result instead of closing the guest.
+      if (!guest || isolated || !isCancelledBrowserAction(error) || webContents.isDestroyed()
+        || webContents.getURL() !== url || !webContents.isLoadingMainFrame()) throw error;
+    }
+    await applyBackgroundViewport();
+  };
 
   return {
     back: () => {
@@ -522,6 +548,7 @@ export function createElectronBrowserPage(
     close: () => {
       if (closed) return;
       closed = true;
+      security.dispose();
       passwordController?.dispose();
       stateListeners.clear();
       errorListeners.clear();
@@ -549,27 +576,14 @@ export function createElectronBrowserPage(
       title: webContents.getTitle(),
       url: webContents.getURL() === "about:blank" ? "" : webContents.getURL(),
       zoomPercent,
+      ...security.state(),
     }),
-    load: async (url) => {
-      const attempt = guest && !isolated ? SearchRecovery.begin(url) : undefined;
-      search = attempt;
-      if (background && isolated && new URL(url).hostname === "127.0.0.1") {
-        return loadPreviewForCapture(webContents, async () => {
-          await applyManagedBrowserColorScheme(webContents, colorScheme, false, url);
-          await applyBackgroundViewport();
-        });
-      }
-      try {
-        await applyManagedBrowserColorScheme(webContents, colorScheme, !isolated, url);
-      } catch (error) {
-        if (attempt?.retrying) return;
-        // Some search pages commit and immediately initiate their own second navigation.
-        // Let that navigation report its actual result instead of closing the guest.
-        if (!guest || isolated || !isCancelledBrowserAction(error) || webContents.isDestroyed()
-          || webContents.getURL() !== url || !webContents.isLoadingMainFrame()) throw error;
-      }
-      await applyBackgroundViewport();
+    confirmCertificate: async () => {
+      const target = await security.confirmCertificate();
+      if (target) await load(target);
     },
+    load,
+
     onError: (listener) => {
       errorListeners.add(listener);
       return () => errorListeners.delete(listener);
@@ -760,7 +774,7 @@ export function createElectronBrowserPage(
         reject(new Error(failureReason || "打印未完成。"));
       });
     }),
-    reload: () => reloadManagedBrowserPage(
+    reload: () => security.state() ? load(security.state()!.url) : reloadManagedBrowserPage(
       webContents.getURL(),
       () => webContents.reload(),
       showStartPage,
@@ -812,7 +826,7 @@ export function createElectronBrowserPage(
         nextColorScheme,
         !isolated,
         undefined,
-        changed && /^https?:/iu.test(webContents.getURL()),
+        changed && !security.state() && /^https?:/iu.test(webContents.getURL()),
       );
     },
     setVisible: (visible) => {

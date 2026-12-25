@@ -167,6 +167,7 @@ export type ManagedBrowserPage = {
   back(): void;
   capture(): Promise<ManagedBrowserSnapshot>;
   clearBrowsingData(): Promise<void>;
+  confirmCertificate?(): Promise<void>;
   close(): void;
   forward(): void;
   getDownloads(): readonly BrowserDownload[];

@@ -17,6 +17,30 @@ const UNAVAILABLE_TAB_RESULT = {
 };
 
 describe("BrowserToolPlugin", () => {
+  it("opens the warning tab but reports a certificate failure, without leaking the query or requesting new arguments", async () => {
+    const tabs = new WorkspaceBrowserTabController();
+    const opened = vi.fn((r: { requestId: string }) => {
+      tabs.confirmOpened({ requestId: r.requestId, resolvedName: "test" });
+      return true;
+    });
+    tabs.onOpenRequested(opened);
+    const browser = { open: vi.fn().mockResolvedValue({
+      sessionId: BROWSER_ID, title: "test", url: "https://example.test/?token=private",
+      canGoBack: false, canGoForward: false, isLoading: false, zoomPercent: 100,
+      navigationError: { code: "ERR_CERT_AUTHORITY_INVALID", message: "untrusted", retryable: false },
+    }), close: vi.fn() };
+    const plugin = new BrowserToolPlugin(browser as unknown as ConstructorParameters<typeof BrowserToolPlugin>[0], tabs);
+    const proposal = await plugin.execute({ conversationId: CONVERSATION_ID, projectId: PROJECT_ID,
+      rawArguments: JSON.stringify({ action: "open", url: "https://example.test/?token=private" }),
+      signal: new AbortController().signal, toolName: BROWSER_TOOL_NAMES.control });
+    if (proposal.kind !== "approved_action") throw Error("missing approval");
+    const result = await proposal.action.execute();
+    expect(opened).toHaveBeenCalledOnce();
+    expect(browser.close).not.toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("ERR_CERT_AUTHORITY_INVALID");
+    expect(result.content).not.toMatch(/fix_arguments|private/);
+  });
   it("parallelizes only tab-scoped observations and screenshots", () => {
     const getPolicy = (action: string, browserId = BROWSER_ID) =>
       getBrowserToolExecutionPolicy(BROWSER_TOOL_NAMES.control, JSON.stringify({ action, browserId }));
