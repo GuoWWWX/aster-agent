@@ -1,3 +1,4 @@
+import { removeSnapshots } from "./control-snapshots.js";
 import { coveredSearchTerms } from "./context-search.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -258,6 +259,7 @@ export class ThreadLog {
           await rm(path.join(conversationDirectory, entry.name), { force: true });
         }
       }
+      await removeSnapshots(this.directories, parsedConversationId);
       await this.directories.removeIfEmpty(parsedConversationId);
       this.lastSequenceByConversation.delete(parsedConversationId);
       this.observeSource(parsedConversationId);

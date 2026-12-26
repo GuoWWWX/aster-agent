@@ -184,7 +184,7 @@ export function createLocalBrowserToolPlugin<
 
   const definition: ModelToolDefinition = {
     description:
-      "Control the user's installed external desktop Chromium browser (Microsoft Edge / Google Chrome / Brave via CDP, returning `ext:<targetId>` IDs — completely separate from Aster's built-in sidebar browser `browser_control`). Automatically handles persistent external login profiles and optional untrusted/self-signed HTTPS bypass, supports cross-tab parallel observe/screenshot and logical tab groups (`create_group`/`update_group`/`group_tabs`/`close_group`), and keeps the user's browser open after completion.",
+      "Only for rendered web tasks requiring local login or explicit user choice, including configured preference. Prefer direct tools, files, API or terminal whenever sufficient. Never use computer_use for in-page work. Control the user's installed external desktop Chromium browser (Microsoft Edge / Google Chrome / Brave via CDP, returning `ext:<targetId>` IDs — completely separate from Aster's built-in sidebar browser `browser_control`). Automatically handles persistent external login profiles and optional untrusted/self-signed HTTPS bypass, supports cross-tab parallel observe/screenshot and logical tab groups (`create_group`/`update_group`/`group_tabs`/`close_group`), and keeps the user's browser open after completion.",
     name: TOOL_NAME,
     parameters: modelToolParameters(localBrowserArgumentsSchema),
   };
@@ -343,12 +343,12 @@ export function createLocalBrowserToolPlugin<
       const cfg = deps.getConfig();
       const defaultChoice = cfg.preferLocalBrowserByDefault
         ? "When the user asks to browse/open a webpage WITHOUT specifying which browser, prefer `local_browser_control` first (unless doing local project dev preview where `browser_control` fits better)."
-        : "When the user asks to browse/open a webpage WITHOUT specifying which browser, keep using built-in `browser_control` by default (unless hitting untrusted HTTPS errors or needing an external browser).";
+        : "When the user asks to browse/open a webpage WITHOUT specifying which browser, keep using built-in `browser_control` by default (except for explicit user choice or required local login).";
       return [
         "# Browser Surface Routing (Built-in Sidebar vs Installed External Edge/Chrome)",
         "- `browser_control`: Operates Aster's built-in RIGHT SIDEBAR browser inside the workspace (isolated session, ideal for local app previews and light in-app browsing).",
         `- \`${TOOL_NAME}\` (target=${cfg.browserTarget}, mode=${cfg.connectionMode}, ignoreCert=${String(cfg.ignoreCertificateErrors)}, keepOpen=${String(cfg.keepOpenOnFinish)}): Operates the user's INSTALLED EXTERNAL Edge / Chrome / Brave desktop browser via native CDP (returns \`ext:...\` IDs).`,
-        "- Use `local_browser_control` whenever the user says Chrome / Edge / Brave / external browser / system browser, needs their persistent external browser profile/logins, or visits self-signed / untrusted HTTPS pages. Prefer `local_browser_control` over `computer_use` for in-page Chrome/Edge interaction.",
+        "- Use `local_browser_control` whenever the user says Chrome / Edge / Brave / external browser / system browser, needs their persistent external browser profile/logins. Prefer `local_browser_control` over `computer_use` for in-page Chrome/Edge interaction.",
         cfg.connectionMode === "managed"
           ? "- Managed mode runs a separate profile. Never claim it is the user's everyday Chrome. If the user specifically asks for their running session, explain that they need the existing connection mode."
           : "- Existing browser mode never launches another instance. Chrome may request user approval. Report connectionKind=current_chrome only when confirmed by status. Never inspect unrelated pages.",
@@ -647,9 +647,14 @@ export function createLocalBrowserToolPlugin<
       }
     },
     onRunFinished: () => {
-      if (!deps.getConfig().keepOpenOnFinish) {
-        deps.controller.disconnect();
+      const config = deps.getConfig();
+      if (config.keepOpenOnFinish) return;
+      // Closing the user's existing Chrome socket prompts again on the next run.
+      if (deps.isAvailable() && config.connectionMode === "cdp_endpoint") {
+        const status = deps.controller.getStatus();
+        if (!status.connected || status.connectionKind === "current_chrome") return;
       }
+      deps.controller.disconnect();
     },
   };
 }

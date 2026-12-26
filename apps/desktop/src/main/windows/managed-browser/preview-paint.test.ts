@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type { WebContents } from "electron";
-import { loadPreviewForCapture, previewPaintReady } from "./preview-paint.js";
+import { loadPreviewForCapture, previewPaintReady, waitForFirstVisiblePaint } from "./preview-paint.js";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 it("diagnoses blocked blob imports without reflecting console contents or leaking a listener", async () => {
@@ -48,4 +48,24 @@ it("does not accept an empty app mount, pending resources or a single unstable f
   const timeout = previewPaintReady(100);
   await vi.advanceTimersByTimeAsync(110);
   expect(await timeout).toBe(false);
+});
+
+it("waits for the first visible layout and a bounded paint before a foreground capture", async () => {
+  vi.useFakeTimers();
+  const execute = vi.fn().mockResolvedValue(true);
+  const contents = { executeJavaScriptInIsolatedWorld: execute, isDestroyed: () => false } as unknown as WebContents;
+  const layout = Promise.withResolvers<void>();
+  const ready = waitForFirstVisiblePaint(contents, layout.promise);
+  await vi.advanceTimersByTimeAsync(120);
+  expect(execute).not.toHaveBeenCalled();
+  layout.resolve();
+  await ready;
+  expect(execute).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  const hidden = waitForFirstVisiblePaint(contents, new Promise(() => undefined));
+  const rejected = expect(hidden).rejects.toThrow("not visible");
+  await vi.advanceTimersByTimeAsync(1500);
+  await rejected;
+  expect(execute).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });

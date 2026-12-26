@@ -1,3 +1,4 @@
+import { copySnapshots } from "./control-snapshots.js";
 import { AgentDatabase } from "./agent-database.js";
 import { EventProjector } from "./event-projector.js";
 import { ThreadLog } from "./thread-log.js";
@@ -55,6 +56,12 @@ export class ThreadLogLegacyImporter {
       }
     }
     return { quarantinedConversationIds };
+  }
+
+  public async copyForkPreviews(parent: string, child: string): Promise<void> {
+    const previews = this.database.listTimeline(child).flatMap(item =>
+      item.kind === "tool" && item.controlPreview?.snapshotId ? [item.controlPreview] : []);
+    await copySnapshots(this.threadLog.directories, parent, child, previews);
   }
 
   public importConversationIfMissing(conversationId: string): boolean {

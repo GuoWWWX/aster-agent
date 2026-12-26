@@ -26,6 +26,7 @@ function fixture(
   let peer: Socket | undefined;
   native.spawn.mockImplementation((_file: string, args: string[]) => {
     const child = new EventEmitter(); Object.assign(child, { kill: vi.fn(() => { child.emit("exit", 0); return true; }) });
+    expect(args.slice(-2)).toEqual(["-WorkspaceMode", configuration.workspaceMode]);
     const pipe = args[args.indexOf("-PipeName") + 1]; const token = args[args.indexOf("-Token") + 1];
     peer = createConnection(`\\\\.\\pipe\\${pipe}`); sockets.push(peer); peer.setEncoding("utf8");
     peer.once("connect", () => peer?.write(`${JSON.stringify({ token, elevated: false })}\n`));
@@ -49,6 +50,7 @@ function fixture(
     sendEvent: (payload: unknown) => peer?.write(`${JSON.stringify(payload)}\n`),
     failOperation: (index: number, code: string) => peer?.write(`${JSON.stringify({ id: requests[index]?.id, ok: false, code })}\n`),
     reply: (index: number, value: unknown = { windows: [] }) => peer?.write(`${JSON.stringify({ id: requests[index]?.id, ok: true, value })}\n`),
+    config: () => configuration,
     set: (value: Partial<ComputerUseConfiguration>) => { configuration = { ...configuration, ...value }; },
   };
 }
@@ -132,9 +134,10 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     await observe;
     await vi.waitFor(() => expect(f.requests).toHaveLength(2));
     expect(f.requests[1]).toMatchObject({ command: { action: "sample_window", windowId: "123" }, expectedExecutablePath: "C:\\Editor.exe" });
-    const latest = f.controller.takeLiveFrame(signal);
+    const preview = f.controller.peekLiveFrame(signal);
     f.reply(1, { data: "test", width: 120, height: 45 });
-    expect(await latest).toMatchObject({ windowId: "123", value: { data: "test" } });
+    expect(await preview).toMatchObject({ windowId: "123", value: { data: "test" } });
+    expect(await f.controller.takeLiveFrame(signal)).toMatchObject({ windowId: "123", value: { data: "test" } });
     f.controller.releaseRun(signal);
     expect(await f.controller.takeLiveFrame(signal)).toBeNull();
   });
@@ -369,7 +372,7 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     expect(await launch).toMatchObject({ ok: true, value: { placement: "secondary" } });
   });
 
-  it.each(["session", "deny", "cancel"] as const)("waits for software approval and continues the same named open (%s)", async (decision) => {
+  it.each(["session", "deny", "cancel", "stop-window"] as const)("waits for software approval and continues the same named open (%s)", async (decision) => {
     const app = { id: "22222222-2222-4222-8222-222222222222", name: "QQ", executablePath: "C:\\QQ.exe", enabled: true };
     let granted = false;
     const answer = Promise.withResolvers<boolean>();
@@ -402,6 +405,16 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     f.reply(1, { windows: [], runningApps: [app.executablePath] });
     await vi.waitFor(() => expect(authorize).toHaveBeenCalledOnce());
     expect(f.requests).toHaveLength(2);
+    if (decision === "stop-window") {
+      await f.controller.stopWindowRun(controller.signal);
+      answer.resolve(true);
+      expect(await cancelled).toEqual({ ok: false, code: "COMPUTER_CONTROL_STOPPED" });
+      expect(granted).toBe(false);
+      expect(controller.signal.aborted).toBe(false);
+      expect(f.controller.getStatus().virtualDisplay?.active).toBe(true);
+      expect(f.requests).toHaveLength(2);
+      return;
+    }
     if (decision === "cancel") {
       controller.abort();
       answer.resolve(false);
@@ -611,6 +624,21 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     }), owner)).toEqual({ ok: false, code: "COMPUTER_CONTROL_STOPPED" });
   });
 
+  it("releases only the selected window run and prevents future input on its signal", async () => {
+    const f = fixture();
+    const first = new AbortController().signal;
+    const other = new AbortController().signal;
+    await f.controller.execute({ action: "start" }, first, { conversationId: "first" });
+    await f.controller.execute({ action: "start" }, other, { conversationId: "other" });
+    const releasing = f.controller.stopWindowRun(first);
+    await vi.waitFor(() => expect(f.controller.windowParticipant(first)).toBeUndefined());
+    for (const index of f.requests.keys()) f.reply(index, {});
+    await releasing;
+    expect(f.controller.windowParticipant(other)?.conversationId).toBe("other");
+    expect(f.controller.getStatus().running).toBe(true);
+    expect(await f.controller.execute({ action: "start" }, first)).toEqual({ ok: false, code: "COMPUTER_CONTROL_STOPPED" });
+  });
+
   it("keeps a manually connected display across tool stop and abort until user disconnects", async () => {
     const f = fixture();
     f.set({ workspaceMode: "virtual_display" });
@@ -635,7 +663,7 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     await f.controller.execute({ action: "stop" }, first.signal, context);
     expect(f.controller.getStatus()).toMatchObject({ running: true, virtualDisplay: { active: true } });
     expect(await f.controller.getDisplayFrame({ full: false, conversationIds: [context.conversationId] }))
-      .toMatchObject({ idleConversationId: context.conversationId, conversationIds: [] });
+      .toBeNull();
     const next = new AbortController();
     await f.controller.execute({ action: "start" }, next.signal, context);
     next.abort();
@@ -643,6 +671,41 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     expect(f.requests.map((r) => r.command)).toMatchObject([{ action: "configure_session" }, { action: "list" }]);
     f.controller.stop();
     expect(f.controller.getStatus().virtualDisplay?.active).toBe(false);
+  });
+
+  it.each(["abort", "stop-window"] as const)("drains a late list reply after %s without detaching a virtual display", async action => {
+    const f = fixture();
+    f.set({ workspaceMode: "virtual_display" });
+    const connecting = f.controller.start();
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const bounds = { x: 1800, y: 0, width: 1920, height: 1080 };
+    f.reply(0, { virtualDisplay: { active: true, source: "virtual_driver", driverIndex: 0, bounds, workArea: bounds, relocatedWindowCount: 0 } });
+    await connecting;
+    const run = new AbortController();
+    const operation = f.controller.execute({ action: "list" }, run.signal);
+    const result = operation.catch((error: unknown) => error);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    if (action === "abort") run.abort();
+    else await f.controller.stopWindowRun(run.signal);
+    expect(await result).toMatchObject({ code: action === "abort" ? "PROCESS_CANCELLED" : "COMPUTER_CONTROL_STOPPED" });
+    f.reply(1);
+    const previous = f.config();
+    f.set({ showAiCursor: false, autoReturnWindowsOnStop: false });
+    const update = f.controller.applyConfiguration(previous, f.config());
+    await vi.waitFor(() => expect(f.requests[2]?.command).toMatchObject({
+      action: "update_display_options", showAiCursor: false, autoReturnWindowsOnStop: false,
+    }));
+    f.reply(2, { ok: true });
+    await update;
+    const next = new AbortController();
+    await f.controller.execute({ action: "start" }, next.signal);
+    f.controller.releaseRun(next.signal);
+    expect(f.controller.getStatus().virtualDisplay?.active).toBe(true);
+    expect(native.spawn).toHaveBeenCalledOnce();
+    const prior = f.config();
+    f.set(action === "abort" ? { workspaceMode: "shared" } : { enabled: false });
+    await f.controller.applyConfiguration(prior, f.config());
+    expect(f.controller.getStatus().running).toBe(false);
   });
 
   it("forwards ai_cursor telemetry, configures virtual display mode, routes capture_screen, and handles returnWindows/missing driver", async () => {
@@ -664,7 +727,7 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     const pushCursor = vi.fn<VirtualDisplayPreviewPort["pushCursor"]>();
     const hidePreview = vi.fn<VirtualDisplayPreviewPort["hide"]>();
     const preview: VirtualDisplayPreviewPort = {
-      isOpen: vi.fn(() => true),
+      isOpen: vi.fn(() => false),
       show: showPreview,
       updateState: updatePreviewState,
       pushCursor,
@@ -694,7 +757,7 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
         driverIndex: 0,
         bounds: { x: 1920, y: 0, width: 1920, height: 1080 },
         workArea: { x: 1920, y: 0, width: 1920, height: 1080 },
-        relocatedWindowCount: 0,
+        relocatedWindowCount: 1,
       },
     });
     const started = await starting;
@@ -705,19 +768,14 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
       displayId: "2",
       width: 1920,
       height: 1080,
-      previewOpen: true,
+      previewOpen: false,
       backendId: "parsec_vdd",
       backendLabel: "Parsec 虚拟副屏",
     });
+    expect(started.activeCursors).toEqual([]);
     expect(showPreview).not.toHaveBeenCalled();
-    await f.controller.openPreview();
-    expect(showPreview).toHaveBeenCalledWith({
-      displayId: "2",
-      source: "virtual_driver",
-      backendLabel: "Parsec 虚拟副屏",
-      physicalBounds: { x: 1920, y: 0, width: 1920, height: 1080 },
-      relocatedWindowCount: 0,
-    });
+    expect((await f.controller.openPreview()).virtualDisplay?.previewOpen).toBe(false);
+    expect(showPreview).not.toHaveBeenCalled();
 
     f.sendEvent({ event: "ai_cursor", screenX: 2100, screenY: 320, label: '点击 "7"', pulse: true, visible: true });
     await vi.waitFor(() => expect(pushCursor).toHaveBeenCalledWith({
@@ -732,15 +790,20 @@ describe.runIf(process.platform === "win32")("Windows computer transport", () =>
     expect(cap.ok).toBe(true);
     expect(captureScreen).toHaveBeenCalledWith({ displayIndex: 1, includeAnnotations: false }, owner);
 
+    const fresh = f.controller.readStatus();
+    await vi.waitFor(() => expect(f.requests[1]?.command).toEqual({ action: "display_window_count" }));
+    f.reply(1, { relocatedWindowCount: 0 });
+    expect((await fresh).virtualDisplay?.relocatedWindowCount).toBe(0);
+    await f.controller.readStatus();
+    expect(f.requests).toHaveLength(2);
     const returning = f.controller.returnWindows();
-    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
-    expect(f.requests[1]?.command).toEqual({ action: "return_windows" });
-    f.reply(1, { restoredCount: 1, relocatedWindowCount: 0 });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(3));
+    expect(f.requests[2]?.command).toEqual({ action: "return_windows" });
+    f.reply(2, { restoredCount: 1, relocatedWindowCount: 0 });
     const afterReturn = await returning;
     expect(afterReturn.virtualDisplay?.relocatedWindowCount).toBe(0);
 
-    await f.controller.openPreview();
-    expect(showPreview).toHaveBeenCalledTimes(2);
+    expect(showPreview).not.toHaveBeenCalled();
 
     f.controller.stop();
     expect(hidePreview).toHaveBeenCalledOnce();

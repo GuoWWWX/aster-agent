@@ -91,7 +91,7 @@ export function renderVirtualDisplayPreviewHtml(): string {
     </div>
     <div class="actions">
       <button id="btn-return" class="btn" type="button" title="将虚拟副屏上的窗口拉回主屏幕">拉回主屏</button>
-      <button id="btn-stop" class="btn btn-danger" type="button" title="停止电脑控制并收回窗口">停止 (ESC)</button>
+      <button id="btn-stop" class="btn btn-danger" type="button" title="断开副屏并停止所有对话的电脑控制">断开副屏</button>
       <button id="btn-close" class="btn btn-close" type="button" aria-label="关闭预览窗口">×</button>
     </div>
   </div>
@@ -116,6 +116,8 @@ export function renderVirtualDisplayPreviewHtml(): string {
   let currentSourceId = null;
   let activeStream = null;
   let previousFrame = null;
+  let idle = false;
+  let readGeneration = 0;
   let currentState = null;
 
   const ROUNDED_TRIANGLE_CURSOR_PATH = "M4.3 3.3 L14.3 11.1 C16.4 12.7 16.0 14.8 13.7 15.2 C10.8 14.9 8.3 15.9 6.5 18.3 C4.7 19.7 3.0 19.1 2.9 16.7 L2.2 4.5 C2.1 2.4 2.8 2.2 4.3 3.3 Z";
@@ -208,7 +210,12 @@ export function renderVirtualDisplayPreviewHtml(): string {
   }
 
   async function startCapture(sourceId) {
-    if (!sourceId || sourceId === currentSourceId) return;
+    idle = false;
+    if (!sourceId) return;
+    if (sourceId === currentSourceId) {
+      if (activeStream && !video.srcObject) video.srcObject = activeStream;
+      return;
+    }
     currentSourceId = sourceId;
     stopStream();
     try {
@@ -230,7 +237,7 @@ export function renderVirtualDisplayPreviewHtml(): string {
       stream.getVideoTracks()[0].addEventListener("ended", () => {
         if (stream === activeStream) { currentSourceId = null; stopStream(); bridge.reportStreamStatus(false); }
       });
-      video.srcObject = stream;
+      if (!idle) video.srcObject = stream;
       video.style.display = "block";
       fallbackImg.style.display = "none";
       placeholder.style.display = "none";
@@ -254,7 +261,21 @@ export function renderVirtualDisplayPreviewHtml(): string {
 
   bridge.onReadFrame(async ({ id, sourceId, full, lastFrameKey }) => {
     try {
+      const generation = readGeneration;
       await startCapture(sourceId);
+      if (generation !== readGeneration) return;
+      if (activeStream && video.readyState < 2) {
+        await new Promise(resolve => {
+          const finish = () => {
+            video.removeEventListener("loadeddata", finish);
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(finish, 250);
+          video.addEventListener("loadeddata", finish);
+        });
+      }
+      if (generation !== readGeneration) return;
       if (!context || currentSourceId !== sourceId || !activeStream || video.readyState < 2
           || !video.videoWidth || !video.videoHeight) return bridge.frameReady(id, null);
       const scale = Math.min(1, (full ? 1920 : 880) / video.videoWidth);
@@ -273,8 +294,17 @@ export function renderVirtualDisplayPreviewHtml(): string {
         return bridge.frameReady(id, prior.id);
       }
       context.drawImage(video, 0, 0, width, height);
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", full ? 0.88 : 0.84));
-      const bytes = blob && new Uint8Array(await blob.arrayBuffer());
+      // Chromium can defer toBlob until an idle task (~1s) after a hidden video resumes.
+      // Only the first full frame uses the isolated capture renderer's synchronous path.
+      let bytes;
+      if (full && !prior && !currentState && typeof Uint8Array.fromBase64 === "function") {
+        const url = canvas.toDataURL("image/jpeg", 0.88);
+        bytes = Uint8Array.fromBase64(url.slice(url.indexOf(",") + 1));
+      } else {
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", full ? 0.88 : 0.84));
+        bytes = blob && new Uint8Array(await blob.arrayBuffer());
+      }
+      if (generation !== readGeneration) return;
       if (!bytes || source !== activeStream || sourceId !== currentSourceId) return bridge.frameReady(id, null);
       if (canReuse && equalBytes(prior.bytes, bytes)) {
         prior.sample = sample;
@@ -333,6 +363,12 @@ export function renderVirtualDisplayPreviewHtml(): string {
   bridge.onState((state) => {
     currentState = state;
     if (!state) {
+      // Preserve only the negotiated stream. No playback, canvas pixels or cached JPEG while idle.
+      idle = true;
+      readGeneration++;
+      video.srcObject = null;
+      previousFrame = null;
+      canvas.width = 0;
       clearAllCursors();
       return;
     }

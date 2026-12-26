@@ -26,7 +26,7 @@ export class ConversationControl {
     private readonly teams: Pick<TeamWorkItemRuntime, "sendExecutionGuidance">,
     private readonly emit: (event: ConversationRunEvent) => void,
     private readonly models: Pick<ModelCredentialStore, "saveConfiguration" | "resolveSelection" | "getStatus">,
-    private readonly computer: Pick<ComputerControlPort, "getStatus" | "start" | "stop"> | null = null,
+    private readonly computer: Pick<ComputerControlPort, "getStatus" | "readStatus" | "start" | "stop"> | null = null,
   ) {}
 
   public async execute(command: LocalControlCommand): Promise<unknown> {
@@ -38,7 +38,7 @@ export class ConversationControl {
         if (computer === null) throw Object.assign(new Error("当前应用没有电脑控制服务。"), { code: "CAPABILITY_UNAVAILABLE" });
         if (command.command === "computer_control.start") return computerUseStatusSchema.parse(await computer.start());
         if (command.command === "computer_control.stop") computer.stop();
-        return computerUseStatusSchema.parse(computer.getStatus());
+        return computerUseStatusSchema.parse(await (computer.readStatus?.() ?? computer.getStatus()));
       }
       case "projects.list": return projectListResponseSchema.parse(this.database.listProjects());
       case "conversations.list": return conversationListResponseSchema.parse(this.database.listConversationHierarchy());

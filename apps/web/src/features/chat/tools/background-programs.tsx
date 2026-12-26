@@ -1,4 +1,6 @@
-import { Popover, PopoverContent, PopoverTrigger, Spinner, TooltipAnchor } from "@agent/ui";
+import { useVisiblePanel } from "../../../shared/ui/use-visible-panel.js";
+import { WINDOW_STOPPED } from "../../display/window-events.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger, Spinner, TooltipAnchor } from "@agent/ui";
 import apachemaven from "@iconify-icons/simple-icons/apachemaven";
 import springboot from "@iconify-icons/simple-icons/springboot";
 import gradle from "@iconify-icons/simple-icons/gradle";
@@ -6,9 +8,9 @@ import nodedotjs from "@iconify-icons/simple-icons/nodedotjs";
 import python from "@iconify-icons/simple-icons/python";
 import docker from "@iconify-icons/simple-icons/docker";
 import { Icon, type IconifyIcon } from "@iconify/react";
-import { Square, SquareTerminal, Terminal, X } from "lucide-react";
+import { AppWindow, Square, SquareTerminal, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactElement } from "react";
-import type { BackgroundCommand, ConversationTerminal } from "@agent/protocol";
+import type { ControlPreview, BackgroundCommand, ConversationTerminal } from "@agent/protocol";
 import type { AgentClient } from "@agent/client";
 import { useWorkbenchUiStore } from "../../../stores/workbench-ui-store.js";
 import { TerminalStatusIcon } from "../../../components/terminal/terminal-status-icon.js";
@@ -27,8 +29,10 @@ const statusLabels = { running: "运行中", completed: "已完成", failed: "�
 export function BackgroundPrograms({ active = true, agentClient, conversationId, childConversationIds = [] }: {
   active?: boolean; agentClient: AgentClient; conversationId: string; childConversationIds?: readonly string[];
 }): ReactElement {
+  const visible = useVisiblePanel(active);
   const [open, setOpen] = useState(false);
   const refreshSequence = useRef(0);
+  const [windows, setWindows] = useState<ControlPreview[]>([]);
   const [commands, setCommands] = useState<BackgroundCommand[]>([]);
   const [terminals, setTerminals] = useState<ConversationTerminal[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -39,33 +43,48 @@ export function BackgroundPrograms({ active = true, agentClient, conversationId,
     || childConversationIds.includes(id) || commands.some(command => command.conversationId === id)
     || terminals.some(terminal => terminal.conversationId === id));
   const activeTerminals = terminals.filter(terminal => terminal.state === "active");
-  const hasRunningCommands = commands.some(command => command.status === "running") || activeTerminals.length > 0;
-  const refresh = useCallback(async (signal: AbortSignal): Promise<void> => {
+  const windowCount = windows.filter(item => !item.ended).length;
+  const hasRunningCommands = windowCount > 0 || commands.some(command => command.status === "running") || activeTerminals.length > 0;
+  const refresh = useCallback(async (signal: AbortSignal, history = open): Promise<void> => {
     const sequence = ++refreshSequence.current;
     try {
-      const [values, live] = await Promise.all([
+      const [values, live, previews] = await Promise.all([
         agentClient.listBackgroundCommands({ conversationId }),
         agentClient.listConversationTerminals({ conversationId }),
+        agentClient.controlPreview({ action: "windows", conversationId, history }).catch(() => null),
       ]);
       if (!signal.aborted && sequence === refreshSequence.current) {
-        setCommands(values); setTerminals(live); setError(null);
+        setCommands(values);
+        setTerminals(live);
+        if (previews === null) {
+          setWindows([]);
+          setError("无法读取后台窗口。");
+          return;
+        }
+        const current = previews.windows ?? [];
+        setWindows(previous => {
+          if (history || !open) return current;
+          const ids = new Set(current.map(item => item.runId));
+          return [...current, ...previous.filter(item => !ids.has(item.runId)).map(item => item.ended ? item : { ...item, ended: true })];
+        });
+        setError(null);
       }
     } catch (cause) { if (!signal.aborted && sequence === refreshSequence.current) setError(cause instanceof Error ? cause.message : "无法读取后台程序。"); }
-  }, [agentClient, conversationId]);
+  }, [agentClient, conversationId, open]);
   useEffect(() => {
-    if (!active) return;
+    if (!visible) return;
     const controller = new AbortController();
-    void Promise.resolve().then(() => refresh(controller.signal));
+    void Promise.resolve().then(() => controller.signal.aborted ? undefined : refresh(controller.signal));
     const unsubscribe = agentClient.onConversationRunEvent((event) => {
       if (!("conversationId" in event) || !isRelatedCommandEvent(event.conversationId)) return;
       if (event.type === "run.finished" || ((event.type === "tool.completed"
-        || (event.type === "tool.activity" && event.activity === "completed")) && ["run_command", "terminal_control", "create_terminal", "open_terminal", "execute_terminal_command", "read_terminal_output"].includes(event.tool.name))) {
+        || (event.type === "tool.activity" && event.activity === "completed")) && ["computer_use", "run_command", "terminal_control", "create_terminal", "open_terminal", "execute_terminal_command", "read_terminal_output"].includes(event.tool.name))) {
         void refresh(controller.signal);
       }
     });
-    const timer = open || hasRunningCommands ? window.setInterval(() => void refresh(controller.signal), 2000) : undefined;
+    const timer = open || hasRunningCommands ? window.setInterval(() => void refresh(controller.signal, false), 2000) : undefined;
     return () => { controller.abort(); unsubscribe(); if (timer !== undefined) window.clearInterval(timer); };
-  }, [active, agentClient, open, hasRunningCommands, refresh]);
+  }, [visible, agentClient, open, hasRunningCommands, refresh]);
   const stop = async (commandId: string): Promise<void> => {
     setStopping(commandId); setError(null);
     try {
@@ -86,7 +105,17 @@ export function BackgroundPrograms({ active = true, agentClient, conversationId,
     } catch (cause) { setError(cause instanceof Error ? cause.message : "无法停止终端。"); }
     finally { setStopping(null); }
   };
-  const running = commands.filter((command) => command.status === "running").length + activeTerminals.length;
+  const stopWindow = async (runId: string) => {
+    setStopping(runId);
+    try {
+      await agentClient.controlPreview({ action: "stop", conversationId, runId });
+      ++refreshSequence.current;
+      setWindows(items => items.map(item => item.runId === runId ? { ...item, ended: true } : item));
+      window.dispatchEvent(new CustomEvent(WINDOW_STOPPED, { detail: runId }));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "无法停止本轮窗口控制。"); }
+    finally { setStopping(null); }
+  };
+  const running = windowCount + commands.filter((command) => command.status === "running").length + activeTerminals.length;
   const isRunning = running > 0;
   const tooltipText = isRunning
     ? `后台程序 · ${running} 个运行中`
@@ -117,9 +146,26 @@ export function BackgroundPrograms({ active = true, agentClient, conversationId,
         ) : null}
       </button>} />
     </TooltipAnchor>
-    <PopoverContent align="end" side="bottom" sideOffset={6} className={commands.length === 0 && terminals.length === 0 ? "conversation-header-popover conversation-header-popover--compact" : "conversation-header-popover conversation-header-popover--programs"}>
+    <PopoverContent align="end" side="bottom" sideOffset={6} className={commands.length === 0 && terminals.length === 0 && windows.length === 0 ? "conversation-header-popover conversation-header-popover--compact" : "conversation-header-popover conversation-header-popover--programs"}>
       <div className="flex items-center justify-between px-2 py-2 text-[length:var(--app-font-size-auxiliary)]"><strong>后台程序</strong><span className="text-[var(--app-muted-foreground)]">{running} 个运行中</span></div>
-      {commands.length === 0 && terminals.length === 0 ? <p className="conversation-header-popover__empty">暂无后台程序</p> : <ul className="m-0 max-h-[420px] list-none overflow-auto p-0">
+      {commands.length === 0 && terminals.length === 0 && windows.length === 0 ? <p className="conversation-header-popover__empty">暂无后台程序</p> : <ul className="m-0 max-h-[420px] list-none overflow-auto p-0">
+        {windows.map(item => <li key={item.runId} className="flex items-center gap-2 border-t border-[var(--app-border)] p-2">
+          <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-[var(--app-radius-small)] text-left enabled:hover:bg-[var(--app-hover)]"
+            disabled={!item.display} title={item.display ? "查看副屏桌面" : item.target}
+            onClick={() => { useWorkbenchUiStore.getState().setActiveActivity("display"); setOpen(false); }}>
+            <AppWindow size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2"><strong>后台窗口</strong>
+                <span className="ml-auto text-[var(--app-muted-foreground)]">{item.error ? "操作失败" : item.ended ? "已结束" : "运行中"}</span>
+              </span>
+              <span className="block truncate text-[var(--app-muted-foreground)]">{item.target} · {item.mode === "background" ? "智能后台" : item.mode === "virtual_display" ? "虚拟副屏" : "共享主屏"} · {new Date(item.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+              {item.error && <span className="block break-words">{item.error}</span>}
+            </span>
+          </button>
+          {!item.ended && <IconButton size="compact" label="仅停止本对话的窗口控制" disabled={stopping !== null} onClick={() => void stopWindow(item.runId)}>
+            <Square size={14} />
+          </IconButton>}
+        </li>)}
         {terminals.map(terminal => {
           const isActive = terminal.state === "active";
           const endpoint = terminal.context.kind === "local" ? terminal.shellLabel : terminal.context.target;
@@ -129,7 +175,7 @@ export function BackgroundPrograms({ active = true, agentClient, conversationId,
               className="flex min-w-0 flex-1 items-center gap-2 rounded-[var(--app-radius-small)] bg-transparent text-left hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] [font:inherit]">
               <TerminalStatusIcon connected={isActive && terminal.context.kind !== "ssh_disconnected"} />
               <span className="min-w-0 flex-1">
-                <strong className="block truncate">{terminal.name}</strong>
+                <strong className="block truncate">交互终端 · {terminal.name}</strong>
                 <span className="block truncate font-mono text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">{endpoint} · {new Date(terminal.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
               </span>
             </button>
@@ -142,12 +188,12 @@ export function BackgroundPrograms({ active = true, agentClient, conversationId,
         })}
         {commands.map((command) => {
           const presentation = programPresentation(command.command, command.serviceName);
-          return <li key={command.commandId} className="flex items-start gap-2 border-t border-[var(--app-border)] px-2 py-3">
+          return <li key={command.commandId} className="flex items-center gap-2 border-t border-[var(--app-border)] px-2 py-3">
             <button type="button" aria-label={`查看 ${command.serviceName || presentation.label} 的执行情况`}
               onClick={() => { openCommand({ conversationId, commandId: command.commandId, name: command.serviceName || presentation.label }); setOpen(false); }}
-              className="flex min-w-0 flex-1 items-start gap-2 rounded-[var(--app-radius-small)] bg-transparent text-left hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] [font:inherit]">
-              <span className="mt-0.5 shrink-0 text-[var(--app-muted-foreground)]">{presentation.icon ? <Icon aria-hidden="true" icon={presentation.icon} width={18} height={18} /> : <Terminal aria-hidden="true" size={18} />}</span>
-              <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><strong className="min-w-0 truncate">{command.serviceName || presentation.label}</strong><span className={command.status === "running" ? "shrink-0 text-[var(--app-accent)]" : "shrink-0 text-[var(--app-muted-foreground)]"}>{statusLabels[command.status]}</span></span>
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-[var(--app-radius-small)] bg-transparent text-left hover:bg-[var(--app-hover)] focus-visible:outline-2 focus-visible:outline-[var(--app-focus-ring)] [font:inherit]">
+              <span className="shrink-0 text-[var(--app-muted-foreground)]">{presentation.icon ? <Icon aria-hidden="true" icon={presentation.icon} width={14} height={14} /> : <Terminal aria-hidden="true" size={14} />}</span>
+              <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><strong className="min-w-0 truncate">后台命令 · {command.serviceName || presentation.label}</strong><span className={command.status === "running" ? "shrink-0 text-[var(--app-accent)]" : "shrink-0 text-[var(--app-muted-foreground)]"}>{statusLabels[command.status]}</span></span>
                 <TooltipAnchor content={command.command} delay={300} interactive>
                   <span className="my-1 block truncate font-mono text-[length:var(--app-font-size-auxiliary)] text-[var(--app-muted-foreground)]">{command.command}</span>
                 </TooltipAnchor>

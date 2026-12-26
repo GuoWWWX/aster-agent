@@ -1,3 +1,4 @@
+import type { ControlPreviews } from "../computer-use/control-previews.js";
 import type { HtmlPreviewServer } from "../preview/html-preview-server.js";
 import type { ScheduledTaskController } from "../schedules/scheduled-task-controller.js";
 import type { CompanionController } from "../companions/companion-controller.js";
@@ -53,6 +54,7 @@ export type MainIpcDependencies = {
   browserConfiguration: BrowserConfigurationStore;
   computerUseConfiguration: ComputerUseConfigurationStore;
   computerAccess?: Pick<ComputerApplicationAccessService, "list" | "respond">;
+  controlPreviews?: ControlPreviews;
   computerUse: DesktopComputerControlPort;
   attachments: ConversationAttachmentStore;
   conversationDeletion: ConversationDeletionService;

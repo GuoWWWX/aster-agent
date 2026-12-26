@@ -73,10 +73,19 @@ export class BrowserToolPlugin {
     private readonly workspaceTabs: WorkspaceBrowserTabPort,
   ) {}
 
+  public async reveal(conversationId: string, browserId: string, signal: AbortSignal) {
+    const owner = this.browsers.get(browserId);
+    if (!owner || owner.conversationId !== conversationId) throw new BrowserTabUnavailableError();
+    await this.workspaceTabs.open({ conversationId, projectId: owner.projectId, requestedName: null,
+      session: this.browser.getSession({ sessionId: browserId }), signal });
+    owner.background = false;
+    this.syncWorkspaceGroups(conversationId);
+  }
+
   public getDefinitions(): readonly ModelToolDefinition[] {
     return [
       {
-        description: "Operate this conversation's HTTP/HTTPS browser. Load browser-use for action details. When the user wants to open a site, inspect the page themselves, or keep the result open, open with background=false (or call show) and leave it open when done. Use open with background=true only for internal/background checks the user does not need to see, and close only those temporary background tabs when done. For multi-tab tasks, organize tabs into Chrome-style groups via create_group or open(groupTitle|groupId), and after completing the task ask or check whether to keep tabs or clean them up with close_group/close_tabs. Reuse browserId; list only to recover unknown IDs. observe returns DOM references AND screenshot by default. Prefer includeScreenshot=false for forms and routine state checks; screenshot returns pixels alone, without a preliminary observe or duplicate image.",
+        description: "Use only when tools/files/API/terminal cannot suffice and web rendering or DOM is required. Prefer this over local_browser_control unless an external session or explicit preference is required. Never escalate a browser task to computer_use. Operate this conversation's HTTP/HTTPS browser. Load browser-use for action details. When the user wants to open a site, inspect the page themselves, or keep the result open, open with background=false (or call show) and leave it open when done. Use open with background=true only for internal/background checks the user does not need to see, and close only those temporary background tabs when done. For multi-tab tasks, organize tabs into Chrome-style groups via create_group or open(groupTitle|groupId), and after completing the task ask or check whether to keep tabs or clean them up with close_group/close_tabs. Reuse browserId; list only to recover unknown IDs. observe returns DOM references AND screenshot by default. Prefer includeScreenshot=false for forms and routine state checks; screenshot returns pixels alone, without a preliminary observe or duplicate image.",
         name: BROWSER_TOOL_NAMES.control,
         parameters: modelToolParameters(browserControlArgumentsSchema),
       },

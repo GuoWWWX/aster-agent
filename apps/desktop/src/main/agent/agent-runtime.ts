@@ -1,3 +1,4 @@
+import type { ControlPreviews } from "../computer-use/control-previews.js";
 import { imageGenerationResultSchema, isChatModel, isImageGenerationModel, TASK_BOARD_PLUGIN_ID } from "@agent/protocol";
 import { ImageGenerationTool } from "../tools/image-generation-tool.js";
 import type { MemoryPromptContext } from "../memory/memory-prompt-builder.js";
@@ -266,6 +267,7 @@ export class AgentRuntime {
   private readonly taskListTool: TaskListTool;
 
   private readonly attachmentTool: ConversationAttachmentTool | null;
+  private readonly controlPreviews: ControlPreviews | undefined;
   private readonly toolOutputStore: ToolOutputStore | null;
   private readonly toolOutputTool: ToolOutputTool | null;
   private readonly imageGenerationTool: ImageGenerationTool | null;
@@ -334,6 +336,7 @@ export class AgentRuntime {
       progressiveToolDisclosure?: boolean;
       companionBindingFor?: (conversationId: string) => ConversationAgentBinding | undefined;
       memoryPromptFor?: (input: { conversationId: string; role: AgentToolRole; latestUserContent: string }) => MemoryPromptContext | null;
+      controlPreviews?: ControlPreviews;
       toolOutputStore?: ToolOutputStore | null;
       toolPlugins?: readonly AgentToolPlugin<RuntimeToolContext>[];
       workspaceTerminalTool?: WorkspaceTerminalTool;
@@ -415,6 +418,7 @@ export class AgentRuntime {
     this.attachmentTool = attachments === null
       ? null
       : new ConversationAttachmentTool(attachments);
+    this.controlPreviews = features.controlPreviews;
     this.toolOutputStore = features.toolOutputStore ?? null;
     this.toolOutputTool = this.toolOutputStore === null
       ? null
@@ -2879,6 +2883,7 @@ export class AgentRuntime {
         type: "run.finished"
       });
     } finally {
+      this.controlPreviews?.finish(runId);
       if (!this.toolPluginIndex.hasPlugin("builtin.computer-use")) {
         this.computerUseTool?.releaseRun(controller.signal);
       }
@@ -4229,8 +4234,11 @@ export class AgentRuntime {
     execution = this.applyValidationFailureGuard(input, execution);
     input.previewReview?.observeTool(input.toolCall, execution, proposal?.kind === "change" ? proposal.change : execution.fileChange);
     const toolDiff = proposal?.kind === "change" ? proposal.change.diff : null;
+    const controlPreview = await this.controlPreviews?.completed(startedTool, execution, input.controller.signal)
+      .catch(() => undefined); // Preview failure must not replay or fail the completed action.
     const completedTool = conversationToolItemSchema.parse({
       ...startedTool,
+      ...(controlPreview ? { controlPreview } : {}),
       diff: toolDiff,
       result: execution.content,
       status: execution.status ?? (execution.isError ? "failed" : "completed"),

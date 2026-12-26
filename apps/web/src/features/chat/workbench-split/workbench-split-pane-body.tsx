@@ -59,6 +59,7 @@ export type SplitWorkspaceSharedProps = {
 /** Renders the active conversation, team chat, function view, or empty state inside a split pane. */
 export function SplitPaneBody({
   activeProject,
+  activeSession,
   agentClient,
   agents,
   canAddProjects,
@@ -207,7 +208,7 @@ export function SplitPaneBody({
           )}
         </div>
       ) : activeTabId === "page:display" ? (
-        <DisplayWorkspace agentClient={agentClient} />
+        <DisplayWorkspace agentClient={agentClient} conversationId={activeSession?.id} />
       ) : activeTabId === "page:schedules" ? (
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <ScheduledTasksWorkspace

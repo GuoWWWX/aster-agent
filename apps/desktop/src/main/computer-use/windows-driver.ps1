@@ -1,4 +1,4 @@
-param([string]$PipeName, [string]$Token, [string]$VirtualDisplayPath = '', [int]$HostPid = 0, [string]$ShowAiCursor = '1')
+param([string]$PipeName, [string]$Token, [string]$VirtualDisplayPath = '', [int]$HostPid = 0, [string]$ShowAiCursor = '1', [string]$WorkspaceMode = 'shared')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms, System.Web.Extensions
 Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms, WindowsBase, System.Web.Extensions -TypeDefinition @'
@@ -70,20 +70,25 @@ public sealed class AsterControlSession : IDisposable {
   long lastPhysicalMouseStamp;
   int showAiCursor=1;
   int visibleCursorCount;
-  bool hasVirtualDisplay;
+  readonly bool deferOverlays;
+  volatile bool hasVirtualDisplay;
+  bool VirtualPending { get { return deferOverlays && !hasVirtualDisplay; } }
+  public bool HasVirtualDisplay { get { return hasVirtualDisplay; } }
   Rectangle virtualDisplayBounds;
   public Action OnAnnotationsCleared;
   public Action<string,string,string,int,int,string,bool,bool> OnAiCursorEvent;
   public int AnnotationCount { get { return Volatile.Read(ref annotationCount); } }
   public bool ShowAiCursorEnabled { get { return Volatile.Read(ref showAiCursor)!=0; } }
   public int VisibleCursorCount { get { return Volatile.Read(ref visibleCursorCount); } }
-  AsterControlSession(bool initialShowAiCursor) {
+  AsterControlSession(bool initialShowAiCursor,bool deferOverlays) {
+    this.deferOverlays=deferOverlays;
     showAiCursor=initialShowAiCursor ? 1 : 0;
     thread=new Thread(Run);thread.IsBackground=true;thread.SetApartmentState(ApartmentState.STA);thread.Start();
   }
   public static AsterControlSession Start() { return Start(true); }
-  public static AsterControlSession Start(bool initialShowAiCursor) {
-    AsterControlSession session=new AsterControlSession(initialShowAiCursor);
+  public static AsterControlSession Start(bool initialShowAiCursor) { return Start(initialShowAiCursor,false); }
+  public static AsterControlSession Start(bool initialShowAiCursor,bool deferOverlays) {
+    AsterControlSession session=new AsterControlSession(initialShowAiCursor,deferOverlays);
     if(!session.ready.Wait(5000) || session.failure!=null || Volatile.Read(ref session.active)==0) {
       session.Dispose(); throw new InvalidOperationException("CONTROL_GUARD_UNAVAILABLE",session.failure);
     }
@@ -114,11 +119,19 @@ public sealed class AsterControlSession : IDisposable {
       }
     }
   }
+  void ClearOverlays() {
+    foreach(AsterControlOverlay overlay in overlays) overlay.Dispose();
+    overlays.Clear();
+  }
   void UpdateHintText(int count) {
-    string text=count>0 ? AsterControlHint.AnnotationHintText : AsterControlHint.HintText;
+    if(VirtualPending || hasVirtualDisplay) {
+      if(VirtualPending || count==0) ClearOverlays();
+      else if(overlays.Count==0) RebuildOverlays();
+      return;
+    }
     foreach(AsterControlOverlay overlay in overlays) {
       AsterControlHint hint=overlay as AsterControlHint;
-      if(hint!=null && !hint.IsDisposed) hint.SetText(text);
+      if(hint!=null && !hint.IsDisposed) hint.SetText(ResolveHintText(count));
     }
   }
   IntPtr OnKeyboard(int code,IntPtr message,IntPtr data) {
@@ -139,6 +152,8 @@ public sealed class AsterControlSession : IDisposable {
           }));
           return new IntPtr(1);
         }
+        // With a mounted display, an ordinary Escape belongs to the foreground application.
+        if(hasVirtualDisplay) return CallNextHookEx(hook,code,message,data);
         Interlocked.Exchange(ref active,0);
         // Return from the low-level hook promptly. Process exit removes overlays and closes even an elevated pipe.
         // Terminate this disposable helper directly: CLR shutdown inside a WinForms callback can deadlock/crash.
@@ -406,7 +421,7 @@ public sealed class AsterControlSession : IDisposable {
       foreach(AsterAiCursor c in aiCursors.Values) {
         if(c!=null && !c.IsDisposed && c.IsShown) { anyShown=true; break; }
       }
-      if(!anyShown && Volatile.Read(ref showAiCursor)!=0 && aiCursor!=null && !aiCursor.IsDisposed) {
+      if(!deferOverlays && !anyShown && Volatile.Read(ref showAiCursor)!=0 && aiCursor!=null && !aiCursor.IsDisposed) {
         Point dp=ComputeDockPoint(0);
         aiCursor.ShowAt(dp.X,dp.Y,false,"就绪",true);
         EmitCursorEvent("default",aiCursor.StyleName,aiCursor.OwnerTag,dp.X,dp.Y,"就绪",false,true);
@@ -428,7 +443,7 @@ public sealed class AsterControlSession : IDisposable {
         foreach(AsterAiCursor c in aiCursors.Values) {
           if(c!=null && !c.IsDisposed && c.IsShown) { anyShown=true; break; }
         }
-        if(!anyShown && aiCursor!=null && !aiCursor.IsDisposed) {
+        if(!deferOverlays && !anyShown && aiCursor!=null && !aiCursor.IsDisposed) {
           Point dp=ComputeDockPoint(0);
           aiCursor.ShowAt(dp.X,dp.Y,false,"就绪",true);
           EmitCursorEvent("default",aiCursor.StyleName,aiCursor.OwnerTag,dp.X,dp.Y,"就绪",false,true);
@@ -442,7 +457,13 @@ public sealed class AsterControlSession : IDisposable {
     dispatcher.Invoke(new Action(delegate {
       hasVirtualDisplay=width>0 && height>0;
       virtualDisplayBounds=new Rectangle(x,y,Math.Max(0,width),Math.Max(0,height));
-      RebuildOverlays();
+      if(VirtualPending) {
+        ClearOverlays();
+        foreach(AsterAiCursor cursor in aiCursors.Values) cursor.HideCursor();
+        RecalcVisibleCursorCountOnUiThread();
+        return;
+      }
+      RebuildOverlays(hasVirtualDisplay);
       for(int i=0;i<aiCursorOrder.Count;i++) {
         string cid=aiCursorOrder[i];
         AsterAiCursor c;
@@ -454,11 +475,6 @@ public sealed class AsterControlSession : IDisposable {
       }
       RecalcVisibleCursorCountOnUiThread();
     }));
-  }
-  static bool ContainsScreenCenter(Rectangle container,Rectangle target) {
-    int cx=target.Left+(target.Width/2);
-    int cy=target.Top+(target.Height/2);
-    return container.Contains(cx,cy);
   }
   static string ScreenRectSignature(Rectangle r) {
     return r.X+","+r.Y+","+r.Width+","+r.Height;
@@ -473,20 +489,18 @@ public sealed class AsterControlSession : IDisposable {
     }
     return sb.ToString();
   }
-  string ResolveHintText(Screen screen,int count) {
-    string annotationHint=AsterControlHint.AnnotationHintText;
-    if(count>0) return annotationHint;
-    if(hasVirtualDisplay) {
-      return ContainsScreenCenter(virtualDisplayBounds,screen.Bounds)
-        ? AsterControlHint.VirtualDisplayHintText
-        : AsterControlHint.VirtualDisplayPrimaryHintText;
-    }
-    return AsterControlHint.HintText;
+  static string ResolveHintText(int count) {
+    return count>0 ? AsterControlHint.AnnotationHintText : AsterControlHint.HintText;
   }
   void RebuildOverlays() {
     RebuildOverlays(false);
   }
   void RebuildOverlays(bool force) {
+    int currentCount=Volatile.Read(ref annotationCount);
+    if(VirtualPending || (hasVirtualDisplay && currentCount==0)) {
+      ClearOverlays();
+      return;
+    }
     Screen[] screens=Screen.AllScreens;
     string nextSignature=BuildOverlayLayoutSignature();
     if(!force && overlays.Count>0 && String.Equals(nextSignature,lastOverlayLayoutSignature,StringComparison.Ordinal)) {
@@ -495,44 +509,25 @@ public sealed class AsterControlSession : IDisposable {
         if(existing==null || existing.IsDisposed || !existing.IsHandleCreated) { allHealthy=false; break; }
       }
       if(allHealthy) {
-        int count=Volatile.Read(ref annotationCount);
-        int hintIndex=0;
-        foreach(AsterControlOverlay existing in overlays) {
-          AsterControlHint hint=existing as AsterControlHint;
-          if(hint!=null && hintIndex<screens.Length) {
-            hint.SetText(ResolveHintText(screens[hintIndex],count));
-            hintIndex++;
-          }
-          existing.KeepOnTop();
-        }
+        if(!hasVirtualDisplay) UpdateHintText(currentCount);
+        foreach(AsterControlOverlay existing in overlays) existing.KeepOnTop();
         return;
       }
     }
-    foreach(AsterControlOverlay overlay in overlays) overlay.Dispose(); overlays.Clear();
+    ClearOverlays();
     lastOverlayLayoutSignature=nextSignature;
-    int currentCount=Volatile.Read(ref annotationCount);
     foreach(Screen screen in screens) {
-      if(hasVirtualDisplay) {
-        bool isAiScreen=ContainsScreenCenter(virtualDisplayBounds,screen.Bounds);
-        if(isAiScreen) {
-          for(int corner=0;corner<4;corner++) {
-            AsterControlOverlay overlay=new AsterControlCorner(screen.Bounds,corner); overlays.Add(overlay);overlay.Show();
-          }
-          AsterControlOverlay hint=new AsterControlHint(screen.Bounds,ResolveHintText(screen,currentCount));overlays.Add(hint);hint.Show();
-        } else {
-          AsterControlOverlay hint=new AsterControlHint(screen.Bounds,ResolveHintText(screen,currentCount));overlays.Add(hint);hint.Show();
-        }
-      } else {
+      if(!hasVirtualDisplay) {
         for(int corner=0;corner<4;corner++) {
           AsterControlOverlay overlay=new AsterControlCorner(screen.Bounds,corner); overlays.Add(overlay);overlay.Show();
         }
-        AsterControlOverlay hint=new AsterControlHint(screen.Bounds,ResolveHintText(screen,currentCount));overlays.Add(hint);hint.Show();
       }
+      AsterControlOverlay hint=new AsterControlHint(screen.Bounds,ResolveHintText(currentCount));overlays.Add(hint);hint.Show();
     }
   }
   void DisplayChanged(object sender,EventArgs args) {
     if(Volatile.Read(ref active)!=0) dispatcher.BeginInvoke(new Action(delegate {
-      try { RebuildOverlays(false); } catch { Terminate(3); }
+      try { if(!VirtualPending) RebuildOverlays(false); } catch { Terminate(3); }
     }));
   }
   void Run() {
@@ -543,14 +538,16 @@ public sealed class AsterControlSession : IDisposable {
         hook=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
         if(hook==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         mouseHook=SetWindowsHookEx(14,mouseCallback,GetModuleHandle(null),0);
-        aiCursor=new AsterAiCursor("default");
-        aiCursors["default"]=aiCursor;
-        aiCursorOrder.Add("default");
-        RebuildOverlays();
-        if(Volatile.Read(ref showAiCursor)!=0) {
-          Point dp=ComputeDockPoint(0);
-          aiCursor.ShowAt(dp.X,dp.Y,false,"就绪",true);
-          RecalcVisibleCursorCountOnUiThread();
+        if(!deferOverlays) {
+          aiCursor=new AsterAiCursor("default");
+          aiCursors["default"]=aiCursor;
+          aiCursorOrder.Add("default");
+          RebuildOverlays();
+          if(Volatile.Read(ref showAiCursor)!=0) {
+            Point dp=ComputeDockPoint(0);
+            aiCursor.ShowAt(dp.X,dp.Y,false,"就绪",true);
+            RecalcVisibleCursorCountOnUiThread();
+          }
         }
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChanged;
         // Reassert Z-order after taskbar/fullscreen activation without redrawing or taking focus.
@@ -601,7 +598,7 @@ public sealed class AsterControlSession : IDisposable {
       aiCursorOrder.Clear();
       aiCursor=null;
       Interlocked.Exchange(ref visibleCursorCount,0);
-      foreach(AsterControlOverlay overlay in overlays) overlay.Dispose();overlays.Clear();
+      ClearOverlays();
       if(unexpected) Terminate(3);
     }
   }
@@ -736,8 +733,6 @@ sealed class AsterControlCorner : AsterControlOverlay {
 sealed class AsterControlHint : AsterControlOverlay {
   public const string HintText="电脑控制中 · ESC 退出";
   public const string AnnotationHintText="电脑控制中 · ESC 清除标记";
-  public const string VirtualDisplayHintText="AI 虚拟副屏控制中 · ESC 退出";
-  public const string VirtualDisplayPrimaryHintText="AI 正在虚拟副屏运行 · ESC 立即退出";
   readonly Rectangle screenBounds;
   string currentText;
   static Rectangle Placement(Rectangle screen,string text) {
@@ -1900,6 +1895,7 @@ public static class AsterComputer {
   public static void Move(IntPtr h,int x,int y) { Move(h,x,y,AsterCursorInfo.Default); }
   public static void Move(IntPtr h,int x,int y,AsterCursorInfo cursor) {
     lock(foregroundGate) {
+      if(Session!=null && Session.HasVirtualDisplay) Session.WaitForUserMouseIdle(320,1500);
       Input move=At(h,x,y);
       RememberAiPoint(h,x,y,Bounds(h),false,"移动",cursor);
       Send(h,new Input[]{move});
@@ -1917,25 +1913,27 @@ public static class AsterComputer {
       Point savedCursor=new Point();
       bool hasSaved=GetCursorPos(out savedCursor);
       long startStamp=Session!=null ? Session.LastPhysicalMouseStamp() : 0;
-      Input move=At(h,x,y);
+      FocusLocked(h);
+      Rect initialBounds=Bounds(h);
+      AtBounds(h,initialBounds,x,y);
       string label=button=="right" ? "右键" : (count>=2 ? "双击" : "点击");
-      RememberAiPoint(h,x,y,Bounds(h),true,label,cursor);
+      RememberAiPoint(h,x,y,initialBounds,true,label,cursor);
       Input down=MouseEvent(ButtonDown(button)),up=MouseEvent(ButtonUp(button));
+      if(Session!=null) {
+        Session.CheckActive();
+        Thread.Sleep(Session.ShowAiCursorEnabled ? 55 : 20);
+      }
       try {
-        Send(h,new Input[]{move});
-        if(Session!=null) {
-          Session.CheckActive();
-          Thread.Sleep(Session.ShowAiCursorEnabled ? 55 : 20);
-        }
         for(int i=0;i<count;i++) {
           if(i>0) {
             if(Session!=null) Session.CheckActive();
             Thread.Sleep(35);
           }
+          if(Session!=null && Session.LastPhysicalMouseStamp()!=startStamp) throw new Exception("USER_INPUT_ACTIVE");
+          CheckButtonAvailable(button);
+          Input move=AtBounds(h,Bounds(h),x,y);
           HoldAndSend(h,new Input[]{move,down,up},new Input[]{up},true);
         }
-        if(Session!=null) Session.CheckActive();
-        Thread.Sleep(16);
       } finally {ReleaseInputs();RestoreCursorIfUnmoved(savedCursor,hasSaved,startStamp);}
     }
   }
@@ -1951,7 +1949,7 @@ public static class AsterComputer {
       FocusLocked(h);
       Rect initialBounds=Bounds(h);
       // path[0] must start inside the target window and unobstructed; subsequent waypoints are relative to initialBounds.
-      Input startMove=AtBounds(h,initialBounds,path[0].X,path[0].Y);
+      AtBounds(h,initialBounds,path[0].X,path[0].Y);
       Point[] screenPts=new Point[path.Length];
       for(int k=0;k<path.Length;k++) {
         screenPts[k]=ClampToVirtualScreen(initialBounds.Left+path[k].X,initialBounds.Top+path[k].Y);
@@ -1960,13 +1958,18 @@ public static class AsterComputer {
       if(Session!=null) Session.ShowAiCursor(normCursor.CursorId,normCursor.Style,normCursor.OwnerTag,screenPts[0].X,screenPts[0].Y,true,"拖拽");
       Input up=MouseEvent(ButtonUp(button));
       try {
-        Send(h,new Input[]{startMove});
         if(Session!=null && Session.ShowAiCursorEnabled) {
           Session.CheckActive();
           Thread.Sleep(45);
         } else {
           Thread.Sleep(16);
         }
+        if(Session!=null && Session.LastPhysicalMouseStamp()!=startStamp) throw new Exception("USER_INPUT_ACTIVE");
+        CheckButtonAvailable(button);
+        Rect currentBounds=Bounds(h);
+        if(!currentBounds.Equals(initialBounds)) throw new Exception("FOCUS_CHANGED");
+        Input startMove=AtBounds(h,currentBounds,path[0].X,path[0].Y);
+        Send(h,new Input[]{startMove});
         HoldAndSend(h,new Input[]{MouseEvent(ButtonDown(button))},new Input[]{up});
         Thread.Sleep(24);
         Stopwatch timer=Stopwatch.StartNew();
@@ -2797,6 +2800,7 @@ function Wait-AsterDisplayWindow($result, [string]$executablePath, $session, [In
   $candidate = [IntPtr]::Zero
   $onDisplaySince = -1
   $result.placement = 'unconfirmed'
+  $newPackagedWindow = $result.launched -and $result.ContainsKey('aumid')
   while ($deadline.ElapsedMilliseconds -lt 6500) {
     $session.CheckActive()
     $windows = @([AsterComputer]::VisibleLaunchWindows($executablePath) | Where-Object { $existing -notcontains $_ })
@@ -2807,7 +2811,7 @@ function Wait-AsterDisplayWindow($result, [string]$executablePath, $session, [In
       $onDisplaySince = -1
     }
     $moved = $false
-    if ($hwnd -ne [IntPtr]::Zero -and [AsterVirtualDisplay]::PlaceVisibleLaunchWindow($hwnd, $verify, $positionedPid, [ref]$moved)) {
+    if ($hwnd -ne [IntPtr]::Zero -and [AsterVirtualDisplay]::PlaceVisibleLaunchWindow($hwnd, $verify, $positionedPid, $newPackagedWindow, [ref]$moved)) {
       if ($moved -or $onDisplaySince -lt 0) { $onDisplaySince = $deadline.ElapsedMilliseconds }
       if ($now - $onDisplaySince -ge 650) {
         $result.windowId = $hwnd.ToInt64().ToString()
@@ -2915,7 +2919,8 @@ $virtualDisplayActive = $false
 try {
   $pipe.Connect(15000)
   $initialShowCursor = -not ($ShowAiCursor -eq '0' -or $ShowAiCursor -eq 'false')
-  $session = [AsterControlSession]::Start($initialShowCursor)
+  $deferOverlays = $WorkspaceMode -in @('virtual_display','background')
+  $session = [AsterControlSession]::Start($initialShowCursor, $deferOverlays)
   [AsterComputer]::Session = $session
   if ((-not [String]::IsNullOrEmpty($VirtualDisplayPath)) -and (Test-Path -LiteralPath $VirtualDisplayPath)) {
     Add-Type -Path $VirtualDisplayPath -ReferencedAssemblies System.Drawing, System.Windows.Forms
@@ -2954,14 +2959,26 @@ try {
           $vw = if ($parts.Length -eq 2) { [int]$parts[0] } else { 1920 }
           $vh = if ($parts.Length -eq 2) { [int]$parts[1] } else { 1080 }
           $autoRet = if ($null -ne $command.PSObject.Properties['autoReturnWindowsOnStop'] -and $null -ne $command.autoReturnWindowsOnStop) { [bool]$command.autoReturnWindowsOnStop } else { $true }
-          $vdState = [AsterVirtualDisplay]::Activate($vw, $vh, $autoRet)
-          $virtualDisplayActive = $true
-          $b = $vdState.bounds
-          $session.SetVirtualDisplayBounds([int]$b.x, [int]$b.y, [int]$b.width, [int]$b.height)
+          try {
+            $vdState = [AsterVirtualDisplay]::Activate($vw, $vh, $autoRet)
+            $b = $vdState.bounds
+            if (-not $vdState.active -or $b.width -le 0 -or $b.height -le 0) { throw 'VIRTUAL_DISPLAY_SETUP_FAILED' }
+            $session.SetVirtualDisplayBounds([int]$b.x, [int]$b.y, [int]$b.width, [int]$b.height)
+            $virtualDisplayActive = $true
+          } catch {
+            $virtualDisplayActive = $false
+            $session.SetVirtualDisplayBounds(0,0,0,0)
+            throw
+          }
         } else {
           $virtualDisplayActive = $false
         }
         $value = @{ showAiCursor=$cursorOn; virtualDisplay=$vdState }
+      } elseif ($command.action -eq 'update_display_options') {
+        if (-not $virtualDisplayActive) { throw 'VIRTUAL_DISPLAY_SETUP_FAILED' }
+        $session.SetShowAiCursor([bool]$command.showAiCursor)
+        [AsterVirtualDisplay]::SetAutoReturn([bool]$command.autoReturnWindowsOnStop)
+        $value = @{ ok=$true }
       } elseif ($command.action -eq 'upsert_cursor') {
         $cursorInfo = ConvertTo-AsterCursorInfo $request.cursor
         $label = if ($null -ne $command.PSObject.Properties['label'] -and $null -ne $command.label) { [string]$command.label } else { '就绪' }
@@ -2992,6 +3009,8 @@ try {
           }
         }
         $value = @{ ok=$true }
+      } elseif ($command.action -eq 'display_window_count') {
+        $value = @{ relocatedWindowCount = [AsterVirtualDisplay]::GetRelocatedCount() }
       } elseif ($command.action -eq 'return_windows') {
         $restoredCount = if ($virtualDisplayLoaded) { [AsterVirtualDisplay]::ReturnAllWindows() } else { 0 }
         $relocatedCount = if ($virtualDisplayLoaded) { [AsterVirtualDisplay]::GetRelocatedCount() } else { 0 }

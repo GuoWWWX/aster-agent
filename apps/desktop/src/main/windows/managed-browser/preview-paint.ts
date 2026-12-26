@@ -62,9 +62,23 @@ export async function loadPreviewForCapture(contents: WebContents, load: () => P
   }
 }
 
-async function previewHasPainted(contents: WebContents): Promise<boolean> {
+/** A tab acknowledgement can precede the first non-zero bounds of its native view. */
+export async function waitForFirstVisiblePaint(contents: WebContents, visible: Promise<void>): Promise<void> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      visible,
+      new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error("Browser view not visible")), 1500); }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!contents.isDestroyed()) await previewHasPainted(contents, 900);
+}
+
+async function previewHasPainted(contents: WebContents, timeoutMs = 5000): Promise<boolean> {
   const ready: unknown = await contents.executeJavaScriptInIsolatedWorld(1001, [
-    { code: `(${previewPaintReady.toString()})(5000)` },
+    { code: `(${previewPaintReady.toString()})(${timeoutMs})` },
   ]);
   return ready === true;
 }

@@ -267,3 +267,22 @@ it("selects only completed diff offsets for review before reading bodies, preser
   expect(timeline.page({ ...query, reviewRunId: null, limit: 200 }).items).toHaveLength(52);
   expect(timeline.page({ conversationId, limit: 200 }).items).toHaveLength(104);
 });
+
+it("replays compact control metadata on its own tool without persisting preview frames", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "timeline-controls-"));
+  directories.push(directory);
+  const log = new ThreadLog(directory);
+  const conversationId = randomUUID();
+  const runId = randomUUID();
+  const id = randomUUID();
+  const controlPreview = { source: "browser_control", runId, toolId: id, updatedAt: new Date().toISOString(),
+    action: "click", browserId: "tab", domain: "example.org" };
+  const tool = conversationToolItemSchema.parse({
+    id, conversationId, runId, kind: "tool", name: controlPreview.source, controlPreview,
+    arguments: "{}", createdAt: controlPreview.updatedAt, result: "{}", diff: null, status: "completed",
+  });
+  log.append(conversationId, { type: "tool_result", payload: { tool } });
+  const timeline = new ThreadLogTimeline(log);
+  expect(timeline.page({ conversationId, limit: 20 }).items[0]).toMatchObject({ controlPreview });
+  expect(conversationToolItemSchema.safeParse({ ...tool, controlPreview: { ...controlPreview, image: "pixels" } }).success).toBe(false);
+});

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -151,6 +152,8 @@ function prepareDriverCommand(command: ComputerUseArguments): Record<string, unk
 type PendingResponse = {
   id: string;
   ownerSignal: AbortSignal | null;
+  readOnly: boolean;
+  detach: () => void;
   resolve: (value: ComputerResponse) => void;
   reject: (error: Error) => void;
   cleanup: () => void;
@@ -159,6 +162,8 @@ type PendingResponse = {
 type ActiveRunEntry = {
   signal: AbortSignal;
   ownerId: string;
+  target?: string;
+  approval: AbortController;
   conversationId?: string;
   onAbort: () => void;
 };
@@ -188,7 +193,6 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   private virtualDisplaySession: ActiveVirtualDisplaySession | null = null;
   private readonly cursors: ComputerCursorRegistry;
   private readonly displayFrames: DisplayFrames;
-  private lastDisplayConversation: string | undefined;
 
   private get keepDisplayConnected(): boolean {
     return this.virtualDisplaySession !== null && this.configuration.getConfiguration().workspaceMode === "virtual_display";
@@ -208,7 +212,6 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       () => this.activeRuns.values(),
       () => this.configuration.getConfiguration().showAiCursor ? this.cursors.listActiveCursors() : [],
       preview,
-      () => this.lastDisplayConversation,
     );
   }
   public getDisplayFrame(input: DisplayFrameRequest) { return this.displayFrames.read(input); }
@@ -253,7 +256,6 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   public stop(): void {
     this.liveFrames.stop();
     this.displayFrames.clear();
-    this.lastDisplayConversation = undefined;
     this.generation++;
     this.virtualDisplaySession = null;
     this.annotationOwner = null;
@@ -283,27 +285,43 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     if (connected && child !== null) setTimeout(() => child.kill(), 1500).unref(); else child?.kill();
     this.elevated = false;
   }
-  public async openPreview(): Promise<ComputerUseStatus> {
-    if (this.virtualDisplaySession !== null && this.getStatus().running) {
-      await this.preview?.show({
-        displayId: this.virtualDisplaySession.displayId,
-        source: this.virtualDisplaySession.source,
-        backendLabel: this.driverProvider.backendLabel,
-        physicalBounds: this.virtualDisplaySession.physicalBounds,
-        relocatedWindowCount: this.virtualDisplaySession.relocatedWindowCount,
-      });
+  public async applyConfiguration(previous: ComputerUseConfiguration, saved: ComputerUseConfiguration): Promise<void> {
+    // Display preferences must not re-run Activate(), which would unplug the current monitor.
+    if (!this.keepDisplayConnected || previous.workspaceMode !== "virtual_display" || !saved.enabled
+      || previous.administrator !== saved.administrator || previous.accessMode !== saved.accessMode
+      || !isDeepStrictEqual(previous.applications, saved.applications)
+      || !isDeepStrictEqual(previous.blockedApplications, saved.blockedApplications)) {
+      this.stop();
+      return;
     }
-    return this.getStatus();
+    if (!saved.liveWindowVision || saved.liveWindowFps !== previous.liveWindowFps) this.liveFrames.stop();
+    if (previous.showAiCursor === saved.showAiCursor && previous.autoReturnWindowsOnStop === saved.autoReturnWindowsOnStop) return;
+    const result = await this.request({ action: "update_display_options", showAiCursor: saved.showAiCursor,
+      autoReturnWindowsOnStop: saved.autoReturnWindowsOnStop }, saved, this.sessionAbort.signal);
+    if (!result.ok) throw controlError("CONFLICT", "副屏选项已保存，重新连接后生效。");
   }
-  public async returnWindows(): Promise<ComputerUseStatus> {
-    if (this.getStatus().running && this.virtualDisplaySession !== null) {
+  // Keep the legacy IPC response shape without opening a window over the user's desktop.
+  public openPreview(): Promise<ComputerUseStatus> {
+    return Promise.resolve(this.getStatus());
+  }
+  public readStatus(): Promise<ComputerUseStatus> {
+    // Reuse the visible panel's status query. Never poll or queue behind an active native action.
+    if (!this.virtualDisplaySession?.relocatedWindowCount || this.pendingResponses.size) return Promise.resolve(this.getStatus());
+    return this.displayWindowStatus("display_window_count");
+  }
+  public returnWindows(): Promise<ComputerUseStatus> {
+    return this.displayWindowStatus("return_windows");
+  }
+  private async displayWindowStatus(action: "display_window_count" | "return_windows"): Promise<ComputerUseStatus> {
+    const session = this.virtualDisplaySession;
+    if (this.socket && !this.socket.destroyed && session) {
       const response = await this.request(
-        { action: "return_windows" },
+        { action },
         this.configuration.getConfiguration(),
         this.sessionAbort.signal,
       );
-      if (response.ok && typeof response.value.relocatedWindowCount === "number") {
-        this.virtualDisplaySession.relocatedWindowCount = response.value.relocatedWindowCount;
+      if (response.ok && session === this.virtualDisplaySession && typeof response.value.relocatedWindowCount === "number") {
+        session.relocatedWindowCount = response.value.relocatedWindowCount;
         this.syncPreviewState();
       }
     }
@@ -314,7 +332,24 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     return this.driverProvider.install();
   }
   /** Release ownership for this Run; tears down only this Run's cursor when other Runs continue. */
+  public peekLiveFrame(signal: AbortSignal) { return this.liveFrames.take(signal, false); }
   public takeLiveFrame(signal: AbortSignal) { return this.liveFrames.take(signal); }
+  public windowParticipant(signal: AbortSignal) {
+    const entry = this.activeRuns.get(signal);
+    return entry && { target: entry.target, conversationId: entry.conversationId };
+  }
+  public async stopWindowRun(signal: AbortSignal): Promise<void> {
+    this.stoppedRuns.add(signal);
+    this.activeRuns.get(signal)?.approval.abort();
+    this.liveFrames.stop(signal);
+    if (this.annotationOwner === signal) this.cancelAnnotationAnimation();
+    for (const pending of this.pendingResponses.values()) {
+      if (pending.ownerSignal !== signal) continue;
+      pending.detach();
+      pending.resolve({ ok: false, code: "COMPUTER_CONTROL_STOPPED" });
+    }
+    await this.detachRun(signal, true);
+  }
   public releaseRun(signal: AbortSignal): void {
     this.liveFrames.stop(signal);
     void this.detachRun(signal, this.keepDisplayConnected);
@@ -332,7 +367,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       if (opening?.desktop === "virtual" && configuration.workspaceMode !== "virtual_display") {
         return { ok: false, code: "VIRTUAL_DISPLAY_REQUIRED" };
       }
-      if (requested.action === "status") return { ok: true as const, value: { ...this.getStatus() } };
+      if (requested.action === "status") return { ok: true as const, value: { ...await this.readStatus() } };
       this.liveFrames.stop(signal);
       const previous = this.participants.get(signal);
       if (this.stoppedRuns.has(signal) || (previous !== undefined && previous !== this.generation)) {
@@ -417,6 +452,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
               includeAnnotations: command.includeAnnotations,
             }, signal);
             signal.throwIfAborted();
+            if (this.stoppedRuns.has(signal)) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
             if (generation !== this.generation || !this.getStatus().running) {
               throw controlError("PROCESS_CANCELLED", "电脑控制已停止。");
             }
@@ -584,9 +620,20 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         application = this.describe(executablePath);
       }
       if (application === undefined) return { ok: false as const, code: "APPLICATION_NOT_ALLOWED" };
+      const participant = this.activeRuns.get(signal);
+      if (participant) participant.target = application.name;
       const access = this.access(application, this.configuration.getConfiguration());
       if (access === "blocked") return { ok: false as const, code: "APPLICATION_BLOCKED" };
-      if (access !== "allowed" && !(await this.permissions?.authorize(application, AbortSignal.any([signal, this.sessionAbort.signal]), context))) return { ok: false as const, code: "APPLICATION_ACCESS_DENIED" };
+      if (access !== "allowed") {
+        if (!participant) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
+        const approval = AbortSignal.any([signal, this.sessionAbort.signal, participant.approval.signal]);
+        const allowed = await this.permissions?.authorize(application, approval, context).catch((error: unknown) => {
+          if (participant.approval.signal.aborted) return false;
+          throw error;
+        });
+        if (this.stoppedRuns.has(signal)) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
+        if (!allowed) return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
+      }
       signal.throwIfAborted();
       if (generation !== this.generation) throw controlError("PROCESS_CANCELLED", "电脑控制已停止。");
       if (command.action === "launch" && configuration.workspaceMode === "background" && !this.virtualDisplaySession) {
@@ -598,6 +645,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
           return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
         }
       }
+      if (this.stoppedRuns.has(signal)) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
       const currentConfig = this.configuration.getConfiguration();
       if (!currentConfig.enabled || this.access(application, currentConfig) !== "allowed") {
         return { ok: false, code: "APPLICATION_ACCESS_DENIED" };
@@ -609,6 +657,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       const response = await this.request(
         prepareDriverCommand(command), currentConfig, signal, expectedExecutablePath, resolvedCursor, opening !== null,
       );
+      if (this.stoppedRuns.has(signal)) return { ok: false, code: "COMPUTER_CONTROL_STOPPED" };
       if (response.ok && configuration.liveWindowVision && "windowId" in command && command.action !== "screenshot"
         && !("screenshotAfter" in command && command.screenshotAfter !== undefined) && expectedExecutablePath) {
         const target = application;
@@ -671,12 +720,14 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     return next;
   }
   private claimRun(signal: AbortSignal, context?: ComputerUseExecutionContext): string {
+    if (this.stoppedRuns.has(signal)) throw controlError("PROCESS_CANCELLED", "本轮窗口控制已停止。");
     const existing = this.activeRuns.get(signal);
     if (existing !== undefined) return existing.ownerId;
     const ownerId = this.cursors.resolveOwnerId(signal, context?.conversationId);
     const onAbort = (): void => this.handleRunAborted(signal);
     const entry: ActiveRunEntry = {
       signal,
+      approval: new AbortController(),
       ownerId,
       ...(context?.conversationId === undefined ? {} : { conversationId: context.conversationId }),
       onAbort,
@@ -689,16 +740,15 @@ export class WindowsComputerController implements DesktopComputerControlPort {
   private handleRunAborted(signal: AbortSignal): void {
     if (!this.activeRuns.has(signal)) return;
     // A native sequence already dispatched to the driver can only be interrupted by closing the socket.
-    const inFlight = [...this.pendingResponses.values()].some((pending) => pending.ownerSignal === signal);
+    const inFlight = [...this.pendingResponses.values()].some(pending => pending.ownerSignal === signal && !pending.readOnly);
     if (this.activeRuns.size <= 1 && (!this.keepDisplayConnected || inFlight)) {
       this.stop();
       return;
     }
     void this.detachRun(signal, true);
-    for (const [id, pending] of [...this.pendingResponses.entries()]) {
+    for (const pending of this.pendingResponses.values()) {
       if (pending.ownerSignal === signal) {
-        this.pendingResponses.delete(id);
-        pending.cleanup();
+        pending.detach();
         pending.reject(controlError("PROCESS_CANCELLED", "电脑操作已取消；不会自动重放。"));
       }
     }
@@ -707,7 +757,6 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     const entry = this.activeRuns.get(signal);
     if (entry === undefined) return Promise.resolve();
     this.activeRuns.delete(signal);
-    if (this.keepDisplayConnected && entry.conversationId) this.lastDisplayConversation = entry.conversationId;
     signal.removeEventListener("abort", entry.onAbort);
     if (this.annotationOwner === signal) {
       this.annotationOwner = null;
@@ -983,6 +1032,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
             String(process.pid),
             "-ShowAiCursor",
             configuration.showAiCursor ? "1" : "0",
+            "-WorkspaceMode", configuration.workspaceMode,
           ];
           if (configuration.administrator) {
             const quotedArgs = args.map((value) => psQuote(`"${value}"`)).join(",");
@@ -1103,7 +1153,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
       physicalBounds: vd.bounds,
       relocatedWindowCount: vd.relocatedWindowCount,
     };
-    // The workbench subscribes on demand. Only openPreview() opens the floating window.
+    // The embedded desktop and conversation previews subscribe on demand.
   }
   private request(
     command:
@@ -1128,6 +1178,7 @@ export class WindowsComputerController implements DesktopComputerControlPort {
     reuseExisting = false,
   ): Promise<ComputerResponse> {
     return new Promise((resolve, reject) => {
+      if (this.stoppedRuns.has(signal)) { resolve({ ok: false, code: "COMPUTER_CONTROL_STOPPED" }); return; }
       if (!configuration.enabled) { resolve({ ok: false, code: "COMPUTER_USE_DISABLED" }); return; }
       if (configuration.administrator !== this.elevated) { resolve({ ok: false, code: "COMPUTER_PERMISSION_CHANGED" }); return; }
       const socket = this.socket;
@@ -1153,7 +1204,11 @@ export class WindowsComputerController implements DesktopComputerControlPort {
         fail(controlError("PROCESS_TIMEOUT", "电脑操作超时；控制进程已断开，不会自动重放。"));
         this.stop();
       }, 25_000);
-      this.pendingResponses.set(id, { id, ownerSignal: signal, resolve, reject, cleanup });
+      // A sent request still owns one reply. Drain that ID even when the run no longer wants it.
+      const readOnly = ["list", "identify", "observe", "screenshot", "sample_window", "capture_screen", "displays"].includes(String(command.action));
+      const pending: PendingResponse = { id, ownerSignal: signal, readOnly, resolve, reject, cleanup,
+        detach: () => { pending.ownerSignal = null; signal.removeEventListener("abort", abort); } };
+      this.pendingResponses.set(id, pending);
       signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) { abort(); return; }
       const applications = [...(this.permissions?.grants() ?? configuration.applications), ...[...this.catalog.values()].filter((value) => this.access(value, configuration) === "allowed").map((value) => ({ ...value, enabled: true }))];

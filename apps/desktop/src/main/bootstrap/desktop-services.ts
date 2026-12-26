@@ -1,4 +1,6 @@
-import { app, type BrowserWindow, nativeTheme, net, Notification, shell } from "electron";
+import { ControlPreviews } from "../computer-use/control-previews.js";
+import { ControlSnapshots } from "../storage/control-snapshots.js";
+import { app, type BrowserWindow, nativeImage, nativeTheme, net, Notification, shell } from "electron";
 import path from "node:path";
 import {
   ARCHIVED_CONVERSATION_RETENTION_DAYS,
@@ -119,6 +121,7 @@ export type DesktopServices = {
   browserConfiguration: BrowserConfigurationStore;
   computerUseConfiguration: ComputerUseConfigurationStore;
   computerAccess: ComputerApplicationAccessService;
+  controlPreviews: ControlPreviews;
   computerUse: DesktopComputerControlPort;
   screenPresentation: ScreenAnnotationOverlayController;
   virtualDisplayPreview: VirtualDisplayPreviewController;
@@ -456,6 +459,19 @@ export async function initializeServices({
     },
   });
   computerUseRef.current = computerUse;
+  const controlPreviews = new ControlPreviews({
+    timeline: eventProjector,
+    snapshots: new ControlSnapshots(threadLog.directories, bytes => {
+      const image = nativeImage.createFromBuffer(bytes);
+      const { width, height } = image.getSize();
+      if (image.isEmpty()) throw new Error("Empty control preview");
+      const scale = Math.min(1, 756 / width, 756 / height);
+      return (scale < 1 ? image.resize({ width: Math.max(1, Math.round(width * scale)) }) : image).toJPEG(75);
+    }),
+    releaseDisplayFeed: () => virtualDisplayPreview.releaseFeed(),
+    computer: computerUse, browser: managedBrowser, local: externalBrowser, history: database,
+    reveal: (conversationId, browserId, signal) => browserToolPlugin.reveal(conversationId, browserId, signal),
+  });
   const computerUseTool = new ComputerUseTool(computerUse, computerUseConfiguration);
   pluginCatalog.onChanged(() => {
     if (!pluginCatalog.isBuiltinEnabled(BUILTIN_TOOL_PLUGIN_IDS.computerUse)) {
@@ -553,6 +569,7 @@ export async function initializeServices({
     terminalSessions,
     null,
     {
+      controlPreviews,
       generateTurnSummaries: true,
       progressiveToolDisclosure: true,
       toolOutputStore,
@@ -671,6 +688,7 @@ export async function initializeServices({
     browserConfiguration,
     computerUseConfiguration,
     computerAccess,
+    controlPreviews,
     computerUse,
     screenPresentation,
     virtualDisplayPreview,

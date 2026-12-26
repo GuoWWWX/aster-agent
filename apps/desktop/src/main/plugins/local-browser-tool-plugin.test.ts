@@ -212,6 +212,17 @@ describe("local-browser-tool-plugin", () => {
     expect(f.disconnectMock).toHaveBeenCalledOnce();
   });
 
+  it("keeps the user-approved Chrome connection between runs until disabled", async () => {
+    const f = createPluginFixture({ available: true, config: { keepOpenOnFinish: false, connectionMode: "cdp_endpoint" } });
+    vi.spyOn(f.controller, "getStatus").mockReturnValue({ ...f.controller.getStatus(), connected: true, connectionKind: "current_chrome" });
+    const run = { conversationId: "c1", runId: "r1", signal: new AbortController().signal };
+    await f.plugin.onRunFinished?.(run);
+    expect(f.disconnectMock).not.toHaveBeenCalled();
+    f.setAvailable(false);
+    await f.plugin.onRunFinished?.(run);
+    expect(f.disconnectMock).toHaveBeenCalledOnce();
+  });
+
   it("exports cross-tab parallel read policy, ARTIFACT_NOT_FOUND mapping, and logical tab groups", async () => {
     expect(getLocalBrowserToolExecutionPolicy(
       "local_browser_control",

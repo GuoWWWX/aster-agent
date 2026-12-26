@@ -5,6 +5,8 @@ description: Control Windows applications through authorized window observation,
 
 # Computer Use
 
+Use the first sufficient authorized level. (1) Built-in tools, files, APIs, run_command and terminal_control. If sufficient, never use a browser or desktop. (2) Only for rendered web pages, DOM, logins or web visual checks use browser_control, or local_browser_control for a required local login or explicit user choice (including configured browser preference). If sufficient, never use computer_use. (3) Only for native apps or system UI without direct interfaces, or required real window pixels, use computer_use. Prefer smart background or virtual display. Shared primary desktop requires explicit user permission. Never change the user mode.
+
 Use this independent Skill for desktop interaction through `computer_use`. Prefer existing file, terminal or managed browser tools when they directly fit the request. Loading this Skill never enables control or grants software, administrator or tool permissions.
 
 ## Smart background mode
@@ -31,7 +33,7 @@ For desktop development, follow the project's build and launch rules. Verify the
 
 ## Virtual Secondary Display Mode (虚拟副屏模式)
 
-When `status.virtualDisplay?.active` (or `start` result) is `true`, Aster isolates AI window work onto a dedicated secondary display (`isAiVirtualDisplay: true` in `displays`) so the user's primary screen stays unobstructed while keeping all local installed apps and login sessions intact. Launched and targeted windows are automatically moved to the virtual display, `capture_screen` without `displayIndex` captures that display directly, and `stop` (or physical ESC) returns relocated windows and detaches the virtual monitor automatically.
+When `status.virtualDisplay?.active` (or `start` result) is `true`, Aster isolates AI window work onto a dedicated secondary display (`isAiVirtualDisplay: true` in `displays`) so the user's primary screen stays unobstructed while keeping all local installed apps and login sessions intact. Launched and targeted windows are automatically moved to the virtual display, `capture_screen` without `displayIndex` captures that display directly, and tool `stop` only releases this Run in virtual display mode. The user owns the shared connection. Only explicit global disconnect or exiting control with ESC releases it.
 
 ## Presentation / Screen Annotation Mode
 

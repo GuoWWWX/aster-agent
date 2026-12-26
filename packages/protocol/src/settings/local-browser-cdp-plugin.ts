@@ -84,7 +84,7 @@ export const LOCAL_BROWSER_CDP_CONFIG_SCHEMA: readonly PluginConfigField[] = [
   },
   {
     default: DEFAULT_LOCAL_BROWSER_CDP_CONFIG.preferLocalBrowserByDefault,
-    description: "当用户泛说“打开某网页”而未指明浏览器时是否默认优先外部浏览器；关闭时默认走轻量内置侧边浏览器。",
+    description: "仅用于未指定浏览器的网页任务。开启后默认使用本机浏览器，关闭后默认使用内置浏览器。明确指定的浏览器和需要本机登录状态的页面除外。",
     key: "preferLocalBrowserByDefault",
     label: "默认优先使用本机外部浏览器",
     type: "boolean",

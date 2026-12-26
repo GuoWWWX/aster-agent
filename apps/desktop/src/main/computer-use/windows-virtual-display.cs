@@ -372,6 +372,10 @@ public static class AsterVirtualDisplay {
   private static extern bool IsWindow(IntPtr hWnd);
 
   [DllImport("user32.dll")]
+  private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+  private const uint GA_ROOT = 2;
+
+  [DllImport("user32.dll")]
   private static extern bool IsWindowVisible(IntPtr hWnd);
 
   [DllImport("user32.dll")]
@@ -457,6 +461,10 @@ public static class AsterVirtualDisplay {
     }
   }
 
+  public static void SetAutoReturn(bool enabled) {
+    lock (stateGate) { autoReturn = enabled; }
+  }
+
   public static object Activate(int targetWidth, int targetHeight, bool autoReturnOnStop) {
     Cleanup();
     lock (stateGate) {
@@ -536,14 +544,19 @@ public static class AsterVirtualDisplay {
     }
   }
 
+  // A packaged app may reparent its original top-level HWND into an ApplicationFrameWindow.
+  private static bool IsTrackedRoot(IntPtr hwnd, SavedWindowPlacement saved) {
+    uint owner;
+    return IsWindow(hwnd) && GetAncestor(hwnd, GA_ROOT) == hwnd &&
+      GetWindowThreadProcessId(hwnd, out owner) != 0 && owner == saved.ProcessId &&
+      (saved.HiddenTrayIdentity == null || saved.HiddenTrayIdentity(hwnd));
+  }
+
   public static int GetRelocatedCount() {
     lock (stateGate) {
       // Packaged applications can replace their splash HWND with a new top-level window.
       foreach (IntPtr hwnd in new List<IntPtr>(relocatedWindows.Keys)) {
-        uint owner;
-        SavedWindowPlacement saved = relocatedWindows[hwnd];
-        if (!IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != saved.ProcessId ||
-            (saved.HiddenTrayIdentity != null && !saved.HiddenTrayIdentity(hwnd)))
+        if (!IsTrackedRoot(hwnd, relocatedWindows[hwnd]))
           relocatedWindows.Remove(hwnd);
       }
       return relocatedWindows.Count;
@@ -734,13 +747,13 @@ public static class AsterVirtualDisplay {
     return SetLaunchBounds(hwnd, saved.Bounds);
   }
 
-  public static bool PlaceVisibleLaunchWindow(IntPtr hwnd, Func<IntPtr,bool> verifyIdentity, uint positionedPid, out bool moved) {
+  public static bool PlaceVisibleLaunchWindow(IntPtr hwnd, Func<IntPtr,bool> verifyIdentity, uint positionedPid, bool newPackagedWindow, out bool moved) {
     lock (stateGate) {
       moved = false;
       Rectangle original;
       uint pid, owner;
       uint thread = GetWindowThreadProcessId(hwnd, out pid);
-      if (thread == 0 || !IsLaunchDisplayCurrent() || !verifyIdentity(hwnd) ||
+      if (thread == 0 || GetAncestor(hwnd, GA_ROOT) != hwnd || !IsLaunchDisplayCurrent() || !verifyIdentity(hwnd) ||
           !IsWindowVisible(hwnd) || IsIconic(hwnd) || !TryReadBounds(hwnd, out original)) return false;
 
       moved = !activeBounds.Contains(original);
@@ -754,7 +767,8 @@ public static class AsterVirtualDisplay {
       if (!IsLaunchDisplayCurrent() || !verifyIdentity(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd) ||
           GetWindowThreadProcessId(hwnd, out owner) != thread || owner != pid ||
           !TryReadBounds(hwnd, out actual) || !activeBounds.Contains(actual)) return false;
-      if ((moved || pid == positionedPid) && !relocatedWindows.ContainsKey(hwnd)) {
+      // AppsFolder launches through Explorer. Its PID is not the verified new frame's PID.
+      if ((moved || pid == positionedPid || newPackagedWindow) && !relocatedWindows.ContainsKey(hwnd)) {
         Rectangle saved = moved ? original : new Rectangle(0, 0, actual.Width, actual.Height);
         relocatedWindows[hwnd] = new SavedWindowPlacement { Bounds = saved, ProcessId = pid };
       }
@@ -821,8 +835,7 @@ public static class AsterVirtualDisplay {
       List<IntPtr> handles = new List<IntPtr>(relocatedWindows.Keys);
       foreach (IntPtr hwnd in handles) {
         SavedWindowPlacement saved = relocatedWindows[hwnd];
-        uint owner;
-        if (!IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != saved.ProcessId) continue;
+        if (!IsTrackedRoot(hwnd, saved)) continue;
         if (saved.HiddenTrayIdentity != null) {
           if (RestoreHiddenTrayWindow(hwnd, saved)) restored++;
           continue;

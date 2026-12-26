@@ -168,6 +168,7 @@ export function registerMainIpcHandlers(
     browserConfiguration,
     computerUseConfiguration,
     computerAccess,
+    controlPreviews,
     computerUse,
     attachments,
     conversationDeletion,
@@ -618,6 +619,7 @@ export function registerMainIpcHandlers(
     {
       computerUseConfiguration,
       computerUse,
+      ...(controlPreviews ? { controlPreviews } : {}),
       ...(computerAccess === undefined ? {} : { computerAccess }),
     },
   );

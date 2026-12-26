@@ -12,6 +12,7 @@ import path from "node:path";
 import { z } from "zod";
 import { renderVirtualDisplayPreviewHtml } from "./virtual-display-preview-html.js";
 
+const FEED_GRACE_MS = 20_000;
 const DEFAULT_WIDTH = 560;
 const DEFAULT_HEIGHT = 360;
 const PREVIEW_STATE_CHANNEL = "virtual_display.preview.state";
@@ -105,11 +106,12 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
   private lastBounds: { x: number; y: number; width: number; height: number } | null = null;
   private ready = false;
   private generation = 0;
+  private opening = false;
   private idleTimer?: ReturnType<typeof setTimeout>;
   private input: { displayId: string; sourceId: string } | null = null;
   private sequence = 0;
   private stats: DisplayFrameStats | undefined;
-  private pending: { id: number; previous: number | undefined; done: (value: VideoFramePacket | null) => void } | null = null;
+  private pending: { send: () => void; id: number; previous: number | undefined; done: (value: VideoFramePacket | null) => void } | null = null;
   private disposed = false;
   private permissionHooked = false;
   private fallbackTimer: ReturnType<typeof setInterval> | undefined;
@@ -148,12 +150,8 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
     }
     const { sourceId } = this.input;
     const win = this.ensureWindow();
-    clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => {
-      if (!this.isOpen() && this.previewWindow === win) this.hide();
-    }, 3000);
-    this.idleTimer.unref();
-    if (!this.ready || this.pending) return null;
+    this.scheduleIdleClose(3000);
+    if (this.pending) return null;
     return new Promise((resolve) => {
       const id = ++this.sequence;
       const done = (data: VideoFramePacket | null) => {
@@ -162,16 +160,21 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
         resolve(data);
       };
       const timeout = setTimeout(() => done(null), 1500);
-      this.pending = { id, previous: lastFrameKey, done };
-      win.webContents.send(READ_FRAME, { id, sourceId, full, lastFrameKey });
+      const send = () => win.webContents.send(READ_FRAME, { id, sourceId, full, lastFrameKey });
+      this.pending = { id, previous: lastFrameKey, done, send };
+      if (this.ready) send();
     });
   }
 
   public async captureFrame(displayId: string, full: boolean, lastFrameKey?: number): Promise<VideoFramePacket | string | null> {
     const generation = this.generation;
-    const valid = () => !this.disposed && generation === this.generation && displayId
-      && displayId !== String(screen.getPrimaryDisplay().id)
-      && screen.getAllDisplays().some((display) => String(display.id) === displayId);
+    const valid = () => {
+      // A late result from an old session must never tear down its successor.
+      if (this.disposed || generation !== this.generation) return false;
+      if (this.hasSecondaryDisplay(displayId)) return true;
+      this.hide();
+      return false;
+    };
     if (!valid()) return null;
     const frame = await this.readVideoFrame(displayId, full, lastFrameKey).catch(() => null);
     if (!valid()) return null;
@@ -206,11 +209,15 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
   public async show(state: VirtualDisplayPreviewState): Promise<void> {
     if (this.disposed) return;
     const generation = ++this.generation;
-    const sourceId = await this.resolveScreenSourceId(state.displayId);
+    this.opening = true;
+    const sourceId = await this.resolveScreenSourceId(state.displayId).finally(() => {
+      if (this.generation === generation) this.opening = false;
+    });
     if (this.disposed || this.generation !== generation) return;
     this.latestState = { ...state, sourceId };
     const win = this.ensureWindow();
     if (!win.isVisible()) {
+      win.setAlwaysOnTop(true, "floating");
       win.setSkipTaskbar(false);
       win.showInactive();
     }
@@ -247,7 +254,37 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
     this.previewWindow.webContents.send(PREVIEW_CURSOR_CHANNEL, cursor);
   }
 
+  private hasSecondaryDisplay(displayId: string): boolean {
+    return Boolean(displayId) && displayId !== String(screen.getPrimaryDisplay().id)
+      && screen.getAllDisplays().some(display => String(display.id) === displayId);
+  }
+
+  private readonly checkDisplay = () => {
+    const id = this.latestState?.displayId ?? this.input?.displayId;
+    if (id && !this.hasSecondaryDisplay(id)) this.hide();
+  };
+
+  private scheduleIdleClose(delay: number): void {
+    clearTimeout(this.idleTimer);
+    if (!this.previewWindow || this.isOpen() || this.opening) return;
+    this.idleTimer = setTimeout(() => {
+      if (!this.opening && !this.isOpen()) this.hide();
+    }, delay);
+    this.idleTimer.unref?.();
+  }
+
+  public releaseFeed(): void {
+    if (this.opening || this.isOpen()) return;
+    this.generation++;
+    this.pending?.done(null);
+    this.stats = undefined;
+    if (!this.previewWindow || this.previewWindow.isDestroyed()) return;
+    if (this.ready) this.previewWindow.webContents.send(PREVIEW_STATE_CHANNEL, null);
+    this.scheduleIdleClose(FEED_GRACE_MS);
+  }
+
   public hide(): void {
+    this.opening = false;
     this.generation++;
     this.pending?.done(null);
     clearTimeout(this.idleTimer);
@@ -255,12 +292,10 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
     this.stats = undefined;
     this.stopFallbackCapture();
     this.latestState = null;
-    if (
-      this.previewWindow !== undefined
-      && !this.previewWindow.isDestroyed()
-    ) {
-      this.previewWindow.destroy();
-    }
+    const win = this.previewWindow;
+    this.previewWindow = undefined;
+    this.ready = false;
+    if (win && !win.isDestroyed()) win.destroy();
   }
 
   public dispose(): void {
@@ -270,10 +305,6 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
     ipcMain.removeListener(FRAME_READY, this.handleFrame);
     ipcMain.removeListener(PREVIEW_ACTION_CHANNEL, this.handleAction);
     ipcMain.removeListener(PREVIEW_STREAM_STATUS_CHANNEL, this.handleStreamStatus);
-    if (this.previewWindow !== undefined && !this.previewWindow.isDestroyed()) {
-      this.previewWindow.destroy();
-    }
-    this.previewWindow = undefined;
   }
 
   private async resolveScreenSourceId(displayId: string | null): Promise<string | null> {
@@ -405,7 +436,7 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
     this.ensureSessionPermissions();
     const bounds = this.resolveDefaultBounds();
     const win = new BrowserWindow({
-      alwaysOnTop: true,
+      alwaysOnTop: false,
       backgroundColor: "#0b101b",
       focusable: true,
       frame: false,
@@ -434,7 +465,6 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
         webviewTag: false,
       },
     });
-    win.setAlwaysOnTop(true, "floating");
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (event) => event.preventDefault());
     const recordBounds = (): void => {
@@ -442,17 +472,21 @@ export class VirtualDisplayPreviewController implements VirtualDisplayPreviewPor
     };
     win.on("moved", recordBounds);
     win.on("resized", recordBounds);
+    screen.on("display-removed", this.checkDisplay);
+    screen.on("display-metrics-changed", this.checkDisplay);
     win.on("closed", () => {
-      this.stopFallbackCapture();
+      screen.removeListener("display-removed", this.checkDisplay);
+      screen.removeListener("display-metrics-changed", this.checkDisplay);
       if (this.previewWindow === win) {
-        this.pending?.done(null);
         this.previewWindow = undefined;
-        this.ready = false;
+        this.hide();
       }
     });
     win.webContents.once("did-finish-load", () => {
+      if (this.previewWindow !== win || win.isDestroyed()) return;
       this.ready = true;
       this.pushStateToWindow();
+      this.pending?.send();
     });
     this.previewWindow = win;
     void win.loadFile(resolvePreviewHtmlPath());

@@ -1,8 +1,9 @@
-import { ConversationDisplayPreview } from "../../display/display-workspace.js";
+import { groupPreviews } from "./turn-preview-projection.js";
+import { TurnPreviews, type PreviewFrames } from "../../display/turn-previews.js";
 import { useChatCallback } from "../session/use-chat-callback.js";
 import { LiveToolOutputContext } from "./live-tool-outputs.js";
 import { subscribeLiveReply, type LiveReplyStore } from "./live-reply.js";
-import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from "react";
+import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { ArrowDown, Sparkles } from "lucide-react";
 import type { TeamInstanceView } from "@agent/protocol";
 import { IconButton, LoadingState, Spinner } from "@agent/ui";
@@ -148,10 +149,11 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
     ? progressiveWindow.hiddenTopCount : null;
   const previousHistory = useRef<number | null>(null);
   const followTail = scrollAnchor.handleHtmlGalleryResize;
-  const latestTurnAction = active && !paging.timelineHasNewer
-    ? paging.timeline.findLast((entry) => (entry.kind === "message" && entry.role === "user")
-      || (entry.kind === "tool" && entry.name === "computer_use"))
-    : undefined;
+  const previews = useMemo(() => groupPreviews(paging.timeline, timelineView.displayTimeline), [paging.timeline, timelineView.displayTimeline]);
+  const previewRun = active && !paging.timelineHasNewer ? timelineSession.activeRunId : null;
+  // Only the current run can hand off a frame between its activity row and its final message.
+  const previewFrames = useMemo<PreviewFrames>(() => new Map(), []);
+  const previewProps = { frames: previewFrames, client: agentClient, conversationId: session.id, activeRun: previewRun, onLayout: followTail };
   useLayoutEffect(() => {
     const previous = previousHistory.current;
     previousHistory.current = remainingHistory;
@@ -291,6 +293,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                       image => !timelineView.referencedArtifactTools.has(image.id),
                     );
                     const changes = timelineView.changeCards.get(item.id);
+                    const controls = previews.get(item.id);
                     const officeFiles = timelineView.officeDeliveries.get(item.id) ?? [];
                     const officeDeliveryElement = officeFiles.length === 0 ? null : (
                       <OfficeDeliveryList
@@ -393,6 +396,7 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                                 scrollRoot={messagesRef}
                                 replyStore={timelineSession.liveReply}
                                 agentClient={agentClient}
+                                controlPreview={controls && { ...previewProps, entries: controls }}
                                 afterMessage={item.kind === "message" ? afterMessage : undefined}
                                 changeCards={item.kind === "message" ? changes : undefined}
                                 encloseAssistantMessages={encloseAssistantMessages}
@@ -471,6 +475,9 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                           </div>
                         )}
                         {item.kind === "message" ? null : <>{beforeMessage}{afterMessage}</>}
+                        {item.kind !== "message" && controls && <div className="chat-message-group" data-role="assistant">
+                          <TurnPreviews entries={controls} {...previewProps} />
+                        </div>}
                         {submittedTeamWorkItems(item).map((workItem) => (
                           <CollaborationProjectionGraph
                             agentClient={agentClient}
@@ -526,14 +533,6 @@ export const ConversationTimelineViewport = memo(function ConversationTimelineVi
                       </div>
                     )
                   ) : null}
-                  {latestTurnAction?.kind === "tool" && (
-                    <ConversationDisplayPreview
-                      key={session.id}
-                      agentClient={agentClient}
-                      conversationId={session.id}
-                      onLayout={followTail}
-                    />
-                  )}
                 </ToolRevealContext.Provider>
               </ToolDisclosureContext.Provider>
               </LiveToolOutputContext.Provider>

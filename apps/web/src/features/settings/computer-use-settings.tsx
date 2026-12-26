@@ -1,3 +1,6 @@
+import { disconnectDisplay } from "../display/use-display-frame.js";
+import { useVisiblePanel } from "../../shared/ui/use-visible-panel.js";
+import { useWorkbenchUiStore } from "../../stores/workbench-ui-store.js";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { AppWindow, MonitorCog, Plus, Shield, ShieldCheck, ShieldOff, Square, Trash2 } from "lucide-react";
 import { computerUseConfigurationSchema, DEFAULT_COMPUTER_USE_CONFIGURATION, type ComputerApplicationIcons, type ComputerUseConfiguration, type ComputerUseStatus } from "@agent/protocol";
@@ -23,10 +26,13 @@ const errorMessage = (reason: unknown): string => getUserErrorMessage(reason, "�
 export function ComputerUseSettings({
   agentClient,
   embedded = false,
+  active = true,
 }: {
   agentClient: AgentClient;
   embedded?: boolean;
+  active?: boolean;
 }): ReactElement {
+  const visible = useVisiblePanel(active);
   const cached = getSettingsSnapshot(agentClient).computerUse;
   const [draft, setDraft] = useState<ComputerUseConfiguration>(
     () => cached?.configuration ?? structuredClone(DEFAULT_COMPUTER_USE_CONFIGURATION),
@@ -86,11 +92,14 @@ export function ComputerUseSettings({
   const save = useQueuedAutoSave({
     revision, value: draft,
     validate: (value) => { const parsed = computerUseConfigurationSchema.safeParse(value); return parsed.success ? parsed.data : null; },
-    save: (value) => agentClient.saveComputerUseConfiguration(value, baseline.current.applications),
-    onSaved: (value, savedRevision) => {
+    save: async (value) => {
+      const saved = await agentClient.saveComputerUseConfiguration(value, baseline.current.applications);
+      return { saved, nextStatus: await agentClient.getComputerUseStatus().catch(() => null) };
+    },
+    onSaved: ({ saved: value, nextStatus }, savedRevision) => {
       if (savedRevision === currentRevision.current) { baseline.current = value; setDraft(value); }
-      const nextStatus = statusRef.current === null ? null : { ...statusRef.current, running: false, elevated: false };
-      setStatus((current) => current === null ? current : { ...current, running: false, elevated: false });
+      statusRef.current = nextStatus;
+      setStatus(nextStatus);
       if (nextStatus !== null) {
         patchSettingsSnapshot(agentClient, {
           computerUse: { configuration: value, icons: iconsRef.current, status: nextStatus },
@@ -100,7 +109,7 @@ export function ComputerUseSettings({
     onError: (reason) => setError(errorMessage(reason)),
   });
   useEffect(() => {
-    if (!loaded || busy || (save.state !== "idle" && save.state !== "saved")) return undefined;
+    if (!visible || !loaded || busy || (save.state !== "idle" && save.state !== "saved")) return undefined;
     let disposed = false;
     const timer = window.setInterval(() => {
       void Promise.all([agentClient.getComputerUseStatus(), agentClient.getComputerUseConfiguration()]).then(([value, configuration]) => {
@@ -115,7 +124,7 @@ export function ComputerUseSettings({
       }, (reason: unknown) => { if (!disposed) setError(errorMessage(reason)); });
     }, 3000);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [agentClient, loaded, busy, save.state, revision]);
+  }, [agentClient, loaded, busy, save.state, revision, visible]);
   const iconKey = [...draft.applications, ...draft.blockedApplications].map((value) => `${value.id}:${value.executablePath}`).join("|");
   useEffect(() => {
     if (!loaded || (save.state !== "idle" && save.state !== "saved") || loadedIcons.current === iconKey) return undefined;
@@ -157,18 +166,22 @@ export function ComputerUseSettings({
         <IconButton label={list === "applications" ? `移除 ${application.name} 的授权` : `从黑名单移除 ${application.name}`} disabled={busy} onClick={() => update({ ...draft, [list]: draft[list].filter((value) => value.id !== application.id) })}><Trash2 size={15} /></IconButton>
       </div>
     </li>)}</ul>;
+  const openDesktop = async () => {
+    if (await save.flush()) useWorkbenchUiStore.getState().setActiveActivity("display");
+  };
   const control = async (start: boolean): Promise<void> => {
     setBusy(true); setError(null);
     try {
       if (!(await save.flush())) return;
-      const nextStatus = start ? await agentClient.startComputerUse() : (await agentClient.stopComputerUse(), await agentClient.getComputerUseStatus());
-      setStatus(nextStatus);
-      patchSettingsSnapshot(agentClient, {
-        computerUse: { configuration: baseline.current, icons: iconsRef.current, status: nextStatus },
-      });
+      const nextStatus = start ? await agentClient.startComputerUse() : (await disconnectDisplay(agentClient), await agentClient.getComputerUseStatus());
+      syncStatus(nextStatus);
+      if (start && draft.workspaceMode === "virtual_display" && !nextStatus.virtualDisplay?.active) {
+        setError("副屏未连接，请检查副屏环境状态。");
+      }
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   };
   const syncStatus = (nextStatus: ComputerUseStatus): void => {
+    statusRef.current = nextStatus;
     setStatus(nextStatus);
     patchSettingsSnapshot(agentClient, {
       computerUse: { configuration: baseline.current, icons: iconsRef.current, status: nextStatus },
@@ -178,12 +191,6 @@ export function ComputerUseSettings({
     setBusy(true); setError(null);
     try {
       syncStatus(await agentClient.getComputerUseStatus());
-    } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
-  };
-  const openPreview = async (): Promise<void> => {
-    setBusy(true); setError(null);
-    try {
-      syncStatus(await agentClient.openComputerUsePreview());
     } catch (reason) { setError(errorMessage(reason)); } finally { setBusy(false); }
   };
   const returnWindows = async (): Promise<void> => {
@@ -207,14 +214,27 @@ export function ComputerUseSettings({
     <>
       {!loaded ? <p className="text-[length:var(--app-font-size-control)] text-[var(--app-muted-foreground)]">无法读取电脑控制设置，请稍后重试。</p> : <div className="settings-content-reveal grid min-w-0 content-start gap-[22px]">
       <SettingsConfigurationGroup title="电脑控制" icon={MonitorCog} cardClassName="p-0">
-        <div className="settings-general-row"><div><h4>启用电脑控制</h4><p>默认关闭；点击“启动控制”后屏幕四角显示蓝色边框，AI 才能按软件授权规则操作桌面或绘制屏幕标记。正常使用鼠标和键盘不会退出；有屏幕标记时按 Esc 先清除标记，清除后再按 Esc 立即退出。</p></div>
+        <div className="settings-general-row"><div><h4>启用电脑控制</h4><p>默认关闭；点击“启动控制”后屏幕四角显示蓝色边框，AI 才能按软件授权规则操作桌面或绘制屏幕标记。{draft.workspaceMode === "virtual_display" || status?.virtualDisplay?.active
+          ? "副屏已打开时，Esc 只清除屏幕标记。要断开，请点击「断开副屏」。"
+          : "正常使用鼠标和键盘不会退出；有屏幕标记时按 Esc 先清除标记，清除后再按 Esc 立即退出。"}</p></div>
           <label className="settings-switch"><input aria-label="启用电脑控制" type="checkbox" checked={draft.enabled} disabled={busy || status?.supported === false} onChange={(event) => update({ ...draft, enabled: event.target.checked })} /><span aria-hidden="true" /></label></div>
         <div className="settings-general-row"><div><h4>控制进程</h4><p aria-live="polite">{status?.supported === false ? (status.virtualDisplay?.setupSummary ?? "当前环境暂不支持桌面控制，请在受支持的桌面客户端使用。") : status?.running ? `${status.elevated ? "运行中 · 管理员权限" : "运行中 · 普通权限"}${(status.annotations?.count ?? 0) > 0 ? ` · 标记中（${String(status.annotations?.count ?? 0)} 项）` : ""}` : "未启动"}</p></div>
           <div className="flex shrink-0 gap-[5px]">
             <button className="settings-secondary-button" type="button" disabled={busy || !draft.enabled || status?.supported === false || status?.running} onClick={() => void control(true)}>{busy ? "处理中…" : "启动控制"}</button>
-            <IconButton label="停止电脑控制" disabled={busy || !status?.running} onClick={() => void control(false)}><Square size={15} /></IconButton>
+            <IconButton label={status?.virtualDisplay?.active ? "断开副屏并停止所有对话的电脑控制" : "停止电脑控制"} disabled={busy || !status?.running} onClick={() => void control(false)}><Square size={15} /></IconButton>
           </div></div>
       </SettingsConfigurationGroup>
+      <ComputerUseVirtualDisplayCard
+        draft={draft}
+        status={status}
+        busy={busy}
+        onUpdate={update}
+        onControl={start => void control(start)}
+        onDesktop={() => void openDesktop()}
+        onRefreshStatus={() => void refreshStatus()}
+        onReturnWindows={() => void returnWindows()}
+        onInstallDriver={() => void installDriver()}
+      />
       <SettingsConfigurationGroup title="实时窗口感知" icon={AppWindow} cardClassName="p-0">
         <div className="settings-general-row">
           <div><h4>实时窗口感知</h4><p>操作已授权窗口后，最多连续采样 8 秒。仅随下一次模型请求发送有变化的窗口画面，可能增加图片用量。关闭后恢复按需截图。</p></div>
@@ -242,16 +262,6 @@ export function ComputerUseSettings({
           </Select>
         </div> : null}
       </SettingsConfigurationGroup>
-      <ComputerUseVirtualDisplayCard
-        draft={draft}
-        status={status}
-        busy={busy}
-        onUpdate={update}
-        onRefreshStatus={() => void refreshStatus()}
-        onOpenPreview={() => void openPreview()}
-        onReturnWindows={() => void returnWindows()}
-        onInstallDriver={() => void installDriver()}
-      />
       <SettingsConfigurationGroup title="操作权限" icon={Shield} cardClassName="p-0">
         <div className="settings-general-row"><div><h4>软件授权模式</h4><p>逐个授权时，首次访问软件会询问“仅本次允许”或“永久允许”。仅本次授权在停止控制后失效；黑名单在所有模式下均优先禁止访问。对话的操作审批仍按原设置执行。</p></div>
           <Select value={draft.accessMode} disabled={busy || status?.supported === false} onValueChange={(value) => { if (value === "ask" || value === "all") update({ ...draft, accessMode: value }); }}>

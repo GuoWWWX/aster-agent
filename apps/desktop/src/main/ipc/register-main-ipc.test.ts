@@ -55,7 +55,8 @@ describe("result viewed IPC notification", () => {
       list: vi.fn(() => [sampleRequest]),
       respond: vi.fn(() => ({ ...sampleRequest, status: "resolved" as const, decision: "permanent" as const })),
     };
-    Object.assign(dependencies, { computerUseConfiguration: { getConfiguration: () => DEFAULT_COMPUTER_USE_CONFIGURATION, saveConfiguration: save }, computerAccess, computerUse: controller });
+    const previewRequest = vi.fn(() => ({ windows: [] }));
+    Object.assign(dependencies, { controlPreviews: { request: previewRequest }, computerUseConfiguration: { getConfiguration: () => DEFAULT_COMPUTER_USE_CONFIGURATION, saveConfiguration: save }, computerAccess, computerUse: controller });
     dispose?.();
     const window = { isDestroyed: () => false, on: vi.fn(), webContents: { send, isDestroyed: () => false } } as unknown as BrowserWindow;
     electron.fromWebContents.mockReturnValue(window);
@@ -69,6 +70,10 @@ describe("result viewed IPC notification", () => {
     await expect(handler(IPC_CHANNELS.computerUseListAccessRequests)(event, { conversationId: "invalid" })).rejects.toThrow();
     expect(await handler(IPC_CHANNELS.computerUseRespondAccessRequest)(event, { requestId: sampleRequest.id, decision: "permanent" })).toMatchObject({ status: "resolved", decision: "permanent" });
     await expect(handler(IPC_CHANNELS.computerUseRespondAccessRequest)(event, { requestId: sampleRequest.id, decision: "always" })).rejects.toThrow();
+    const windows = { action: "windows", conversationId: conversation.id, history: true };
+    expect(await handler(IPC_CHANNELS.controlPreview)(event, windows)).toEqual({ windows: [] });
+    await expect(handler(IPC_CHANNELS.controlPreview)(event, { ...windows, browserId: "ext:untrusted" })).rejects.toThrow();
+    expect(previewRequest).toHaveBeenCalledExactlyOnceWith(windows);
     const request = { conversationIds: [conversation.id], full: false };
     expect(await handler(IPC_CHANNELS.computerUseDisplayFrame)(event, request)).toBeNull();
     await expect(handler(IPC_CHANNELS.computerUseDisplayFrame)(event, { ...request, displayId: "primary" })).rejects.toThrow();
@@ -98,6 +103,7 @@ describe("result viewed IPC notification", () => {
       IPC_CHANNELS.computerUseSaveConfiguration,
       IPC_CHANNELS.computerUseChooseApplication,
       IPC_CHANNELS.computerUseGetApplicationIcons,
+      IPC_CHANNELS.controlPreview,
       IPC_CHANNELS.computerUseDisplayFrame,
       IPC_CHANNELS.computerUseGetStatus,
       IPC_CHANNELS.computerUseStart,

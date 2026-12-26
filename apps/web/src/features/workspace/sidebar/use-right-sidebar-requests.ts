@@ -1,3 +1,4 @@
+import { waitForBrowserSurface } from "./browser-surface-ready.js";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
   ConfigurationWorkspaceKind,
@@ -485,7 +486,10 @@ export function useRightSidebarRequests({
         request.conversationId,
       );
       if (resolvedName === null) return;
-      void agentClient.confirmWorkspaceBrowserTabOpened({ requestId: request.requestId, resolvedName }).catch(() => undefined);
+      const confirm = () => agentClient.confirmWorkspaceBrowserTabOpened({ requestId: request.requestId, resolvedName });
+      if (request.session.embedded && !request.background && !request.session.navigationError) {
+        void waitForBrowserSurface(request.session.sessionId).then(confirm).catch(() => undefined);
+      } else void confirm().catch(() => undefined);
     });
   }, [activeSession, activeSessionId, agentClient, capabilities.managedBrowser, openChatIds, openManagedBrowser, setActiveTabForCurrentSession, setFilePanelOpen, setIsFileBrowserOpen, sideSessions, toolTabs]);
 

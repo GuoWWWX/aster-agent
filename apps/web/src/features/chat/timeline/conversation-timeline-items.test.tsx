@@ -95,13 +95,15 @@ describe("TimelineItem memo isolation", () => {
 
     const message = createMessage("msg-1", "已完成回答");
     const initialProps = baseProps(client, message);
+    const onLayout = vi.fn();
     const stableFile = { additions: 2, deletions: 1, path: "a.ts" };
 
     const renderWith = async (props: TimelineItemProps) => {
       await act(async () => {
         root?.render(
           <TooltipProvider>
-            <TimelineItem {...props} />
+            <TimelineItem {...props} controlPreview={{ client, conversationId: "one", activeRun: props.activeRunId, onLayout,
+              entries: [{ source: "browser_control", toolId: "old", runId: "old", action: "open", updatedAt: "2026-12-24T10:00:00Z" }] }} />
           </TooltipProvider>,
         );
         await Promise.resolve();

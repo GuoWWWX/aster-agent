@@ -209,6 +209,7 @@ export class ExternalBrowserController {
   private launchedChild: ChildProcess | null = null;
   private appliedIgnoreCertErrors: boolean | null = null;
   private pendingConnect: Promise<{ cdp: CdpConnection; freshLaunch: boolean }> | null = null;
+  private pendingEndpoint: { controller: AbortController; users: number } | null = null;
   private readonly pendingAttaches = new Map<string, Promise<string>>();
   private readonly targetSessions = new Map<string, string>();
   private observationSequence = 0;
@@ -221,7 +222,8 @@ export class ExternalBrowserController {
     if (!previous || !this.cdp) return;
     const next = this.deps.getConfig();
     if (previous.connectionMode !== next.connectionMode || previous.browserTarget !== next.browserTarget
-      || previous.cdpEndpointUrl !== next.cdpEndpointUrl || previous.customExecutablePath !== next.customExecutablePath) {
+      || (next.connectionMode === "cdp_endpoint" && previous.cdpEndpointUrl !== next.cdpEndpointUrl)
+      || (next.connectionMode === "managed" && next.browserTarget === "custom" && previous.customExecutablePath !== next.customExecutablePath)) {
       this.disconnect();
     }
   }
@@ -248,6 +250,11 @@ export class ExternalBrowserController {
   }
 
   public disconnect(): void {
+    if (this.pendingEndpoint) {
+      this.pendingEndpoint.controller.abort();
+      this.pendingEndpoint = null;
+      this.pendingConnect = null;
+    }
     this.certificateWaits.clear();
     this.pendingAttaches.clear();
     this.targetSessions.clear();
@@ -381,16 +388,38 @@ export class ExternalBrowserController {
     };
   }
 
+  public async linkedPage(browserId: string, activate = false, signal?: AbortSignal): Promise<string> {
+    this.releaseChangedConnection();
+    const targetId = stripExternalPrefix(browserId);
+    const cdp = this.cdp;
+    if (!cdp?.isOpen() || !this.targetSessions.has(targetId)) throw new Error("原浏览器标签已断开。");
+    const { targetInfo } = await cdp.send<{ targetInfo: CdpTargetInfo }>("Target.getTargetInfo", { targetId }, undefined, signal);
+    if (targetInfo.type !== "page" || targetInfo.targetId !== targetId) throw new Error("原标签已关闭。");
+    if (activate) await cdp.send("Target.activateTarget", { targetId });
+    return targetInfo.url;
+  }
+
+  public async captureLinkedPage(browserId: string, signal?: AbortSignal): Promise<ManagedBrowserSnapshot> {
+    this.releaseChangedConnection();
+    const sessionId = this.targetSessions.get(stripExternalPrefix(browserId));
+    const cdp = this.cdp;
+    if (!cdp?.isOpen() || !sessionId) throw new Error("原浏览器标签已断开。");
+    return this.captureSession(cdp, sessionId, signal);
+  }
+
   public async screenshot(browserId: string, signal?: AbortSignal): Promise<ManagedBrowserSnapshot> {
     const sessionId = await this.requireTargetSession(browserId, signal);
-    const cdp = this.cdp!;
+    return this.captureSession(this.cdp!, sessionId, signal);
+  }
+
+  private async captureSession(cdp: CdpConnection, sessionId: string, signal?: AbortSignal): Promise<ManagedBrowserSnapshot> {
     const viewport = await this.readViewport(cdp, sessionId, signal);
     await this.evaluateValue(cdp, sessionId, buildCursorVisibilityScript(false), signal).catch(() => undefined);
     let shot: { data: string };
     try {
       shot = await cdp.send<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 85 }, sessionId, signal);
     } finally {
-      await this.evaluateValue(cdp, sessionId, buildCursorVisibilityScript(true), signal).catch(() => undefined);
+      await this.evaluateValue(cdp, sessionId, buildCursorVisibilityScript(true), AbortSignal.timeout(1000)).catch(() => undefined);
     }
     return {
       data: shot.data,
@@ -564,37 +593,50 @@ export class ExternalBrowserController {
       await this.syncIgnoreCertificateErrors(this.cdp, config.ignoreCertificateErrors, signal);
       return { cdp: this.cdp, freshLaunch: false };
     }
-    if (this.pendingConnect !== null) {
-      return await raceWithSignal(this.pendingConnect, signal);
+    if (!this.pendingConnect) {
+      const endpoint = config.connectionMode === "cdp_endpoint" ? { controller: new AbortController(), users: 0 } : null;
+      this.pendingEndpoint = endpoint;
+      const attempt = this.performConnect(config, preferredBrowser, endpoint?.controller.signal).finally(() => {
+        if (this.pendingConnect === attempt) {
+          this.pendingConnect = null;
+          this.pendingEndpoint = null;
+        }
+      });
+      this.pendingConnect = attempt;
     }
-
-    const connectPromise = this.performConnect(config, preferredBrowser).finally(() => {
-      if (this.pendingConnect === connectPromise) {
+    const pending = this.pendingEndpoint;
+    if (pending) pending.users++;
+    try { return await raceWithSignal(this.pendingConnect, signal); }
+    finally {
+      if (pending && --pending.users === 0 && pending === this.pendingEndpoint && signal?.aborted) {
+        pending.controller.abort();
+        this.pendingEndpoint = null;
         this.pendingConnect = null;
       }
-    });
-    this.pendingConnect = connectPromise;
-    return await raceWithSignal(connectPromise, signal);
+    }
   }
 
   private async performConnect(
     config: LocalBrowserCdpPluginConfig,
     preferredBrowser?: Exclude<LocalBrowserTarget, "custom">,
+    signal?: AbortSignal,
   ): Promise<{ cdp: CdpConnection; freshLaunch: boolean }> {
     if (config.connectionMode === "cdp_endpoint") {
       let waitingForChrome = false;
       let reminder: ReturnType<typeof setTimeout> | undefined;
       try {
         const current = await runningChromeEndpoint(config, this.deps.discoveryDeps);
+        signal?.throwIfAborted();
         if (current) {
           waitingForChrome = true;
           reminder = setTimeout(() => this.deps.onChromeApprovalPending?.(), 2000);
           const conn = await CdpConnection.connect(current, {
             createWebSocket: this.deps.cdpDeps?.createWebSocket,
-            timeoutMs: 90_000,
+            signal, timeoutMs: 90_000,
           });
           try {
-            const version = await conn.send<{ product?: string }>("Browser.getVersion", undefined, undefined, undefined, 90_000);
+            const version = await conn.send<{ product?: string }>("Browser.getVersion", undefined, undefined, signal, 90_000);
+            signal?.throwIfAborted();
             if (!version.product?.startsWith("Chrome/")) throw new Error("连接目标不是 Google Chrome。");
             this.bindConnection(conn, "Google Chrome", config, true);
             return { cdp: conn, freshLaunch: false };
@@ -603,10 +645,11 @@ export class ExternalBrowserController {
             throw error;
           }
         }
-        const version = await fetchCdpVersion(config.cdpEndpointUrl, undefined, this.deps.cdpDeps?.fetchImpl);
+        const version = await fetchCdpVersion(config.cdpEndpointUrl, signal, this.deps.cdpDeps?.fetchImpl);
         const conn = await CdpConnection.connect(version.webSocketDebuggerUrl, {
-          createWebSocket: this.deps.cdpDeps?.createWebSocket,
+          createWebSocket: this.deps.cdpDeps?.createWebSocket, signal,
         });
+        if (signal?.aborted) { conn.close(); signal.throwIfAborted(); }
         this.bindConnection(conn, version.browser, config);
         await this.syncIgnoreCertificateErrors(conn, config.ignoreCertificateErrors);
         return { cdp: conn, freshLaunch: false };
@@ -743,6 +786,10 @@ export class ExternalBrowserController {
     });
     conn.onClose(() => {
       if (this.cdp === conn) {
+        this.certificateWaits.clear();
+        this.connectionConfig = null;
+        this.isUserChrome = false;
+        this.activeBrowserName = null;
         this.cdp = null;
         this.pendingAttaches.clear();
         this.targetSessions.clear();

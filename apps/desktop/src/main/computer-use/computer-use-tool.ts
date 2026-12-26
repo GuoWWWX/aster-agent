@@ -152,7 +152,7 @@ export class ComputerUseTool {
     return [{
       name: "computer_use",
       parameters: modelToolParameters(modelArguments),
-      description: (background
+      description: "Only for native apps/system UI or required desktop pixels when tools, files, API, terminal and browsers cannot suffice. Prefer authorized smart background/virtual display. Shared primary screen needs explicit user permission. " + (background
         ? "Use open_application by name when asked to open an application. Smart background desktop. Load computer-use before controlling windows. Check status/start, list, observe, then use accessible act_element (except focus) or wait, including in sequence. Physical input and fallback clicks are blocked. Prefer existing windows. Use launch only for an approved new application on a secondary display. If placement is unconfirmed, list again without relaunching. Use screenshot or screenshotAfter for visual verification. Stop when finished."
         : (configuration.workspaceMode === "virtual_display"
           ? "Virtual display: reuse the connected display. Tool stop releases your cursor only. Never disconnect the user display. For opening an app, call open_application with applicationName. The host finds it, requests authorization in chat if needed, waits for the decision, then opens it. Use list only for browsing. The host places newly visible windows on the AI display automatically (no displayIndex argument). Check isOnAiDisplay on the window, not mixed-scale coordinates. Prefer observe and act_element with fallbackToClick=false. "

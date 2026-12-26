@@ -260,6 +260,9 @@ describe("external-browser-controller", () => {
     expect(socketRef?.sent.some((cmd) => cmd.method === "Security.setIgnoreCertificateErrors" && cmd.params?.ignore === true)).toBe(true);
 
     controller.disconnect();
+    const reads = fetchMock.mock.calls.length;
+    await expect(controller.captureLinkedPage(opened.browserId)).rejects.toThrow("原浏览器标签已断开");
+    expect(fetchMock).toHaveBeenCalledTimes(reads);
     expect(socketRef?.closed).toBe(true);
     expect(socketRef?.sent.some((cmd) => cmd.method === "Browser.close")).toBe(false);
   });
@@ -304,6 +307,31 @@ describe("external-browser-controller", () => {
     controller.disconnect();
   });
 
+  it("cancels a pending Chrome approval only after the last caller aborts", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "aster-approval-"));
+    tempDirs.push(home);
+    const profile = path.join(home, "Google", "Chrome", "User Data");
+    await mkdir(profile, { recursive: true });
+    await writeFile(path.join(profile, "DevToolsActivePort"), "9222\n/devtools/browser/test-session\n");
+    const socket = new FakeCdpWebSocket(() => ({}));
+    socket.readyState = 0;
+    const createWebSocket = vi.fn(() => socket);
+    const controller = new ExternalBrowserController({
+      cdpDeps: { createWebSocket }, profilesRootPath: home,
+      discoveryDeps: { env: { LOCALAPPDATA: home }, platform: "win32" },
+      getConfig: () => ({ ...DEFAULT_LOCAL_BROWSER_CDP_CONFIG, browserTarget: "chrome", connectionMode: "cdp_endpoint" }),
+    });
+    const callers = [new AbortController(), new AbortController()] as const;
+    const attempts = callers.map(caller => controller.open({ url: "https://qa.test/" }, caller.signal));
+    await vi.waitFor(() => expect(createWebSocket).toHaveBeenCalledOnce());
+    callers[0].abort();
+    await expect(attempts[0]).rejects.toThrow();
+    expect(socket.closed).toBe(false);
+    callers[1].abort();
+    await expect(attempts[1]).rejects.toThrow();
+    expect(socket.closed).toBe(true);
+  });
+
   it("attaches only to the selected running Chrome, retains its certificate policy and drops stale connections", async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), "aster-current-chrome-"));
     tempDirs.push(home);
@@ -334,6 +362,11 @@ describe("external-browser-controller", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(controller.getStatus()).toMatchObject({ connectionKind: "current_chrome", connected: true, ignoreCertificateErrors: false });
     expect(socket.sent.some(msg => msg.method === "Security.setIgnoreCertificateErrors" || msg.method === "Target.getTargets")).toBe(false);
+    config = { ...config, customExecutablePath: "D:/Other/Chrome.exe", keepOpenOnFinish: false };
+    expect(controller.getStatus().connectionKind).toBe("current_chrome");
+    expect(socket.closed).toBe(false);
+    await expect(controller.captureLinkedPage("ext:unknown")).rejects.toThrow();
+    expect(createWebSocket).toHaveBeenCalledTimes(1);
     config = { ...config, cdpEndpointUrl: "http://127.0.0.1:9321" };
     expect(controller.getStatus().connected).toBe(false);
     expect(socket.closed).toBe(true);

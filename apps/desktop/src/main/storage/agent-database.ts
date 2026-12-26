@@ -330,6 +330,7 @@ export class AgentDatabase {
   public deliverTeamWorkItemResult(input: { autoWake?: boolean; error: string | null; executionConversationId: string; resultSummary: string | null; runId: string; sourceConversationId: string; status: "completed" | "failed"; title: string; workItemId: string; }): ConversationAgentMessageItem | null { return this.subagentsAndMessages.deliverTeamWorkItemResult(input); }
   public getTimelineItem(conversationId: string, id: string): ConversationTimelineItem | null { return this.subagentsAndMessages.getTimelineItem(conversationId, id); }
   public getLatestRunAssistantMessageId(conversationId: string, runId: string): string | null { return this.subagentsAndMessages.getLatestRunAssistantMessageId(conversationId, runId); }
+  public windowHistory(conversationId: string) { return this.subagentsAndMessages.windowHistory(conversationId); }
   public listTimeline(conversationId: string, runId?: string): ConversationTimelineItem[] { return this.subagentsAndMessages.listTimeline(conversationId, runId); }
   public listTimelinePage(input: ConversationTimelinePageInput): ConversationTimelinePage { return this.subagentsAndMessages.listTimelinePage(input); }
   public listActiveToolPage(input: ConversationTimelinePageInput): ConversationTimelinePage { return this.subagentsAndMessages.listActiveToolPage(input); }

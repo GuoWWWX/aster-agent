@@ -248,6 +248,9 @@ export class ConversationForkStore {
           ...sourceItem,
           conversationId: conversation.id,
           id: copiedId,
+          ...(sourceItem.kind === "tool" && sourceItem.controlPreview ? {
+            controlPreview: { ...sourceItem.controlPreview, runId: copiedRunId, toolId: copiedId, browserId: undefined, ended: true },
+          } : {}),
           ...(sourceItem.kind === "tool" && toolGeneratedImages(sourceItem).length > 0 ? { result: (() => {
             const result = imageGenerationResultSchema.parse(JSON.parse(sourceItem.result!));
             const content = JSON.stringify({ ...result, value: { ...result.value, images: result.value.images.map(image => ({ ...image, id: attachmentIdMap.get(image.id), conversationId: conversation.id, messageId: copiedId })) } });

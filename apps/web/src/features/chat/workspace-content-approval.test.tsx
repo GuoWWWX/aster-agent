@@ -2336,6 +2336,7 @@ describe("Run progress indicator", () => {
       } });
       await flushConversationWorkspace();
     });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
     expect(userBubble()).toBe(bubble);
     expect(container.querySelectorAll('.chat-message-group[data-role="user"]')).toHaveLength(1);
     expect(bubble?.dataset.liveEnter).toBe("true");

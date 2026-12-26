@@ -299,7 +299,7 @@ export function SettingsWorkspace({
             ) : null}
             {renderedSection === "plugins" ? <PluginSettings agentClient={agentClient} /> : null}
             {renderedSection === "permissions" ? <PermissionsSettings /> : null}
-            {renderedSection === "computer-use" ? <ComputerUseSettings agentClient={agentClient} /> : null}
+            {renderedSection === "computer-use" ? <ComputerUseSettings agentClient={agentClient} active={active} /> : null}
             {renderedSection === "browser" ? (
               <BrowserSettings agentClient={agentClient} />
             ) : null}

@@ -12,6 +12,7 @@ import {
   computerUseConfigurationSchema,
   computerUseDriverInstallResultSchema,
   computerUseStatusSchema,
+  controlPreviewRequestSchema, controlPreviewResultSchema,
   displayFrameRequestSchema,
   displayFrameSchema,
   listComputerAccessRequestsIpcArgumentsSchema,
@@ -30,28 +31,38 @@ export function registerComputerUseHandlers(
   {
     computerUseConfiguration,
     computerAccess,
-    computerUse,
-  }: Pick<MainIpcDependencies, "computerUseConfiguration" | "computerAccess" | "computerUse">,
+    computerUse, controlPreviews,
+  }: Pick<MainIpcDependencies, "computerUseConfiguration" | "computerAccess" | "computerUse" | "controlPreviews">,
 ): void {
   ipcMain.handle(IPC_CHANNELS.computerUseGetConfiguration, (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow); parseNoArguments(args);
     return computerUseConfigurationSchema.parse(computerUseConfiguration.getConfiguration());
   });
-  ipcMain.handle(IPC_CHANNELS.computerUseSaveConfiguration, (event, ...args: unknown[]) => {
+  ipcMain.handle(IPC_CHANNELS.computerUseSaveConfiguration, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     const [input, baselineApplications] = saveComputerUseConfigurationArgumentsSchema.parse(args);
+    const previous = computerUseConfiguration.getConfiguration();
     const saved = computerUseConfiguration.saveConfiguration(input, baselineApplications);
-    computerUse.stop();
+    if (computerUse.applyConfiguration) await computerUse.applyConfiguration(previous, saved);
+    else computerUse.stop();
     return computerUseConfigurationSchema.parse(saved);
+  });
+  ipcMain.handle(IPC_CHANNELS.controlPreview, async (event, ...args: unknown[]) => {
+    getTrustedWindow(event, getMainWindow);
+    const [input] = z.tuple([controlPreviewRequestSchema]).parse(args);
+    if (!controlPreviews) throw new Error("当前宿主不支持窗口预览。");
+    return controlPreviewResultSchema.parse(await controlPreviews.request(input));
   });
   ipcMain.handle(IPC_CHANNELS.computerUseDisplayFrame, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow);
     const [input] = z.tuple([displayFrameRequestSchema]).parse(args);
-    return displayFrameSchema.parse(await computerUse.getDisplayFrame?.(input) ?? null);
+    const frame = displayFrameSchema.parse(await computerUse.getDisplayFrame?.(input) ?? null);
+    if (frame && !frame.unavailable) controlPreviews?.rememberDisplay(frame);
+    return frame;
   });
-  ipcMain.handle(IPC_CHANNELS.computerUseGetStatus, (event, ...args: unknown[]) => {
+  ipcMain.handle(IPC_CHANNELS.computerUseGetStatus, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow); parseNoArguments(args);
-    return computerUseStatusSchema.parse(computerUse.getStatus());
+    return computerUseStatusSchema.parse(await (computerUse.readStatus?.() ?? computerUse.getStatus()));
   });
   ipcMain.handle(IPC_CHANNELS.computerUseStart, async (event, ...args: unknown[]) => {
     getTrustedWindow(event, getMainWindow); parseNoArguments(args);

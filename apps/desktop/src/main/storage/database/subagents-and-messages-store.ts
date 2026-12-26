@@ -1,3 +1,4 @@
+import { controlPreviewSchema } from "@agent/protocol";
 import { randomUUID } from "node:crypto";
 import { conversationAgentMessageItemSchema, conversationTaskListSchema, conversationTimelineItemSchema, conversationToolItemSchema, type ConversationAgentMessageItem, type ConversationRunFileChange, type ConversationSummary, type ConversationTaskList, type ConversationTimelineItem, type ConversationTimelinePage, type ConversationTimelinePageInput } from "@agent/protocol";
 import type { SendAgentMessageInput, SubagentTask } from "../conversation-storage-contracts.js";
@@ -395,6 +396,18 @@ export class SubagentsAndMessagesStore {
       ORDER BY sequence DESC LIMIT 1
     `).get(runId, conversationId);
     return row === undefined ? null : asString(row, "id");
+  }
+
+  public windowHistory(conversationId: string) {
+    this.ctx.assertConversationAvailable(conversationId);
+    const rows = this.ctx.database.prepare(
+      `SELECT json_extract(payload_json, '$.controlPreview') AS preview
+       FROM conversation_timeline WHERE sequence IN (
+         SELECT MAX(sequence) FROM conversation_timeline WHERE conversation_id = ? AND kind = 'tool'
+         AND json_extract(payload_json, '$.controlPreview.source') = 'computer_use' GROUP BY run_id
+       ) ORDER BY sequence DESC`,
+    ).all(conversationId);
+    return rows.map(row => controlPreviewSchema.parse(JSON.parse(String(row.preview))));
   }
 
   public listTimeline(conversationId: string, runId?: string): ConversationTimelineItem[] {

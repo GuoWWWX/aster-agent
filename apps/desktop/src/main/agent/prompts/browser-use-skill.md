@@ -5,6 +5,8 @@ description: Operate isolated background or visible browsers for rendered pages,
 
 # Browser Use
 
+Use the first sufficient authorized level. (1) Built-in tools, files, APIs, run_command and terminal_control. If sufficient, never use a browser or desktop. (2) Only for rendered web pages, DOM, logins or web visual checks use browser_control, or local_browser_control for a required local login or explicit user choice (including configured browser preference). If sufficient, never use computer_use. (3) Only for native apps or system UI without direct interfaces, or required real window pixels, use computer_use. Prefer smart background or virtual display. Shared primary desktop requires explicit user permission. Never change the user mode.
+
 Use this Skill when the task requires interacting with a rendered webpage, reusing browser session state, or verifying what the user can see. Do not load it for ordinary repository work, static public lookups already covered by web search, or network requests that a short non-interactive command can complete more reliably.
 
 The browser is controlled through the single `browser_control` tool (which operates Aster's built-in right-sidebar browser inside the workspace — distinct from any optional `local_browser_control` plugin for the user's installed external Chrome/Edge). It accepts an `action` plus only the fields required by that action:

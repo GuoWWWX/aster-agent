@@ -32,6 +32,7 @@ const sectionTools: Record<string, readonly string[]> = {
   "# Commands and Task Management": ["update_task_list"],
   "# Command and Terminal Choice": ["run_command"],
   "# Image Attachments": ["view_attachments"],
+  "# Tool Routing": ["run_command", "terminal_control", "browser_control", "local_browser_control", "computer_use"],
   "# Browser Choice": ["browser_control"],
   "# Files and Search": ["run_command"],
   "# File Changes": ["write_file"],

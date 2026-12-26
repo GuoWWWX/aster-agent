@@ -1,3 +1,4 @@
+import { controlPreviewSchema } from "../workspace/control-preview.js";
 import { z } from "zod";
 import {
   contextCompressionModeSchema,
@@ -71,6 +72,7 @@ export const conversationToolItemSchema = z
     diff: z.string().max(MAX_TOOL_PAYLOAD_LENGTH).nullable(),
     id: timelineItemIdSchema,
     kind: z.literal("tool"),
+    controlPreview: controlPreviewSchema.optional(),
     name: z.string().min(1).max(120),
     result: z.string().max(MAX_TOOL_PAYLOAD_LENGTH).nullable(),
     runId: runIdSchema,

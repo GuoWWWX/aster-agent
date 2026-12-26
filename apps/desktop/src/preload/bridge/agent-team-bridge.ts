@@ -111,6 +111,7 @@ export type AgentTeamBridge = Pick<
   | "getCompanionState"
   | "getComputerUseApplicationIcons"
   | "getComputerUseConfiguration"
+  | "controlPreview"
   | "getDisplayFrame"
   | "getComputerUseStatus"
   | "getContextCompressionConfiguration"
@@ -555,6 +556,9 @@ export function createAgentTeamBridge(): AgentTeamBridge {
       return invoke<BridgeResult<"getComputerUseApplicationIcons">>(
         IPC_CHANNELS.computerUseGetApplicationIcons,
       );
+    },
+    controlPreview(input) {
+      return invoke<BridgeResult<"controlPreview">>(IPC_CHANNELS.controlPreview, input);
     },
     getDisplayFrame(input) {
       return invoke<BridgeResult<"getDisplayFrame">>(IPC_CHANNELS.computerUseDisplayFrame, input);

@@ -958,6 +958,7 @@ export * from "./conversation/background-command.js";
 export * from "./team/task-context.js";
 export * from "./team/team-chat.js";
 export * from "./workspace/computer-use.js";
+export * from "./workspace/control-preview.js";
 export * from "./settings/voice.js";
 export * from "./settings/memory.js";
 export {

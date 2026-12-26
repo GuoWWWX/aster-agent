@@ -1,3 +1,4 @@
+import { ControlPreviews } from "../computer-use/control-previews.js";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
 import os from "node:os";
@@ -7663,10 +7664,10 @@ describe("AgentRuntime", () => {
     const browserId = "00000000-0000-4000-8000-000000000003";
     const browser = {
       back: vi.fn(),
-      capture: vi.fn(),
+      capture: vi.fn().mockResolvedValue({ data: "aW1hZ2U=", mimeType: "image/jpeg", width: 800, height: 600 }),
       close: vi.fn(),
       forward: vi.fn(),
-      getSession: vi.fn(),
+      getSession: vi.fn().mockReturnValue({ url: "https://example.test/private" }),
       interact: vi.fn().mockResolvedValue(undefined),
       navigate: vi.fn().mockResolvedValue(undefined),
       observe: vi.fn().mockResolvedValue({
@@ -7693,6 +7694,10 @@ describe("AgentRuntime", () => {
     tabs.onOpenRequested((request) => {
       tabs.confirmOpened({ requestId: request.requestId, resolvedName: "Example" });
       return true;
+    });
+    const controlPreviews = new ControlPreviews({
+      computer: { getStatus: vi.fn() }, history: database, browser, reveal: vi.fn(),
+      local: { linkedPage: vi.fn(), captureLinkedPage: vi.fn() },
     });
     const runtime = new AgentRuntime(
       database,
@@ -7724,6 +7729,7 @@ describe("AgentRuntime", () => {
       null,
       null,
       new BrowserToolPlugin(browser, tabs),
+      { controlPreviews },
     );
     const events: ConversationRunEvent[] = [];
     const finished = new Promise<Extract<ConversationRunEvent, { type: "run.finished" }>>(
@@ -7748,9 +7754,11 @@ describe("AgentRuntime", () => {
     await expect(finished).resolves.toMatchObject({ status: "completed" });
     expect(events.map((event) => event.type)).toContain("tool.approval_requested");
     expect(browser.open).toHaveBeenCalledOnce();
-    expect(database.listTimeline(conversation.id)).toContainEqual(
-      expect.objectContaining({ kind: "tool", name: "browser_control", status: "completed" }),
-    );
+    expect(browser.capture).toHaveBeenCalledExactlyOnceWith({ sessionId: browserId });
+    expect(database.windowHistory(conversation.id)).toEqual([]);
+    const opened = database.listTimeline(conversation.id).find(item => item.kind === "tool" && item.name === "browser_control");
+    expect(opened).toMatchObject({ kind: "tool", name: "browser_control", status: "completed",
+      controlPreview: { browserId, domain: "example.test", action: "open" } });
     database.close();
   });
 

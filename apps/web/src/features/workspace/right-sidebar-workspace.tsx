@@ -1,3 +1,4 @@
+import { LinkedBrowserCard } from "../display/linked-browser.js";
 import { TooltipAnchor, TooltipSideContext } from "@agent/ui";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { useCallback, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
@@ -274,6 +275,7 @@ export function RightSidebarWorkspace({
             </TooltipAnchor>
           </WorkspaceTabStrip>
 
+          <LinkedBrowserCard client={agentClient} conversationId={activeSession?.id} />
           <RightSidebarTabContent
             fileActionsHost={fileActionsHost}
             activeActivity={tabState.activeActivity}

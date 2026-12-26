@@ -166,6 +166,8 @@ export function useConversationTimelinePaging({
         });
         if (!isMountedRef.current) return;
         const source = page.sourceWatermark;
+        // An unversioned retry after run.started can lag the accepted send acknowledgement.
+        if (!force && retryCount > 0 && !source && page.items.length === 0 && timelineRef.current.length > 0) return;
         const current = timelineWatermarkRef.current;
         if (source !== undefined && current !== undefined && source.generation === current.generation && source.sequence < current.sequence) return;
         if (shouldApplyTimelineLoad(

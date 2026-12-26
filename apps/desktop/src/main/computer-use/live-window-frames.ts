@@ -51,7 +51,7 @@ export class LiveWindowFrames {
     delete feed.latest;
   }
 
-  public async take(signal: AbortSignal): Promise<{ windowId: string; value: Record<string, unknown> } | null> {
+  public async take(signal: AbortSignal, consume = true): Promise<{ windowId: string; value: Record<string, unknown> } | null> {
     const feed = this.feed;
     if (!feed || feed.signal !== signal || signal.aborted) return null;
     if (!feed.latest) {
@@ -60,8 +60,8 @@ export class LiveWindowFrames {
         await Promise.race([feed.first, new Promise<void>(resolve => { timer = setTimeout(resolve, FIRST_FRAME_WAIT_MS); })]);
       } finally { clearTimeout(timer); }
     }
-    if (this.feed !== feed || !feed.latest || feed.consumed || !this.allowed(feed)) return null;
-    feed.consumed = true;
+    if (this.feed !== feed || !feed.latest || (consume && feed.consumed) || !this.allowed(feed)) return null;
+    if (consume) feed.consumed = true;
     return { windowId: feed.windowId, value: feed.latest };
   }
 

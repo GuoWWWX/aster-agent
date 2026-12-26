@@ -173,10 +173,11 @@ export const displayFrameSchema = z.object({
   frameKey: z.number().int().positive().optional(),
   jpeg: z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength > 2 && bytes.byteLength <= 8_000_000
     && bytes[0] === 0xff && bytes[1] === 0xd8).optional(),
-  idleConversationId: z.string().optional(),
+  unavailable: z.boolean().optional(),
   thumbnail: z.boolean().optional(),
   conversationIds: z.array(z.string()),
   cursors: z.array(z.object({
+    conversationId: z.string().optional(),
     color: computerUseActiveCursorSchema.shape.color,
     label: computerUseActiveCursorSchema.shape.label,
     x: z.number().min(0).max(1).optional(),

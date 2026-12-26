@@ -138,7 +138,7 @@ export function createWindowsParsecVddProvider(): VirtualDisplayDriverProvider {
     backendLabel: "Parsec 虚拟副屏",
     installActionLabel: "安装虚拟屏驱动",
     missingGuidance: "未检测到物理副屏或 Parsec 虚拟屏驱动（需安装驱动后启用无物理副屏隔离模式）。",
-    readySummary: "Parsec 虚拟副屏驱动已就绪（启动控制时自动挂载，停止或按 Esc 自动卸载）。",
+    readySummary: "Parsec 虚拟副屏驱动已就绪。",
     isReady: detectParsecVddInstalled,
     invalidateCache: invalidateVirtualDisplayDriverCache,
     install: () => launchParsecVddInstaller(),

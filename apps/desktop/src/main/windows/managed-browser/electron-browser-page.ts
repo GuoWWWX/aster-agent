@@ -1,6 +1,6 @@
 import { installPageSecurity } from "./page-security.js";
 import { SearchRecovery } from "./search-recovery.js";
-import { loadPreviewForCapture } from "./preview-paint.js";
+import { loadPreviewForCapture, waitForFirstVisiblePaint } from "./preview-paint.js";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -108,6 +108,8 @@ export function createElectronBrowserPage(
   const webContents = guest?.contents ?? view?.webContents ?? window.webContents;
   let latestBounds: Rectangle | undefined;
   let viewVisible = false;
+  const firstVisible = view && !isolated ? Promise.withResolvers<void>() : undefined;
+  let firstPaint: Promise<void> | undefined;
   let backgroundViewport = background;
   const downloads: BrowserDownload[] = [];
   const history: BrowserHistoryEntry[] = [];
@@ -519,6 +521,21 @@ export function createElectronBrowserPage(
       if (webContents.navigationHistory.canGoBack()) webContents.navigationHistory.goBack();
     },
     capture: async () => {
+      if (firstVisible && !firstPaint) {
+        firstPaint = waitForFirstVisiblePaint(webContents, firstVisible.promise).catch(() => { firstPaint = undefined; });
+      }
+      if (firstPaint) await firstPaint;
+      if (guest && !isolated) {
+        // Input may be acknowledged before the compositor has presented its result.
+        await webContents.executeJavaScriptInIsolatedWorld(1001, [{
+          code: `new Promise(resolve => {
+            let frame;
+            const finish = () => { clearTimeout(timer); cancelAnimationFrame(frame); resolve(true); };
+            const timer = setTimeout(finish, 350);
+            frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
+          })`,
+        }]);
+      }
       await setVirtualCursorVisible(false);
       const sourceImage = await webContents.capturePage(undefined, { stayHidden: background !== undefined })
         .finally(() => setVirtualCursorVisible(true));
@@ -548,6 +565,7 @@ export function createElectronBrowserPage(
     close: () => {
       if (closed) return;
       closed = true;
+      firstVisible?.resolve();
       security.dispose();
       passwordController?.dispose();
       stateListeners.clear();
@@ -844,6 +862,7 @@ export function createElectronBrowserPage(
       if (view && viewVisible !== visible) {
         view.setVisible(visible);
         viewVisible = visible;
+        if (visible && latestBounds?.width && latestBounds.height) firstVisible?.resolve();
       }
     },
     setZoomPercent: (percent) => {

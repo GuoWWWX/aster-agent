@@ -157,6 +157,7 @@ try {
     $actual=[AsterComputer]::Bounds($overlay.Handle)
     $position=$overlays.IndexOf($overlay)%5
     if($position -lt 4){
+      if($overlay.GetType().Name -ne 'AsterControlCorner'){throw 'missing shared screen corner'}
       $left=if($position -eq 1 -or $position -eq 2){$screen.Right-72}else{$screen.Left}
       $top=if($position -ge 2){$screen.Bottom-72}else{$screen.Top}
       if($actual.Left -ne $left -or $actual.Top -ne $top -or $actual.Right-$actual.Left -ne 72 -or $actual.Bottom-$actual.Top -ne 72){throw 'corner is outside physical screen edge'}
@@ -608,7 +609,7 @@ try {
     expect(result.stdout).toContain("mouse politeness and ai cursor verified");
   }, 30_000);
 
-  it.runIf(process.platform === "win32")("docks an always-visible default AI cursor on start and renders multiple capture-excluded cursors with distinct styles", async () => {
+  it.runIf(process.platform === "win32")("docks an always-visible default AI cursor on shared startup and renders multiple capture-excluded cursors with distinct styles", async () => {
     const result = await nativeSession(`
 $fields=[Reflection.BindingFlags]'NonPublic,Instance'
 $session=[AsterControlSession]::Start()
@@ -995,7 +996,7 @@ try {
   if($held.Count -ne 0){throw 'held state escaped Click'}
   $clickDown=@([AsterComputer]::Packets | Where-Object { ($_.Data.Mouse.Flags -band 2) -ne 0 }).Count
   $clickUp=@([AsterComputer]::Packets | Where-Object { ($_.Data.Mouse.Flags -band 4) -ne 0 }).Count
-  if($clickDown -ne 1 -or $clickUp -ne 1 -or [Math]::Abs([AsterComputer]::SimMouseX - ([AsterComputer]::SimLeft + 100)) -gt 2 -or [Math]::Abs([AsterComputer]::SimMouseY - ([AsterComputer]::SimTop + 90)) -gt 2){
+  if([AsterComputer]::Packets.Count -ne 3 -or $clickDown -ne 1 -or $clickUp -ne 1 -or [Math]::Abs([AsterComputer]::SimMouseX - ([AsterComputer]::SimLeft + 100)) -gt 2 -or [Math]::Abs([AsterComputer]::SimMouseY - ([AsterComputer]::SimTop + 90)) -gt 2){
     throw 'unexpected Click packet or cursor position'
   }
   if([AsterComputer]::RestoredX -ne ($vs.Left + 50)){throw 'physical cursor not restored after Click'}

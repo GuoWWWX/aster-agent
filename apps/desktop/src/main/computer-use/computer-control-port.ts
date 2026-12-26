@@ -1,5 +1,6 @@
 import type {
   ComputerUseArguments,
+  ComputerUseConfiguration,
   DisplayFrame,
   DisplayFrameRequest,
   ComputerUseDriverInstallResult,
@@ -22,9 +23,13 @@ export interface ComputerControlPort {
   /** Platform capability only. Reading it must not enumerate devices or drivers. */
   readonly supported: boolean;
   getStatus(): ComputerUseStatus;
+  readStatus?(): Promise<ComputerUseStatus>;
   start(): Promise<ComputerUseStatus>;
   stop(): void;
+  windowParticipant?(signal: AbortSignal): { target: string | undefined; conversationId: string | undefined } | undefined;
+  stopWindowRun?(signal: AbortSignal): Promise<void>;
   releaseRun(signal: AbortSignal): void;
+  peekLiveFrame?(signal: AbortSignal): Promise<{ windowId: string; value: Record<string, unknown> } | null>;
   takeLiveFrame?(signal: AbortSignal): Promise<{ windowId: string; value: Record<string, unknown> } | null>;
   execute(
     command: ComputerUseArguments,
@@ -35,6 +40,7 @@ export interface ComputerControlPort {
 
 /** Extended host port including preview, window recovery, and OS driver/component setup. */
 export interface DesktopComputerControlPort extends ComputerControlPort {
+  applyConfiguration?(previous: ComputerUseConfiguration, saved: ComputerUseConfiguration): Promise<void>;
   getDisplayFrame?(input: DisplayFrameRequest): Promise<DisplayFrame>;
   openPreview(): Promise<ComputerUseStatus>;
   returnWindows(): Promise<ComputerUseStatus>;

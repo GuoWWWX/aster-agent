@@ -16,6 +16,7 @@ import type { AgentProfile } from "../../../stores/agent-directory-store.js";
 import { AgentAvatar, SubagentAvatar } from "../../team/avatar/agent-avatar.js";
 import { TeamChatSourceContent, TeamChatSourceHeader } from "../../team/chat/team-chat-source-content.js";
 import { ChatMessageBubble } from "./chat-message-bubble.js";
+import { TurnPreviews, type TurnPreviewProps } from "../../display/turn-previews.js";
 import { ChatMessageMeta } from "./chat-message-meta.js";
 import { AttachmentChip, AttachmentStrip } from "../composer/conversation-attachments.js";
 import { ContextCompactionTimelineItem } from "./conversation-compaction-item.js";
@@ -53,6 +54,7 @@ export type TimelineChangeCard = {
 
 export type TimelineItemProps = {
   agentClient: AgentClient;
+  controlPreview?: TurnPreviewProps | undefined;
   afterMessage?: ReactNode;
   changeCards?: readonly TimelineChangeCard[] | undefined;
   item: TimelineDisplayItem;
@@ -161,6 +163,13 @@ function sameDisplayItem(a: TimelineDisplayItem, b: TimelineDisplayItem): boolea
   return false;
 }
 
+function samePreview(a?: TurnPreviewProps, b?: TurnPreviewProps): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.conversationId !== b.conversationId || a.onLayout !== b.onLayout || a.entries.length !== b.entries.length) return false;
+  return a.entries.every((entry, index) => shallow(entry, b.entries[index])
+    && (entry.runId === a.activeRun) === (entry.runId === b.activeRun));
+}
+
 function areTimelineItemPropsEqual(
   previous: TimelineItemProps,
   next: TimelineItemProps,
@@ -170,6 +179,7 @@ function areTimelineItemPropsEqual(
     || previous.agentClient !== next.agentClient
     || previous.encloseAssistantMessages !== next.encloseAssistantMessages
     || previous.teamManaged !== next.teamManaged
+    || !samePreview(previous.controlPreview, next.controlPreview)
     || previous.afterMessage !== next.afterMessage
     || previous.liveEnter !== next.liveEnter
     || previous.onOpenChangeReview !== next.onOpenChangeReview
@@ -255,6 +265,7 @@ function areTimelineItemPropsEqual(
 
 export const TimelineItem = memo(function TimelineItem({
   agentClient,
+  controlPreview,
   afterMessage,
   changeCards,
   item,
@@ -561,6 +572,7 @@ export const TimelineItem = memo(function TimelineItem({
           ))}
         </div>
       ) : null}
+      {controlPreview && <TurnPreviews {...controlPreview} />}
       {showMessageMeta ? <ChatMessageMeta role={item.role} content={item.content} createdAt={item.createdAt}
         completedAt={canShowCompletionTime ? (item.completedAt ?? (encloseAssistantMessages ? item.createdAt : null)) : null} copied={copied} editing={editing}
         {...(canCopyMessage ? { onCopy: () => void onCopyMessage(item) } : {})}

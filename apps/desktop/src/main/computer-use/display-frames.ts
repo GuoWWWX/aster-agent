@@ -16,7 +16,6 @@ export class DisplayFrames {
     private readonly participants: () => Iterable<Participant>,
     private readonly cursors: () => ComputerUseActiveCursor[],
     private readonly preview: Pick<VirtualDisplayPreviewPort, "captureFrame" | "frameStats"> | null,
-    private readonly lastConversation: () => string | undefined = () => undefined,
   ) {}
 
   public clear(): void { this.positions.clear(); }
@@ -35,11 +34,7 @@ export class DisplayFrames {
     const display = this.display();
     if (!display) return null;
     const participants = () => [...this.participants()];
-    // Before the first run, allow one visible, computer-use transcript to watch a manual connection.
-    const idleViewer = () => this.lastConversation() ?? input.conversationIds[0];
-    const watching = (runs: Participant[]) => input.full
-      || (runs.length === 0 && input.conversationIds.includes(idleViewer() ?? ""))
-      || runs.some((run) =>
+    const watching = (runs: Participant[]) => input.full || runs.some((run) =>
       run.conversationId !== undefined && input.conversationIds.includes(run.conversationId));
     const before = participants();
     if (!watching(before)) return null;
@@ -59,9 +54,9 @@ export class DisplayFrames {
       image: typeof packet === "string" ? packet : null,
       ...(packet && typeof packet !== "string" ? packet : {}),
       thumbnail: this.preview?.frameStats?.()?.mode === "thumbnail",
-      idleConversationId: runs.length === 0 ? idleViewer() : undefined,
+      unavailable: packet === null && Boolean(display.displayId),
       conversationIds: [...new Set(runs.flatMap((run) => run.conversationId ? [run.conversationId] : []))],
-      cursors: cursors.map(({ cursorId, label, color }) => ({ label, color, ...this.positions.get(cursorId) })),
+      cursors: cursors.map(({ cursorId, ownerId, label, color }) => ({ label, color, conversationId: runs.find(run => run.ownerId === ownerId)?.conversationId, ...this.positions.get(cursorId) })),
     };
   }
 }

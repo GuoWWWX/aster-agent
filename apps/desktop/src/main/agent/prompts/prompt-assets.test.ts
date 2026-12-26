@@ -175,3 +175,11 @@ describe("prompt assets", () => {
     expect(BASE_SYSTEM_PROMPT).toContain("emit all spawn_subagent calls together in one single turn");
   });
 });
+
+it("keeps routing rules with either browser or desktop even when the built-in browser is disabled", () => {
+  for (const tool of ["local_browser_control", "browser_control", "computer_use", "terminal_control"]) {
+    const prompt = baseSystemPromptForTools(new Set([tool]));
+    expect(prompt).toContain("Never escalate if sufficient");
+    expect(prompt).toContain("Shared screen requires explicit consent");
+  }
+});

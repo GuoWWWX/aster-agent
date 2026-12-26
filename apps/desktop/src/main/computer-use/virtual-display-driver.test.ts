@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePnputilParsecVddOutput } from "./virtual-display-driver.js";
+import { createWindowsParsecVddProvider, parsePnputilParsecVddOutput } from "./virtual-display-driver.js";
 
 describe("parsePnputilParsecVddOutput", () => {
   it("returns true when an active connected Parsec Virtual Display Adapter block is present", () => {
@@ -48,4 +48,8 @@ describe("parsePnputilParsecVddOutput", () => {
 
     expect(parsePnputilParsecVddOutput(disabled)).toBe(false);
   });
+});
+
+it("does not promise to detach a shared display on a per-run stop", () => {
+  expect(createWindowsParsecVddProvider().readySummary).toBe("Parsec 虚拟副屏驱动已就绪。");
 });

@@ -149,7 +149,11 @@ export function registerConversationCatalogHandlers(
       }
       return conversationSummarySchema.parse(conversation);
     };
-    if (!handoff) return fork();
+    if (!handoff) {
+      const child = fork();
+      if (input.throughMessageId) await threadLogLegacyImporter.copyForkPreviews(input.conversationId, child.id);
+      return child;
+    }
     try {
       const child = await conversationLifecycle.runAwaitableCommand([input.conversationId],
         () => agentRuntime.handoffToSideConversation(input.conversationId, handoff, fork, emitConversationRunEvent));

@@ -391,6 +391,7 @@ export interface DesktopBridge {
   chooseComputerApplication(): Promise<ComputerApplication | null>;
   getComputerUseApplicationIcons(): Promise<ComputerApplicationIcons>;
   getComputerUseStatus(): Promise<ComputerUseStatus>;
+  controlPreview(input: import("../workspace/control-preview.js").ControlPreviewRequest): Promise<import("../workspace/control-preview.js").ControlPreviewResult>;
   getDisplayFrame(input: DisplayFrameRequest): Promise<DisplayFrame>;
   startComputerUse(): Promise<ComputerUseStatus>;
   stopComputerUse(): Promise<void>;

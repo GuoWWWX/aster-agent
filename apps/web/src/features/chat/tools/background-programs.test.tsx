@@ -166,3 +166,49 @@ it("ignores a read that resolves after hiding and returning to a newer snapshot"
   expect(trigger?.textContent?.trim()).toBe("");
   expect(trigger?.querySelector(".conversation-header-control__live-dot")).toBeNull();
 });
+
+it("counts only live window runs and stops the selected run without disconnecting the desktop", async () => {
+  const client = new MockAgentClient();
+  const conversationId = crypto.randomUUID();
+  const windowRun = { runId: crypto.randomUUID(), toolId: crypto.randomUUID(), source: "computer_use" as const,
+    mode: "background" as const, target: "记事本", action: "observe", updatedAt: new Date().toISOString() };
+  const request = vi.spyOn(client, "controlPreview").mockResolvedValue({ windows: [
+    windowRun, { ...windowRun, runId: crypto.randomUUID(), ended: true, error: "当前窗口不可截图" },
+  ] });
+  const stopAll = vi.spyOn(client, "stopComputerUse");
+  const container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  await act(async () => { root?.render(<BackgroundPrograms agentClient={client} conversationId={conversationId} />); await settle(); });
+  const button = container.querySelector<HTMLButtonElement>('[aria-label="查看后台程序"]')!;
+  expect(button.dataset.runningCount).toBe("1");
+  await act(async () => { button.click(); await settle(); });
+  expect(document.body.textContent).toContain("记事本 · 智能后台");
+  expect(document.body.textContent).toContain("当前窗口不可截图");
+  request.mockResolvedValue({ windows: [{ ...windowRun, ended: true }] });
+  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="仅停止本对话的窗口控制"]')!.click(); await settle(); });
+  expect(request).toHaveBeenCalledWith({ action: "stop", conversationId, runId: windowRun.runId });
+  expect(stopAll).not.toHaveBeenCalled();
+  expect(button.dataset.runningCount).toBe("0");
+});
+
+it("keeps command controls available if window history fails", async () => {
+  const client = new MockAgentClient();
+  vi.spyOn(client, "listBackgroundCommands").mockResolvedValue([childCommand]);
+  vi.spyOn(client, "controlPreview").mockRejectedValue(new Error("窗口历史读取失败"));
+  await mountMenu(client)(true);
+  expect(document.querySelector<HTMLElement>('[aria-label="查看后台程序"]')?.dataset.runningCount).toBe("1");
+});
+
+it("pauses an active command menu when the document is hidden", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const client = new MockAgentClient();
+  const list = vi.spyOn(client, "listBackgroundCommands").mockResolvedValue([childCommand]);
+  await mountMenu(client)(true);
+  act(() => { hidden.mockReturnValue(true); document.dispatchEvent(new Event("visibilitychange")); });
+  list.mockClear();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(list).not.toHaveBeenCalled();
+  await act(async () => { hidden.mockReturnValue(false); document.dispatchEvent(new Event("visibilitychange")); await settle(); });
+  expect(list).toHaveBeenCalledOnce();
+});

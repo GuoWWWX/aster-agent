@@ -1,11 +1,11 @@
 import type { ReactElement } from "react";
-import { Download, Eye, Monitor, RefreshCw, Undo2 } from "lucide-react";
+import { Download, Monitor, MonitorPlay, Plug, RefreshCw, Undo2, Unplug } from "lucide-react";
 import type {
   ComputerUseConfiguration,
   ComputerUseStatus,
 } from "@agent/protocol";
 import {
-  Select,
+  Button, IconButton, Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
@@ -33,9 +33,9 @@ function formatVirtualDisplaySummary(status: ComputerUseStatus | null): string {
     return vd.setupSummary;
   }
   if (vd.driverInstalled) {
-    return "虚拟副屏驱动/组件已就绪（启动控制时自动挂载，停止或按 Esc 自动卸载）。";
+    return "虚拟副屏驱动已就绪。";
   }
-  return "未检测到物理副屏或虚拟副屏组件（需安装驱动或组件后启用无物理副屏隔离模式）。";
+  return "未检测到扩展屏或虚拟副屏驱动。";
 }
 
 export function ComputerUseVirtualDisplayCard({
@@ -43,8 +43,8 @@ export function ComputerUseVirtualDisplayCard({
   status,
   busy,
   onUpdate,
+  onControl, onDesktop,
   onRefreshStatus,
-  onOpenPreview,
   onReturnWindows,
   onInstallDriver,
 }: {
@@ -52,18 +52,20 @@ export function ComputerUseVirtualDisplayCard({
   status: ComputerUseStatus | null;
   busy: boolean;
   onUpdate: (next: ComputerUseConfiguration) => void;
+  onControl: (start: boolean) => void;
+  onDesktop: () => void;
   onRefreshStatus: () => void;
-  onOpenPreview: () => void;
   onReturnWindows: () => void;
   onInstallDriver: () => void;
 }): ReactElement {
+  const shared = draft.workspaceMode === "shared";
   const unsupported = status?.supported === false;
   const vd = status?.virtualDisplay;
   const activeVirtualDisplay = Boolean(status?.running && vd?.active);
   const canAttachVirtualDisplay = Boolean(vd?.driverInstalled || vd?.secondaryMonitorAvailable);
 
   return (
-    <SettingsConfigurationGroup title="工作屏幕与虚拟鼠标" icon={Monitor} cardClassName="p-0">
+    <SettingsConfigurationGroup title="虚拟副屏与工作屏幕" icon={Monitor} cardClassName="p-0">
       <div className="settings-general-row">
         <div>
           <h4>工作屏幕模式</h4>
@@ -88,118 +90,89 @@ export function ComputerUseVirtualDisplayCard({
           <SelectContent align="end">
             <SelectItem value="background">智能后台</SelectItem>
             <SelectItem value="shared">共享当前桌面</SelectItem>
-            <SelectItem value="virtual_display">AI 独立虚拟副屏（不占主屏）</SelectItem>
+            <SelectItem value="virtual_display">AI 独立虚拟副屏</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
-      <div className="settings-general-row">
-        <div>
+      <div id="computer-display-status" className="settings-general-row flex-wrap">
+        <section className="min-w-0 grow @min-[521px]:basis-[275px]">
           <h4>副屏环境状态</h4>
           <p aria-live="polite">{formatVirtualDisplaySummary(status)}</p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-[6px]">
-          {activeVirtualDisplay ? (
-            <>
-              <button
-                className="settings-secondary-button inline-flex items-center gap-1.5"
-                type="button"
-                disabled={busy}
-                onClick={onOpenPreview}
-              >
-                <Eye size={15} aria-hidden="true" />
-                打开实时预览
-              </button>
-              <button
-                className="settings-secondary-button inline-flex items-center gap-1.5"
-                type="button"
-                disabled={busy || (vd?.relocatedWindowCount ?? 0) === 0}
-                onClick={onReturnWindows}
-              >
-                <Undo2 size={15} aria-hidden="true" />
-                拉回主屏
-              </button>
-            </>
-          ) : (
-            <>
-              {!canAttachVirtualDisplay && vd?.canInstallDriver !== false ? (
-                <button
-                  className="settings-secondary-button inline-flex items-center gap-1.5"
-                  type="button"
-                  disabled={busy || unsupported}
-                  onClick={onInstallDriver}
-                >
-                  <Download size={15} aria-hidden="true" />
-                  {vd?.installActionLabel ?? "安装虚拟屏驱动"}
-                </button>
-              ) : null}
-              <button
-                className="settings-secondary-button inline-flex items-center gap-1.5"
-                type="button"
-                disabled={busy || unsupported}
-                onClick={onRefreshStatus}
-              >
-                <RefreshCw size={15} aria-hidden="true" />
-                重新检测
-              </button>
-            </>
-          )}
+          {activeVirtualDisplay ? <p>断开会停止所有对话的电脑控制。仅停止本对话请到「后台程序」。</p>
+            : !draft.enabled ? <p>请先启用电脑控制。</p>
+            : shared ? <p>选择虚拟副屏模式后可手动连接。</p>
+            : draft.workspaceMode === "background" ? <p>智能后台按需连接副屏。</p> : null}
+        </section>
+        <div className="flex max-w-full flex-wrap items-center gap-1.5">
+          {activeVirtualDisplay ? <Button variant="outline" size="sm" disabled={busy} onClick={() => onControl(false)}
+            title="断开副屏并停止所有对话的电脑控制"><Unplug size={16} />断开副屏</Button>
+            : <Button variant="outline" size="sm" disabled={busy || unsupported || !draft.enabled || !canAttachVirtualDisplay || draft.workspaceMode !== "virtual_display"}
+              onClick={() => onControl(true)}><Plug size={16} />连接副屏</Button>}
+          <Button variant="outline" size="sm" disabled={busy || unsupported} onClick={onDesktop}>
+            <MonitorPlay size={16} />打开副屏桌面
+          </Button>
+          {activeVirtualDisplay ?
+            <IconButton label="拉回主屏" size="toolbar" disabled={busy || !vd?.relocatedWindowCount} onClick={onReturnWindows}><Undo2 size={16} /></IconButton>
+          : <>
+            {!canAttachVirtualDisplay && vd?.canInstallDriver !== false && <Button variant="outline" size="sm"
+              disabled={busy || unsupported} onClick={onInstallDriver}>
+              <Download size={16} />{vd?.installActionLabel ?? "安装虚拟屏驱动"}
+            </Button>}
+            <IconButton label="重新检测" size="toolbar" disabled={busy || unsupported} onClick={onRefreshStatus}><RefreshCw size={16} /></IconButton>
+          </>}
         </div>
       </div>
 
-      {draft.workspaceMode !== "shared" ? (
-        <>
-          <div className="settings-general-row">
-            <div>
-              <h4>虚拟副屏分辨率</h4>
-              <p>自动创建虚拟显示器时的默认分辨率。</p>
-            </div>
-            <Select
-              value={draft.virtualDisplayResolution}
-              disabled={busy || unsupported}
-              onValueChange={(value) => {
-                if (value === "1920x1080" || value === "1600x900" || value === "1280x720") {
-                  onUpdate({
-                    ...draft,
-                    virtualDisplayResolution: value,
-                  });
-                }
-              }}
-            >
-              <SelectTrigger aria-label="虚拟副屏分辨率" className="settings-general-select w-[180px] max-w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                <SelectItem value="1920x1080">1920 × 1080 (推荐)</SelectItem>
-                <SelectItem value="1600x900">1600 × 900</SelectItem>
-                <SelectItem value="1280x720">1280 × 720</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="settings-general-row">
-            <div>
-              <h4>停止时自动拉回窗口</h4>
-              <p>停止控制或按 Esc 退出后，自动将移到虚拟副屏的软件窗口还原回主屏幕。</p>
-            </div>
-            <label className="settings-switch">
-              <input
-                aria-label="停止时自动拉回窗口"
-                type="checkbox"
-                checked={draft.autoReturnWindowsOnStop}
-                disabled={busy || unsupported}
-                onChange={(event) => onUpdate({ ...draft, autoReturnWindowsOnStop: event.target.checked })}
-              />
-              <span aria-hidden="true" />
-            </label>
-          </div>
-        </>
-      ) : null}
-
       <div className="settings-general-row">
         <div>
+          <h4>虚拟副屏分辨率</h4>
+          <p>{shared ? "仅在智能后台或虚拟副屏模式下生效。" : "自动创建虚拟显示器时的默认分辨率。"}</p>
+        </div>
+        <Select
+          value={draft.virtualDisplayResolution}
+          disabled={busy || unsupported || shared}
+          onValueChange={(value) => {
+            if (value === "1920x1080" || value === "1600x900" || value === "1280x720") {
+              onUpdate({
+                ...draft,
+                virtualDisplayResolution: value,
+              });
+            }
+          }}
+        >
+          <SelectTrigger aria-label="虚拟副屏分辨率" className="settings-general-select w-[180px] max-w-full">
+            <SelectValue>{draft.virtualDisplayResolution.replace("x", " × ")}</SelectValue>
+          </SelectTrigger>
+          <SelectContent align="end">
+            <SelectItem value="1920x1080">1920 × 1080 (推荐)</SelectItem>
+            <SelectItem value="1600x900">1600 × 900</SelectItem>
+            <SelectItem value="1280x720">1280 × 720</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div id="computer-display-return" className="settings-general-row">
+        <div>
+          <h4>停止时自动拉回窗口</h4>
+          <p>{shared ? "仅在智能后台或虚拟副屏模式下生效。" : "断开副屏或退出控制时，将移到副屏的窗口还原到主屏。"}</p>
+        </div>
+        <label className="settings-switch has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 has-[:disabled]:grayscale">
+          <input
+            aria-label="停止时自动拉回窗口"
+            type="checkbox"
+            checked={draft.autoReturnWindowsOnStop}
+            disabled={busy || unsupported || shared}
+            onChange={(event) => onUpdate({ ...draft, autoReturnWindowsOnStop: event.target.checked })}
+          />
+          <span aria-hidden="true" />
+        </label>
+      </div>
+
+      <div id="computer-display-cursor" className="settings-general-row">
+        <div>
           <h4>显示虚拟 AI 光标</h4>
-          <p>控制期间 AI 光标会在默认停靠位常驻显示，不同对话或分路操作使用不同样式与配色区分，并绘制涟漪与操作标签（后台 UIA 直调不会移动实体鼠标，也不会出现在 AI 截图中）。</p>
+          <p>用不同颜色区分各对话的光标，显示点击涟漪和操作标签。后台控件操作不会移动实体鼠标。</p>
         </div>
         <label className="settings-switch">
           <input

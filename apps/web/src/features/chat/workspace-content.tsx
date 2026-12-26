@@ -282,7 +282,7 @@ export function WorkspaceContent({
           </section>
         )
       ) : activeActivity === "display" ? (
-        <DisplayWorkspace agentClient={agentClient} />
+        <DisplayWorkspace agentClient={agentClient} conversationId={activeSession?.id} />
       ) : activeActivity === "schedules" ? (
         <ScheduledTasksWorkspace
           agentClient={agentClient}

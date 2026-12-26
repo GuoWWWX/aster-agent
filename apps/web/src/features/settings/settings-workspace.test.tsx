@@ -275,6 +275,20 @@ describe("SettingsWorkspace", () => {
       expect(useWorkbenchUiStore.getState().settingsSection).toBe("browser");
       expect(container.querySelector('[data-settings-search-highlight]')?.textContent).toContain("下载目录");
       expect(scrollIntoView).toHaveBeenCalled();
+      for (const [term, label, row] of [
+        ["副屏", "虚拟副屏与工作屏幕", "工作屏幕模式"],
+        ["虚拟副屏", "虚拟副屏与工作屏幕", "工作屏幕模式"],
+        ["分辨率", "虚拟副屏分辨率", "虚拟副屏分辨率"],
+        ["AI 光标", "显示虚拟 AI 光标", "显示虚拟 AI 光标"],
+        ["拉回主屏", "副屏环境状态", "副屏环境状态"],
+      ] as const) {
+        searchFor(term);
+        const target = container.querySelector<HTMLButtonElement>(`[aria-label="电脑控制：${label}"]`);
+        expect(target).not.toBeNull();
+        await act(async () => { target?.click(); await Promise.resolve(); });
+        expect(useWorkbenchUiStore.getState().settingsSection).toBe("computer-use");
+        expect(container.querySelector('[data-settings-search-highlight]')?.textContent).toContain(row);
+      }
       searchFor("字号");
       expect(container.querySelector('[aria-label="外观：界面字号"]')).not.toBeNull();
       expect(container.querySelector('[aria-label="终端：字号"]')).not.toBeNull();

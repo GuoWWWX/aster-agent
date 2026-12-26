@@ -190,6 +190,7 @@ export const IPC_CHANNELS = {
   computerUseSaveConfiguration: "computer_use.save_configuration",
   computerUseChooseApplication: "computer_use.choose_application",
   computerUseGetApplicationIcons: "computer_use.get_application_icons",
+  controlPreview: "computer_use.control_preview",
   computerUseDisplayFrame: "computer_use.display_frame",
   computerUseGetStatus: "computer_use.get_status",
   computerUseStart: "computer_use.start",
